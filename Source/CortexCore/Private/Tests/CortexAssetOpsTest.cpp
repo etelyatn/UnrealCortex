@@ -2,12 +2,14 @@
 #include "Modules/ModuleManager.h"
 #include "CortexCommandRouter.h"
 #include "CortexCoreModule.h"
+#include "CortexCoreDelegates.h"
 #include "CortexAssetMutationGuard.h"
 #include "Engine/DataTable.h"
 #include "Editor.h"
 #include "FileHelpers.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/Package.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/CurveTable.h"
@@ -23,6 +25,42 @@
 
 namespace
 {
+class FCortexTestReloadObserver : public FCortexAssetReloadObserver
+{
+public:
+	TArray<FString> Captured;
+
+	virtual void CaptureBeforeReload(const TArray<FString>& AssetObjectPaths) override
+	{
+		Captured = AssetObjectPaths;
+	}
+
+	virtual TSharedPtr<FJsonObject> BuildAfterReloadReport() override
+	{
+		if (Captured.IsEmpty())
+		{
+			return nullptr;
+		}
+		TSharedRef<FJsonObject> Owner = MakeShared<FJsonObject>();
+		Owner->SetStringField(TEXT("reloaded_asset"), Captured[0]);
+		Owner->SetStringField(TEXT("asset_path"), TEXT("/Game/Temp/FakeOwner.FakeOwner"));
+		Owner->SetStringField(TEXT("widget_name"), TEXT("EmbA"));
+		Owner->SetBoolField(TEXT("null"), true);
+
+		TSharedRef<FJsonObject> Report = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> OwnerValues;
+		OwnerValues.Add(MakeShared<FJsonValueObject>(Owner));
+		Report->SetArrayField(TEXT("owners"), OwnerValues);
+		Report->SetNumberField(TEXT("null_count"), 1);
+		return Report;
+	}
+};
+
+TSharedPtr<FCortexAssetReloadObserver> MakeTestReloadObserver()
+{
+	return MakeShared<FCortexTestReloadObserver>();
+}
+
 TSharedPtr<FJsonObject> ExecuteSingleFingerprintRequest(FCortexCommandRouter& Router, const FString& AssetPath)
 {
 	TSharedPtr<FJsonObject> RequestParams = MakeShared<FJsonObject>();
@@ -1110,5 +1148,62 @@ bool FCortexCoreBlockedBatchSaveDispatchTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("blocked batch save rejects before commit"), Result.bSuccess);
 	TestEqual(TEXT("blocked batch save error code"), Result.ErrorCode, CortexErrorCodes::InvalidOperation);
 	TestFalse(TEXT("blocked batch save leaves package clean"), Asset->GetOutermost()->IsDirty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexAssetReloadObserverReportTest,
+	"Cortex.Core.Asset.ReloadAsset.ObserverReport",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexAssetReloadObserverReportTest::RunTest(const FString& Parameters)
+{
+	FCortexCoreModule& CoreModule =
+		FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"));
+	const FOnCortexCreateAssetReloadObserver Previous = CoreModule.GetAssetReloadObserverFactory();
+	CoreModule.ClearAssetReloadObserverFactory();
+	CoreModule.SetAssetReloadObserverFactory(
+		FOnCortexCreateAssetReloadObserver::CreateStatic(&MakeTestReloadObserver));
+	ON_SCOPE_EXIT
+	{
+		CoreModule.ClearAssetReloadObserverFactory();
+		if (Previous.IsBound())
+		{
+			CoreModule.SetAssetReloadObserverFactory(Previous);
+		}
+	};
+
+	TSharedPtr<FJsonObject> RequestParams = MakeShared<FJsonObject>();
+	RequestParams->SetStringField(TEXT("asset_path"), TEXT("/Game/Data/DT_TestSimple"));
+	const FCortexCommandResult Result = CoreModule.GetCommandRouter().Execute(TEXT("core.reload_asset"), RequestParams);
+	if (!TestTrue(TEXT("reload succeeds"), Result.bSuccess) || !Result.Data.IsValid())
+	{
+		return false;
+	}
+
+	const FString Instruction = Result.Data->HasField(TEXT("embedded_instruction"))
+		? Result.Data->GetStringField(TEXT("embedded_instruction")) : FString();
+	TestTrue(TEXT("The instruction requires a fresh Editor process"), Instruction.Contains(TEXT("fresh Editor process")));
+	bool bWarningNamesTheRisk = false;
+	for (const FString& Warning : Result.Warnings)
+	{
+		bWarningNamesTheRisk |= Warning.Contains(TEXT("fresh Editor process"));
+	}
+	TestTrue(TEXT("A warning carries the instruction"), bWarningNamesTheRisk);
+
+	const TArray<TSharedPtr<FJsonValue>>* Owners = nullptr;
+	if (TestTrue(TEXT("embedded_owners is promoted from the single result"),
+		Result.Data->TryGetArrayField(TEXT("embedded_owners"), Owners) && Owners != nullptr && Owners->Num() == 1))
+	{
+		const TSharedPtr<FJsonObject> Owner = (*Owners)[0]->AsObject();
+		if (TestNotNull(TEXT("owner entry"), Owner.Get()))
+		{
+			TestEqual(TEXT("owner asset path"), Owner->GetStringField(TEXT("asset_path")), FString(TEXT("/Game/Temp/FakeOwner.FakeOwner")));
+			TestEqual(TEXT("owner widget name"), Owner->GetStringField(TEXT("widget_name")), FString(TEXT("EmbA")));
+			TestTrue(TEXT("owner is null"), Owner->GetBoolField(TEXT("null")));
+		}
+	}
+
 	return true;
 }

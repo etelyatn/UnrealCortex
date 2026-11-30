@@ -115,7 +115,8 @@ namespace CortexUMGUtils
     {
         if (!Widget)
         {
-            return 0;
+            // A null panel slot still occupies a slot and is listed by the tree reader as a null node.
+            return 1;
         }
 
         int32 Count = 1;

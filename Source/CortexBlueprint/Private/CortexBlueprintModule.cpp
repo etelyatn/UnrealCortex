@@ -3,6 +3,7 @@
 #include "CortexCoreModule.h"
 #include "CortexEditorUtils.h"
 #include "Operations/CortexBPSerializationOps.h"
+#include "Operations/CortexBPEmbeddedReloadObserver.h"
 #include "ICortexCommandRegistry.h"
 #include "CortexBPCommandHandler.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -55,6 +56,9 @@ void FCortexBlueprintModule::StartupModule()
 	FCortexCoreModule& CoreModule = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"));
 	CoreModule.SetSerializationHandler(
 		FOnCortexSerializationRequested::CreateStatic(&FCortexBPSerializationOps::Serialize));
+	// Report loaded outer Widget Blueprints whose embedded template a core.reload_asset call nulled.
+	CoreModule.SetAssetReloadObserverFactory(
+		FOnCortexCreateAssetReloadObserver::CreateStatic(&FCortexBPEmbeddedReloadObserver::Create));
 
 	UE_LOG(LogCortexBlueprint, Log, TEXT("CortexBlueprint registered with CortexCore"));
 }
@@ -65,6 +69,7 @@ void FCortexBlueprintModule::ShutdownModule()
 	{
 		FCortexCoreModule& CoreModule = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"));
 		CoreModule.ClearSerializationHandler();
+		CoreModule.ClearAssetReloadObserverFactory();
 	}
 
 	FCortexBPToolbarExtension::Unregister();

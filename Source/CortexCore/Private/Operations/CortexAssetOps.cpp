@@ -4,6 +4,7 @@
 #include "CortexBatchMutation.h"
 #include "CortexCommandRouter.h"
 #include "CortexAssetMutationGuard.h"
+#include "CortexCoreModule.h"
 #include "CortexLogCapture.h"
 #include "Editor.h"
 #include "FileHelpers.h"
@@ -867,6 +868,27 @@ FCortexCommandResult FCortexAssetOps::ReloadAsset(const TSharedPtr<FJsonObject>&
 
 	// UPackageTools::ReloadPackages reports success when any package reloaded, so each entry's
 	// outcome is read back per package afterwards.
+	TSharedPtr<FCortexAssetReloadObserver> ReloadObserver;
+	if (!bDryRun)
+	{
+		if (FCortexCoreModule* CoreModule = FModuleManager::GetModulePtr<FCortexCoreModule>(TEXT("CortexCore")))
+		{
+			ReloadObserver = CoreModule->CreateAssetReloadObserver();
+		}
+		if (ReloadObserver.IsValid())
+		{
+			TArray<FString> ReloadedAssetPaths;
+			for (const FReloadInfo& Info : ReloadInfos)
+			{
+				if (Info.bHasDiskFile && Info.Package.IsValid())
+				{
+					ReloadedAssetPaths.Add(Info.AssetPath);
+				}
+			}
+			ReloadObserver->CaptureBeforeReload(ReloadedAssetPaths);
+		}
+	}
+
 	if (!bDryRun && PackagesToReload.Num() > 0)
 	{
 		FText ReloadError;
@@ -939,16 +961,70 @@ FCortexCommandResult FCortexAssetOps::ReloadAsset(const TSharedPtr<FJsonObject>&
 		ResultsArray.Add(MakeShared<FJsonValueObject>(Entry));
 	}
 
+	FString EmbeddedInstruction;
+	if (ReloadObserver.IsValid())
+	{
+		const TSharedPtr<FJsonObject> Report = ReloadObserver->BuildAfterReloadReport();
+		const TArray<TSharedPtr<FJsonValue>>* Owners = nullptr;
+		if (Report.IsValid() && Report->TryGetArrayField(TEXT("owners"), Owners) && Owners != nullptr && !Owners->IsEmpty())
+		{
+			TMap<FString, TArray<TSharedPtr<FJsonValue>>> OwnersByReloadedAsset;
+			TArray<FString> OwnerPaths;
+			for (const TSharedPtr<FJsonValue>& Value : *Owners)
+			{
+				const TSharedPtr<FJsonObject> Owner = Value->AsObject();
+				FString ReloadedAsset;
+				FString OwnerPath;
+				if (!Owner.IsValid() || !Owner->TryGetStringField(TEXT("reloaded_asset"), ReloadedAsset))
+				{
+					continue;
+				}
+				OwnersByReloadedAsset.FindOrAdd(ReloadedAsset).Add(Value);
+				if (Owner->TryGetStringField(TEXT("asset_path"), OwnerPath))
+				{
+					OwnerPaths.AddUnique(OwnerPath);
+				}
+			}
+			for (const TSharedPtr<FJsonValue>& ResultValue : ResultsArray)
+			{
+				const TSharedPtr<FJsonObject> Entry = ResultValue->AsObject();
+				FString AssetPath;
+				if (!Entry.IsValid() || !Entry->TryGetStringField(TEXT("asset_path"), AssetPath))
+				{
+					continue;
+				}
+				if (const TArray<TSharedPtr<FJsonValue>>* AssetOwners = OwnersByReloadedAsset.Find(AssetPath))
+				{
+					Entry->SetArrayField(TEXT("embedded_owners"), *AssetOwners);
+				}
+			}
+			OwnerPaths.Sort();
+			EmbeddedInstruction = FString::Printf(
+				TEXT("Embedded widget instances of the reloaded asset are null in %s. Do not compile, save, or runtime-check "
+					"these Widget Blueprints; a fresh Editor process is required before they are usable again."),
+				*FString::Join(OwnerPaths, TEXT(", ")));
+		}
+	}
+
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetArrayField(TEXT("results"), ResultsArray);
 	Data->SetNumberField(TEXT("count"), ResultsArray.Num());
 	PromoteSingleResult(Data, ResultsArray);
+	if (!EmbeddedInstruction.IsEmpty())
+	{
+		Data->SetStringField(TEXT("embedded_instruction"), EmbeddedInstruction);
+	}
 	if (bDryRun)
 	{
 		Data->SetBoolField(TEXT("dry_run"), true);
 	}
 
-	return FCortexCommandRouter::Success(Data);
+	FCortexCommandResult Result = FCortexCommandRouter::Success(Data);
+	if (!EmbeddedInstruction.IsEmpty())
+	{
+		Result.Warnings.Add(EmbeddedInstruction);
+	}
+	return Result;
 #else
 	return FCortexCommandRouter::Error(CortexErrorCodes::EditorNotAvailable, TEXT("Editor not available"));
 #endif
