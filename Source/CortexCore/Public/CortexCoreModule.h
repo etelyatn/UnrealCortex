@@ -36,6 +36,12 @@ public:
 	// Generic domain progress delegate
 	FOnCortexDomainProgress& OnDomainProgress() { return DomainProgressDelegate; }
 
+	/** Asset reload inspection: a domain that owns dependent objects binds one factory at startup. */
+	void SetAssetReloadObserverFactory(FOnCortexCreateAssetReloadObserver Factory);
+	void ClearAssetReloadObserverFactory();
+	FOnCortexCreateAssetReloadObserver GetAssetReloadObserverFactory() const { return AssetReloadObserverFactory; }
+	TSharedPtr<FCortexAssetReloadObserver> CreateAssetReloadObserver() const;
+
 	// Status bar accessors — null-safe, game-thread-only
 	/** Returns true if the TCP server is running. */
 	bool IsServerRunning() const;
@@ -70,4 +76,5 @@ private:
 	FOnCortexAnalysisRequested AnalysisRequestedDelegate;
 	FOnCortexDomainProgress DomainProgressDelegate;
 	FOnCortexSerializationRequested SerializationHandler;
+	FOnCortexCreateAssetReloadObserver AssetReloadObserverFactory;
 };

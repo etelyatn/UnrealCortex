@@ -57,6 +57,47 @@ namespace
 		}
 		return nullptr;
 	}
+
+	TSharedPtr<FJsonObject> FindNullChild(const TSharedPtr<FJsonObject>& Node)
+	{
+		if (!Node.IsValid())
+		{
+			return nullptr;
+		}
+		bool bNull = false;
+		if (Node->TryGetBoolField(TEXT("null"), bNull) && bNull)
+		{
+			return Node;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Children = nullptr;
+		if (Node->TryGetArrayField(TEXT("children"), Children))
+		{
+			for (const TSharedPtr<FJsonValue>& Child : *Children)
+			{
+				if (TSharedPtr<FJsonObject> Found = FindNullChild(Child->AsObject()))
+				{
+					return Found;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	/** Simulates a lost embedded child: the panel slot stays, its Content is null. */
+	bool NullSlotContent(UWidget* Widget)
+	{
+		if (Widget == nullptr || Widget->Slot == nullptr)
+		{
+			return false;
+		}
+		FObjectProperty* Content = FindFProperty<FObjectProperty>(Widget->Slot->GetClass(), TEXT("Content"));
+		if (Content == nullptr)
+		{
+			return false;
+		}
+		Content->SetObjectPropertyValue_InContainer(Widget->Slot, nullptr);
+		return true;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -196,6 +237,103 @@ bool FCortexUMGGetTreeVariableAndSlotTest::RunTest(const FString& Parameters)
 			TestFalse(TEXT("names_only drops is_variable"), NamesTitle->HasField(TEXT("is_variable")));
 			TestFalse(TEXT("names_only drops slot"), NamesTitle->HasField(TEXT("slot")));
 		}
+	}
+
+	ResetLoaders(Package);
+	Package->ClearDirtyFlag();
+	Blueprint->ClearFlags(RF_Standalone);
+	Blueprint->MarkAsGarbage();
+	Package->MarkAsGarbage();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGGetTreeNullChildTest,
+	"Cortex.UMG.GetTree.NullChild",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGGetTreeNullChildTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	UPackage* Package = CreatePackage(*(TEXT("/Temp/CortexUMGGetTreeNull_") +
+		FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+	TStrongObjectPtr<UWidgetBlueprint> Blueprint(NewObject<UWidgetBlueprint>(
+		Package, TEXT("WBP_CortexGetTreeNull"), RF_Public | RF_Standalone | RF_Transactional));
+	Blueprint->ParentClass = UUserWidget::StaticClass();
+	Blueprint->WidgetTree = NewObject<UWidgetTree>(Blueprint.Get(), TEXT("WidgetTree"));
+	const FString AssetPath = Blueprint->GetPathName();
+
+	FCortexCommandRouter Router;
+	Router.RegisterDomain(TEXT("umg"), TEXT("Cortex UMG"), TEXT("1.0.1"),
+		MakeShared<FCortexUMGCommandHandler>());
+
+	auto AddWidget = [&](const FString& WidgetClass, const FString& Name, const FString& ParentName)
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), AssetPath);
+		Params->SetStringField(TEXT("widget_class"), WidgetClass);
+		Params->SetStringField(TEXT("name"), Name);
+		if (!ParentName.IsEmpty())
+		{
+			Params->SetStringField(TEXT("parent_name"), ParentName);
+		}
+		return Router.Execute(TEXT("umg.add_widget"), Params).bSuccess;
+	};
+
+	const bool bBuilt = AddWidget(TEXT("CanvasPanel"), TEXT("RootPanel"), FString()) &&
+		AddWidget(TEXT("TextBlock"), TEXT("Kept"), TEXT("RootPanel")) &&
+		AddWidget(TEXT("TextBlock"), TEXT("Lost"), TEXT("RootPanel"));
+	if (!TestTrue(TEXT("fixture tree built"), bBuilt))
+	{
+		return false;
+	}
+	UWidget* Lost = Blueprint->WidgetTree->FindWidget(TEXT("Lost"));
+	if (!TestTrue(TEXT("Lost child exists before it is nulled"), Lost != nullptr && NullSlotContent(Lost)))
+	{
+		return false;
+	}
+
+	TSharedPtr<FJsonObject> TreeParams = MakeShared<FJsonObject>();
+	TreeParams->SetStringField(TEXT("asset_path"), AssetPath);
+	const FCortexCommandResult Tree = Router.Execute(TEXT("umg.get_tree"), TreeParams);
+	if (!TestTrue(TEXT("get_tree succeeds"), Tree.bSuccess && Tree.Data.IsValid()))
+	{
+		return false;
+	}
+	const TSharedPtr<FJsonObject> Root = Tree.Data->GetObjectField(TEXT("root"));
+	double ChildCount = -1.0;
+	TestTrue(TEXT("root declares child_count"), Root->TryGetNumberField(TEXT("child_count"), ChildCount));
+	TestEqual(TEXT("child_count includes the null slot"), ChildCount, 2.0);
+	const TSharedPtr<FJsonObject> NullChild = FindNullChild(Root);
+	if (TestNotNull(TEXT("the null child is listed"), NullChild.Get()))
+	{
+		TestTrue(TEXT("name is JSON null"), NullChild->HasTypedField<EJson::Null>(TEXT("name")));
+		double SlotIndex = -1.0;
+		TestTrue(TEXT("slot_index is reported"), NullChild->TryGetNumberField(TEXT("slot_index"), SlotIndex));
+		TestEqual(TEXT("slot_index is the lost child position"), SlotIndex, 1.0);
+		TestFalse(TEXT("a null entry carries no class"), NullChild->HasField(TEXT("class")));
+	}
+	double TotalWidgets = -1.0;
+	double ReturnedWidgets = -1.0;
+	TestTrue(TEXT("total_widgets is reported"), Tree.Data->TryGetNumberField(TEXT("total_widgets"), TotalWidgets));
+	TestTrue(TEXT("returned_widgets is reported"), Tree.Data->TryGetNumberField(TEXT("returned_widgets"), ReturnedWidgets));
+	TestEqual(TEXT("total_widgets counts the null slot"), TotalWidgets, 3.0);
+	TestEqual(TEXT("returned_widgets counts the null slot"), ReturnedWidgets, 3.0);
+	TestTrue(TEXT("the complete tree is not cut"),
+		Tree.Data->GetBoolField(TEXT("tree_complete")));
+
+	// names_only keeps the null marker: the reader must not hide a slot just because it is empty.
+	TreeParams->SetBoolField(TEXT("names_only"), true);
+	const FCortexCommandResult Names = Router.Execute(TEXT("umg.get_tree"), TreeParams);
+	if (TestTrue(TEXT("names_only get_tree succeeds"), Names.bSuccess && Names.Data.IsValid()))
+	{
+		const TSharedPtr<FJsonObject> NamesNull = FindNullChild(Names.Data->GetObjectField(TEXT("root")));
+		TestNotNull(TEXT("names_only lists the null child"), NamesNull.Get());
+		double NamesReturned = -1.0;
+		TestTrue(TEXT("names_only returned_widgets is reported"),
+			Names.Data->TryGetNumberField(TEXT("returned_widgets"), NamesReturned));
+		TestEqual(TEXT("names_only returned_widgets counts the null slot"), NamesReturned, 3.0);
 	}
 
 	ResetLoaders(Package);

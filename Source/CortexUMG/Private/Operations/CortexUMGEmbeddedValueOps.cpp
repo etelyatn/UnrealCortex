@@ -6,6 +6,8 @@
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Widget.h"
+#include "Components/PanelWidget.h"
+#include "Components/NamedSlotInterface.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "UObject/UnrealType.h"
@@ -139,6 +141,78 @@ TArray<UUserWidget*> CollectEmbeddedUserWidgets(const UWidgetBlueprint* WBP)
     });
     return Instances;
 }
+
+/** A panel slot whose Content is null: the child object is gone but the slot still occupies the tree. */
+struct FNullChild
+{
+    FString ParentName;
+    int32 SlotIndex = INDEX_NONE;
+};
+
+void CollectNullPanelChildren(UWidget* Widget, TArray<FNullChild>& Out)
+{
+    if (Widget == nullptr)
+    {
+        return;
+    }
+
+    // Mirror UWidgetTree::ForWidgetAndChildren: named-slot hosts (an embedded UUserWidget, an expandable area)
+    // descend into their filled slots before the panel children. An empty named slot is a valid state, not a
+    // lost child, so only non-null content is traversed.
+    if (const INamedSlotInterface* NamedSlotHost = Cast<INamedSlotInterface>(Widget))
+    {
+        TArray<FName> SlotNames;
+        NamedSlotHost->GetSlotNames(SlotNames);
+        for (const FName& SlotName : SlotNames)
+        {
+            if (UWidget* SlotContent = NamedSlotHost->GetContentForSlot(SlotName))
+            {
+                CollectNullPanelChildren(SlotContent, Out);
+            }
+        }
+    }
+
+    const UPanelWidget* Panel = Cast<UPanelWidget>(Widget);
+    if (Panel == nullptr)
+    {
+        return;
+    }
+    for (int32 Index = 0; Index < Panel->GetChildrenCount(); ++Index)
+    {
+        UWidget* Child = Panel->GetChildAt(Index);
+        if (Child == nullptr)
+        {
+            Out.Add({Panel->GetName(), Index});
+        }
+        else
+        {
+            CollectNullPanelChildren(Child, Out);
+        }
+    }
+}
+
+void SortNullChildren(TArray<FNullChild>& Children)
+{
+    Children.Sort([](const FNullChild& A, const FNullChild& B)
+    {
+        return A.ParentName == B.ParentName ? A.SlotIndex < B.SlotIndex : A.ParentName < B.ParentName;
+    });
+}
+
+TSharedPtr<FJsonObject> BuildNullChildJson(const FNullChild& Child, bool bWithDifferences)
+{
+    TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+    Json->SetField(TEXT("widget_name"), MakeShared<FJsonValueNull>());
+    Json->SetBoolField(TEXT("null"), true);
+    Json->SetStringField(TEXT("parent"), Child.ParentName);
+    Json->SetNumberField(TEXT("slot_index"), Child.SlotIndex);
+    if (bWithDifferences)
+    {
+        Json->SetNumberField(TEXT("difference_count"), 0);
+        Json->SetArrayField(TEXT("differences"), TArray<TSharedPtr<FJsonValue>>());
+    }
+    return Json;
+}
 }
 
 FCortexCommandResult FCortexUMGEmbeddedValueOps::GetEmbeddedWidgetValues(const TSharedPtr<FJsonObject>& Params)
@@ -152,8 +226,10 @@ FCortexCommandResult FCortexUMGEmbeddedValueOps::GetEmbeddedWidgetValues(const T
     }
 
     TArray<UUserWidget*> Instances;
+    TArray<FNullChild> NullChildren;
     FString WidgetName;
-    if (Params->TryGetStringField(TEXT("widget_name"), WidgetName))
+    const bool bSingleWidget = Params->TryGetStringField(TEXT("widget_name"), WidgetName);
+    if (bSingleWidget)
     {
         TArray<UWidget*> AllWidgets;
         WBP->WidgetTree->GetAllWidgets(AllWidgets);
@@ -178,6 +254,8 @@ FCortexCommandResult FCortexUMGEmbeddedValueOps::GetEmbeddedWidgetValues(const T
     else
     {
         Instances = CollectEmbeddedUserWidgets(WBP);
+        CollectNullPanelChildren(WBP->WidgetTree->RootWidget, NullChildren);
+        SortNullChildren(NullChildren);
     }
 
     TArray<TSharedPtr<FJsonValue>> WidgetsJson;
@@ -185,10 +263,15 @@ FCortexCommandResult FCortexUMGEmbeddedValueOps::GetEmbeddedWidgetValues(const T
     {
         WidgetsJson.Add(MakeShared<FJsonValueObject>(BuildEmbeddedWidgetJson(Instance)));
     }
+    for (const FNullChild& Child : NullChildren)
+    {
+        WidgetsJson.Add(MakeShared<FJsonValueObject>(BuildNullChildJson(Child, /*bWithDifferences=*/false)));
+    }
 
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
     Data->SetStringField(TEXT("asset_path"), AssetPath);
     Data->SetNumberField(TEXT("widget_count"), WidgetsJson.Num());
+    Data->SetNumberField(TEXT("null_count"), NullChildren.Num());
     Data->SetArrayField(TEXT("widgets"), WidgetsJson);
     return FCortexCommandRouter::Success(Data);
 }
@@ -203,6 +286,10 @@ FCortexCommandResult FCortexUMGEmbeddedValueOps::GetEmbeddedWidgetDiff(const TSh
         return LoadError;
     }
 
+    TArray<FNullChild> NullChildren;
+    CollectNullPanelChildren(WBP->WidgetTree->RootWidget, NullChildren);
+    SortNullChildren(NullChildren);
+
     TArray<TSharedPtr<FJsonValue>> WidgetsJson;
     int32 DifferenceCount = 0;
     for (UUserWidget* Instance : CollectEmbeddedUserWidgets(WBP))
@@ -211,10 +298,15 @@ FCortexCommandResult FCortexUMGEmbeddedValueOps::GetEmbeddedWidgetDiff(const TSh
         DifferenceCount += static_cast<int32>(Json->GetNumberField(TEXT("difference_count")));
         WidgetsJson.Add(MakeShared<FJsonValueObject>(Json));
     }
+    for (const FNullChild& Child : NullChildren)
+    {
+        WidgetsJson.Add(MakeShared<FJsonValueObject>(BuildNullChildJson(Child, /*bWithDifferences=*/true)));
+    }
 
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
     Data->SetStringField(TEXT("asset_path"), AssetPath);
     Data->SetNumberField(TEXT("widget_count"), WidgetsJson.Num());
+    Data->SetNumberField(TEXT("null_count"), NullChildren.Num());
     Data->SetNumberField(TEXT("difference_count"), DifferenceCount);
     Data->SetArrayField(TEXT("widgets"), WidgetsJson);
     return FCortexCommandRouter::Success(Data);

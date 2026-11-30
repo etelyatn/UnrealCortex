@@ -380,7 +380,20 @@ TSharedPtr<FJsonObject> FCortexUMGWidgetTreeOps::BuildWidgetTreeJson(
         {
             --Budget.RemainingNodes;
         }
-        TSharedPtr<FJsonObject> ChildJson = BuildWidgetTreeJson(Panel->GetChildAt(Index), Depth + 1, Budget);
+        UWidget* ChildWidget = Panel->GetChildAt(Index);
+        if (ChildWidget == nullptr)
+        {
+            // A slot whose Content is null is still part of the tree: list it with a null marker instead of
+            // silently dropping it while child_count counts it.
+            TSharedPtr<FJsonObject> NullChild = MakeShared<FJsonObject>();
+            NullChild->SetField(TEXT("name"), MakeShared<FJsonValueNull>());
+            NullChild->SetBoolField(TEXT("null"), true);
+            NullChild->SetNumberField(TEXT("slot_index"), Index);
+            ChildArray.Add(MakeShared<FJsonValueObject>(NullChild));
+            ++Budget.ReturnedWidgets;
+            continue;
+        }
+        TSharedPtr<FJsonObject> ChildJson = BuildWidgetTreeJson(ChildWidget, Depth + 1, Budget);
         if (ChildJson.IsValid())
         {
             ChildArray.Add(MakeShared<FJsonValueObject>(ChildJson));
@@ -577,7 +590,7 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::GetTree(const TSharedPtr<FJsonObje
     // The asset-wide tree total is a count-only traversal: it never expands widget properties, so it
     // stays exact even when the projected walk is cut.
     UWidget* RootWidget = WBP->WidgetTree ? WBP->WidgetTree->RootWidget : nullptr;
-    const int32 TotalWidgets = CortexUMGUtils::CountWidgets(RootWidget);
+    const int32 TotalWidgets = RootWidget ? CortexUMGUtils::CountWidgets(RootWidget) : 0;
 
     FTreeReadBudget Budget;
     Budget.MaxDepth = MaxDepth;
@@ -663,10 +676,11 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RemoveWidget(const TSharedPtr<FJso
             FString::Printf(TEXT("Widget not found: %s"), *WidgetName));
     }
 
-    const int32 ChildrenRemoved = CortexUMGUtils::CountWidgets(Widget) - 1;
     TArray<UWidget*> Subtree;
     Subtree.Add(Widget);
     UWidgetTree::GetChildWidgets(Widget, Subtree);
+    // Count the widgets the engine actually removes; a null panel slot is not in the subtree.
+    const int32 ChildrenRemoved = Subtree.Num() - 1;
 
     // Mirrors FWidgetBlueprintEditorUtils::DeleteWidgets without its graph-node removal: journal every
     // written object so undo restores membership, names and outers together.

@@ -24,6 +24,7 @@
 #include "Operations/CortexBPAssetOps.h"
 #include "Operations/CortexBPCommandParams.h"
 #include "Operations/CortexBPDependentScan.h"
+#include "Operations/CortexBPEmbeddedTemplates.h"
 #include "Operations/CortexBPGuardedRun.h"
 #include "Operations/CortexBPMigrationGuard.h"
 #include "Operations/CortexBPSaveGameGuard.h"
@@ -81,6 +82,39 @@ namespace CortexBPRenameMemberPrivate
 		}
 	};
 
+	/** A loaded embedded template that holds an instance override of the renamed variable (the old serialized name). */
+	struct FEmbeddedOverride
+	{
+		FString OuterPath;
+		FString WidgetName;
+		FName Property;
+	};
+
+	FString EmbeddedOverrideInstruction(const TArray<FString>& OwnerPaths, bool bApplied)
+	{
+		if (bApplied)
+		{
+			return FString::Printf(
+				TEXT("Embedded instance overrides in %s are kept in memory only: the saved packages still carry the old property name. "
+					"Save them before the Editor restarts."),
+				*FString::Join(OwnerPaths, TEXT(", ")));
+		}
+		return FString::Printf(
+			TEXT("Embedded instance overrides in %s would be kept in memory only: the saved packages still carry the old property name. "
+				"Apply with persist_embedded:true and save:true to mark and save those assets before the Editor restarts."),
+			*FString::Join(OwnerPaths, TEXT(", ")));
+	}
+
+	TArray<TSharedPtr<FJsonValue>> RenameStringsToJson(const TArray<FString>& Values)
+	{
+		TArray<TSharedPtr<FJsonValue>> Out;
+		for (const FString& Value : Values)
+		{
+			Out.Add(MakeShared<FJsonValueString>(Value));
+		}
+		return Out;
+	}
+
 	struct FPlan
 	{
 		TArray<FBlocker> Blockers;
@@ -93,6 +127,19 @@ namespace CortexBPRenameMemberPrivate
 		TSet<FGuid> FollowNodes;
 		/** local only: member variable nodes that share the local's name inside the function (the engine would retarget them). */
 		TArray<FCortexMemberReference> ShadowedMemberNodes;
+		/** Loaded embedded templates of this class that override the renamed variable; their saved packages keep the old name. */
+		TArray<FEmbeddedOverride> EmbeddedOverrides;
+
+		TArray<FString> EmbeddedOwnerPaths() const
+		{
+			TArray<FString> OwnerPaths;
+			for (const FEmbeddedOverride& Override : EmbeddedOverrides)
+			{
+				OwnerPaths.AddUnique(Override.OuterPath);
+			}
+			OwnerPaths.Sort();
+			return OwnerPaths;
+		}
 
 		void AppendTo(const UBlueprint* Blueprint, const FRequest& Request, const TSharedRef<FJsonObject>& Target) const
 		{
@@ -127,6 +174,46 @@ namespace CortexBPRenameMemberPrivate
 			const TSharedRef<FJsonObject> ReferencesJson = MakeShared<FJsonObject>();
 			ReferencesJson->SetObjectField(TEXT("before"), FCortexGraphMemberReferences::ToJson(Blueprint, Request.Old, References).ToSharedRef());
 			Target->SetObjectField(TEXT("references"), ReferencesJson);
+
+			if (!EmbeddedOverrides.IsEmpty())
+			{
+				TArray<FEmbeddedOverride> Sorted = EmbeddedOverrides;
+				Sorted.Sort([](const FEmbeddedOverride& A, const FEmbeddedOverride& B)
+				{
+					if (A.OuterPath != B.OuterPath) { return A.OuterPath < B.OuterPath; }
+					if (A.WidgetName != B.WidgetName) { return A.WidgetName < B.WidgetName; }
+					return A.Property.ToString() < B.Property.ToString();
+				});
+
+				TArray<TSharedPtr<FJsonValue>> OverrideValues;
+				TMap<FString, TArray<FString>> Owners;
+				for (const FEmbeddedOverride& Override : Sorted)
+				{
+					TSharedRef<FJsonObject> Item = MakeShared<FJsonObject>();
+					Item->SetStringField(TEXT("asset_path"), Override.OuterPath);
+					Item->SetStringField(TEXT("widget_name"), Override.WidgetName);
+					Item->SetStringField(TEXT("property"), Override.Property.ToString());
+					OverrideValues.Add(MakeShared<FJsonValueObject>(Item));
+					Owners.FindOrAdd(Override.OuterPath).AddUnique(Override.WidgetName);
+				}
+				Target->SetArrayField(TEXT("embedded_instance_overrides"), OverrideValues);
+
+				TArray<FString> OwnerPaths;
+				Owners.GetKeys(OwnerPaths);
+				OwnerPaths.Sort();
+				TArray<TSharedPtr<FJsonValue>> OwnerValues;
+				for (const FString& OwnerPath : OwnerPaths)
+				{
+					TArray<FString>& WidgetNames = Owners.FindChecked(OwnerPath);
+					WidgetNames.Sort();
+
+					TSharedRef<FJsonObject> Owner = MakeShared<FJsonObject>();
+					Owner->SetStringField(TEXT("asset_path"), OwnerPath);
+					Owner->SetArrayField(TEXT("widget_names"), RenameStringsToJson(WidgetNames));
+					OwnerValues.Add(MakeShared<FJsonValueObject>(Owner));
+				}
+				Target->SetArrayField(TEXT("embedded_stale_owners"), OwnerValues);
+			}
 		}
 	};
 
@@ -645,6 +732,20 @@ namespace CortexBPRenameMemberPrivate
 				TEXT("Some dependent Blueprints could not be inspected, so the rename cannot be proven safe."), Unscanned);
 		}
 
+		// A loaded Widget Blueprint that embeds this class keeps an instance override under the old property name; the
+		// rename rewrites it in memory only, so report every such template before the class changes.
+		if (Request.Kind == EKind::Variable)
+		{
+			const FCortexBPEmbeddedTemplates::FPreState Embedded = FCortexBPEmbeddedTemplates::Capture(Blueprint);
+			for (const FCortexBPEmbeddedTemplates::FPreState::FOverride& Override : Embedded.Overrides)
+			{
+				if (Override.Property == Request.Old)
+				{
+					Plan.EmbeddedOverrides.Add({Override.OuterPath, Override.WidgetName, Override.Property});
+				}
+			}
+		}
+
 		if (Request.Kind == EKind::Variable || Request.Kind == EKind::Dispatcher)
 		{
 			const int32 Index = FBlueprintEditorUtils::FindNewVariableIndex(Blueprint, Request.Old);
@@ -862,13 +963,15 @@ FCortexCommandResult ExecuteImpl(const TSharedPtr<FJsonObject>& Params)
 	bool bDryRun = false;
 	bool bCompile = true;
 	bool bSave = false;
+	bool bPersistEmbedded = false;
 	if (!ReadRequiredString(Params, TEXT("asset_path"), AssetPath, ParamError)
 		|| !ReadRequiredString(Params, TEXT("kind"), KindString, ParamError)
 		|| !ReadRequiredString(Params, TEXT("old"), OldString, ParamError)
 		|| !ReadRequiredString(Params, TEXT("new"), NewString, ParamError)
 		|| !ReadOptionalBool(Params, TEXT("dry_run"), false, bDryRun, ParamError)
 		|| !ReadOptionalBool(Params, TEXT("compile"), true, bCompile, ParamError)
-		|| !ReadOptionalBool(Params, TEXT("save"), false, bSave, ParamError))
+		|| !ReadOptionalBool(Params, TEXT("save"), false, bSave, ParamError)
+		|| !ReadOptionalBool(Params, TEXT("persist_embedded"), false, bPersistEmbedded, ParamError))
 	{
 		return ParamError;
 	}
@@ -940,6 +1043,11 @@ FCortexCommandResult ExecuteImpl(const TSharedPtr<FJsonObject>& Params)
 	if (bSave && !bCompile)
 	{
 		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("save=true requires compile=true"));
+	}
+	if (bPersistEmbedded && !bCompile)
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+			TEXT("persist_embedded=true requires compile=true: the generated class carries the new property name only after the compile"));
 	}
 	if (OldString == NewString)
 	{
@@ -1101,6 +1209,15 @@ FCortexCommandResult ExecuteImpl(const TSharedPtr<FJsonObject>& Params)
 			Plan->AppendTo(Blueprint, Request, Result.Data.ToSharedRef());
 			Result.Data->SetBoolField(TEXT("renamed"), false);
 			Result.Data->SetBoolField(TEXT("can_apply"), Plan->Blockers.IsEmpty());
+			if (!Plan->EmbeddedOverrides.IsEmpty())
+			{
+				Result.Data->SetStringField(TEXT("embedded_instruction"),
+					EmbeddedOverrideInstruction(Plan->EmbeddedOwnerPaths(), /*bApplied=*/false));
+				if (bPersistEmbedded)
+				{
+					Result.Data->SetBoolField(TEXT("embedded_persist_pending"), true);
+				}
+			}
 		}
 		return Result;
 	}
@@ -1282,6 +1399,56 @@ FCortexCommandResult ExecuteImpl(const TSharedPtr<FJsonObject>& Params)
 		References->SetObjectField(TEXT("after"), FCortexGraphMemberReferences::ToJson(Blueprint, Request.New, State->ReferencesAfter).ToSharedRef());
 		References->SetNumberField(TEXT("before_count"), Plan->References.Num());
 		References->SetNumberField(TEXT("after_count"), State->ReferencesAfter.Num());
+	}
+
+	if (!Plan->EmbeddedOverrides.IsEmpty())
+	{
+		const TArray<FString> OwnerPaths = Plan->EmbeddedOwnerPaths();
+
+		if (bPersistEmbedded)
+		{
+			TArray<TSharedPtr<FJsonValue>> Saved;
+			bool bAnyPersisted = false;
+			for (const FString& OwnerPath : OwnerPaths)
+			{
+				UBlueprint* Outer = FindObject<UBlueprint>(nullptr, *OwnerPath);
+				if (Outer == nullptr)
+				{
+					Result.Warnings.Add(FString::Printf(
+						TEXT("Could not persist embedded instance overrides in %s: the Blueprint is not loaded"), *OwnerPath));
+					continue;
+				}
+				FBlueprintEditorUtils::MarkBlueprintAsModified(Outer);
+				bAnyPersisted = true;
+				if (bSave)
+				{
+					TSharedPtr<FJsonObject> SaveParams = MakeShared<FJsonObject>();
+					SaveParams->SetStringField(TEXT("asset_path"), OwnerPath);
+					const FCortexCommandResult SaveResult = FCortexBPAssetOps::Save(SaveParams);
+					if (SaveResult.bSuccess)
+					{
+						Saved.Add(MakeShared<FJsonValueString>(OwnerPath));
+					}
+					else
+					{
+						Result.Warnings.Add(FString::Printf(
+							TEXT("Could not save the embedded override owner %s: %s"), *OwnerPath, *SaveResult.ErrorMessage));
+					}
+				}
+			}
+			Data->SetBoolField(TEXT("embedded_persisted"), bAnyPersisted);
+			if (!Saved.IsEmpty())
+			{
+				Data->SetArrayField(TEXT("embedded_saved_assets"), Saved);
+			}
+		}
+		else
+		{
+			// A rerun of rename_member cannot work: the old name is gone. The caller can still save the owners.
+			const FString Instruction = EmbeddedOverrideInstruction(OwnerPaths, /*bApplied=*/true);
+			Data->SetStringField(TEXT("embedded_instruction"), Instruction);
+			Result.Warnings.Add(Instruction);
+		}
 	}
 
 	UE_LOG(LogCortexBlueprint, Log, TEXT("Renamed %s '%s' -> '%s' in %s"), KindName(Request.Kind), *OldString, *NewString, *AssetPath);

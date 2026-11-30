@@ -79,6 +79,22 @@ void FCortexCoreModule::RequestSerialization(const FCortexSerializationRequest& 
 	}
 }
 
+void FCortexCoreModule::SetAssetReloadObserverFactory(FOnCortexCreateAssetReloadObserver Factory)
+{
+	checkf(!AssetReloadObserverFactory.IsBound(), TEXT("Asset reload observer factory already bound — double-bind bug"));
+	AssetReloadObserverFactory = Factory;
+}
+
+void FCortexCoreModule::ClearAssetReloadObserverFactory()
+{
+	AssetReloadObserverFactory.Unbind();
+}
+
+TSharedPtr<FCortexAssetReloadObserver> FCortexCoreModule::CreateAssetReloadObserver() const
+{
+	return AssetReloadObserverFactory.IsBound() ? AssetReloadObserverFactory.Execute() : nullptr;
+}
+
 bool FCortexCoreModule::IsServerRunning() const
 {
     return TcpServer.IsValid() && TcpServer->IsRunning();

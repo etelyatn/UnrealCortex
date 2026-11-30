@@ -165,6 +165,41 @@ namespace
 		*SpeedProperty->ContainerPtrToValuePtr<float>(Fixture.InstanceA) = 3.0f;
 		return true;
 	}
+
+	/** Simulates a lost embedded child: the panel slot stays, its Content is null. */
+	bool NullEmbeddedSlot(UUserWidget* Instance)
+	{
+		if (Instance == nullptr || Instance->Slot == nullptr)
+		{
+			return false;
+		}
+		FObjectProperty* Content = FindFProperty<FObjectProperty>(Instance->Slot->GetClass(), TEXT("Content"));
+		if (Content == nullptr)
+		{
+			return false;
+		}
+		Content->SetObjectPropertyValue_InContainer(Instance->Slot, nullptr);
+		return true;
+	}
+
+	TSharedPtr<FJsonObject> FindNullWidgetRecord(const FCortexCommandResult& Result)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Widgets = nullptr;
+		if (!Result.Data.IsValid() || !Result.Data->TryGetArrayField(TEXT("widgets"), Widgets))
+		{
+			return nullptr;
+		}
+		for (const TSharedPtr<FJsonValue>& Value : *Widgets)
+		{
+			const TSharedPtr<FJsonObject> Record = Value->AsObject();
+			bool bNull = false;
+			if (Record.IsValid() && Record->TryGetBoolField(TEXT("null"), bNull) && bNull)
+			{
+				return Record;
+			}
+		}
+		return nullptr;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -444,5 +479,110 @@ bool FCortexUMGEmbeddedWidgetDiffTest::RunTest(const FString& Parameters)
 	Params->SetStringField(TEXT("asset_path"), TEXT("/Game/Cortex/DoesNotExist/WBP_NoSuchEmbeddedOuter"));
 	const FCortexCommandResult Missing = Router.Execute(TEXT("umg.get_embedded_widget_diff"), Params);
 	TestFalse(TEXT("unknown asset fails"), Missing.bSuccess);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGEmbeddedWidgetValuesNullChildTest,
+	"Cortex.UMG.EmbeddedWidgetValues.NullChild",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGEmbeddedWidgetValuesNullChildTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FEmbeddedFixture Fixture;
+	if (!BuildEmbeddedFixture(*this, Fixture))
+	{
+		return false;
+	}
+	if (!TestTrue(TEXT("InnerB's slot is nulled"), NullEmbeddedSlot(Fixture.InstanceB)))
+	{
+		return false;
+	}
+
+	FCortexCommandRouter Router;
+	Router.RegisterDomain(TEXT("umg"), TEXT("Cortex UMG"), TEXT("1.0.1"),
+		MakeShared<FCortexUMGCommandHandler>());
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), Fixture.Outer->GetPathName());
+	const FCortexCommandResult Result = Router.Execute(TEXT("umg.get_embedded_widget_values"), Params);
+	if (!TestTrue(TEXT("get_embedded_widget_values succeeds"), Result.bSuccess && Result.Data.IsValid()))
+	{
+		return false;
+	}
+
+	double WidgetCount = -1.0;
+	double NullCount = -1.0;
+	TestTrue(TEXT("widget_count is reported"), Result.Data->TryGetNumberField(TEXT("widget_count"), WidgetCount));
+	TestTrue(TEXT("null_count is reported"), Result.Data->TryGetNumberField(TEXT("null_count"), NullCount));
+	TestEqual(TEXT("widget_count includes the null child"), WidgetCount, 2.0);
+	TestEqual(TEXT("null_count counts the null child"), NullCount, 1.0);
+	TestNotNull(TEXT("InnerA is still listed"), FindWidgetRecord(Result, TEXT("InnerA")).Get());
+
+	const TSharedPtr<FJsonObject> NullRecord = FindNullWidgetRecord(Result);
+	if (TestNotNull(TEXT("the null child is listed"), NullRecord.Get()))
+	{
+		TestTrue(TEXT("widget_name is JSON null"), NullRecord->HasTypedField<EJson::Null>(TEXT("widget_name")));
+		TestEqual(TEXT("parent is named"), NullRecord->GetStringField(TEXT("parent")), FString(TEXT("Root")));
+		double SlotIndex = -1.0;
+		TestTrue(TEXT("slot_index is reported"), NullRecord->TryGetNumberField(TEXT("slot_index"), SlotIndex));
+		TestEqual(TEXT("slot_index is the lost child position"), SlotIndex, 0.0);
+		TestFalse(TEXT("a null entry carries no class"), NullRecord->HasField(TEXT("class")));
+		TestFalse(TEXT("a null entry carries no properties"), NullRecord->HasField(TEXT("properties")));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGEmbeddedWidgetDiffNullChildTest,
+	"Cortex.UMG.EmbeddedWidgetDiff.NullChild",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGEmbeddedWidgetDiffNullChildTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FEmbeddedFixture Fixture;
+	if (!BuildEmbeddedFixture(*this, Fixture))
+	{
+		return false;
+	}
+	if (!TestTrue(TEXT("InnerB's slot is nulled"), NullEmbeddedSlot(Fixture.InstanceB)))
+	{
+		return false;
+	}
+
+	FCortexCommandRouter Router;
+	Router.RegisterDomain(TEXT("umg"), TEXT("Cortex UMG"), TEXT("1.0.1"),
+		MakeShared<FCortexUMGCommandHandler>());
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), Fixture.Outer->GetPathName());
+	const FCortexCommandResult Result = Router.Execute(TEXT("umg.get_embedded_widget_diff"), Params);
+	if (!TestTrue(TEXT("get_embedded_widget_diff succeeds"), Result.bSuccess && Result.Data.IsValid()))
+	{
+		return false;
+	}
+
+	double WidgetCount = -1.0;
+	double DifferenceCount = -1.0;
+	double NullCount = -1.0;
+	TestTrue(TEXT("widget_count is reported"), Result.Data->TryGetNumberField(TEXT("widget_count"), WidgetCount));
+	TestTrue(TEXT("difference_count is reported"), Result.Data->TryGetNumberField(TEXT("difference_count"), DifferenceCount));
+	TestTrue(TEXT("null_count is reported"), Result.Data->TryGetNumberField(TEXT("null_count"), NullCount));
+	TestEqual(TEXT("widget_count includes the null child"), WidgetCount, 2.0);
+	TestEqual(TEXT("null_count counts the null child"), NullCount, 1.0);
+	TestEqual(TEXT("the live template's Speed difference is still counted"), DifferenceCount, 1.0);
+
+	const TSharedPtr<FJsonObject> NullRecord = FindNullWidgetRecord(Result);
+	if (TestNotNull(TEXT("the null child is listed"), NullRecord.Get()))
+	{
+		TestTrue(TEXT("widget_name is JSON null"), NullRecord->HasTypedField<EJson::Null>(TEXT("widget_name")));
+		TestEqual(TEXT("parent is named"), NullRecord->GetStringField(TEXT("parent")), FString(TEXT("Root")));
+		TestTrue(TEXT("difference_count is zero"), NullRecord->GetNumberField(TEXT("difference_count")) == 0.0);
+		const TArray<TSharedPtr<FJsonValue>>* Differences = nullptr;
+		TestTrue(TEXT("differences is empty"),
+			NullRecord->TryGetArrayField(TEXT("differences"), Differences) && Differences != nullptr && Differences->IsEmpty());
+	}
 	return true;
 }

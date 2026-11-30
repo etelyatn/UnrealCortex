@@ -65,11 +65,15 @@ public:
 	 * is set, and dropped_overrides is resolved against NewParent plus the Blueprint's own variables instead of the old class.
 	 *
 	 *  - embedded_instances: [{asset_path, widget_name, properties, resynced}] templates of the class in other loaded Widget Blueprints that
-	 *    followed the old default of a property and no longer equal the class default;
+	 *    followed the old default of a property and no longer equal the class default; a template captured before the mutation that no
+	 *    longer resolves to a live widget of the class is listed with null:true and empty properties;
 	 *  - dropped_overrides (bReportDropped): [{asset_path, widget_name, property, instance_value}] instance overrides recorded before the
 	 *    mutation whose property no longer exists on the class;
+	 *  - embedded_stale_owners: [{asset_path, widget_names, null_widget_names}] the unique owners of entries that remain stale (not
+	 *    resynced) or became null, sorted by path/name; embedded_instruction (also appended to OutWarnings) tells the caller not to
+	 *    compile, save, or runtime-check them until they are resynced or a fresh Editor process discards the in-memory state;
 	 *  - with bResync: the class default is copied into exactly the embedded_instances properties and the outer Blueprints are marked
-	 *    modified (one undo step); bSaveResynced then saves them (embedded_saved_assets).
+	 *    modified (one undo step); bSaveResynced then saves them (embedded_saved_assets). A null template cannot be resynced.
 	 * Problems that do not fail the command (a save that failed) are appended to OutWarnings.
 	 */
 	static void ReportInto(

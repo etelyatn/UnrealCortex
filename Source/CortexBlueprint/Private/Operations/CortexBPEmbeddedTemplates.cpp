@@ -90,6 +90,16 @@ namespace
 		}
 		return Out;
 	}
+
+	TArray<TSharedPtr<FJsonValue>> ToJsonStrings(const TArray<FString>& Values)
+	{
+		TArray<TSharedPtr<FJsonValue>> Out;
+		for (const FString& Value : Values)
+		{
+			Out.Add(MakeShared<FJsonValueString>(Value));
+		}
+		return Out;
+	}
 }
 
 FCortexBPEmbeddedTemplates::FPreState FCortexBPEmbeddedTemplates::Capture(UBlueprint* Blueprint)
@@ -155,8 +165,10 @@ void FCortexBPEmbeddedTemplates::ReportInto(
 			bool bResynced = false;
 		};
 		TArray<FStale> Stale;
+		TSet<FString> CurrentKeys;
 		for (const FInstance& Instance : CollectInstances(Inner, Class))
 		{
+			CurrentKeys.Add(Instance.Key());
 			const TSet<FName>* Follows = Before.FollowsDefault.Find(Instance.Key());
 			if (Follows == nullptr)
 			{
@@ -180,6 +192,17 @@ void FCortexBPEmbeddedTemplates::ReportInto(
 				Stale.Add(MoveTemp(Entry));
 			}
 		}
+
+		// A template captured before the mutation that no longer resolves to a live widget of this class is null in memory.
+		TArray<FString> MissingKeys;
+		for (const TPair<FString, TSet<FName>>& Pair : Before.FollowsDefault)
+		{
+			if (!CurrentKeys.Contains(Pair.Key))
+			{
+				MissingKeys.Add(Pair.Key);
+			}
+		}
+		MissingKeys.Sort();
 
 		TArray<UBlueprint*> ResyncedOuters;
 		if (bResync && !Stale.IsEmpty())
@@ -206,6 +229,8 @@ void FCortexBPEmbeddedTemplates::ReportInto(
 		}
 
 		TArray<TSharedPtr<FJsonValue>> Instances;
+		TMap<FString, TArray<FString>> StaleOwners;
+		TMap<FString, TArray<FString>> NullOwners;
 		for (const FStale& Entry : Stale)
 		{
 			TSharedRef<FJsonObject> Item = MakeShared<FJsonObject>();
@@ -214,8 +239,67 @@ void FCortexBPEmbeddedTemplates::ReportInto(
 			Item->SetArrayField(TEXT("properties"), ToJsonNames(Entry.Properties));
 			Item->SetBoolField(TEXT("resynced"), Entry.bResynced);
 			Instances.Add(MakeShared<FJsonValueObject>(Item));
+			if (!Entry.bResynced)
+			{
+				StaleOwners.FindOrAdd(Entry.Instance.Outer->GetPathName()).Add(Entry.Instance.Template->GetName());
+			}
+		}
+		for (const FString& Key : MissingKeys)
+		{
+			int32 Separator = INDEX_NONE;
+			Key.FindLastChar(TEXT('|'), Separator);
+			const FString OuterPath = Separator != INDEX_NONE ? Key.Left(Separator) : Key;
+			const FString WidgetName = Separator != INDEX_NONE ? Key.Mid(Separator + 1) : FString();
+
+			TSharedRef<FJsonObject> Item = MakeShared<FJsonObject>();
+			Item->SetStringField(TEXT("asset_path"), OuterPath);
+			Item->SetStringField(TEXT("widget_name"), WidgetName);
+			Item->SetArrayField(TEXT("properties"), TArray<TSharedPtr<FJsonValue>>());
+			Item->SetBoolField(TEXT("resynced"), false);
+			Item->SetBoolField(TEXT("null"), true);
+			Instances.Add(MakeShared<FJsonValueObject>(Item));
+
+			StaleOwners.FindOrAdd(OuterPath).Add(WidgetName);
+			NullOwners.FindOrAdd(OuterPath).Add(WidgetName);
 		}
 		Data->SetArrayField(TEXT("embedded_instances"), Instances);
+
+		if (!StaleOwners.IsEmpty())
+		{
+			TArray<FString> OwnerPaths;
+			StaleOwners.GetKeys(OwnerPaths);
+			OwnerPaths.Sort();
+			TArray<TSharedPtr<FJsonValue>> OwnerValues;
+			for (const FString& OwnerPath : OwnerPaths)
+			{
+				TArray<FString>& WidgetNames = StaleOwners.FindChecked(OwnerPath);
+				WidgetNames.Sort();
+
+				TSharedRef<FJsonObject> Owner = MakeShared<FJsonObject>();
+				Owner->SetStringField(TEXT("asset_path"), OwnerPath);
+				Owner->SetArrayField(TEXT("widget_names"), ToJsonStrings(WidgetNames));
+				TArray<FString>* NullWidgetNames = NullOwners.Find(OwnerPath);
+				if (NullWidgetNames != nullptr)
+				{
+					NullWidgetNames->Sort();
+				}
+				Owner->SetArrayField(TEXT("null_widget_names"),
+					NullWidgetNames != nullptr ? ToJsonStrings(*NullWidgetNames) : TArray<TSharedPtr<FJsonValue>>());
+				OwnerValues.Add(MakeShared<FJsonValueObject>(Owner));
+			}
+			Data->SetArrayField(TEXT("embedded_stale_owners"), OwnerValues);
+
+			const FString Instruction = FString::Printf(
+				TEXT("Embedded templates in %s are stale or null. Do not compile, save, or runtime-check these Widget Blueprints; "
+					"resync the stale values (resync_embedded:true) or use a fresh Editor process to discard the in-memory state."),
+				*FString::Join(OwnerPaths, TEXT(", ")));
+			Data->SetStringField(TEXT("embedded_instruction"), Instruction);
+			OutWarnings.Add(Instruction);
+		}
+		else
+		{
+			Data->SetArrayField(TEXT("embedded_stale_owners"), TArray<TSharedPtr<FJsonValue>>());
+		}
 
 		if (bResync && bSaveResynced)
 		{
