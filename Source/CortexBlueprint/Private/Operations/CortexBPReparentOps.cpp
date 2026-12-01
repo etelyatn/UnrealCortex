@@ -826,8 +826,8 @@ FCortexCommandResult FCortexBPReparentOps::Execute(const TSharedPtr<FJsonObject>
 				OutError = FString::Printf(TEXT("The snapshot does not show variable '%s' removed"), *Name);
 				return false;
 			}
-			// A transient member is runtime state, not a persisted default: the snapshot does not record it,
-			// so its absence/presence on one side is not a lost value (#291).
+			// A transient native target is runtime state for the migration decision: do not require its CDO
+			// record to be moved (#291). The variables check above still proves the source variable's removal.
 			const FProperty* TransientMember = Target->GeneratedClass ? Target->GeneratedClass->FindPropertyByName(FName(*Name)) : nullptr;
 			if (bCompiled && !(TransientMember != nullptr && TransientMember->HasAnyPropertyFlags(CPF_Transient)))
 			{

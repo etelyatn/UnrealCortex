@@ -1454,7 +1454,8 @@ namespace
 				}
 				if (!Mapping.bRename && Mapping.TypeMatch == TEXT("exact") && bTransferDefault)
 				{
-					// A transient member is runtime state, not a persisted default, so the snapshot cannot move it (#291).
+					// A transient native target is runtime state for the migration decision: do not require its
+					// CDO record to be moved (#291). The variables check above still proves the source variable's removal.
 					const FProperty* TransientMember = Target->GeneratedClass ? FindFProperty<FProperty>(Target->GeneratedClass, *Mapping.NativeProperty) : nullptr;
 					if (TransientMember == nullptr || !TransientMember->HasAnyPropertyFlags(CPF_Transient))
 					{
