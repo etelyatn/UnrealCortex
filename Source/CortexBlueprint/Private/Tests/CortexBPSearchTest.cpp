@@ -110,7 +110,7 @@ bool FCortexBPSearchInvalidSearchInTest::RunTest(const FString& Parameters)
 	Params->SetStringField(TEXT("asset_path"), TEXT("/Game/Blueprints/SomeAsset"));
 	Params->SetStringField(TEXT("query"), TEXT("test"));
 	TArray<TSharedPtr<FJsonValue>> SearchIn;
-	SearchIn.Add(MakeShared<FJsonValueString>(TEXT("nodes")));
+	SearchIn.Add(MakeShared<FJsonValueString>(TEXT("graphs")));
 	Params->SetArrayField(TEXT("search_in"), SearchIn);
 
 	const FCortexCommandResult Result = Handler.Execute(TEXT("search"), Params);
@@ -701,6 +701,197 @@ bool FCortexBPSearchPinTypedTextStringTableMatchTest::RunTest(const FString& Par
 	TestTrue(TEXT("search should match typed text pin StringTable key"), bFoundPinMatch);
 
 	TablePackage->MarkAsGarbage();
+	CleanupSearchTestBlueprint(AssetPath);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPSearchCallNodesTest,
+	"Cortex.Blueprint.Search.CallNodes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+/** #305 item 2: call nodes and function entries match by name/title, and a 0 names the searched scopes. */
+bool FCortexBPSearchCallNodesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	FCortexBPCommandHandler Handler;
+	const FString AssetPath = CreateSearchTestBlueprint(Handler, Suffix);
+	TestFalse(TEXT("Test Blueprint should be created"), AssetPath.IsEmpty());
+	if (AssetPath.IsEmpty())
+	{
+		return true;
+	}
+
+	FCortexCommandRouter Router;
+	Router.RegisterDomain(TEXT("bp"), TEXT("Cortex Blueprint"), TEXT("1.0.1"),
+		MakeShared<FCortexBPCommandHandler>());
+	Router.RegisterDomain(TEXT("graph"), TEXT("Cortex Graph"), TEXT("1.0.1"),
+		MakeShared<FCortexGraphCommandHandler>());
+
+	const TSharedPtr<FJsonObject> AddFunctionParams = MakeShared<FJsonObject>();
+	AddFunctionParams->SetStringField(TEXT("asset_path"), AssetPath);
+	AddFunctionParams->SetStringField(TEXT("name"), TEXT("IsNewItem"));
+	const FCortexCommandResult AddFunctionResult = Handler.Execute(TEXT("add_function"), AddFunctionParams);
+	TestTrue(TEXT("add_function should succeed"), AddFunctionResult.bSuccess);
+
+	const TSharedPtr<FJsonObject> CompileParams = MakeShared<FJsonObject>();
+	CompileParams->SetStringField(TEXT("asset_path"), AssetPath);
+	TestTrue(TEXT("compile should succeed"), Handler.Execute(TEXT("compile"), CompileParams).bSuccess);
+
+	const auto AddCallNode = [&Router, &AssetPath](const TCHAR* FunctionName, FString& OutNodeId)
+	{
+		const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), AssetPath);
+		Params->SetStringField(TEXT("node_class"), TEXT("UK2Node_CallFunction"));
+		TSharedPtr<FJsonObject> NodeParams = MakeShared<FJsonObject>();
+		NodeParams->SetStringField(TEXT("function_name"), FunctionName);
+		Params->SetObjectField(TEXT("params"), NodeParams);
+		const FCortexCommandResult Result = Router.Execute(TEXT("graph.add_node"), Params);
+		if (Result.bSuccess && Result.Data.IsValid())
+		{
+			Result.Data->TryGetStringField(TEXT("node_id"), OutNodeId);
+		}
+		return Result;
+	};
+
+	FString CallNodeId;
+	const FCortexCommandResult AddCallResult = AddCallNode(TEXT("IsNewItem"), CallNodeId);
+	TestTrue(TEXT("the self function call node should be added"), AddCallResult.bSuccess);
+	TestFalse(TEXT("the self function call node has an id"), CallNodeId.IsEmpty());
+
+	FString PrintNodeId;
+	const FCortexCommandResult AddPrintResult = AddCallNode(TEXT("KismetSystemLibrary.PrintString"), PrintNodeId);
+	TestTrue(TEXT("the PrintString call node should be added"), AddPrintResult.bSuccess);
+	TestFalse(TEXT("the PrintString call node has an id"), PrintNodeId.IsEmpty());
+
+	FString LocationNodeId;
+	const FCortexCommandResult AddLocationResult = AddCallNode(TEXT("K2_GetActorLocation"), LocationNodeId);
+	TestTrue(FString::Printf(TEXT("the GetActorLocation call node should be added (%s: %s)"),
+		*AddLocationResult.ErrorCode, *AddLocationResult.ErrorMessage), AddLocationResult.bSuccess);
+	TestFalse(TEXT("the GetActorLocation call node has an id"), LocationNodeId.IsEmpty());
+
+	const auto FindMatch = [](const TSharedPtr<FJsonObject>& Data, const TCHAR* Type, const FString& NodeId)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Matches = nullptr;
+		if (!Data.IsValid() || !Data->TryGetArrayField(TEXT("matches"), Matches) || Matches == nullptr)
+		{
+			return TSharedPtr<FJsonObject>();
+		}
+		for (const TSharedPtr<FJsonValue>& MatchValue : *Matches)
+		{
+			const TSharedPtr<FJsonObject> Match = MatchValue->AsObject();
+			if (!Match.IsValid())
+			{
+				continue;
+			}
+			FString MatchType;
+			FString MatchNode;
+			Match->TryGetStringField(TEXT("type"), MatchType);
+			Match->TryGetStringField(TEXT("node_id"), MatchNode);
+			if (MatchType == Type && MatchNode == NodeId)
+			{
+				return Match;
+			}
+		}
+		return TSharedPtr<FJsonObject>();
+	};
+
+	const auto ReadSearched = [](const TSharedPtr<FJsonObject>& Data, TArray<FString>& OutNames)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Searched = nullptr;
+		if (!Data.IsValid() || !Data->TryGetArrayField(TEXT("searched"), Searched) || Searched == nullptr)
+		{
+			return false;
+		}
+		for (const TSharedPtr<FJsonValue>& Value : *Searched)
+		{
+			OutNames.Add(Value->AsString());
+		}
+		return true;
+	};
+
+	const TSharedPtr<FJsonObject> SearchParams = MakeShared<FJsonObject>();
+	SearchParams->SetStringField(TEXT("asset_path"), AssetPath);
+	SearchParams->SetStringField(TEXT("query"), TEXT("IsNewItem"));
+	const FCortexCommandResult SearchResult = Handler.Execute(TEXT("search"), SearchParams);
+	if (TestTrue(TEXT("default search succeeds"), SearchResult.bSuccess) && SearchResult.Data.IsValid())
+	{
+		const TSharedPtr<FJsonObject> CallMatch = FindMatch(SearchResult.Data, TEXT("call_function"), CallNodeId);
+		if (TestNotNull(TEXT("the call node matches as call_function"), CallMatch.Get()))
+		{
+			TestEqual(TEXT("call_function property is the member name"), CallMatch->GetStringField(TEXT("property")), FString(TEXT("IsNewItem")));
+			TestTrue(TEXT("the call match carries a graph name"), CallMatch->HasField(TEXT("graph_name")));
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Matches = nullptr;
+		bool bFoundFunctionEntry = false;
+		if (SearchResult.Data->TryGetArrayField(TEXT("matches"), Matches) && Matches)
+		{
+			for (const TSharedPtr<FJsonValue>& MatchValue : *Matches)
+			{
+				const TSharedPtr<FJsonObject> Match = MatchValue->AsObject();
+				FString MatchType;
+				FString MatchValueText;
+				if (Match.IsValid() && Match->TryGetStringField(TEXT("type"), MatchType) && MatchType == TEXT("node_title")
+					&& Match->TryGetStringField(TEXT("value"), MatchValueText) && MatchValueText == TEXT("IsNewItem"))
+				{
+					bFoundFunctionEntry = true;
+				}
+			}
+		}
+		TestTrue(TEXT("the function graph entry matches as node_title"), bFoundFunctionEntry);
+
+		TArray<FString> Searched;
+		if (TestTrue(TEXT("default search reports the scopes"), ReadSearched(SearchResult.Data, Searched)))
+		{
+			TestEqual(TEXT("default search covers four scopes"), Searched.Num(), 4);
+			TestTrue(TEXT("default search reports pins"), Searched.Contains(TEXT("pins")));
+			TestTrue(TEXT("default search reports nodes"), Searched.Contains(TEXT("nodes")));
+			TestTrue(TEXT("default search reports cdo"), Searched.Contains(TEXT("cdo")));
+			TestTrue(TEXT("default search reports widgets"), Searched.Contains(TEXT("widgets")));
+		}
+	}
+
+	const TSharedPtr<FJsonObject> TitleParams = MakeShared<FJsonObject>();
+	TitleParams->SetStringField(TEXT("asset_path"), AssetPath);
+	TitleParams->SetStringField(TEXT("query"), TEXT("Print String"));
+	const FCortexCommandResult TitleResult = Handler.Execute(TEXT("search"), TitleParams);
+	if (TestTrue(TEXT("title search succeeds"), TitleResult.bSuccess) && TitleResult.Data.IsValid())
+	{
+		TestNotNull(TEXT("a display-title fragment matches as node_title"),
+			FindMatch(TitleResult.Data, TEXT("node_title"), PrintNodeId).Get());
+	}
+
+	// FullTitle carries a context line ("Target is ..."); only the displayed first line is the title.
+	const TSharedPtr<FJsonObject> ContextParams = MakeShared<FJsonObject>();
+	ContextParams->SetStringField(TEXT("asset_path"), AssetPath);
+	ContextParams->SetStringField(TEXT("query"), TEXT("Target is"));
+	const FCortexCommandResult ContextResult = Handler.Execute(TEXT("search"), ContextParams);
+	if (TestTrue(TEXT("context-line search succeeds"), ContextResult.bSuccess) && ContextResult.Data.IsValid())
+	{
+		TestFalse(TEXT("a context-line-only fragment does not match the node title"),
+			FindMatch(ContextResult.Data, TEXT("node_title"), LocationNodeId).IsValid());
+	}
+
+	const TSharedPtr<FJsonObject> NodesParams = MakeShared<FJsonObject>();
+	NodesParams->SetStringField(TEXT("asset_path"), AssetPath);
+	NodesParams->SetStringField(TEXT("query"), TEXT("IsNewItem"));
+	TArray<TSharedPtr<FJsonValue>> SearchIn;
+	SearchIn.Add(MakeShared<FJsonValueString>(TEXT("nodes")));
+	NodesParams->SetArrayField(TEXT("search_in"), SearchIn);
+	const FCortexCommandResult NodesResult = Handler.Execute(TEXT("search"), NodesParams);
+	if (TestTrue(TEXT("nodes-only search succeeds"), NodesResult.bSuccess) && NodesResult.Data.IsValid())
+	{
+		TestNotNull(TEXT("nodes-only search returns the call"), FindMatch(NodesResult.Data, TEXT("call_function"), CallNodeId).Get());
+		TArray<FString> Searched;
+		if (TestTrue(TEXT("nodes-only search reports the scopes"), ReadSearched(NodesResult.Data, Searched)))
+		{
+			TestEqual(TEXT("nodes-only search reports exactly nodes"), Searched.Num(), 1);
+			TestEqual(TEXT("nodes-only searched entry"), Searched[0], FString(TEXT("nodes")));
+		}
+	}
+
 	CleanupSearchTestBlueprint(AssetPath);
 	return true;
 }

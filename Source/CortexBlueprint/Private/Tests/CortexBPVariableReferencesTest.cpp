@@ -205,7 +205,8 @@ namespace CortexIssue277VariableReferencesTest
 		return nullptr;
 	}
 
-	FCortexCommandResult Search(UBlueprint* Blueprint, const TCHAR* Query, const bool bCaseSensitive, const int32 MaxResults)
+	FCortexCommandResult Search(UBlueprint* Blueprint, const TCHAR* Query, const bool bCaseSensitive, const int32 MaxResults,
+		const TCHAR* Area = TEXT("nodes"))
 	{
 		FCortexBPCommandHandler Handler;
 		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
@@ -214,7 +215,7 @@ namespace CortexIssue277VariableReferencesTest
 		Params->SetBoolField(TEXT("case_sensitive"), bCaseSensitive);
 		Params->SetNumberField(TEXT("max_results"), MaxResults);
 		TArray<TSharedPtr<FJsonValue>> SearchIn;
-		SearchIn.Add(MakeShared<FJsonValueString>(TEXT("pins")));
+		SearchIn.Add(MakeShared<FJsonValueString>(Area));
 		Params->SetArrayField(TEXT("search_in"), SearchIn);
 		return Handler.Execute(TEXT("search"), Params);
 	}
@@ -269,7 +270,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	"Cortex.Blueprint.Search.VariableNodes",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-/** #277 item 4: a variable get/set node matches by its member name in the pins area, with the same cap and ordering. */
+/** #277 item 4 / #305: a variable get/set node matches by its member name in the nodes area, with the same cap and ordering. */
 bool FCortexBPSearchVariableNodesTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
@@ -321,6 +322,14 @@ bool FCortexBPSearchVariableNodesTest::RunTest(const FString& Parameters)
 			FString::Printf(TEXT("%s/%s"), *Graph->GetName(), *Setter->GetName()));
 	}
 	TestEqual(TEXT("exactly one get and one set match"), CountMatchesOfType(Result.Data, TEXT("variable_get")) + CountMatchesOfType(Result.Data, TEXT("variable_set")), 2);
+
+	// The pins area no longer matches node member names; variable nodes live in the nodes area (#305).
+	const FCortexCommandResult PinsOnly = Search(Blueprint, TEXT("RouteLabel"), false, 100, TEXT("pins"));
+	if (TestTrue(TEXT("pins-only search succeeds"), PinsOnly.bSuccess))
+	{
+		TestEqual(TEXT("the pins area does not match variable node member names"),
+			CountMatchesOfType(PinsOnly.Data, TEXT("variable_get")) + CountMatchesOfType(PinsOnly.Data, TEXT("variable_set")), 0);
+	}
 
 	// Case sensitivity follows case_sensitive like every other area.
 	const FCortexCommandResult Sensitive = Search(Blueprint, TEXT("routelabel"), true, 100);

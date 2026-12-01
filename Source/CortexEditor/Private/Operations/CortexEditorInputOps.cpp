@@ -1,5 +1,6 @@
 #include "Operations/CortexEditorInputOps.h"
 #include "CortexEditorPIEState.h"
+#include "Operations/CortexEditorCursorOps.h"
 #include "CortexCommandRouter.h"
 #include "EnhancedInputSubsystems.h"
 #include "Editor.h"
@@ -658,6 +659,17 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 
 	if (Action == TEXT("move"))
 	{
+		// #305: place the real cursor so the platform re-sample keeps the injected hover. Outside the PIE
+		// viewport (or without a cursor/viewport, or under hidden-cursor capture) the Slate-only move is kept.
+		FVector2D PlacedPosition = ScreenPos;
+		const bool bCursorMoved = FCortexEditorCursorOps::TryPlaceCursorAtScreenPosition(ScreenPos, PlacedPosition);
+		if (bCursorMoved)
+		{
+			ScreenPos = PlacedPosition;
+			Data->SetNumberField(TEXT("x"), ScreenPos.X);
+			Data->SetNumberField(TEXT("y"), ScreenPos.Y);
+		}
+		Data->SetBoolField(TEXT("cursor_moved"), bCursorMoved);
 		Data->SetBoolField(TEXT("dispatched"), DispatchMouseMove(ScreenPos));
 		return FCortexCommandRouter::Success(Data);
 	}

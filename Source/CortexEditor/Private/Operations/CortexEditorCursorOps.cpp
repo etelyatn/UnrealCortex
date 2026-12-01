@@ -123,6 +123,44 @@ TSharedPtr<FJsonObject> MakePointObject(const double X, const double Y)
 	Point->SetNumberField(TEXT("y"), Y);
 	return Point;
 }
+
+/**
+ * The engine warps the OS cursor back while the PIE viewport holds hidden-cursor mouse capture, so a
+ * placed position would not persist. See FCortexEditorCursorOps::SetPIECursor for the API reasoning.
+ */
+bool IsCursorOverrideBlocked(
+	FSceneViewport* Viewport, UGameViewportClient* ViewportClient, const APlayerController* PlayerController)
+{
+	if (!Viewport->HasMouseCapture())
+	{
+		return false;
+	}
+	const bool bPlayerShowsCursor = PlayerController != nullptr && PlayerController->ShouldShowMouseCursor();
+	const bool bCursorQueryHidden = Viewport->OnCursorQuery(FGeometry(), FPointerEvent()).GetCursorType() == EMouseCursor::None
+		&& ViewportClient->GetCursor(Viewport, Viewport->GetMouseX(), Viewport->GetMouseY()) != EMouseCursor::None;
+	return !Viewport->IsCursorVisible()
+		|| (bPlayerShowsCursor && (ViewportClient->HideCursorDuringCapture() || bCursorQueryHidden));
+}
+
+/** Records the OS cursor of this PIE session (once) and arms the one-tick-after-EndPIE restore. */
+void BeginCursorOverrideSession()
+{
+	// A restore left pending by a session that ended within the last tick is applied before this session records.
+	if (GCursorSession.RestoreHandle.IsValid())
+	{
+		ClearRestoreTicker();
+		RestoreRecordedCursor();
+	}
+	if (!GCursorSession.bRecorded)
+	{
+		GCursorSession.bRecorded = true;
+		GCursorSession.OriginalPosition = FSlateApplication::Get().GetCursorPos();
+		if (!GCursorSession.EndPIEHandle.IsValid())
+		{
+			GCursorSession.EndPIEHandle = FEditorDelegates::EndPIE.AddStatic(&HandleEndPIE);
+		}
+	}
+}
 }
 
 FCortexCommandResult FCortexEditorCursorOps::SetPIECursor(const TSharedPtr<FJsonObject>& Params)
@@ -218,35 +256,14 @@ FCortexCommandResult FCortexEditorCursorOps::SetPIECursor(const TSharedPtr<FJson
 	// Residual: latched, then the controller hides its cursor while still captured, is not observable
 	// through public API and is not refused.
 	const APlayerController* PlayerController = LocalPlayer->PlayerController;
-	if (Viewport->HasMouseCapture())
+	if (IsCursorOverrideBlocked(Viewport, ViewportClient, PlayerController))
 	{
-		const bool bPlayerShowsCursor = PlayerController != nullptr && PlayerController->ShouldShowMouseCursor();
-		const bool bCursorQueryHidden = Viewport->OnCursorQuery(FGeometry(), FPointerEvent()).GetCursorType() == EMouseCursor::None
-			&& ViewportClient->GetCursor(Viewport, Viewport->GetMouseX(), Viewport->GetMouseY()) != EMouseCursor::None;
-		if (!Viewport->IsCursorVisible()
-			|| (bPlayerShowsCursor && (ViewportClient->HideCursorDuringCapture() || bCursorQueryHidden)))
-		{
-			return FCortexCommandRouter::Error(
-				CortexErrorCodes::InvalidOperation,
-				TEXT("The PIE viewport holds hidden-cursor mouse capture; the engine warps the cursor back on the next move, so an override would not persist. Release the capture (input mode without HideCursorDuringCapture, or a mouse button release) and retry."));
-		}
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			TEXT("The PIE viewport holds hidden-cursor mouse capture; the engine warps the cursor back on the next move, so an override would not persist. Release the capture (input mode without HideCursorDuringCapture, or a mouse button release) and retry."));
 	}
 
-	// A restore left pending by a session that ended within the last tick is applied before this session records.
-	if (GCursorSession.RestoreHandle.IsValid())
-	{
-		ClearRestoreTicker();
-		RestoreRecordedCursor();
-	}
-	if (!GCursorSession.bRecorded)
-	{
-		GCursorSession.bRecorded = true;
-		GCursorSession.OriginalPosition = Slate.GetCursorPos();
-		if (!GCursorSession.EndPIEHandle.IsValid())
-		{
-			GCursorSession.EndPIEHandle = FEditorDelegates::EndPIE.AddStatic(&HandleEndPIE);
-		}
-	}
+	BeginCursorOverrideSession();
 
 	// Viewport pixels, not pre-scaled for DPI: SetMouse maps them through the cached viewport geometry,
 	// sets CachedCursorPos and moves the OS cursor through FSlateApplication::SetCursorPos.
@@ -271,6 +288,73 @@ FCortexCommandResult FCortexEditorCursorOps::SetPIECursor(const TSharedPtr<FJson
 		Data->SetField(TEXT("player_mouse_position"), MakeShared<FJsonValueNull>());
 	}
 	return FCortexCommandRouter::Success(Data);
+}
+
+bool FCortexEditorCursorOps::TryPlaceCursorAtScreenPosition(const FVector2D& ScreenPosition, FVector2D& OutPlacedPosition)
+{
+	if (!FMath::IsFinite(ScreenPosition.X) || !FMath::IsFinite(ScreenPosition.Y))
+	{
+		return false;
+	}
+
+	UWorld* PIEWorld = GEditor != nullptr ? GEditor->PlayWorld : nullptr;
+	if (PIEWorld == nullptr)
+	{
+		return false;
+	}
+
+	ULocalPlayer* LocalPlayer = PIEWorld->GetFirstLocalPlayerFromController();
+	UGameViewportClient* ViewportClient = LocalPlayer != nullptr ? LocalPlayer->ViewportClient.Get() : nullptr;
+	FSceneViewport* Viewport = ViewportClient != nullptr ? ViewportClient->GetGameViewport() : nullptr;
+	if (Viewport == nullptr || !FSlateApplication::IsInitialized())
+	{
+		return false;
+	}
+
+	FSlateApplication& Slate = FSlateApplication::Get();
+	const TSharedPtr<GenericApplication> PlatformApplication = Slate.GetPlatformApplication();
+	if (!PlatformApplication.IsValid() || !PlatformApplication->Cursor.IsValid())
+	{
+		return false;
+	}
+
+	const FIntPoint ViewportSize = Viewport->GetSizeXY();
+	const FVector2D ViewportLocalSize = Viewport->GetCachedGeometry().GetLocalSize();
+	if (ViewportSize.X <= 0 || ViewportSize.Y <= 0 || ViewportLocalSize.X <= 0.0 || ViewportLocalSize.Y <= 0.0)
+	{
+		return false;
+	}
+
+	// Invert FSceneViewport::SetMouse: screen -> window-local -> viewport pixels (not DPI-scaled).
+	const FVector2D LocalPosition = Viewport->GetCachedGeometry().AbsoluteToLocal(ScreenPosition);
+	const FVector2D PixelPosition = LocalPosition * (FVector2D(ViewportSize.X, ViewportSize.Y) / ViewportLocalSize);
+	// Bound before the int32 conversion (the same guard set_pie_cursor applies to its request).
+	if (!FMath::IsFinite(PixelPosition.X) || !FMath::IsFinite(PixelPosition.Y)
+		|| FMath::Abs(PixelPosition.X) > CortexCursorMaxCoordinate
+		|| FMath::Abs(PixelPosition.Y) > CortexCursorMaxCoordinate)
+	{
+		return false;
+	}
+	const int32 PixelX = FMath::RoundToInt32(PixelPosition.X);
+	const int32 PixelY = FMath::RoundToInt32(PixelPosition.Y);
+	if (PixelX < 0 || PixelY < 0 || PixelX >= ViewportSize.X || PixelY >= ViewportSize.Y)
+	{
+		return false;
+	}
+
+	const APlayerController* PlayerController = LocalPlayer->PlayerController;
+	if (IsCursorOverrideBlocked(Viewport, ViewportClient, PlayerController))
+	{
+		return false;
+	}
+
+	BeginCursorOverrideSession();
+	Viewport->SetMouse(PixelX, PixelY);
+	GCursorSession.PlacedPosition = Slate.GetCursorPos();
+	// The move is this command's own; its platform message must not read as human input to a replay guard.
+	CortexEditorSelfCursorMove::Expect(GCursorSession.PlacedPosition, FPlatformTime::Seconds());
+	OutPlacedPosition = GCursorSession.PlacedPosition;
+	return true;
 }
 
 void FCortexEditorCursorOps::Shutdown()

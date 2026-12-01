@@ -15,6 +15,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Editor.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
@@ -24,6 +25,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "Slate/SceneViewport.h"
 #include "Widgets/SWidget.h"
 
 namespace
@@ -90,6 +92,20 @@ namespace
 	{
 		const TArray<TSharedPtr<FJsonValue>>* Array = nullptr;
 		return (Object.IsValid() && Object->TryGetArrayField(Field, Array) && Array != nullptr) ? Array->Num() : -1;
+	}
+
+	bool ReadPoint(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, FVector2D& OutPoint)
+	{
+		const TSharedPtr<FJsonObject>* Point = nullptr;
+		double X = 0.0;
+		double Y = 0.0;
+		if (!Object.IsValid() || !Object->TryGetObjectField(Field, Point) || Point == nullptr
+			|| !(*Point)->TryGetNumberField(TEXT("x"), X) || !(*Point)->TryGetNumberField(TEXT("y"), Y))
+		{
+			return false;
+		}
+		OutPoint = FVector2D(X, Y);
+		return true;
 	}
 
 	TSharedPtr<FJsonObject> InstanceAt(const FCortexCommandResult& Result, const int32 Index)
@@ -280,6 +296,135 @@ namespace
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveWidgetsGeometryTest,
+	"Cortex.UMG.LiveWidgets.Geometry",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** #305 item 3: live widgets report their Slate geometry in screen and PIE viewport coordinates. */
+bool FCortexUMGLiveWidgetsGeometryTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	TSharedRef<FLiveWidgetTestState> State = MakeShared<FLiveWidgetTestState>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		if (SpawnLiveWidget(*this, *State, UCortexUMGLiveWidgetTestWidget::StaticClass(), true) == nullptr)
+		{
+			return true;
+		}
+		SpawnLiveWidget(*this, *State, UCortexUMGLiveWidgetTestWidget::StaticClass(), false);
+		return true;
+	}));
+	// Slate lays the added widget out on the next ticks; read after layout, not on the creation frame.
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.1f));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		const FCortexCommandResult Result = RunUMG(TEXT("umg.get_live_widgets"), MakeClassParams(LiveBaseClassName));
+		if (!ExpectSuccess(*this, TEXT("get_live_widgets"), Result))
+		{
+			return true;
+		}
+		if (!TestEqual(TEXT("two instances"), static_cast<int32>(Result.Data->GetNumberField(TEXT("count"))), 2))
+		{
+			return true;
+		}
+
+		const TArray<TSharedPtr<FJsonValue>>* Instances = nullptr;
+		TestTrue(TEXT("instances array"), Result.Data->TryGetArrayField(TEXT("instances"), Instances) && Instances != nullptr);
+		TSharedPtr<FJsonObject> InViewport;
+		TSharedPtr<FJsonObject> Unbuilt;
+		if (Instances != nullptr)
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Instances)
+			{
+				const TSharedPtr<FJsonObject> Instance = Value->AsObject();
+				if (Instance.IsValid() && Instance->GetBoolField(TEXT("in_viewport")))
+				{
+					InViewport = Instance;
+				}
+				else if (Instance.IsValid())
+				{
+					Unbuilt = Instance;
+				}
+			}
+		}
+		TestTrue(TEXT("the viewport instance is present"), InViewport.IsValid());
+		TestTrue(TEXT("the unbuilt instance is present"), Unbuilt.IsValid());
+
+		UWorld* World = GetPlayWorld();
+		FSceneViewport* SceneViewport = World && World->GetGameViewport() ? World->GetGameViewport()->GetGameViewport() : nullptr;
+		const FIntPoint ViewportSize = SceneViewport ? SceneViewport->GetSizeXY() : FIntPoint::ZeroValue;
+		const bool bRenderedViewport = ViewportSize.X > 0 && ViewportSize.Y > 0;
+
+		const TSharedPtr<FJsonObject> InstanceGeometry = SubObject(InViewport, TEXT("geometry"));
+		if (TestNotNull(TEXT("the viewport instance has geometry"), InstanceGeometry.Get()))
+		{
+			TestTrue(TEXT("the viewport instance has a Slate widget"), InstanceGeometry->GetBoolField(TEXT("slate_built")));
+			TestTrue(TEXT("viewport_position is present"), InstanceGeometry->HasField(TEXT("viewport_position")));
+			FVector2D LocalSize = FVector2D::ZeroVector;
+			FVector2D AbsoluteSize = FVector2D::ZeroVector;
+			FVector2D AbsolutePosition = FVector2D::ZeroVector;
+			TestTrue(TEXT("local_size is a point"), ReadPoint(InstanceGeometry, TEXT("local_size"), LocalSize));
+			TestTrue(TEXT("absolute_size is a point"), ReadPoint(InstanceGeometry, TEXT("absolute_size"), AbsoluteSize));
+			TestTrue(TEXT("absolute_position is a point"), ReadPoint(InstanceGeometry, TEXT("absolute_position"), AbsolutePosition));
+
+			if (bRenderedViewport)
+			{
+				TestTrue(TEXT("the instance has a nonzero local width"), LocalSize.X > 0.0);
+				TestTrue(TEXT("the instance has a nonzero local height"), LocalSize.Y > 0.0);
+				TestTrue(TEXT("the instance has a nonzero absolute width"), AbsoluteSize.X > 0.0);
+				TestTrue(TEXT("the instance has a nonzero absolute height"), AbsoluteSize.Y > 0.0);
+				FVector2D ViewportPosition = FVector2D::ZeroVector;
+				if (TestTrue(TEXT("viewport_position is a point"), ReadPoint(InstanceGeometry, TEXT("viewport_position"), ViewportPosition)))
+				{
+					TestTrue(TEXT("the viewport position is inside the viewport"),
+						ViewportPosition.X >= 0.0 && ViewportPosition.Y >= 0.0
+						&& ViewportPosition.X <= ViewportSize.X && ViewportPosition.Y <= ViewportSize.Y);
+				}
+			}
+			else
+			{
+				AddInfo(TEXT("NullRHI/headless PIE: the scene viewport has no size, skipping nonzero geometry assertions"));
+			}
+		}
+
+		const TSharedPtr<FJsonObject> Title = ChildWidget(InViewport, TEXT("Title"));
+		const TSharedPtr<FJsonObject> TitleGeometry = SubObject(Title, TEXT("geometry"));
+		if (TestNotNull(TEXT("the Title child has geometry"), TitleGeometry.Get()))
+		{
+			TestTrue(TEXT("the Title child has a Slate widget"), TitleGeometry->GetBoolField(TEXT("slate_built")));
+			FVector2D TitleSize = FVector2D::ZeroVector;
+			TestTrue(TEXT("the Title child has a local size"), ReadPoint(TitleGeometry, TEXT("local_size"), TitleSize));
+			if (bRenderedViewport)
+			{
+				TestTrue(TEXT("the Title child is wider than zero"), TitleSize.X > 0.0);
+				TestTrue(TEXT("the Title child is taller than zero"), TitleSize.Y > 0.0);
+			}
+		}
+
+		const TSharedPtr<FJsonObject> UnbuiltGeometry = SubObject(Unbuilt, TEXT("geometry"));
+		if (TestNotNull(TEXT("the unbuilt instance still reports geometry"), UnbuiltGeometry.Get()))
+		{
+			TestFalse(TEXT("the unbuilt instance has no Slate widget"), UnbuiltGeometry->GetBoolField(TEXT("slate_built")));
+			const TSharedPtr<FJsonValue> UnbuiltViewportPosition = UnbuiltGeometry->TryGetField(TEXT("viewport_position"));
+			TestTrue(TEXT("the unbuilt instance has a null viewport position"),
+				UnbuiltViewportPosition.IsValid() && UnbuiltViewportPosition->IsNull());
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		CleanupLiveWidgetTest(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexUMGLiveWidgetsRequiresPIETest,
 	"Cortex.UMG.LiveWidgets.RequiresPIE",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -449,6 +594,15 @@ bool FCortexUMGLiveWidgetsSnapshotThenDiffIdenticalTest::RunTest(const FString& 
 		const int32 EntryCount = static_cast<int32>(Snapshot.Data->GetNumberField(TEXT("entry_count")));
 		Test.TestTrue(TEXT("snapshot captured entries"), EntryCount > 0);
 		Test.TestTrue(TEXT("snapshot file exists under Saved/Cortex/WidgetSnapshots"), IFileManager::Get().FileExists(*SnapshotFilePath(Label)));
+
+		FString SnapshotText;
+		TSharedPtr<FJsonObject> SnapshotRoot;
+		const bool bSnapshotRead = FFileHelper::LoadFileToString(SnapshotText, *SnapshotFilePath(Label))
+			&& FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(SnapshotText), SnapshotRoot) && SnapshotRoot.IsValid();
+		if (Test.TestTrue(TEXT("snapshot file is readable JSON"), bSnapshotRead))
+		{
+			Test.TestEqual(TEXT("snapshot format_version is 2"), static_cast<int32>(SnapshotRoot->GetNumberField(TEXT("format_version"))), 2);
+		}
 
 		// diff takes only the label: the selectors come from the snapshot file.
 		const FCortexCommandResult Diff = RunUMG(TEXT("umg.diff_live_widgets"), MakeLabelParams(Label));
@@ -885,14 +1039,17 @@ bool FCortexUMGLiveWidgetsDiffRejectsMalformedSnapshotTest::RunTest(const FStrin
 	const FMalformedCase Cases[] = {
 		{TEXT("fractional format_version"), TEXT("1.5"), TEXT("false"), TEXT("[]")},
 		{TEXT("string format_version"), TEXT("\"1\""), TEXT("false"), TEXT("[]")},
-		{TEXT("null instance"), TEXT("1"), TEXT("false"), TEXT("[null]")},
-		{TEXT("non-object instance"), TEXT("1"), TEXT("false"), TEXT("[1]")},
-		{TEXT("empty instance object"), TEXT("1"), TEXT("false"), TEXT("[{}]")},
-		{TEXT("identity-only instance"), TEXT("1"), TEXT("false"), TEXT("[{\"index\":0,\"name\":\"x\"}]")},
-		{TEXT("instance without properties although captured"), TEXT("1"), TEXT("false"),
-			TEXT("[{\"index\":0,\"name\":\"x\",\"class\":\"c\",\"in_viewport\":false,\"visibility\":\"Visible\",\"widgets\":{},\"missing\":[]}]")},
-		{TEXT("string truncated"), TEXT("1"), TEXT("\"no\""), TEXT("[]")},
-		{TEXT("missing truncated"), TEXT("1"), nullptr, TEXT("[]")},
+		{TEXT("null instance"), TEXT("2"), TEXT("false"), TEXT("[null]")},
+		{TEXT("non-object instance"), TEXT("2"), TEXT("false"), TEXT("[1]")},
+		{TEXT("empty instance object"), TEXT("2"), TEXT("false"), TEXT("[{}]")},
+		{TEXT("identity-only instance"), TEXT("2"), TEXT("false"), TEXT("[{\"index\":0,\"name\":\"x\"}]")},
+		{TEXT("instance without properties although captured"), TEXT("2"), TEXT("false"),
+			TEXT("[{\"index\":0,\"name\":\"x\",\"class\":\"c\",\"in_viewport\":false,\"visibility\":\"Visible\",\"widgets\":{},\"missing\":[],\"geometry\":{}}]")},
+		{TEXT("string truncated"), TEXT("2"), TEXT("\"no\""), TEXT("[]")},
+		{TEXT("missing truncated"), TEXT("2"), nullptr, TEXT("[]")},
+		{TEXT("integer format_version 1"), TEXT("1"), TEXT("false"), TEXT("[]")},
+		{TEXT("instance without geometry"), TEXT("2"), TEXT("false"),
+			TEXT("[{\"index\":0,\"name\":\"x\",\"class\":\"c\",\"in_viewport\":false,\"visibility\":\"Visible\",\"widgets\":{},\"missing\":[],\"properties\":{}}]")},
 	};
 
 	const auto WriteSnapshot = [this](const FString& Label, const FMalformedCase& Case)
@@ -920,7 +1077,7 @@ bool FCortexUMGLiveWidgetsDiffRejectsMalformedSnapshotTest::RunTest(const FStrin
 	// A well-formed file passes validation and then meets the PIE requirement.
 	if (GetPlayWorld() == nullptr)
 	{
-		const FMalformedCase Valid = {TEXT("valid"), TEXT("1"), TEXT("false"), TEXT("[]")};
+		const FMalformedCase Valid = {TEXT("valid"), TEXT("2"), TEXT("false"), TEXT("[]")};
 		const FString Label = NewLabel(TEXT("cortex_wellformed"));
 		WriteSnapshot(Label, Valid);
 		const FCortexCommandResult Diff = RunUMG(TEXT("umg.diff_live_widgets"), MakeLabelParams(Label));
@@ -945,8 +1102,8 @@ bool FCortexUMGLiveWidgetsDiffNoLiveInstancesNotIdenticalTest::RunTest(const FSt
 		const FString Label = NewLabel(TEXT("cortex_ghost"));
 		State.Labels.Add(Label);
 		const FString Json = FString::Printf(
-			TEXT("{\"format_version\":1,\"widget_class\":\"%s\",\"include_properties\":false,\"max_instances\":10,\"truncated\":false,")
-			TEXT("\"instances\":[{\"index\":0,\"name\":\"Ghost\",\"class\":\"%s\",\"in_viewport\":false,\"visibility\":\"Visible\",\"widgets\":{},\"missing\":[]}]}"),
+			TEXT("{\"format_version\":2,\"widget_class\":\"%s\",\"include_properties\":false,\"max_instances\":10,\"truncated\":false,")
+			TEXT("\"instances\":[{\"index\":0,\"name\":\"Ghost\",\"class\":\"%s\",\"in_viewport\":false,\"visibility\":\"Visible\",\"widgets\":{},\"missing\":[],\"geometry\":{}}]}"),
 			LiveBaseClassName, LiveBaseClassName);
 		if (!FFileHelper::SaveStringToFile(Json, *SnapshotFilePath(Label)))
 		{

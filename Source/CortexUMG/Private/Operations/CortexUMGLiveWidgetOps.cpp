@@ -16,12 +16,14 @@
 #include "Components/Widget.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "Misc/DateTime.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "Slate/SceneViewport.h"
 #include "Styling/SlateBrush.h"
 #include "Styling/SlateTypes.h"
 #include "UObject/UObjectGlobals.h"
@@ -35,7 +37,7 @@ constexpr int32 DefaultMaxInstances = 10;
 constexpr int32 MaximumMaxInstances = 100;
 constexpr int32 MaxReportedDifferences = 200;
 constexpr int32 MaxLabelLength = 64;
-constexpr int32 SnapshotFormatVersion = 1;
+constexpr int32 SnapshotFormatVersion = 2;
 
 /** The capture selectors shared by get, snapshot and (read back from the snapshot file) diff. */
 struct FLiveWidgetRequest
@@ -52,6 +54,14 @@ struct FLiveReadback
 {
     TArray<TSharedPtr<FJsonValue>> Instances;
     bool bTruncated = false;
+};
+
+/** PIE scene-viewport geometry, used to express a widget's screen position in viewport pixels. */
+struct FLiveWidgetGeometryContext
+{
+    bool bHasViewport = false;
+    FGeometry ViewportGeometry;
+    FIntPoint ViewportSize = FIntPoint::ZeroValue;
 };
 
 using FFlatEntries = FCortexLiveWidgetPathMap;
@@ -243,6 +253,47 @@ FString VisibilityName(const ESlateVisibility Visibility)
     return StaticEnum<ESlateVisibility>()->GetNameStringByValue(static_cast<int64>(Visibility));
 }
 
+TSharedPtr<FJsonObject> PointJson(const FVector2D& Point)
+{
+    TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+    Json->SetNumberField(TEXT("x"), Point.X);
+    Json->SetNumberField(TEXT("y"), Point.Y);
+    return Json;
+}
+
+/** Slate geometry in screen space plus the PIE viewport pixel position; independent of reflected FGeometry. */
+TSharedPtr<FJsonObject> BuildGeometryJson(const UWidget* Widget, const FLiveWidgetGeometryContext& Context)
+{
+    TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+    const bool bSlateBuilt = Widget->GetCachedWidget().IsValid();
+    Json->SetBoolField(TEXT("slate_built"), bSlateBuilt);
+
+    const FGeometry& Geometry = Widget->GetCachedGeometry();
+    const FVector2D AbsolutePosition = Geometry.GetAbsolutePosition();
+    Json->SetObjectField(TEXT("absolute_position"), PointJson(AbsolutePosition));
+    Json->SetObjectField(TEXT("absolute_size"), PointJson(Geometry.GetAbsoluteSize()));
+    Json->SetObjectField(TEXT("local_size"), PointJson(Geometry.GetLocalSize()));
+
+    FVector2D ViewportPosition = FVector2D::ZeroVector;
+    bool bHasViewportPosition = false;
+    if (bSlateBuilt && Context.bHasViewport)
+    {
+        const FVector2D ViewportLocalSize = Context.ViewportGeometry.GetLocalSize();
+        if (ViewportLocalSize.X > 0.0 && ViewportLocalSize.Y > 0.0)
+        {
+            const FVector2D LocalPosition = Context.ViewportGeometry.AbsoluteToLocal(AbsolutePosition);
+            ViewportPosition = LocalPosition
+                * (FVector2D(Context.ViewportSize.X, Context.ViewportSize.Y) / ViewportLocalSize);
+            bHasViewportPosition = true;
+        }
+    }
+    TSharedPtr<FJsonValue> ViewportPositionValue = bHasViewportPosition
+        ? MakeShared<FJsonValueObject>(PointJson(ViewportPosition))
+        : TSharedPtr<FJsonValue>(MakeShared<FJsonValueNull>());
+    Json->SetField(TEXT("viewport_position"), ViewportPositionValue);
+    return Json;
+}
+
 TSharedPtr<FJsonObject> ColorJson(const FLinearColor& Color)
 {
     TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
@@ -360,9 +411,10 @@ TArray<FString> CollectBoundDelegates(const UWidget* Widget)
     return Bound;
 }
 
-TSharedPtr<FJsonObject> BuildWidgetJson(const UWidget* Widget)
+TSharedPtr<FJsonObject> BuildWidgetJson(const UWidget* Widget, const FLiveWidgetGeometryContext& GeometryContext)
 {
     TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+    Json->SetObjectField(TEXT("geometry"), BuildGeometryJson(Widget, GeometryContext));
     Json->SetStringField(TEXT("class"), Widget->GetClass()->GetName());
     Json->SetStringField(TEXT("visibility"), VisibilityName(Widget->GetVisibility()));
     Json->SetBoolField(TEXT("is_enabled"), Widget->GetIsEnabled());
@@ -453,7 +505,11 @@ TSharedPtr<FJsonObject> BuildPropertiesJson(const UUserWidget* Widget)
     return Json;
 }
 
-TSharedPtr<FJsonObject> BuildInstanceJson(const int32 Index, const UUserWidget* Instance, const FLiveWidgetRequest& Request)
+TSharedPtr<FJsonObject> BuildInstanceJson(
+    const int32 Index,
+    const UUserWidget* Instance,
+    const FLiveWidgetRequest& Request,
+    const FLiveWidgetGeometryContext& GeometryContext)
 {
     TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
     Json->SetNumberField(TEXT("index"), Index);
@@ -461,6 +517,7 @@ TSharedPtr<FJsonObject> BuildInstanceJson(const int32 Index, const UUserWidget* 
     Json->SetStringField(TEXT("class"), Instance->GetClass()->GetName());
     Json->SetBoolField(TEXT("in_viewport"), Instance->IsInViewport());
     Json->SetStringField(TEXT("visibility"), VisibilityName(Instance->GetVisibility()));
+    Json->SetObjectField(TEXT("geometry"), BuildGeometryJson(Instance, GeometryContext));
     if (Request.bIncludeProperties)
     {
         Json->SetObjectField(TEXT("properties"), BuildPropertiesJson(Instance));
@@ -486,7 +543,7 @@ TSharedPtr<FJsonObject> BuildInstanceJson(const int32 Index, const UUserWidget* 
         const UWidget* Child = (Tree && !WidgetName.IsNone()) ? Tree->FindWidget(WidgetName) : nullptr;
         if (Child)
         {
-            WidgetsJson->SetObjectField(Name, BuildWidgetJson(Child));
+            WidgetsJson->SetObjectField(Name, BuildWidgetJson(Child, GeometryContext));
         }
         else
         {
@@ -505,6 +562,17 @@ TSharedPtr<FJsonObject> BuildInstanceJson(const int32 Index, const UUserWidget* 
  */
 FLiveReadback ReadLiveWidgets(UWorld* World, const FLiveWidgetRequest& Request)
 {
+    FLiveWidgetGeometryContext GeometryContext;
+    if (UGameViewportClient* ViewportClient = World != nullptr ? World->GetGameViewport() : nullptr)
+    {
+        if (FSceneViewport* SceneViewport = ViewportClient->GetGameViewport())
+        {
+            GeometryContext.bHasViewport = true;
+            GeometryContext.ViewportGeometry = SceneViewport->GetCachedGeometry();
+            GeometryContext.ViewportSize = SceneViewport->GetSizeXY();
+        }
+    }
+
     TArray<UUserWidget*> Matches;
     for (TObjectIterator<UUserWidget> It; It; ++It)
     {
@@ -533,7 +601,8 @@ FLiveReadback ReadLiveWidgets(UWorld* World, const FLiveWidgetRequest& Request)
     Readback.Instances.Reserve(Count);
     for (int32 Index = 0; Index < Count; ++Index)
     {
-        Readback.Instances.Add(MakeShared<FJsonValueObject>(BuildInstanceJson(Index, Matches[Index], Request)));
+        Readback.Instances.Add(MakeShared<FJsonValueObject>(
+            BuildInstanceJson(Index, Matches[Index], Request, GeometryContext)));
     }
     return Readback;
 }
@@ -617,6 +686,7 @@ FString FindMissingInstanceField(const TSharedPtr<FJsonObject>& Instance, const 
         {TEXT("class"), EJson::String},
         {TEXT("in_viewport"), EJson::Boolean},
         {TEXT("visibility"), EJson::String},
+        {TEXT("geometry"), EJson::Object},
         {TEXT("widgets"), EJson::Object},
         {TEXT("missing"), EJson::Array},
     };
