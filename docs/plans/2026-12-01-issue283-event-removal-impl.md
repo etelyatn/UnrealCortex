@@ -25,7 +25,8 @@
 - Function entry/result nodes and `!CanUserDeleteNode()` nodes are blocked boundaries.
 - Unresolved (wildcard) reroute knots are followed while their links remain exec/wildcard-knot links; a typed data
   reroute stops the walk and is not expanded.
-- The walk is the previous `remove_graph` custom-event walker, so `remove_graph` cascade behavior is unchanged.
+- The walk is the previous `remove_graph` custom-event walker. Its exec-chain and wildcard-reroute behavior is
+  unchanged; the one refinement is that a typed data reroute now stops the walk instead of being followed.
 - `cascade_node_ids` lists only nodes added beyond the explicit `node_ids`, in graph order.
 - `override_events` is computed on the expanded set, so a cascade that removes an override event still reports its
   native fallback pre-flight.
