@@ -1638,6 +1638,27 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 
 	const bool bOwnerIsInterface = OwnerClass->HasAnyClassFlags(CLASS_Interface);
 
+	// The declaring package is the finest dependency granularity the Asset Registry exposes (UE 5.8 has no class
+	// category). Candidates the registry knows reference it are the plausible callers, so they are inspected before
+	// candidates reached only through the derived-class fallback.
+	const FString OwnerPackagePath = OwnerClass->GetOutermost()->GetName();
+	TArray<FAssetDependency> OwnerPackageReferencers;
+	AssetRegistry.GetReferencers(
+		FAssetIdentifier(FName(*OwnerPackagePath)),
+		OwnerPackageReferencers,
+		UE::AssetRegistry::EDependencyCategory::Package
+	);
+	TSet<FString> OwnerReferencerPackages;
+	OwnerReferencerPackages.Reserve(OwnerPackageReferencers.Num());
+	for (const FAssetDependency& Referencer : OwnerPackageReferencers)
+	{
+		const FString ReferencerPackage = Referencer.AssetId.PackageName.ToString();
+		if (!ReferencerPackage.IsEmpty())
+		{
+			OwnerReferencerPackages.Add(ReferencerPackage);
+		}
+	}
+
 	if (Scope == TEXT("derived"))
 	{
 		// Existing behavior: derive from owner class then enrich with Asset Registry candidates.
@@ -1688,15 +1709,7 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 	else
 	{
 		// Expanded behavior: scan all Blueprint packages that reference the owner class package.
-		const FString OwnerPackagePath = OwnerClass->GetOutermost()->GetName();
-		TArray<FAssetDependency> Referencers;
-		AssetRegistry.GetReferencers(
-			FAssetIdentifier(FName(*OwnerPackagePath)),
-			Referencers,
-			UE::AssetRegistry::EDependencyCategory::Package
-		);
-
-		for (const FAssetDependency& Referencer : Referencers)
+		for (const FAssetDependency& Referencer : OwnerPackageReferencers)
 		{
 			const FString ReferencerPackagePath = Referencer.AssetId.PackageName.ToString();
 			if (ReferencerPackagePath.IsEmpty())
@@ -1853,28 +1866,96 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 		return ReferenceResults;
 	};
 
-	TArray<FString> LoadedPaths;
-	LoadedBlueprintsByPath.GetKeys(LoadedPaths);
-	LoadedPaths.Sort();
+	struct FUsageCandidate
+	{
+		FString ObjectPath;
+		FString PackagePath;
+		UBlueprint* LoadedBlueprint = nullptr;
+		bool bOwnerPackageReferencer = false;
+	};
 
-	for (const FString& LoadedPath : LoadedPaths)
+	TArray<FUsageCandidate> Candidates;
+	Candidates.Reserve(LoadedBlueprintsByPath.Num() + UnloadedBlueprintObjectPaths.Num());
+	for (const TPair<FString, UBlueprint*>& Pair : LoadedBlueprintsByPath)
+	{
+		FUsageCandidate Candidate;
+		Candidate.ObjectPath = Pair.Key;
+		Candidate.PackagePath = Pair.Value ? Pair.Value->GetOutermost()->GetName() : FString();
+		Candidate.LoadedBlueprint = Pair.Value;
+		Candidate.bOwnerPackageReferencer = OwnerReferencerPackages.Contains(Candidate.PackagePath);
+		Candidates.Add(MoveTemp(Candidate));
+	}
+	for (const TPair<FString, FString>& Pair : UnloadedBlueprintObjectPaths)
+	{
+		FUsageCandidate Candidate;
+		Candidate.PackagePath = Pair.Key;
+		Candidate.ObjectPath = Pair.Value;
+		Candidate.bOwnerPackageReferencer = OwnerReferencerPackages.Contains(Candidate.PackagePath);
+		Candidates.Add(MoveTemp(Candidate));
+	}
+
+	// Referencers of the declaring package first (they can contain the call), then loaded candidates (no load cost),
+	// then lexical object path so repeated calls are deterministic.
+	Candidates.Sort([](const FUsageCandidate& A, const FUsageCandidate& B)
+	{
+		if (A.bOwnerPackageReferencer != B.bOwnerPackageReferencer)
+		{
+			return A.bOwnerPackageReferencer;
+		}
+		const bool bALoaded = A.LoadedBlueprint != nullptr;
+		const bool bBLoaded = B.LoadedBlueprint != nullptr;
+		if (bALoaded != bBLoaded)
+		{
+			return bALoaded;
+		}
+		return A.ObjectPath < B.ObjectPath;
+	});
+
+	int32 BudgetSkipped = 0;
+	int32 UnloadedSkipped = 0;
+	int32 UnavailableSkipped = 0;
+
+	for (const FUsageCandidate& Candidate : Candidates)
 	{
 		if (BlueprintsScanned >= MaxBlueprints)
 		{
-			AddNotScannedPath(LoadedPath);
+			AddNotScannedPath(Candidate.ObjectPath);
+			++BudgetSkipped;
 			continue;
 		}
 
-		UBlueprint* Blueprint = nullptr;
-		if (UBlueprint** FoundBlueprint = LoadedBlueprintsByPath.Find(LoadedPath))
-		{
-			Blueprint = *FoundBlueprint;
-		}
-
+		UBlueprint* Blueprint = Candidate.LoadedBlueprint;
 		if (!Blueprint)
 		{
-			AddNotScannedPath(LoadedPath);
-			continue;
+			if (!bDeepScan)
+			{
+				AddNotScannedPath(Candidate.ObjectPath);
+				++UnloadedSkipped;
+				continue;
+			}
+
+			if (Candidate.ObjectPath.IsEmpty())
+			{
+				AddNotScannedPath(Candidate.ObjectPath);
+				++UnavailableSkipped;
+				continue;
+			}
+
+			const FString LoadPackagePath = FPackageName::ObjectPathToPackageName(Candidate.ObjectPath);
+			if (!FindPackage(nullptr, *LoadPackagePath) && !FPackageName::DoesPackageExist(LoadPackagePath))
+			{
+				AddNotScannedPath(Candidate.ObjectPath);
+				++UnavailableSkipped;
+				continue;
+			}
+
+			Blueprint = LoadObject<UBlueprint>(nullptr, *Candidate.ObjectPath);
+			if (!Blueprint)
+			{
+				AddNotScannedPath(Candidate.ObjectPath);
+				++UnavailableSkipped;
+				continue;
+			}
 		}
 
 		TArray<TSharedPtr<FJsonValue>> ReferencesArray = ScanBlueprintForUsages(Blueprint);
@@ -1892,70 +1973,62 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 		}
 	}
 
-	TArray<FString> UnloadedPackagePaths;
-	UnloadedBlueprintObjectPaths.GetKeys(UnloadedPackagePaths);
-	UnloadedPackagePaths.Sort();
-
-	for (const FString& PackagePath : UnloadedPackagePaths)
-	{
-		if (BlueprintsScanned >= MaxBlueprints)
-		{
-			AddNotScannedPath(PackagePath);
-			continue;
-		}
-
-		const FString* ObjectPath = UnloadedBlueprintObjectPaths.Find(PackagePath);
-		if (!ObjectPath)
-		{
-			AddNotScannedPath(PackagePath);
-			continue;
-		}
-
-		if (!bDeepScan)
-		{
-			AddNotScannedPath(PackagePath);
-			continue;
-		}
-
-		const FString LoadPackagePath = FPackageName::ObjectPathToPackageName(*ObjectPath);
-		if (!FindPackage(nullptr, *LoadPackagePath) && !FPackageName::DoesPackageExist(LoadPackagePath))
-		{
-			AddNotScannedPath(PackagePath);
-			continue;
-		}
-
-		UBlueprint* LoadedBlueprint = LoadObject<UBlueprint>(nullptr, *(*ObjectPath));
-		if (!LoadedBlueprint)
-		{
-			AddNotScannedPath(PackagePath);
-			continue;
-		}
-
-		TArray<TSharedPtr<FJsonValue>> ReferencesArray = ScanBlueprintForUsages(LoadedBlueprint);
-		BlueprintsScanned++;
-
-		if (ReferencesArray.Num() > 0 && UsagesArray.Num() < Limit)
-		{
-			TSharedPtr<FJsonObject> UsageObj = MakeShared<FJsonObject>();
-			UsageObj->SetStringField(TEXT("class_name"), LoadedBlueprint->GetName());
-			UsageObj->SetStringField(TEXT("asset_path"), LoadedBlueprint->GetPathName());
-			UsageObj->SetArrayField(TEXT("references"), ReferencesArray);
-			UsageObj->SetNumberField(TEXT("total_count"), ReferencesArray.Num());
-
-			UsagesArray.Add(MakeShared<FJsonValueObject>(UsageObj));
-			TotalUsages += ReferencesArray.Num();
-		}
-	}
-
-	TArray<TSharedPtr<FJsonValue>> NotScannedPaths;
+	TArray<FString> NotScannedPaths;
+	NotScannedPaths.Reserve(NotScannedPathSet.Num());
 	for (const FString& NotScannedPath : NotScannedPathSet)
 	{
-		NotScannedPaths.Add(MakeShared<FJsonValueString>(NotScannedPath));
+		NotScannedPaths.Add(NotScannedPath);
+	}
+	NotScannedPaths.Sort();
+
+	int32 NotScannedLimit = 20;
+	Params->TryGetNumberField(TEXT("not_scanned_limit"), NotScannedLimit);
+	if (NotScannedLimit <= 0)
+	{
+		NotScannedLimit = 20;
+	}
+
+	const int32 ListedNotScanned = FMath::Min(NotScannedPaths.Num(), NotScannedLimit);
+	TArray<TSharedPtr<FJsonValue>> NotScannedPathValues;
+	NotScannedPathValues.Reserve(ListedNotScanned);
+	for (int32 Index = 0; Index < ListedNotScanned; ++Index)
+	{
+		NotScannedPathValues.Add(MakeShared<FJsonValueString>(NotScannedPaths[Index]));
 	}
 
 	TSharedPtr<FJsonObject> NotScannedObj = MakeShared<FJsonObject>();
 	NotScannedObj->SetNumberField(TEXT("count"), NotScannedPaths.Num());
-	NotScannedObj->SetArrayField(TEXT("paths"), NotScannedPaths);
+	NotScannedObj->SetArrayField(TEXT("paths"), NotScannedPathValues);
+	NotScannedObj->SetBoolField(TEXT("paths_truncated"), NotScannedPaths.Num() > ListedNotScanned);
+
+	const int32 NotScannedCount = NotScannedPaths.Num();
+	FString CoverageMessage;
+	if (NotScannedCount > 0)
+	{
+		TArray<FString> MessageParts;
+		MessageParts.Add(FString::Printf(
+			TEXT("Scanned %d of %d candidate Blueprints; the result is not exhaustive."),
+			BlueprintsScanned, BlueprintsScanned + NotScannedCount));
+		if (BudgetSkipped > 0)
+		{
+			MessageParts.Add(FString::Printf(
+				TEXT("%d were skipped by max_blueprints=%d; raise max_blueprints or narrow the candidates with path_filter."),
+				BudgetSkipped, MaxBlueprints));
+		}
+		if (UnloadedSkipped > 0)
+		{
+			MessageParts.Add(FString::Printf(
+				TEXT("%d unloaded Blueprints were skipped; pass deep_scan=true to inspect them."),
+				UnloadedSkipped));
+		}
+		if (UnavailableSkipped > 0)
+		{
+			MessageParts.Add(FString::Printf(
+				TEXT("%d could not be inspected (missing package or load failure)."),
+				UnavailableSkipped));
+		}
+		CoverageMessage = FString::Join(MessageParts, TEXT(" "));
+	}
 
 	TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 	Result->SetStringField(TEXT("symbol"), SymbolName);
@@ -1964,7 +2037,13 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 		: bIsProperty ? TEXT("property") : TEXT("function");
 	Result->SetStringField(TEXT("symbol_type"), SymbolType);
 	Result->SetStringField(TEXT("scope"), Scope);
+	Result->SetStringField(TEXT("coverage"), NotScannedCount > 0 ? TEXT("partial") : TEXT("complete"));
+	if (!CoverageMessage.IsEmpty())
+	{
+		Result->SetStringField(TEXT("coverage_message"), CoverageMessage);
+	}
 	Result->SetNumberField(TEXT("blueprints_scanned"), BlueprintsScanned);
+	Result->SetNumberField(TEXT("total_candidates"), BlueprintsScanned + NotScannedCount);
 	Result->SetObjectField(TEXT("not_scanned"), NotScannedObj);
 	Result->SetArrayField(TEXT("usages"), UsagesArray);
 	Result->SetNumberField(TEXT("total_usages"), TotalUsages);

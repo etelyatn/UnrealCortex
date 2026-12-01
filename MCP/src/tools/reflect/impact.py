@@ -147,7 +147,9 @@ def register_reflect_impact_tools(mcp, connection: UEConnection):
             not_scanned_data = usages_data.get("not_scanned", {})
             not_scanned_count = int(not_scanned_data.get("count", 0) or 0)
             recommendation = _build_recommendation(total_affected, by_risk, symbol)
-            scan_coverage = "complete" if not_scanned_count == 0 else "partial"
+            # The native reader owns coverage: it knows whether the budget, an unloaded candidate, or a load
+            # failure left a candidate uninspected, and its message names the widening parameter.
+            scan_coverage = usages_data.get("coverage", "partial")
 
             result = {
                 "summary": {
@@ -164,12 +166,11 @@ def register_reflect_impact_tools(mcp, connection: UEConnection):
             }
 
             if not_scanned_count > 0:
-                not_scanned_paths = not_scanned_data.get("paths", [])
                 result["not_scanned"] = {
                     "count": not_scanned_count,
-                    "reason": "Blueprints not loaded. Use deep_scan=true for full coverage.",
-                    "paths": not_scanned_paths[:10],
-                    "paths_truncated": len(not_scanned_paths) > 10,
+                    "reason": usages_data.get("coverage_message", "Coverage is partial."),
+                    "paths": not_scanned_data.get("paths", []),
+                    "paths_truncated": bool(not_scanned_data.get("paths_truncated", False)),
                 }
 
             return format_response(result, "impact_analysis")
