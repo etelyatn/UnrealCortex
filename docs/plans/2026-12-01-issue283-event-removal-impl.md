@@ -23,7 +23,8 @@
 - The walk adds a downstream node only when every exec input that reaches it belongs to the removal set. A node with
   an external exec input is preserved, and the walk does not continue through it.
 - Function entry/result nodes and `!CanUserDeleteNode()` nodes are blocked boundaries.
-- Reroute knots are followed when their links remain exec/knot links.
+- Unresolved (wildcard) reroute knots are followed while their links remain exec/wildcard-knot links; a typed data
+  reroute stops the walk and is not expanded.
 - The walk is the previous `remove_graph` custom-event walker, so `remove_graph` cascade behavior is unchanged.
 - `cascade_node_ids` lists only nodes added beyond the explicit `node_ids`, in graph order.
 - `override_events` is computed on the expanded set, so a cascade that removes an override event still reports its

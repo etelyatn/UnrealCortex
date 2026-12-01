@@ -410,6 +410,13 @@ bool FCortexBPRemoveVariableGuardTest::RunTest(const FString& Parameters)
 			return false;
 		}
 
+		bool bSignatureGraphExisted = false;
+		for (const UEdGraph* Graph : Blueprint->DelegateSignatureGraphs)
+		{
+			bSignatureGraphExisted |= Graph != nullptr && Graph->GetName() == TEXT("OnDone");
+		}
+		TestTrue(TEXT("the dispatcher signature graph exists before the removal"), bSignatureGraphExisted);
+
 		UEdGraph* EventGraph = FBlueprintEditorUtils::FindEventGraph(Blueprint);
 		FGraphNodeCreator<UK2Node_AddDelegate> Creator(*EventGraph);
 		UK2Node_AddDelegate* Binding = Creator.CreateNode();

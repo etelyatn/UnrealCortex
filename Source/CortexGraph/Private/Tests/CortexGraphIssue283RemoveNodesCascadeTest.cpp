@@ -3,6 +3,10 @@
 #include "CortexGraphIssue277TestTypes.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_Event.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
+#include "K2Node_Knot.h"
+#include "K2Node_VariableGet.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -280,7 +284,7 @@ bool FCortexGraphIssue283RemoveNodesCascadeRefusalsTest::RunTest(const FString& 
 
 	{
 		const FCortexCommandResult KeepSet = Remove(
-			Router, Blueprint, EventGraph, TEXT("keep_node_ids"), { Print->GetName() }, true, true);
+			Router, Blueprint, EventGraph, TEXT("keep_node_ids"), { Print->GetName() }, false, true);
 		TestFalse(TEXT("a keep-set cannot cascade"), KeepSet.bSuccess);
 		TestEqual(TEXT("the keep-set refusal is INVALID_FIELD"), KeepSet.ErrorCode, FString(CortexErrorCodes::InvalidField));
 	}
@@ -290,7 +294,7 @@ bool FCortexGraphIssue283RemoveNodesCascadeRefusalsTest::RunTest(const FString& 
 		Params->SetStringField(TEXT("asset_path"), Blueprint->GetPathName());
 		Params->SetStringField(TEXT("graph_name"), EventGraph->GetName());
 		Params->SetArrayField(TEXT("node_ids"), StringArray({ Event->GetName() }));
-		Params->SetBoolField(TEXT("dry_run"), true);
+		Params->SetBoolField(TEXT("dry_run"), false);
 		Params->SetStringField(TEXT("cascade_exec_chain"), TEXT("true"));
 		const FCortexCommandResult NonBoolean = Router.Execute(TEXT("graph.remove_nodes"), Params);
 		TestFalse(TEXT("a non-boolean cascade flag is refused"), NonBoolean.bSuccess);
@@ -298,6 +302,162 @@ bool FCortexGraphIssue283RemoveNodesCascadeRefusalsTest::RunTest(const FString& 
 	}
 
 	TestEqual(TEXT("refusals remove nothing"), EventGraph->Nodes.Num(), NodesBefore);
+
+	Cleanup(Package, Blueprint);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphIssue283RemoveNodesCascadeBoundaryTest,
+	"Cortex.Graph.Issue283.RemoveNodes.CascadeExecChainStopsAtResult",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphIssue283RemoveNodesCascadeBoundaryTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphIssue277Test;
+	using namespace CortexGraphIssue283Test;
+
+	UPackage* Package = nullptr;
+	UBlueprint* Blueprint = CreateBlueprint(AActor::StaticClass(), TEXT("BP_Issue283CascadeBoundary"), Package);
+	if (!TestNotNull(TEXT("fixture Blueprint created"), Blueprint))
+	{
+		return false;
+	}
+	UEdGraph* FunctionGraph = FBlueprintEditorUtils::CreateNewGraph(
+		Blueprint, TEXT("Issue283Fn"), UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
+	FBlueprintEditorUtils::AddFunctionGraph<UClass>(Blueprint, FunctionGraph, true, nullptr);
+
+	UK2Node_FunctionEntry* Entry = nullptr;
+	for (UEdGraphNode* Node : FunctionGraph->Nodes)
+	{
+		if (Cast<UK2Node_FunctionEntry>(Node)) { Entry = Cast<UK2Node_FunctionEntry>(Node); }
+	}
+	UK2Node_FunctionResult* Result = Entry != nullptr
+		? FBlueprintEditorUtils::FindOrCreateFunctionResultNode(Entry) : nullptr;
+	UK2Node_CallFunction* Middle = MakePrint(FunctionGraph);
+	if (!TestTrue(TEXT("the function entry, result and middle node exist"), Entry && Result && Middle))
+	{
+		Cleanup(Package, Blueprint);
+		return false;
+	}
+	// Replace the default entry -> result link so the result is driven only by the middle node.
+	ExecOutput(Entry)->BreakLinkTo(ExecInput(Result));
+	ExecOutput(Entry)->MakeLinkTo(ExecInput(Middle));
+	ExecOutput(Middle)->MakeLinkTo(ExecInput(Result));
+
+	FCortexCommandRouter Router;
+	RegisterIssue277GraphDomain(Router);
+	const FString ResultName = Result->GetName();
+	const FString EntryName = Entry->GetName();
+
+	// A cascade from the middle node reaches the function result, which is a blocked terminator and stays.
+	{
+		const FCortexCommandResult Preview = Remove(
+			Router, Blueprint, FunctionGraph, TEXT("node_ids"), { Middle->GetName() }, true, true);
+		if (TestTrue(FString::Printf(TEXT("the boundary preview succeeds: %s"), *Preview.ErrorMessage), Preview.bSuccess))
+		{
+			TestEqual(TEXT("only the selected middle node is removed"),
+				static_cast<int32>(Preview.Data->GetNumberField(TEXT("removed_count"))), 1);
+			TestFalse(TEXT("the function result is not in the removal set"),
+				ContainsString(Preview.Data, TEXT("removed_node_ids"), ResultName));
+			TestTrue(TEXT("the cascade adds nothing past the result"),
+				!ContainsString(Preview.Data, TEXT("cascade_node_ids"), ResultName));
+		}
+
+		const FCortexCommandResult Applied = Remove(
+			Router, Blueprint, FunctionGraph, TEXT("node_ids"), { Middle->GetName() }, false, true);
+		TestTrue(FString::Printf(TEXT("the boundary apply succeeds: %s"), *Applied.ErrorMessage), Applied.bSuccess);
+		TestNull(TEXT("the middle node is gone"), FindNode(FunctionGraph, Middle->GetName()));
+		TestNotNull(TEXT("the function result remains"), FindNode(FunctionGraph, ResultName));
+		TestNotNull(TEXT("the function entry remains"), FindNode(FunctionGraph, EntryName));
+	}
+
+	Cleanup(Package, Blueprint);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphIssue283RemoveNodesCascadeDataKnotTest,
+	"Cortex.Graph.Issue283.RemoveNodes.CascadeExecChainStopsAtTypedDataKnot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphIssue283RemoveNodesCascadeDataKnotTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphIssue277Test;
+	using namespace CortexGraphIssue283Test;
+
+	UPackage* Package = nullptr;
+	UBlueprint* Blueprint = CreateBlueprint(AActor::StaticClass(), TEXT("BP_Issue283CascadeDataKnot"), Package);
+	if (!TestNotNull(TEXT("fixture Blueprint created"), Blueprint))
+	{
+		return false;
+	}
+	UEdGraph* EventGraph = FBlueprintEditorUtils::FindEventGraph(Blueprint);
+	FEdGraphPinType StringType;
+	StringType.PinCategory = UEdGraphSchema_K2::PC_String;
+	FBlueprintEditorUtils::AddMemberVariable(Blueprint, FName(TEXT("Issue283Data")), StringType);
+
+	UK2Node_VariableGet* Get = EventGraph != nullptr ? NewObject<UK2Node_VariableGet>(EventGraph) : nullptr;
+	UK2Node_Knot* FirstKnot = EventGraph != nullptr ? NewObject<UK2Node_Knot>(EventGraph) : nullptr;
+	UK2Node_Knot* SecondKnot = EventGraph != nullptr ? NewObject<UK2Node_Knot>(EventGraph) : nullptr;
+	UK2Node_CallFunction* Print = EventGraph != nullptr ? MakePrint(EventGraph) : nullptr;
+	if (!TestTrue(TEXT("the data-chain fixture nodes exist"), Get && FirstKnot && SecondKnot && Print))
+	{
+		Cleanup(Package, Blueprint);
+		return false;
+	}
+	Get->CreateNewGuid();
+	Get->VariableReference.SetSelfMember(FName(TEXT("Issue283Data")));
+	EventGraph->AddNode(Get, false, false);
+	Get->AllocateDefaultPins();
+	for (UK2Node_Knot* Knot : { FirstKnot, SecondKnot })
+	{
+		Knot->CreateNewGuid();
+		EventGraph->AddNode(Knot, false, false);
+		Knot->AllocateDefaultPins();
+	}
+	const UEdGraphSchema_K2* K2Schema = GetDefault<UEdGraphSchema_K2>();
+	UEdGraphPin* StringInput = Print->FindPin(TEXT("InString"));
+	if (!TestTrue(TEXT("the print node has its string input"),
+		K2Schema->TryCreateConnection(Get->GetValuePin(), FirstKnot->GetInputPin())
+		&& K2Schema->TryCreateConnection(FirstKnot->GetOutputPin(), SecondKnot->GetInputPin())
+		&& StringInput != nullptr
+		&& K2Schema->TryCreateConnection(SecondKnot->GetOutputPin(), StringInput)))
+	{
+		Cleanup(Package, Blueprint);
+		return false;
+	}
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+
+	if (!TestTrue(TEXT("the first reroute settles onto a typed data pin"),
+		FirstKnot->GetOutputPin()->PinType.PinCategory != UEdGraphSchema_K2::PC_Wildcard))
+	{
+		Cleanup(Package, Blueprint);
+		return false;
+	}
+	const FString SecondKnotName = SecondKnot->GetName();
+	const FString PrintName = Print->GetName();
+	FCortexCommandRouter Router;
+	RegisterIssue277GraphDomain(Router);
+
+	// Selecting a typed data reroute is not an execution seed: only that node goes.
+	{
+		const FCortexCommandResult Preview = Remove(
+			Router, Blueprint, EventGraph, TEXT("node_ids"), { FirstKnot->GetName() }, true, true);
+		if (TestTrue(FString::Printf(TEXT("the data-knot preview succeeds: %s"), *Preview.ErrorMessage), Preview.bSuccess))
+		{
+			TestEqual(TEXT("only the selected data knot is removed"),
+				static_cast<int32>(Preview.Data->GetNumberField(TEXT("removed_count"))), 1);
+			TestFalse(TEXT("the next data knot is not in the removal set"),
+				ContainsString(Preview.Data, TEXT("removed_node_ids"), SecondKnotName));
+			TestFalse(TEXT("the cascade adds no data knot"),
+				ContainsString(Preview.Data, TEXT("cascade_node_ids"), SecondKnotName));
+		}
+		TestTrue(TEXT("the preview removes nothing"), FindNode(EventGraph, FirstKnot->GetName()) != nullptr);
+		TestNotNull(TEXT("the data consumer remains"), FindNode(EventGraph, PrintName));
+	}
 
 	Cleanup(Package, Blueprint);
 	return true;

@@ -31,12 +31,12 @@ would need ambiguity rules for component-bound events whose display names repeat
 New optional strict boolean `cascade_exec_chain` (default `false`). It is valid only with `node_ids`; a keep set
 already removes every other node and is refused with `INVALID_FIELD`.
 
-When enabled, every selected node is a seed. The cascade follows exec outputs and reroute knots and adds a downstream
-node only when every exec input that reaches it comes from the removal set. A node driven from outside the set (a
-shared event, another entry) stays; function entry/result nodes and nodes the editor refuses to delete are boundaries
-and are never added. Pure data nodes are not followed: this is the exec chain, not the whole island. The walk is the
-same one `remove_graph` used for `cascade_exec_chain`, moved to `FCortexGraphExecCascade` so both commands keep one
-implementation.
+When enabled, every selected node is a seed. The cascade follows exec outputs and unresolved (wildcard) reroute knots
+and adds a downstream node only when every exec input that reaches it comes from the removal set. A node driven from
+outside the set (a shared event, another entry) stays; function entry/result nodes and nodes the editor refuses to
+delete are boundaries and are never added. A typed data reroute is not an execution wire and stops the walk; pure data
+nodes are not followed: this is the exec chain, not the whole island. The walk is the same one `remove_graph` used for
+`cascade_exec_chain`, moved to `FCortexGraphExecCascade` so both commands keep one implementation.
 
 Response adds:
 

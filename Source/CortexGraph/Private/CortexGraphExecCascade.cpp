@@ -47,7 +47,9 @@ void FCortexGraphExecCascade::GatherOwnedChain(
 				continue;
 			}
 			const bool bPinIsExec = Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
-			if (!bPinIsExec && !bCurrentIsKnot)
+			const bool bCurrentIsWildcardKnot = bCurrentIsKnot
+				&& Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard;
+			if (!bPinIsExec && !bCurrentIsWildcardKnot)
 			{
 				continue;
 			}
@@ -64,9 +66,13 @@ void FCortexGraphExecCascade::GatherOwnedChain(
 				}
 				if (bCurrentIsKnot && !bPinIsExec)
 				{
-					const bool bDestinationExecOrKnot = Cast<UK2Node_Knot>(LinkedNode) != nullptr
-						|| LinkedPin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
-					if (!bDestinationExecOrKnot)
+					// A wildcard reroute may still be settling onto an exec wire; a typed data reroute is not an
+					// execution chain, so it is not expanded and the walk stops there.
+					const bool bDestinationExecOrWildcardKnot =
+						LinkedPin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec
+						|| (Cast<UK2Node_Knot>(LinkedNode) != nullptr
+							&& LinkedPin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard);
+					if (!bDestinationExecOrWildcardKnot)
 					{
 						continue;
 					}
