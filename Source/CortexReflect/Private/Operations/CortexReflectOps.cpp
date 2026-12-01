@@ -1917,6 +1917,16 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 
 	for (const FUsageCandidate& Candidate : Candidates)
 	{
+		UBlueprint* Blueprint = Candidate.LoadedBlueprint;
+		if (!Blueprint && !bDeepScan)
+		{
+			// Only deep_scan can inspect an unloaded candidate: once the budget is spent it is still the budget that
+			// would inspect a loaded one, but this candidate stays unscanned either way, so do not blame the budget.
+			AddNotScannedPath(Candidate.ObjectPath);
+			++UnloadedSkipped;
+			continue;
+		}
+
 		if (BlueprintsScanned >= MaxBlueprints)
 		{
 			AddNotScannedPath(Candidate.ObjectPath);
@@ -1924,16 +1934,8 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 			continue;
 		}
 
-		UBlueprint* Blueprint = Candidate.LoadedBlueprint;
 		if (!Blueprint)
 		{
-			if (!bDeepScan)
-			{
-				AddNotScannedPath(Candidate.ObjectPath);
-				++UnloadedSkipped;
-				continue;
-			}
-
 			if (Candidate.ObjectPath.IsEmpty())
 			{
 				AddNotScannedPath(Candidate.ObjectPath);

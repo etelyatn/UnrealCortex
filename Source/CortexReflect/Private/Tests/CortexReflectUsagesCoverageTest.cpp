@@ -308,3 +308,73 @@ bool FCortexReflectFindUsagesDependencyPriorityTest::RunTest(const FString& Para
 
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexReflectFindUsagesCoverageAdviceTest,
+	"Cortex.Reflect.FindUsages.CoverageAdviceMixedLoadedUnloaded",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexReflectFindUsagesCoverageAdviceTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexIssue298UsagesTest;
+	FFixture Fixture;
+
+	// One saved candidate stays loaded and is inspected first; the three unloaded candidates are behind it in the
+	// ordered list. The reporter's shape: a scan budget spent on loaded candidates while unloaded ones remain.
+	const int32 UnloadedCount = 3;
+	TArray<UObject*> UnloadedCandidates;
+	TArray<UObject*> AllCandidates;
+	for (int32 Index = 0; Index < UnloadedCount; ++Index)
+	{
+		UBlueprint* Candidate = Fixture.MakeBlueprint(
+			FString::Printf(TEXT("BP_Advice_Unloaded_%02d"), Index), ACharacter::StaticClass());
+		if (!TestNotNull(TEXT("Unloaded advice candidate"), Candidate)
+			|| !TestTrue(TEXT("Unloaded advice candidate saved"), Fixture.SaveAsset(Candidate)))
+		{
+			return false;
+		}
+		UnloadedCandidates.Add(Candidate);
+		AllCandidates.Add(Candidate);
+	}
+	UBlueprint* LoadedCandidate = Fixture.MakeBlueprint(TEXT("BP_Advice_Loaded"), ACharacter::StaticClass());
+	if (!TestNotNull(TEXT("Loaded advice candidate"), LoadedCandidate)
+		|| !TestTrue(TEXT("Loaded advice candidate saved"), Fixture.SaveAsset(LoadedCandidate)))
+	{
+		return false;
+	}
+	AllCandidates.Add(LoadedCandidate);
+
+	Fixture.RegisterSavedFiles();
+	if (!TestTrue(TEXT("Unloaded advice candidates unloaded"), FFixture::Unload(UnloadedCandidates)))
+	{
+		return false;
+	}
+
+	const FCortexCommandResult Result = Run(TEXT("find_usages"),
+		FindUsagesParams(TEXT("JumpMaxHoldTime"), TEXT("ACharacter"), TEXT("derived"), Fixture.Dir, false, 1));
+	if (!TestTrue(TEXT("Advice find_usages succeeds"), Result.bSuccess))
+	{
+		return false;
+	}
+
+	TestEqual(TEXT("One loaded candidate is inspected"),
+		IntField(Result.Data, TEXT("blueprints_scanned")), 1);
+	const TSharedPtr<FJsonObject>* NotScanned = nullptr;
+	if (!TestTrue(TEXT("Advice not_scanned present"),
+		Result.Data->TryGetObjectField(TEXT("not_scanned"), NotScanned)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Every unloaded candidate is reported"),
+		IntField(*NotScanned, TEXT("count")), UnloadedCount);
+
+	// The budget cannot inspect an unloaded candidate; only deep_scan can. Advising max_blueprints would cost the
+	// caller a wasted round trip, which is the report's complaint in message form.
+	const FString CoverageMessage = StringField(Result.Data, TEXT("coverage_message"));
+	TestTrue(TEXT("The message names deep_scan"), CoverageMessage.Contains(TEXT("deep_scan")));
+	TestTrue(TEXT("The message names the unloaded count"), CoverageMessage.Contains(TEXT("3 unloaded Blueprints")));
+	TestFalse(TEXT("The message does not blame the budget"), CoverageMessage.Contains(TEXT("max_blueprints")));
+
+	return true;
+}

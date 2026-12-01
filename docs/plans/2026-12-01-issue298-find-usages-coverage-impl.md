@@ -21,6 +21,7 @@ Write `CortexReflectUsagesCoverageTest.cpp` using the #122 fixture support:
   Assert `coverage=partial`, `coverage_message` names `deep_scan`, `total_candidates=21`, `blueprints_scanned=0`, `not_scanned.count=21`, `not_scanned.paths` has 20 sorted object paths, `paths_truncated=true`, the 21st candidate is absent. Re-run with `not_scanned_limit=100`: 21 paths, `paths_truncated=false`.
 - `Cortex.Reflect.FindUsages.CoverageComplete`: 3 saved empty `ACharacter` Blueprints, unloaded, `deep_scan=true`. Assert `coverage=complete`, no `coverage_message`, `blueprints_scanned=3`, `total_candidates=3`, `not_scanned.count=0`.
 - `Cortex.Reflect.FindUsages.DependencyPriority`: saved owner Blueprint with function `GetValue`; saved referencer Blueprint with a typed `GetValue` call; unsaved child Blueprint of the owner (loaded, no registry package dependency). Unload the referencer, `scope=all`, `deep_scan=true`, `max_blueprints=1`. Assert the referencer is the one scanned and its call is returned; the child is the unscanned candidate.
+- `Cortex.Reflect.FindUsages.CoverageAdviceMixedLoadedUnloaded`: one saved loaded candidate plus three saved unloaded candidates, `deep_scan=false`, `max_blueprints=1`. Assert the unloaded candidates are reported as unloaded (message names `deep_scan` and the count) and not blamed on the spent budget.
 
 Run `Cortex.Reflect.FindUsages.CoveragePartialNotScannedCap+Cortex.Reflect.FindUsages.CoverageComplete+Cortex.Reflect.FindUsages.DependencyPriority`. Expected RED: missing `coverage`/`paths_truncated`, 21 listed paths, and the priority test returns no usage (the loaded child consumes the budget).
 
@@ -28,7 +29,7 @@ Run `Cortex.Reflect.FindUsages.CoveragePartialNotScannedCap+Cortex.Reflect.FindU
 
 1. Collect owner-package referencers once (also reused by the `scope=all` candidate enumeration), and keep a package set for priority.
 2. Build one `FFindUsagesCandidate` list (object path, package path, loaded Blueprint, referencer flag) from the loaded and unloaded maps; sort referencer-first, loaded-second, object path.
-3. Scan the unified list; skip counters for budget, not-loaded, and unavailable; `not_scanned` keys are object paths.
+3. Scan the unified list; classify an unloaded candidate with `deep_scan=false` as unloaded before the budget check (the budget cannot inspect it), then budget, not-loaded, and unavailable; `not_scanned` keys are object paths.
 4. Emit `coverage`, `coverage_message` (partial only), `total_candidates`, `not_scanned.paths_truncated`; cap `not_scanned.paths` at `not_scanned_limit` default 20.
 5. Update the handler docs for `deep_scan`, `max_blueprints`, `not_scanned_limit`.
 6. Update the #122 not_scanned assertion to the object path.
