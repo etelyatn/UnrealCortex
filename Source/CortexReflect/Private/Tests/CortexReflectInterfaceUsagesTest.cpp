@@ -87,7 +87,6 @@ bool FCortexReflectFindUsagesWidgetBlueprintTest::RunTest(const FString& Paramet
 	Fixture.RegisterSavedFiles();
 
 	const FString WidgetObjectPath = Fixture.AssetPath(TEXT("WBP_Sender"));
-	const FString WidgetPackage = FString::Printf(TEXT("%s/WBP_Sender"), *Fixture.Dir);
 	const FString InterfacePath = Interface->GetPathName();
 
 	const TCHAR* const Scopes[] = {TEXT("all"), TEXT("derived")};
@@ -109,7 +108,7 @@ bool FCortexReflectFindUsagesWidgetBlueprintTest::RunTest(const FString& Paramet
 		const TSharedPtr<FJsonObject>* NotScanned = nullptr;
 		if (TestTrue(*(Label + TEXT("not_scanned reported")), Skipped.Data->TryGetObjectField(TEXT("not_scanned"), NotScanned)))
 		{
-			TestTrue(*(Label + TEXT("Skipped Widget Blueprint listed")), Strings(*NotScanned, TEXT("paths")).Contains(WidgetPackage));
+			TestTrue(*(Label + TEXT("Skipped Widget Blueprint listed")), Strings(*NotScanned, TEXT("paths")).Contains(WidgetObjectPath));
 		}
 
 		// Deep scan loads the candidate and finds the message node.
