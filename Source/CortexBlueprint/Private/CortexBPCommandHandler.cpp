@@ -42,8 +42,11 @@ bool RejectBlockedBlueprintMutation(const TSharedPtr<FJsonObject>& Params, FCort
 	FString Reason;
 	if (FCortexAssetMutationGuard::IsPathBlocked(AssetPath, Reason))
 	{
+		// A blocked mutation is refused before the asset loads: nothing is saved.
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		Details->SetBoolField(TEXT("saved"), false);
 		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
-			FString::Printf(TEXT("Asset is blocked after failed recovery: %s"), *Reason));
+			FString::Printf(TEXT("Asset is blocked after failed recovery: %s"), *Reason), Details);
 		return true;
 	}
 	return false;
@@ -408,8 +411,8 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.OptionalExpectedFingerprint()
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
 		.Required(TEXT("properties"), TEXT("object"), TEXT("Class default values to set"))
-		.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after applying defaults"))
-		.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save after applying defaults"))
+		.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after applying defaults (default true)"))
+		.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the package after applying defaults (default false: the change stays in memory and the package dirty). Every response reports saved (a batch per item); a refusal never saves and, after a verified rollback, leaves the package as it was"))
 		.Optional(TEXT("resync_embedded"), TEXT("boolean"), TEXT("Widget Blueprints only: copy the new class default into the embedded templates in other loaded Widget Blueprints that still followed the old default (default false; the response always lists them as embedded_instances). Covers the properties umg.get_embedded_widget_diff shows: editable properties declared below UserWidget (UserWidget/Widget members are excluded)"))
 		.Optional(TEXT("echo"), TEXT("string"), TEXT("Value echo mode: diff (default, changed leaves only) | full (complete previous/new) | none (outcome only)"))
 		.Optional(TEXT("blueprint_path"), TEXT("string"), TEXT("Optional alternate Blueprint path")));

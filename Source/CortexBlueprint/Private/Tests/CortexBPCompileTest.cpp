@@ -245,6 +245,10 @@ bool FCortexBPBlockedMutationDispatchTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult DefaultsResult = Handler.Execute(TEXT("set_class_defaults"), DefaultsParams);
 	TestFalse(TEXT("blueprint_path alias blocks class defaults before side effects"), DefaultsResult.bSuccess);
 	TestEqual(TEXT("blueprint_path refusal is guard-specific"), DefaultsResult.ErrorCode, CortexErrorCodes::InvalidOperation);
+	bool bBlockedSaved = true;
+	TestTrue(TEXT("blocked class defaults refusal reports saved"),
+		DefaultsResult.ErrorDetails.IsValid() && DefaultsResult.ErrorDetails->TryGetBoolField(TEXT("saved"), bBlockedSaved));
+	TestFalse(TEXT("blocked class defaults refusal saved is false"), bBlockedSaved);
 	TestFalse(TEXT("blocked alias dispatch leaves package clean"), Package->IsDirty());
 	TestTrue(TEXT("relative alias read dispatch remains available"),
 		Handler.Execute(TEXT("get_info"), Params).bSuccess);
