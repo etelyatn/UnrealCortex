@@ -11,7 +11,7 @@ Design: `docs/plans/2026-12-01-issue298-find-usages-coverage-design.md`.
 - Modify: `MCP/src/tools/reflect/impact.py`
 - Modify: `MCP/tests/fixtures/capabilities_cache_full.json`; regenerate `MCP/src/cortex_mcp/_fallback_generated.py`
 - Docs: this design/impl pair, `docs/verification/2026-12-01-issue298.md`
-- Version: `UnrealCortex.uplugin` (60, 0.4.39), `README.md` status, `MCP/pyproject.toml` (0.2.33), `MCP/uv.lock`
+- Version: `UnrealCortex.uplugin` (61, 0.4.40), `README.md` status, `MCP/pyproject.toml` (0.2.34), `MCP/uv.lock`
 
 ## Task 1: coverage, cap, and ordering tests (RED)
 
