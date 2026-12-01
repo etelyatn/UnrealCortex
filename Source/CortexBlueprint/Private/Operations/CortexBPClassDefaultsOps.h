@@ -37,7 +37,8 @@ public:
 
 	/**
 	 * Set class default property values on a Blueprint CDO.
-	 * Params: blueprint_path (string), properties (object), compile (bool, default true), save (bool, default true)
+	 * Params: blueprint_path (string), properties (object), compile (bool, default true), save (bool, default false).
+	 * Every response reports saved: the success data, each batch item and the error details of a refusal.
 	 */
 	static FCortexCommandResult SetClassDefaults(const TSharedPtr<FJsonObject>& Params);
 
@@ -55,6 +56,9 @@ private:
 	 * Returns nullptr and sets OutError on failure.
 	 */
 	static UObject* GetBlueprintCDO(UBlueprint* Blueprint, FString& OutError);
+
+	/** Single-target (optionally fingerprint-guarded) SetClassDefaults; SetClassDefaults adds saved to its refusals. */
+	static FCortexCommandResult SetSingleClassDefaults(const TSharedPtr<FJsonObject>& Params);
 
 	/**
 	 * Find property names similar to the given name using Levenshtein distance.
