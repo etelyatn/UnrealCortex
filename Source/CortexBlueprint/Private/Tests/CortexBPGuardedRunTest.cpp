@@ -178,8 +178,21 @@ bool FCortexBPGuardedRunTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("Run fails"), Result.bSuccess);
 		TestEqual(TEXT("rollback_status unverified"), StringField(Result.ErrorDetails, TEXT("rollback_status")), FString(TEXT("unverified")));
 		TestTrue(TEXT("blocked flag"), BoolField(Result.ErrorDetails, TEXT("blocked")));
+		TestEqual(TEXT("In-memory state"), StringField(Result.ErrorDetails, TEXT("in_memory_state")), FString(TEXT("in_memory_state_unverified")));
+		TestFalse(TEXT("Not clearable without a reload"), BoolField(Result.ErrorDetails, TEXT("block_clearable_without_reload")));
+		TestTrue(TEXT("Block reason names the failed checks"), StringField(Result.ErrorDetails, TEXT("block_reason")).Contains(TEXT("failed:")));
+		const TArray<TSharedPtr<FJsonValue>>* Actions = nullptr;
+		TestTrue(TEXT("Next actions are present"),
+			Result.ErrorDetails->TryGetArrayField(TEXT("next_actions"), Actions) && Actions != nullptr && Actions->Num() > 0);
 		FString BlockReason;
 		TestTrue(TEXT("Asset is blocked"), FCortexAssetMutationGuard::IsBlocked(Blueprint, BlockReason));
+		FCortexAssetBlockInfo BlockInfo;
+		if (TestTrue(TEXT("Block provenance is recorded"), FCortexAssetMutationGuard::GetBlockInfo(Blueprint, BlockInfo)))
+		{
+			TestTrue(TEXT("... the snapshot check failed"), BlockInfo.FailedChecks.Contains(TEXT("snapshot")));
+			TestFalse(TEXT("... and it is not clearable"), FCortexBPGuardedRun::IsBlockClearableWithoutReload(BlockInfo));
+			TestFalse(TEXT("... without a proof"), BlockInfo.RecoveryProof.IsEmpty());
+		}
 
 		const FCortexCommandResult Again = FCortexBPGuardedRun::Execute(AddVariableSpec(Blueprint, TEXT("Later")));
 		TestFalse(TEXT("A blocked asset refuses further runs"), Again.bSuccess);
@@ -493,6 +506,31 @@ bool FCortexBPGuardedRunTest::RunTest(const FString& Parameters)
 			&& BoolField(Result.ErrorDetails, TEXT("rollback_fingerprint_matches")) && BoolField(Result.ErrorDetails, TEXT("rollback_content_restored")));
 		TestEqual(TEXT("Only the recovery compile fails the verdict"), StringField(Result.ErrorDetails, TEXT("rollback_status")), FString(TEXT("unverified")));
 		TestTrue(TEXT("Recovery diagnostics are emitted"), Result.ErrorDetails.IsValid() && Result.ErrorDetails->HasField(TEXT("recovery_diagnostics")));
+		TestEqual(TEXT("In-memory state"), StringField(Result.ErrorDetails, TEXT("in_memory_state")), FString(TEXT("content_restored_compiled_state_unverified")));
+		TestTrue(TEXT("Clearable without a reload"), BoolField(Result.ErrorDetails, TEXT("block_clearable_without_reload")));
+		TestTrue(TEXT("Block reason names the recovery compile"), StringField(Result.ErrorDetails, TEXT("block_reason")).Contains(TEXT("recovery_compile")));
+		const TArray<TSharedPtr<FJsonValue>>* ClearActions = nullptr;
+		bool bPointsAtClearCommand = false;
+		if (Result.ErrorDetails->TryGetArrayField(TEXT("next_actions"), ClearActions) && ClearActions != nullptr)
+		{
+			for (const TSharedPtr<FJsonValue>& Action : *ClearActions)
+			{
+				FString Text;
+				if (Action.IsValid() && Action->TryGetString(Text) && Text.Contains(TEXT("clear_recovery_block")))
+				{
+					bPointsAtClearCommand = true;
+				}
+			}
+		}
+		TestTrue(TEXT("Next actions name clear_recovery_block"), bPointsAtClearCommand);
+		FCortexAssetBlockInfo ClearableInfo;
+		if (TestTrue(TEXT("Block provenance is recorded"), FCortexAssetMutationGuard::GetBlockInfo(Blueprint, ClearableInfo)))
+		{
+			TestEqual(TEXT("Only recovery_compile failed"), ClearableInfo.FailedChecks.Num(), 1);
+			TestTrue(TEXT("... named recovery_compile"), ClearableInfo.FailedChecks.Contains(TEXT("recovery_compile")));
+			TestTrue(TEXT("... and it is clearable"), FCortexBPGuardedRun::IsBlockClearableWithoutReload(ClearableInfo));
+			TestTrue(TEXT("... with a recovery proof"), !ClearableInfo.RecoveryProof.IsEmpty());
+		}
 	}
 
 	// 15. Nested in an outer transaction (router batch): no undo is attempted, the journal restores, nothing is blocked (N1).

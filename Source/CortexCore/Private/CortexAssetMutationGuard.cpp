@@ -6,39 +6,52 @@
 namespace
 {
 FCriticalSection GuardLock;
-TMap<FString, FString> BlockedAssets;
+TMap<FString, FCortexAssetBlockInfo> BlockedAssets;
 }
 
-void FCortexAssetMutationGuard::Block(const UObject* Asset, const FString& Reason)
+void FCortexAssetMutationGuard::Block(const UObject* Asset, const FString& Reason, const FString& RecoveryProof,
+	const TArray<FString>& FailedChecks)
 {
 	if (!Asset) return;
+	FCortexAssetBlockInfo Info;
+	Info.Reason = Reason;
+	Info.RecoveryProof = RecoveryProof;
+	Info.FailedChecks = FailedChecks;
 	FScopeLock Lock(&GuardLock);
-	BlockedAssets.FindOrAdd(Asset->GetPathName()) = Reason;
+	BlockedAssets.FindOrAdd(Asset->GetPathName()) = MoveTemp(Info);
 }
 
 bool FCortexAssetMutationGuard::IsBlocked(const UObject* Asset, FString& OutReason)
 {
-	OutReason.Reset();
+	FCortexAssetBlockInfo Info;
+	if (!Asset || !GetBlockInfo(Asset, Info)) return false;
+	OutReason = Info.Reason;
+	return true;
+}
+
+bool FCortexAssetMutationGuard::GetBlockInfo(const UObject* Asset, FCortexAssetBlockInfo& OutInfo)
+{
+	OutInfo = FCortexAssetBlockInfo();
 	if (!Asset) return false;
 	FScopeLock Lock(&GuardLock);
-	if (const FString* Reason = BlockedAssets.Find(Asset->GetPathName()))
+	if (const FCortexAssetBlockInfo* Info = BlockedAssets.Find(Asset->GetPathName()))
 	{
-		OutReason = *Reason;
+		OutInfo = *Info;
 		return true;
 	}
 	return false;
 }
 
-bool FCortexAssetMutationGuard::IsPathBlocked(const FString& AssetPath, FString& OutReason)
+bool FCortexAssetMutationGuard::GetPathBlockInfo(const FString& AssetPath, FCortexAssetBlockInfo& OutInfo)
 {
-	OutReason.Reset();
+	OutInfo = FCortexAssetBlockInfo();
 	if (AssetPath.IsEmpty()) return false;
 	FScopeLock Lock(&GuardLock);
-	auto FindBlockedPath = [&OutReason](const FString& Path)
+	auto FindBlockedPath = [&OutInfo](const FString& Path)
 	{
-		if (const FString* Reason = BlockedAssets.Find(Path))
+		if (const FCortexAssetBlockInfo* Info = BlockedAssets.Find(Path))
 		{
-			OutReason = *Reason;
+			OutInfo = *Info;
 			return true;
 		}
 		return false;
@@ -47,11 +60,11 @@ bool FCortexAssetMutationGuard::IsPathBlocked(const FString& AssetPath, FString&
 	const FString NormalizedPath = FCortexEditorUtils::NormalizeMountedContentPath(AssetPath);
 	if (FindBlockedPath(NormalizedPath)) return true;
 	const FString RequestedPackage = FPackageName::ObjectPathToPackageName(NormalizedPath);
-	for (const TPair<FString, FString>& Pair : BlockedAssets)
+	for (const TPair<FString, FCortexAssetBlockInfo>& Pair : BlockedAssets)
 	{
 		if (FPackageName::ObjectPathToPackageName(Pair.Key) == RequestedPackage)
 		{
-			OutReason = Pair.Value;
+			OutInfo = Pair.Value;
 			return true;
 		}
 	}
@@ -60,6 +73,15 @@ bool FCortexAssetMutationGuard::IsPathBlocked(const FString& AssetPath, FString&
 		return FindBlockedPath(ResolvedAsset->GetPathName());
 	}
 	return false;
+}
+
+bool FCortexAssetMutationGuard::IsPathBlocked(const FString& AssetPath, FString& OutReason)
+{
+	OutReason.Reset();
+	FCortexAssetBlockInfo Info;
+	if (!GetPathBlockInfo(AssetPath, Info)) return false;
+	OutReason = Info.Reason;
+	return true;
 }
 
 bool FCortexAssetMutationGuard::ClearPackage(const FString& PackageName)
@@ -75,4 +97,11 @@ bool FCortexAssetMutationGuard::ClearPackage(const FString& PackageName)
 		}
 	}
 	return BlockedAssets.Num() != CountBefore;
+}
+
+bool FCortexAssetMutationGuard::Unblock(const UObject* Asset)
+{
+	if (!Asset) return false;
+	FScopeLock Lock(&GuardLock);
+	return BlockedAssets.Remove(Asset->GetPathName()) > 0;
 }

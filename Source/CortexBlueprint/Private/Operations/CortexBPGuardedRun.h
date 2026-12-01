@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CortexAssetMutationGuard.h"
 #include "Kismet2/KismetEditorUtilities.h"
 
 class FJsonObject;
@@ -102,6 +103,18 @@ public:
 	};
 
 	static FCortexCommandResult Execute(const FSpec& Spec);
+
+	/**
+	 * True when the recorded block can be cleared without a reload: a recovery proof was stored and every failed
+	 * check is a compiled-state check (generated_state, recovery_compile). The clear command still re-verifies the proof.
+	 */
+	static bool IsBlockClearableWithoutReload(const FCortexAssetBlockInfo& Info);
+
+	/**
+	 * blueprint_cmd clear_recovery_block: re-verifies the recorded pre-call snapshot, migration fingerprint and graph
+	 * authoring hash, then clears the failed-recovery block. Params: asset_path (required), dry_run (default false).
+	 */
+	static FCortexCommandResult ClearRecoveryBlock(const TSharedPtr<FJsonObject>& Params);
 
 #if WITH_DEV_AUTOMATION_TESTS
 	/** Test hook run after the restoration and before it is verified (fault injection). */
