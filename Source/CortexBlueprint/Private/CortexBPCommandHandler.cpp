@@ -24,6 +24,7 @@
 #include "Operations/CortexBPTimelineOps.h"
 #include "Operations/CortexBPClassSettingsOps.h"
 #include "Operations/CortexBPReplaceInterfaceOps.h"
+#include "Operations/CortexBPGuardedRun.h"
 #include "CortexAssetMutationGuard.h"
 #include "Engine/Blueprint.h"
 
@@ -39,14 +40,29 @@ bool RejectBlockedBlueprintMutation(const TSharedPtr<FJsonObject>& Params, FCort
 	{
 		return false;
 	}
-	FString Reason;
-	if (FCortexAssetMutationGuard::IsPathBlocked(AssetPath, Reason))
+	FCortexAssetBlockInfo BlockInfo;
+	if (FCortexAssetMutationGuard::GetPathBlockInfo(AssetPath, BlockInfo))
 	{
 		// A blocked mutation is refused before the asset loads: nothing is saved.
+		const bool bClearable = FCortexBPGuardedRun::IsBlockClearableWithoutReload(BlockInfo);
 		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
 		Details->SetBoolField(TEXT("saved"), false);
+		Details->SetBoolField(TEXT("blocked"), true);
+		Details->SetStringField(TEXT("block_reason"), BlockInfo.Reason);
+		Details->SetBoolField(TEXT("block_clearable_without_reload"), bClearable);
+		TArray<TSharedPtr<FJsonValue>> FailedChecks;
+		for (const FString& Check : BlockInfo.FailedChecks)
+		{
+			FailedChecks.Add(MakeShared<FJsonValueString>(Check));
+		}
+		Details->SetArrayField(TEXT("failed_checks"), FailedChecks);
+		TArray<TSharedPtr<FJsonValue>> NextActions;
+		NextActions.Add(MakeShared<FJsonValueString>(bClearable
+			? TEXT("Clear the block without reloading with blueprint_cmd clear_recovery_block; it re-verifies the recorded pre-call state and refuses on any difference.")
+			: TEXT("Reload the package with core.reload_asset (discards unsaved edits on that package) or close and reopen the asset; the block cannot be cleared without a reload.")));
+		Details->SetArrayField(TEXT("next_actions"), NextActions);
 		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
-			FString::Printf(TEXT("Asset is blocked after failed recovery: %s"), *Reason), Details);
+			FString::Printf(TEXT("Asset is blocked after failed recovery: %s"), *BlockInfo.Reason), Details);
 		return true;
 	}
 	return false;
@@ -66,10 +82,17 @@ FCortexCommandResult FCortexBPCommandHandler::Execute(
 		|| Command == TEXT("analyze_for_migration") || Command == TEXT("compare_blueprints")
 		|| Command == TEXT("search") || Command == TEXT("find_variable_references") || Command == TEXT("graph_metrics") || Command == TEXT("export_text_inventory")
 		|| Command == TEXT("export_snapshot") || Command == TEXT("compare_snapshots");
-	if (!bReadOnly)
+	// clear_recovery_block is the one mutating command allowed on a blocked asset: it re-verifies the recorded
+	// pre-call state before lifting the block and refuses on any difference.
+	const bool bBlockExempt = bReadOnly || Command == TEXT("clear_recovery_block");
+	if (!bBlockExempt)
 	{
 		FCortexCommandResult GuardError;
 		if (RejectBlockedBlueprintMutation(Params, GuardError)) return GuardError;
+	}
+	if (Command == TEXT("clear_recovery_block"))
+	{
+		return FCortexBPGuardedRun::ClearRecoveryBlock(Params);
 	}
 	if (Command == TEXT("create"))
 	{
@@ -550,6 +573,10 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the package after a verified result (default false; requires compile)"))
 		.Optional(TEXT("persist_embedded"), TEXT("boolean"), TEXT("Widget Blueprints only: mark loaded Widget Blueprints that embed this class and override the renamed variable as modified, so saving them writes the override under the new name; save=true also saves them (default false; the response always lists embedded_instance_overrides). Without it the overrides stay in memory only and the response says so"))
 		.Optional(TEXT("acknowledged_losses"), TEXT("array"), TEXT("Exactly the required_acknowledgment keys of the dry run (save_game:<variable>)"))
+		.StrictParams());
+	Commands.Add(FCortexCommandInfo{TEXT("clear_recovery_block"), TEXT("Clear a failed-recovery block without reloading the asset when the recorded rollback proved that the authored state was restored and only the compiled state could not be verified. Re-verifies the pre-call snapshot, migration fingerprint and graph authoring hash recorded by the failed run and refuses (STALE_PRECONDITION) when the in-memory asset differs; a block without a recorded proof or with failed content checks refuses (INVALID_OPERATION) and needs core.reload_asset. dry_run reports the verification without clearing. Clearing never changes the package dirty flag or recompiles the class; the response says whether the generated class still matches the pre-call state.")}
+		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blocked Blueprint asset path"))
+		.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("true = verify and report would_clear, clear nothing (default false)"))
 		.StrictParams());
 	Commands.Add(FCortexCommandInfo{TEXT("adopt_native_member"), TEXT("Hand Blueprint variables over to properties the native parent already declares: every get/set node and AnimGraph binding is retargeted without being destroyed, the variable is removed, the Blueprint is compiled once, and the old default, loaded placed-instance values and loaded child CDOs are carried to the native property, then read back fail-closed (READBACK_MISMATCH restores the Blueprint). Handles state variable_present and engine_already_adopted; a native property that is not Blueprint visible is planned as engine_already_adopted once the Blueprint variable is gone (with a warning that nodes cannot resolve to it) and refused while the variable still exists. Refuses unknown or non-native properties, incompatible types (INVALID_FIELD), a Blueprint that is not compiled (STALE_PRECONDITION), unmapped variables the parent already declares (NAME_COLLISION), renames without a property redirect (MISSING_PROPERTY_REDIRECT with the exact [CoreRedirects] line unless instance_values:<variable> is acknowledged), dependents that reference a renamed variable (INVALID_OPERATION) and SaveGame variables until acknowledged_losses carries save_game:<variable> (POTENTIAL_DATA_LOSS)")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
