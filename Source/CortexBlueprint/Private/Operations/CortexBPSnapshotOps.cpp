@@ -190,9 +190,7 @@ namespace CortexBPSnapshotPrivate
 		for (TFieldIterator<FProperty> It(GeneratedClass); It; ++It)
 		{
 			const FProperty* Property = *It;
-			// Transient properties are runtime state, not serialized class defaults: a native transient member
-			// replaces a Blueprint variable without carrying a persisted default to compare (#291).
-			if (!IsSnapshotProperty(Property) || Property->HasAnyPropertyFlags(CPF_Transient))
+			if (!IsSnapshotProperty(Property))
 			{
 				continue;
 			}

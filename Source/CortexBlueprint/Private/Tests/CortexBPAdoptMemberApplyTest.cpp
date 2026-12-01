@@ -249,8 +249,8 @@ bool FCortexBPAdoptMemberTransientReadbackTest::RunTest(const FString& Parameter
 		TestEqual(TEXT("readback matched"), Result.Data->GetStringField(TEXT("readback_status")), FString(TEXT("matched")));
 		TestEqual(TEXT("The variable is reported removed"),
 			KindOf(FindDifference(Result.Data, TEXT("variables"), TEXT("RuntimeRef"))), FString(TEXT("removed")));
-		TestEqual(TEXT("The transient member leaves the snapshot as removed; the readback ignores it"),
-			KindOf(FindDifference(Result.Data, TEXT("cdo"), TEXT("RuntimeRef"))), FString(TEXT("removed")));
+		TestEqual(TEXT("The transient target still moves in the snapshot; the readback tolerates its runtime value"),
+			KindOf(FindDifference(Result.Data, TEXT("cdo"), TEXT("RuntimeRef"))), FString(TEXT("moved")));
 	}
 	TestFalse(TEXT("The Blueprint variable is gone"), HasVariable(Blueprint, TEXT("RuntimeRef")));
 

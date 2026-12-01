@@ -67,6 +67,10 @@ public:
 	/** Same, for a Blueprint variable that was exposed to the editor and the snapshot. */
 	UPROPERTY(Transient, BlueprintReadWrite)
 	TObjectPtr<UObject> ExposedRuntimeRef;
+
+	/** Non-transient target: a Blueprint variable marked Transient must still move its persisted CDO default here. */
+	UPROPERTY(BlueprintReadWrite)
+	TObjectPtr<UObject> PersistentRuntimeRef;
 };
 
 /** Non-actor parent: placed-instance tests without a world. */
