@@ -9,6 +9,7 @@
 #include "K2Node_CallFunction.h"
 #include "K2Node_CallParentFunction.h"
 #include "K2Node_Event.h"
+#include "K2Node_Self.h"
 #include "K2Node_VariableGet.h"
 #include "UObject/SavePackage.h"
 
@@ -42,6 +43,7 @@ namespace CortexGraphIssue293Test
 		UK2Node_CallFunction* SiblingSelfCall = nullptr;
 		UK2Node_CallFunction* SiblingTargetLinkedCall = nullptr;
 		UK2Node_CallFunction* SubclassSelfCall = nullptr;
+		UK2Node_CallFunction* SubclassSelfNodeCall = nullptr;
 		UK2Node_CallFunction* OwnerTargetCall = nullptr;
 		UK2Node_CallFunction* OwnerEditorCall = nullptr;
 		UK2Node_CallFunction* OwnerAncestorLinkedCall = nullptr;
@@ -113,6 +115,29 @@ namespace CortexGraphIssue293Test
 			: nullptr;
 	}
 
+	/** A call whose self pin is wired from an explicit Self node, as the editor allows for any call target. */
+	UK2Node_CallFunction* MakeSelfNodeCall(UEdGraph* Graph, UFunction* Function)
+	{
+		UK2Node_Self* SelfNode = NewObject<UK2Node_Self>(Graph);
+		SelfNode->CreateNewGuid();
+		Graph->AddNode(SelfNode, false, false);
+		SelfNode->AllocateDefaultPins();
+
+		UK2Node_CallFunction* Call = NewObject<UK2Node_CallFunction>(Graph);
+		Call->SetFromFunction(Function);
+		Call->CreateNewGuid();
+		Graph->AddNode(Call, false, false);
+		Call->AllocateDefaultPins();
+
+		UEdGraphPin* const SelfPin = GetDefault<UEdGraphSchema_K2>()->FindSelfPin(*Call, EGPD_Input);
+		UEdGraphPin* const SelfOut = SelfNode->FindPin(UEdGraphSchema_K2::PN_Self);
+		if (SelfPin != nullptr && SelfOut != nullptr)
+		{
+			SelfPin->MakeLinkTo(SelfOut);
+		}
+		return Call;
+	}
+
 	bool Build(FAutomationTestBase& Test, FCallerScopeFixture& Out)
 	{
 		Out.Target = CreateBlueprint(ACortexGraphIssue277Actor::StaticClass(), TEXT("BP_Issue293Target"), Out.TargetPackage);
@@ -164,6 +189,7 @@ namespace CortexGraphIssue293Test
 		Out.SiblingSelfCall = MakeSelfCall(Out.SiblingGraph, TEXT("NativeHook"));
 		Out.SiblingTargetLinkedCall = MakeEditorCall(Out.SiblingGraph, NativeHook, TEXT("TargetObject"));
 		Out.SubclassSelfCall = MakeSelfCall(Out.SubclassGraph, TEXT("NativeHook"));
+		Out.SubclassSelfNodeCall = MakeSelfNodeCall(Out.SubclassGraph, NativeHook);
 		Out.OwnerTargetCall = MakeCallThroughClass(Out.OwnerGraph, TEXT("NativeHook"), TargetClass);
 		Out.OwnerEditorCall = MakeEditorCall(Out.OwnerGraph, NativeHook, TEXT("TargetObject"));
 		Out.OwnerAncestorLinkedCall = MakeEditorCall(Out.OwnerGraph, NativeHook, TEXT("FixtureObject"));
@@ -182,7 +208,14 @@ namespace CortexGraphIssue293Test
 				LinkedSelfClass(Out.SiblingTargetLinkedCall) == TargetClass)
 			&& Test.TestTrue(TEXT("fixture precondition: the owner ancestor call is external and declaring-class linked"),
 				!Out.OwnerAncestorLinkedCall->FunctionReference.IsSelfContext()
-				&& LinkedSelfClass(Out.OwnerAncestorLinkedCall) == ACortexGraphIssue277Actor::StaticClass());
+				&& LinkedSelfClass(Out.OwnerAncestorLinkedCall) == ACortexGraphIssue277Actor::StaticClass())
+			&& Test.TestTrue(TEXT("fixture precondition: the subclass self-node call is linked from a self pin"),
+				[&Out]()
+				{
+					const UEdGraphPin* const SelfPin = GetDefault<UEdGraphSchema_K2>()->FindSelfPin(*Out.SubclassSelfNodeCall, EGPD_Input);
+					return SelfPin != nullptr && SelfPin->LinkedTo.Num() == 1 && SelfPin->LinkedTo[0] != nullptr
+						&& SelfPin->LinkedTo[0]->PinType.PinSubCategory == UEdGraphSchema_K2::PSC_Self;
+				}());
 	}
 
 	void Release(FCallerScopeFixture& Fixture)
@@ -253,6 +286,8 @@ bool FCortexGraphIssue293OverrideCallerScopeTest::RunTest(const FString& Paramet
 				HasCaller(Entry, Fixture.SiblingSelfCall));
 			TestTrue(TEXT("a subclass's self-context call is a caller"),
 				HasCaller(Entry, Fixture.SubclassSelfCall));
+			TestTrue(TEXT("a subclass's call linked from a Self node is a caller"),
+				HasCaller(Entry, Fixture.SubclassSelfNodeCall));
 			TestTrue(TEXT("an owner's call through the removed Blueprint's class is a caller"),
 				HasCaller(Entry, Fixture.OwnerTargetCall));
 			TestTrue(TEXT("an editor-made owner call through a target-typed variable is a caller"),

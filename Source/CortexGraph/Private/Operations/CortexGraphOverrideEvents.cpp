@@ -52,10 +52,11 @@ namespace
 
 	/**
 	 * True when the pin linked into a call's self pin carries the target class or a subclass. The Blueprint editor
-	 * names the declaring class in an external function reference even when the call is made through an owner's
-	 * reference typed as the overriding Blueprint, so the linked pin type is what distinguishes the two shapes.
+	 * names the declaring class in an external function reference, and a Blueprint below the declaring class gets a
+	 * self-context reference, so the linked pin type is what distinguishes the dispatch shapes. A Self node carries
+	 * PSC_Self rather than a class object; its dispatch class is the owning Blueprint's own class.
 	 */
-	bool IsLinkedSelfPinDispatchedTo(const UK2Node_CallFunction* Call, const UClass* TargetClass)
+	bool IsLinkedSelfPinDispatchedTo(const UK2Node_CallFunction* Call, const UBlueprint* Owner, const UClass* TargetClass)
 	{
 		if (TargetClass == nullptr)
 		{
@@ -69,7 +70,21 @@ namespace
 		}
 		for (const UEdGraphPin* Linked : SelfPin->LinkedTo)
 		{
-			const UClass* LinkedClass = Linked != nullptr ? Cast<UClass>(Linked->PinType.PinSubCategoryObject.Get()) : nullptr;
+			if (Linked == nullptr)
+			{
+				continue;
+			}
+			const UClass* LinkedClass = nullptr;
+			if (Linked->PinType.PinSubCategory == UEdGraphSchema_K2::PSC_Self)
+			{
+				LinkedClass = Owner != nullptr
+					? (Owner->GeneratedClass != nullptr ? Owner->GeneratedClass.Get() : Owner->SkeletonGeneratedClass.Get())
+					: nullptr;
+			}
+			else
+			{
+				LinkedClass = Cast<UClass>(Linked->PinType.PinSubCategoryObject.Get());
+			}
 			LinkedClass = NormalizeOverrideEventClass(LinkedClass);
 			if (LinkedClass != nullptr && (LinkedClass == TargetClass || LinkedClass->IsChildOf(TargetClass)))
 			{
@@ -107,7 +122,7 @@ namespace
 		{
 			// A linked target pin runs the call on the linked object, whether the reference is self-context (the
 			// owning Blueprint is a child of the declaring class) or external.
-			return IsLinkedSelfPinDispatchedTo(Call, TargetClass);
+			return IsLinkedSelfPinDispatchedTo(Call, Owner, TargetClass);
 		}
 
 		const UClass* const Scope = ResolveOverrideCallScopeClass(Call->FunctionReference, Owner);
