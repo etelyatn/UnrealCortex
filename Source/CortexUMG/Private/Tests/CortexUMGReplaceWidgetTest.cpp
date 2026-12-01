@@ -1,4 +1,4 @@
-// #299: umg.replace_widget replaces a leaf in place and keeps the existing panel slot (layout) intact.
+// #299: umg.replace_widget replaces a leaf in place, keeps the old name and the existing panel slot.
 
 #include "Misc/AutomationTest.h"
 #include "CortexCommandRouter.h"
@@ -6,6 +6,8 @@
 #include "WidgetBlueprint.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidget.h"
+#include "Components/NamedSlot.h"
+#include "Tests/CortexUMGReplaceWidgetTestTypes.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/TextBlock.h"
@@ -45,6 +47,19 @@ namespace CortexIssue299ReplaceWidget
 				MakeShared<FCortexUMGCommandHandler>());
 		}
 
+		~FFixture()
+		{
+			if (Blueprint.IsValid())
+			{
+				if (UPackage* Package = Blueprint->GetPackage())
+				{
+					Package->ClearDirtyFlag();
+				}
+				Blueprint->MarkAsGarbage();
+				Blueprint.Reset();
+			}
+		}
+
 		FCortexCommandResult Run(const TCHAR* Command, const TMap<FString, FString>& Strings)
 		{
 			TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
@@ -57,16 +72,12 @@ namespace CortexIssue299ReplaceWidget
 		}
 
 		FCortexCommandResult Replace(const FString& WidgetName, const FString& ClassName,
-			const FString& NewName = FString(), const TOptional<bool>& KeepVariable = TOptional<bool>())
+			const TOptional<bool>& KeepVariable = TOptional<bool>())
 		{
 			TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 			Params->SetStringField(TEXT("asset_path"), AssetPath);
 			Params->SetStringField(TEXT("widget_name"), WidgetName);
 			Params->SetStringField(TEXT("widget_class"), ClassName);
-			if (!NewName.IsEmpty())
-			{
-				Params->SetStringField(TEXT("name"), NewName);
-			}
 			if (KeepVariable.IsSet())
 			{
 				Params->SetBoolField(TEXT("keep_variable"), KeepVariable.GetValue());
@@ -74,9 +85,38 @@ namespace CortexIssue299ReplaceWidget
 			return Router.Execute(TEXT("umg.replace_widget"), Params);
 		}
 
+		void MakeVariable(const FString& WidgetName)
+		{
+			TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+			Params->SetStringField(TEXT("asset_path"), AssetPath);
+			Params->SetStringField(TEXT("widget_name"), WidgetName);
+			Params->SetBoolField(TEXT("is_variable"), true);
+			Router.Execute(TEXT("umg.set_widget_variable"), Params);
+		}
+
+		bool Compile(const TCHAR* What) const
+		{
+			FCompilerResultsLog Results;
+			FKismetEditorUtilities::CompileBlueprint(
+				Blueprint.Get(), EBlueprintCompileOptions::None, &Results);
+			return Test.TestEqual(What, Results.NumErrors, 0);
+		}
+
 		UWidget* Find(const FString& Name) const
 		{
 			return Blueprint.IsValid() ? Blueprint->WidgetTree->FindWidget(FName(*Name)) : nullptr;
+		}
+
+		FGuid FindVariableGuid(const FString& Name, bool& bOutFound) const
+		{
+			FGuid Guid;
+			bOutFound = Blueprint.IsValid()
+				&& Blueprint->WidgetVariableNameToGuidMap.RemoveAndCopyValue(FName(*Name), Guid);
+			if (bOutFound)
+			{
+				Blueprint->WidgetVariableNameToGuidMap.Add(FName(*Name), Guid);
+			}
+			return Guid;
 		}
 	};
 
@@ -120,18 +160,12 @@ bool FCortexUMGReplaceWidgetInPlaceTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TSharedPtr<FJsonObject> VariableParams = MakeShared<FJsonObject>();
-	VariableParams->SetStringField(TEXT("asset_path"), Fixture.AssetPath);
-	VariableParams->SetStringField(TEXT("widget_name"), TEXT("Background"));
-	VariableParams->SetBoolField(TEXT("is_variable"), true);
-	TestTrue(TEXT("Background becomes a variable"),
-		Fixture.Router.Execute(TEXT("umg.set_widget_variable"), VariableParams).bSuccess);
-	FGuid OriginalGuid;
-	const bool bHadGuid = Fixture.Blueprint->WidgetVariableNameToGuidMap.RemoveAndCopyValue(
-		TEXT("Background"), OriginalGuid);
-	Fixture.Blueprint->WidgetVariableNameToGuidMap.Add(TEXT("Background"), OriginalGuid);
+	Fixture.MakeVariable(TEXT("Background"));
+	bool bHadGuid = false;
+	const FGuid OriginalGuid = Fixture.FindVariableGuid(TEXT("Background"), bHadGuid);
+	UWidget* Original = Fixture.Find(TEXT("Background"));
 
-	const FCortexCommandResult Result = Fixture.Replace(TEXT("Background"), TEXT("Image"), TEXT("NewBackground"));
+	const FCortexCommandResult Result = Fixture.Replace(TEXT("Background"), TEXT("Image"));
 	if (!TestTrue(FString::Printf(TEXT("replace succeeds: [%s] %s"), *Result.ErrorCode, *Result.ErrorMessage),
 		Result.bSuccess && Result.Data.IsValid()))
 	{
@@ -139,17 +173,21 @@ bool FCortexUMGReplaceWidgetInPlaceTest::RunTest(const FString& Parameters)
 	}
 
 	TestTrue(TEXT("response reports replaced"), Result.Data->GetBoolField(TEXT("replaced")));
-	TestEqual(TEXT("old widget name"), Result.Data->GetStringField(TEXT("widget_name")), FString(TEXT("Background")));
-	TestEqual(TEXT("new name"), Result.Data->GetStringField(TEXT("name")), FString(TEXT("NewBackground")));
+	TestEqual(TEXT("the old name is reported"), Result.Data->GetStringField(TEXT("widget_name")), FString(TEXT("Background")));
+	TestEqual(TEXT("the inherited name is reported"), Result.Data->GetStringField(TEXT("name")), FString(TEXT("Background")));
+	TestEqual(TEXT("actual name"), Result.Data->GetStringField(TEXT("actual_name")), FString(TEXT("Background")));
 	TestEqual(TEXT("class"), Result.Data->GetStringField(TEXT("class")), FString(TEXT("Image")));
 	TestEqual(TEXT("parent"), Result.Data->GetStringField(TEXT("parent")), FString(TEXT("Root")));
 	TestEqual(TEXT("slot index"), Result.Data->GetIntegerField(TEXT("slot_index")), 0);
 	TestTrue(TEXT("variable flag is preserved by default"), Result.Data->GetBoolField(TEXT("is_variable")));
 
-	UWidget* Replacement = Fixture.Find(TEXT("NewBackground"));
-	TestNotNull(TEXT("replacement exists"), Replacement);
+	UWidget* Replacement = Fixture.Find(TEXT("Background"));
+	TestNotNull(TEXT("replacement keeps the name"), Replacement);
 	TestTrue(TEXT("replacement is an Image"), Replacement && Replacement->IsA<UImage>());
-	TestNull(TEXT("old widget left the tree"), Fixture.Find(TEXT("Background")));
+	TestNotEqual(TEXT("replacement is a new object"), Replacement, Original);
+	TestEqual(TEXT("the old object moved to transient"),
+		static_cast<UObject*>(Original ? Original->GetOutermost() : nullptr),
+		static_cast<UObject*>(GetTransientPackage()));
 	UOverlay* Root = Cast<UOverlay>(Fixture.Blueprint->WidgetTree->RootWidget);
 	TestNotNull(TEXT("root panel"), Root);
 	TestEqual(TEXT("one child remains"), Root->GetChildrenCount(), 1);
@@ -180,24 +218,52 @@ bool FCortexUMGReplaceWidgetInPlaceTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("response carries the full slot properties"),
 		Result.Data->TryGetObjectField(TEXT("slot_properties"), SlotProperties) && SlotProperties->IsValid());
 
-	FGuid ReplacementGuid;
-	if (TestTrue(TEXT("variable identity moved to the new name"),
-		Fixture.Blueprint->WidgetVariableNameToGuidMap.RemoveAndCopyValue(TEXT("NewBackground"), ReplacementGuid)))
-	{
-		TestEqual(TEXT("the same variable GUID is retained"), ReplacementGuid, OriginalGuid);
-		TestFalse(TEXT("the old variable name is gone"),
-			Fixture.Blueprint->WidgetVariableNameToGuidMap.Contains(TEXT("Background")));
-	}
+	bool bHasGuid = false;
+	const FGuid ReplacementGuid = Fixture.FindVariableGuid(TEXT("Background"), bHasGuid);
 	TestTrue(TEXT("the fixture had a variable GUID"), bHadGuid);
+	TestTrue(TEXT("the replacement inherited the identity entry"), bHasGuid);
+	TestEqual(TEXT("the same variable GUID is retained"), ReplacementGuid, OriginalGuid);
+	TestTrue(TEXT("the widget compiles after the replacement"), Fixture.Compile(TEXT("replace compiles without errors")));
 	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FCortexUMGReplaceWidgetDefaultNameTest,
-	"Cortex.UMG.ReplaceWidget.DefaultName",
+	FCortexUMGReplaceWidgetRootTest,
+	"Cortex.UMG.ReplaceWidget.Root",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FCortexUMGReplaceWidgetDefaultNameTest::RunTest(const FString& Parameters)
+bool FCortexUMGReplaceWidgetRootTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexIssue299ReplaceWidget;
+	FFixture Fixture(*this);
+	if (!TestTrue(TEXT("root"), Fixture.Run(TEXT("add_widget"),
+		{{TEXT("widget_class"), TEXT("CanvasPanel")}, {TEXT("name"), TEXT("Root")}}).bSuccess))
+	{
+		return false;
+	}
+	const FCortexCommandResult Result = Fixture.Replace(TEXT("Root"), TEXT("Overlay"));
+	if (!TestTrue(TEXT("root replacement succeeds"), Result.bSuccess && Result.Data.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("parent is empty for a root"), Result.Data->GetStringField(TEXT("parent")), FString());
+	TestTrue(TEXT("root has no slot index"), Result.Data->HasTypedField<EJson::Null>(TEXT("slot_index")));
+	TestTrue(TEXT("root has no slot summary"), Result.Data->HasTypedField<EJson::Null>(TEXT("slot")));
+	TestTrue(TEXT("root has no slot properties"), Result.Data->HasTypedField<EJson::Null>(TEXT("slot_properties")));
+	UWidget* Replacement = Fixture.Blueprint->WidgetTree->RootWidget;
+	TestTrue(TEXT("the root is the replacement"), Replacement && Replacement->IsA<UOverlay>());
+	TestEqual(TEXT("the root name is kept"), Replacement ? Replacement->GetName() : FString(), FString(TEXT("Root")));
+	TestTrue(TEXT("the widget compiles after the root replacement"), Fixture.Compile(TEXT("root replace compiles")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGReplaceWidgetKeepVariableTest,
+	"Cortex.UMG.ReplaceWidget.KeepVariable",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGReplaceWidgetKeepVariableTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	using namespace CortexIssue299ReplaceWidget;
@@ -206,19 +272,30 @@ bool FCortexUMGReplaceWidgetDefaultNameTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	UWidget* Original = Fixture.Find(TEXT("Background"));
-	const FCortexCommandResult Result = Fixture.Replace(TEXT("Background"), TEXT("Image"));
-	TestTrue(TEXT("replace without a name succeeds"), Result.bSuccess && Result.Data.IsValid());
-	if (!Result.bSuccess || !Result.Data.IsValid())
+
+	// A non-variable leaf becomes a variable on request; the compiler identity entry must exist either way.
+	const FCortexCommandResult AsVariable = Fixture.Replace(TEXT("Background"), TEXT("Image"), true);
+	if (TestTrue(TEXT("replace with keep_variable=true succeeds"), AsVariable.bSuccess && AsVariable.Data.IsValid()))
 	{
-		return false;
+		TestTrue(TEXT("response reports the variable flag"), AsVariable.Data->GetBoolField(TEXT("is_variable")));
 	}
-	TestEqual(TEXT("the old name is kept"), Result.Data->GetStringField(TEXT("actual_name")), FString(TEXT("Background")));
-	UWidget* Replacement = Fixture.Find(TEXT("Background"));
-	TestNotNull(TEXT("replacement uses the old name"), Replacement);
-	TestTrue(TEXT("replacement class"), Replacement && Replacement->IsA<UImage>());
-	TestNotEqual(TEXT("old and new object differ"), Replacement, Original);
-	TestEqual(TEXT("old object moved to transient"), static_cast<UObject*>(Original ? Original->GetOutermost() : nullptr), static_cast<UObject*>(GetTransientPackage()));
+	UWidget* FirstReplacement = Fixture.Find(TEXT("Background"));
+	TestTrue(TEXT("the replacement is a variable"), FirstReplacement && FirstReplacement->bIsVariable);
+	TestTrue(TEXT("the variable has an identity entry"),
+		Fixture.Blueprint->WidgetVariableNameToGuidMap.Contains(TEXT("Background")));
+	TestTrue(TEXT("compiles as a variable"), Fixture.Compile(TEXT("variable replace compiles")));
+
+	// Turning the flag off keeps the identity entry the compiler checks for every source widget.
+	const FCortexCommandResult AsPlain = Fixture.Replace(TEXT("Background"), TEXT("TextBlock"), false);
+	if (TestTrue(TEXT("replace with keep_variable=false succeeds"), AsPlain.bSuccess && AsPlain.Data.IsValid()))
+	{
+		TestFalse(TEXT("response reports the cleared variable flag"), AsPlain.Data->GetBoolField(TEXT("is_variable")));
+	}
+	UWidget* SecondReplacement = Fixture.Find(TEXT("Background"));
+	TestTrue(TEXT("the replacement is not a variable"), SecondReplacement && !SecondReplacement->bIsVariable);
+	TestTrue(TEXT("the compiler identity entry remains"),
+		Fixture.Blueprint->WidgetVariableNameToGuidMap.Contains(TEXT("Background")));
+	TestTrue(TEXT("compiles as a plain widget"), Fixture.Compile(TEXT("plain replace compiles")));
 	return true;
 }
 
@@ -233,19 +310,48 @@ bool FCortexUMGReplaceWidgetRefusalsTest::RunTest(const FString& Parameters)
 	using namespace CortexIssue299ReplaceWidget;
 	FFixture Fixture(*this);
 	TestTrue(TEXT("root"), Fixture.Run(TEXT("add_widget"),
-		{{TEXT("widget_class"), TEXT("VerticalBox")}, {TEXT("name"), TEXT("Box")}}).bSuccess);
+		{{TEXT("widget_class"), TEXT("Overlay")}, {TEXT("name"), TEXT("Root")}}).bSuccess);
+	UOverlay* Root = Cast<UOverlay>(Fixture.Blueprint->WidgetTree->RootWidget);
+	if (!TestNotNull(TEXT("root panel"), Root))
+	{
+		return false;
+	}
+
+	// A panel child is a subtree and must be refused.
 	TestTrue(TEXT("child"), Fixture.Run(TEXT("add_widget"),
+		{{TEXT("widget_class"), TEXT("VerticalBox")}, {TEXT("name"), TEXT("Box")},
+		 {TEXT("parent_name"), TEXT("Root")}}).bSuccess);
+	TestTrue(TEXT("grandchild"), Fixture.Run(TEXT("add_widget"),
 		{{TEXT("widget_class"), TEXT("TextBlock")}, {TEXT("name"), TEXT("Label")},
 		 {TEXT("parent_name"), TEXT("Box")}}).bSuccess);
-
 	UWidget* Box = Fixture.Find(TEXT("Box"));
 	UWidget* Label = Fixture.Find(TEXT("Label"));
 	const FCortexCommandResult WithChildren = Fixture.Replace(TEXT("Box"), TEXT("Image"));
 	TestFalse(TEXT("replacing a panel with children is refused"), WithChildren.bSuccess);
-	TestTrue(TEXT("the refusal names the children"),
-		WithChildren.ErrorMessage.Contains(TEXT("child")));
+	TestEqual(TEXT("the refusal is INVALID_OPERATION"), WithChildren.ErrorCode,
+		FString(CortexErrorCodes::InvalidOperation));
+	TestTrue(TEXT("the refusal names the children"), WithChildren.ErrorMessage.Contains(TEXT("1 child")));
 	TestEqual(TEXT("the panel is untouched"), Fixture.Find(TEXT("Box")), Box);
 	TestEqual(TEXT("its child is untouched"), Fixture.Find(TEXT("Label")), Label);
+
+	// Named-slot content on a user-widget instance is also tree content, not a leaf.
+	UCortexUMGTestNamedSlotHost* Host = NewObject<UCortexUMGTestNamedSlotHost>(
+		Fixture.Blueprint->WidgetTree, TEXT("Host"), RF_Transactional);
+	Host->WidgetTree = NewObject<UWidgetTree>(Host, TEXT("HostTree"));
+	UNamedSlot* NamedSlot = Host->WidgetTree->ConstructWidget<UNamedSlot>(
+		UNamedSlot::StaticClass(), TEXT("Body"));
+	Host->WidgetTree->RootWidget = NamedSlot;
+	UTextBlock* BodyText = Host->WidgetTree->ConstructWidget<UTextBlock>(
+		UTextBlock::StaticClass(), TEXT("BodyText"));
+	NamedSlot->AddChild(BodyText);
+	Host->SetContentForSlot(TEXT("Body"), BodyText);
+	Root->AddChild(Host);
+	const FCortexCommandResult WithNamedSlot = Fixture.Replace(TEXT("Host"), TEXT("Image"));
+	TestFalse(TEXT("replacing a widget with named-slot content is refused"), WithNamedSlot.bSuccess);
+	TestEqual(TEXT("the named-slot refusal is INVALID_OPERATION"), WithNamedSlot.ErrorCode,
+		FString(CortexErrorCodes::InvalidOperation));
+	TestTrue(TEXT("the named-slot refusal names the content"), WithNamedSlot.ErrorMessage.Contains(TEXT("child")));
+	TestEqual(TEXT("the host is untouched"), Fixture.Find(TEXT("Host")), static_cast<UWidget*>(Host));
 
 	const FCortexCommandResult Missing = Fixture.Replace(TEXT("NoSuchWidget"), TEXT("Image"));
 	TestFalse(TEXT("an unknown widget is refused"), Missing.bSuccess);
@@ -253,9 +359,17 @@ bool FCortexUMGReplaceWidgetRefusalsTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult BadClass = Fixture.Replace(TEXT("Label"), TEXT("NotAWidgetClass"));
 	TestFalse(TEXT("an unknown class is refused"), BadClass.bSuccess);
 
-	const FCortexCommandResult Collision = Fixture.Replace(TEXT("Label"), TEXT("Image"), TEXT("Box"));
-	TestFalse(TEXT("a name collision is refused"), Collision.bSuccess);
-	TestEqual(TEXT("no replacement was created under the taken name"), Fixture.Find(TEXT("Box")), Box);
+	// The replacement inherits the old name; a rename is umg.rename_widget's job, not a replace option.
+	TSharedPtr<FJsonObject> RenameParams = MakeShared<FJsonObject>();
+	RenameParams->SetStringField(TEXT("asset_path"), Fixture.AssetPath);
+	RenameParams->SetStringField(TEXT("widget_name"), TEXT("Label"));
+	RenameParams->SetStringField(TEXT("widget_class"), TEXT("Image"));
+	RenameParams->SetStringField(TEXT("name"), TEXT("Renamed"));
+	const FCortexCommandResult ExplicitName = Fixture.Router.Execute(TEXT("umg.replace_widget"), RenameParams);
+	TestFalse(TEXT("a name parameter is not part of replace_widget"), ExplicitName.bSuccess);
+	TestEqual(TEXT("... as an unknown param"), ExplicitName.ErrorCode,
+		FString(CortexErrorCodes::InvalidField));
+	TestEqual(TEXT("the widget is untouched"), Fixture.Find(TEXT("Label")), Label);
 	return true;
 }
 
@@ -278,44 +392,31 @@ bool FCortexUMGReplaceWidgetUndoRedoTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
+	Fixture.MakeVariable(TEXT("Background"));
 	// Native post-undo fixup dereferences the generated class, so a transient fixture must compile once.
-	FCompilerResultsLog Compile;
-	FKismetEditorUtilities::CompileBlueprint(Fixture.Blueprint.Get(), EBlueprintCompileOptions::None, &Compile);
-	if (!TestTrue(TEXT("the fixture compiles before undo"), Compile.NumErrors == 0))
+	if (!Fixture.Compile(TEXT("the fixture compiles before undo")))
 	{
 		return false;
 	}
-	TSharedPtr<FJsonObject> VariableParams = MakeShared<FJsonObject>();
-	VariableParams->SetStringField(TEXT("asset_path"), Fixture.AssetPath);
-	VariableParams->SetStringField(TEXT("widget_name"), TEXT("Background"));
-	VariableParams->SetBoolField(TEXT("is_variable"), true);
-	TestTrue(TEXT("Background becomes a variable"),
-		Fixture.Router.Execute(TEXT("umg.set_widget_variable"), VariableParams).bSuccess);
+	bool bHadGuid = false;
+	const FGuid OriginalGuid = Fixture.FindVariableGuid(TEXT("Background"), bHadGuid);
 	UWidget* Original = Fixture.Find(TEXT("Background"));
 	GEditor->ResetTransaction(FText::FromString(TEXT("Cortex UMG Replace Setup")));
 
-	const FCortexCommandResult Result = Fixture.Replace(TEXT("Background"), TEXT("Image"), TEXT("NewBackground"));
+	const FCortexCommandResult Result = Fixture.Replace(TEXT("Background"), TEXT("Image"));
 	if (!TestTrue(TEXT("replace succeeds"), Result.bSuccess && Result.Data.IsValid()))
 	{
 		return false;
 	}
 	TestEqual(TEXT("the replace is its own transaction step"),
 		GEditor->Trans->GetUndoContext(true).Title.ToString(), FString(TEXT("Cortex: Replace Widget Background")));
-	FGuid OriginalGuid;
-	{
-		const bool bFound = Fixture.Blueprint->WidgetVariableNameToGuidMap.RemoveAndCopyValue(
-			TEXT("NewBackground"), OriginalGuid);
-		if (bFound)
-		{
-			Fixture.Blueprint->WidgetVariableNameToGuidMap.Add(TEXT("NewBackground"), OriginalGuid);
-		}
-		TestTrue(TEXT("the replacement has a variable GUID"), bFound);
-	}
-	TestNotNull(TEXT("the replacement exists before undo"), Fixture.Find(TEXT("NewBackground")));
+	UWidget* Replacement = Fixture.Find(TEXT("Background"));
+	TestTrue(TEXT("the replacement is an Image"), Replacement && Replacement->IsA<UImage>());
+	TestNotEqual(TEXT("the replacement is a new object"), Replacement, Original);
+	TestTrue(TEXT("the replacement compiles"), Fixture.Compile(TEXT("replace compiles before undo")));
 
 	TestTrue(TEXT("undo replace"), GEditor->UndoTransaction());
 	TestEqual(TEXT("undo restores the old object"), Fixture.Find(TEXT("Background")), Original);
-	TestNull(TEXT("undo removes the replacement"), Fixture.Find(TEXT("NewBackground")));
 	UOverlay* Root = Cast<UOverlay>(Fixture.Blueprint->WidgetTree->RootWidget);
 	TestEqual(TEXT("undo restores the child count"), Root ? Root->GetChildrenCount() : -1, 1);
 	TestEqual(TEXT("undo restores the old index"), Root && Original ? Root->GetChildIndex(Original) : -1, 0);
@@ -326,22 +427,25 @@ bool FCortexUMGReplaceWidgetUndoRedoTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("undo restores vertical alignment"), RestoredSlot->GetVerticalAlignment(), VAlign_Fill);
 		TestEqual(TEXT("undo restores padding"), RestoredSlot->GetPadding(), FMargin(4.0f, 6.0f, 8.0f, 10.0f));
 	}
+	bool bUndoGuidFound = false;
+	TestEqual(TEXT("undo restores the variable GUID"),
+		Fixture.FindVariableGuid(TEXT("Background"), bUndoGuidFound), OriginalGuid);
+	TestTrue(TEXT("undo keeps the identity entry"), bUndoGuidFound);
+	TestTrue(TEXT("the restored state compiles"), Fixture.Compile(TEXT("replace compiles after undo")));
 
 	TestTrue(TEXT("redo replace"), GEditor->RedoTransaction());
-	FGuid RedoneGuid;
-	if (TestTrue(TEXT("redo restores the variable identity"),
-		Fixture.Blueprint->WidgetVariableNameToGuidMap.RemoveAndCopyValue(TEXT("NewBackground"), RedoneGuid)))
-	{
-		TestEqual(TEXT("redo keeps the original variable GUID"), RedoneGuid, OriginalGuid);
-		Fixture.Blueprint->WidgetVariableNameToGuidMap.Add(TEXT("NewBackground"), RedoneGuid);
-	}
-	UWidget* Redone = Fixture.Find(TEXT("NewBackground"));
-	TestNotNull(TEXT("redo restores the replacement"), Redone);
+	UWidget* Redone = Fixture.Find(TEXT("Background"));
+	TestTrue(TEXT("redo restores the replacement"), Redone && Redone->IsA<UImage>());
 	UOverlaySlot* RedoneSlot = Redone ? Cast<UOverlaySlot>(Redone->Slot) : nullptr;
 	if (TestNotNull(TEXT("redo keeps the slot"), RedoneSlot))
 	{
 		TestEqual(TEXT("redo keeps horizontal alignment"), RedoneSlot->GetHorizontalAlignment(), HAlign_Fill);
 		TestEqual(TEXT("redo keeps vertical alignment"), RedoneSlot->GetVerticalAlignment(), VAlign_Fill);
 	}
+	bool bRedoGuidFound = false;
+	TestEqual(TEXT("redo keeps the variable GUID"),
+		Fixture.FindVariableGuid(TEXT("Background"), bRedoGuidFound), OriginalGuid);
+	TestTrue(TEXT("redo keeps the identity entry"), bRedoGuidFound);
+	TestTrue(TEXT("the redone replacement compiles"), Fixture.Compile(TEXT("replace compiles after redo")));
 	return true;
 }

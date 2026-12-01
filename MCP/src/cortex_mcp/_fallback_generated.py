@@ -1765,7 +1765,6 @@ FALLBACK_COMMANDS: dict[str, list[dict]] = {   'blueprint': [   {   'name': 'cre
                    'params': [   {'name': 'asset_path', 'required': True, 'type': 'string'},
                                  {'name': 'widget_name', 'required': True, 'type': 'string'},
                                  {'name': 'widget_class', 'required': True, 'type': 'string'},
-                                 {'name': 'name', 'required': False, 'type': 'string'},
                                  {'name': 'keep_variable', 'required': False, 'type': 'boolean'}]},
                {   'name': 'reparent',
                    'params': [   {'name': 'asset_path', 'required': True, 'type': 'string'},

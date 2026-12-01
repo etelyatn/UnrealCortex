@@ -10,6 +10,8 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Dom/JsonObject.h"
@@ -43,6 +45,19 @@ namespace CortexIssue299RemoveWidgetSlot
 				MakeShared<FCortexUMGCommandHandler>());
 		}
 
+
+		~FFixture()
+		{
+			if (Blueprint.IsValid())
+			{
+				if (UPackage* Package = Blueprint->GetPackage())
+				{
+					Package->ClearDirtyFlag();
+				}
+				Blueprint->MarkAsGarbage();
+				Blueprint.Reset();
+			}
+		}
 		FCortexCommandResult Run(const TCHAR* Command, const TMap<FString, FString>& Strings)
 		{
 			TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
@@ -231,8 +246,82 @@ bool FCortexUMGRemoveWidgetSlotOverlayReportTest::RunTest(const FString& Paramet
 	{
 		TestEqual(TEXT("root has no parent"), RootRemoved.Data->GetStringField(TEXT("parent")), FString());
 		TestTrue(TEXT("root slot is null"), RootRemoved.Data->HasTypedField<EJson::Null>(TEXT("slot")));
+		TestTrue(TEXT("root slot_index is null"),
+			RootRemoved.Data->HasTypedField<EJson::Null>(TEXT("slot_index")));
 		TestTrue(TEXT("root slot_properties is null"),
 			RootRemoved.Data->HasTypedField<EJson::Null>(TEXT("slot_properties")));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGRemoveWidgetSlotBoxSizeRoundTripTest,
+	"Cortex.UMG.RemoveWidget.SlotReportBoxSize",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGRemoveWidgetSlotBoxSizeRoundTripTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexIssue299RemoveWidgetSlot;
+	FFixture Fixture(*this);
+	if (!TestTrue(TEXT("root"), Fixture.Run(TEXT("add_widget"),
+		{{TEXT("widget_class"), TEXT("VerticalBox")}, {TEXT("name"), TEXT("Root")}}).bSuccess))
+	{
+		return false;
+	}
+	if (!TestTrue(TEXT("child"), Fixture.Run(TEXT("add_widget"),
+		{{TEXT("widget_class"), TEXT("TextBlock")}, {TEXT("name"), TEXT("Child")},
+		 {TEXT("parent_name"), TEXT("Root")}}).bSuccess))
+	{
+		return false;
+	}
+	UWidget* Child = Fixture.Find(TEXT("Child"));
+	UVerticalBoxSlot* Slot = Child ? Cast<UVerticalBoxSlot>(Child->Slot) : nullptr;
+	if (!TestNotNull(TEXT("vertical box slot"), Slot))
+	{
+		return false;
+	}
+	FSlateChildSize Size;
+	Size.Value = 2.0f;
+	Size.SizeRule = ESlateSizeRule::Fill;
+	Slot->SetSize(Size);
+	Slot->SetPadding(FMargin(3.0f, 4.0f, 5.0f, 6.0f));
+
+	const FCortexCommandResult Removed = Fixture.Run(TEXT("remove_widget"), {{TEXT("widget_name"), TEXT("Child")}});
+	if (!TestTrue(TEXT("remove succeeds"), Removed.bSuccess && Removed.Data.IsValid()))
+	{
+		return false;
+	}
+	const TSharedPtr<FJsonObject>* Summary = nullptr;
+	if (TestTrue(TEXT("slot summary"),
+		Removed.Data->TryGetObjectField(TEXT("slot"), Summary) && Summary->IsValid()))
+	{
+		const TSharedPtr<FJsonObject>* SizeJson = nullptr;
+		if (TestTrue(TEXT("summary size"),
+			(*Summary)->TryGetObjectField(TEXT("size"), SizeJson) && SizeJson->IsValid()))
+		{
+			TestEqual(TEXT("summary size rule"), (*SizeJson)->GetStringField(TEXT("SizeRule")), FString(TEXT("Fill")));
+			TestEqual(TEXT("summary size value"), (*SizeJson)->GetNumberField(TEXT("Value")), 2.0);
+		}
+	}
+	const TSharedPtr<FJsonObject>* Properties = nullptr;
+	if (!TestTrue(TEXT("full slot properties"),
+		Removed.Data->TryGetObjectField(TEXT("slot_properties"), Properties) && Properties->IsValid()))
+	{
+		return false;
+	}
+	const FCortexCommandResult Restored = Fixture.AddWithSlot(TEXT("Image"), TEXT("Restored"), *Properties);
+	if (!TestTrue(TEXT("re-add with the reported box slot succeeds"), Restored.bSuccess))
+	{
+		return false;
+	}
+	UWidget* RestoredWidget = Fixture.Find(TEXT("Restored"));
+	UVerticalBoxSlot* RestoredSlot = RestoredWidget ? Cast<UVerticalBoxSlot>(RestoredWidget->Slot) : nullptr;
+	if (TestNotNull(TEXT("restored box slot"), RestoredSlot))
+	{
+		TestEqual(TEXT("restored size rule"), RestoredSlot->GetSize().SizeRule, ESlateSizeRule::Fill);
+		TestEqual(TEXT("restored size value"), RestoredSlot->GetSize().Value, 2.0f);
+		TestEqual(TEXT("restored padding"), RestoredSlot->GetPadding(), FMargin(3.0f, 4.0f, 5.0f, 6.0f));
 	}
 	return true;
 }

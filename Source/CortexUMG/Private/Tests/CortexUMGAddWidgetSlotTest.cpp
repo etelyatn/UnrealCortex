@@ -42,6 +42,19 @@ namespace CortexIssue299AddWidgetSlot
 				MakeShared<FCortexUMGCommandHandler>());
 		}
 
+
+		~FFixture()
+		{
+			if (Blueprint.IsValid())
+			{
+				if (UPackage* Package = Blueprint->GetPackage())
+				{
+					Package->ClearDirtyFlag();
+				}
+				Blueprint->MarkAsGarbage();
+				Blueprint.Reset();
+			}
+		}
 		FCortexCommandResult Add(const FString& ClassName, const FString& Name,
 			const FString& Parent = FString(), const TSharedPtr<FJsonObject>& Slot = nullptr)
 		{
@@ -183,5 +196,7 @@ bool FCortexUMGAddWidgetSlotRefusalsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("slot properties without a parent are refused"), RootResult.bSuccess);
 	TestEqual(TEXT("... as INVALID_FIELD"), RootResult.ErrorCode, FString(CortexErrorCodes::InvalidField));
 	TestNull(TEXT("the root was not created"), Second->WidgetTree->RootWidget.Get());
+	Second->MarkAsGarbage();
+	SecondPackage->MarkAsGarbage();
 	return true;
 }

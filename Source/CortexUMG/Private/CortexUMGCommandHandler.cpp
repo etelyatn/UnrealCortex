@@ -230,12 +230,11 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
         FCortexCommandInfo{ TEXT("remove_widget"), TEXT("Remove a widget and subtree; reports parent, slot_index, slot summary and the slot_properties map add_widget.slot accepts") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Required(TEXT("widget_name"), TEXT("string"), TEXT("Widget to remove")),
-        FCortexCommandInfo{ TEXT("replace_widget"), TEXT("Replace one leaf widget in place; the existing panel slot (index and every layout property) is preserved. The old name is kept unless name is given") }
+        FCortexCommandInfo{ TEXT("replace_widget"), TEXT("Replace one leaf widget in place; the old name and the existing panel slot (index and every layout property) are preserved; rename afterwards with rename_widget") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
-            .Required(TEXT("widget_name"), TEXT("string"), TEXT("Existing widget to replace"))
+            .Required(TEXT("widget_name"), TEXT("string"), TEXT("Existing leaf widget to replace"))
             .Required(TEXT("widget_class"), TEXT("string"), TEXT("Replacement widget class"))
-            .Optional(TEXT("name"), TEXT("string"), TEXT("Replacement widget name; defaults to the old name"))
-            .Optional(TEXT("keep_variable"), TEXT("boolean"), TEXT("Keep the old widget's variable flag; defaults to its current value")),
+            .Optional(TEXT("keep_variable"), TEXT("boolean"), TEXT("Set the replacement's variable flag; defaults to the old widget's value")),
         FCortexCommandInfo{ TEXT("reparent"), TEXT("Move widget to different parent") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Required(TEXT("widget_name"), TEXT("string"), TEXT("Widget to move"))

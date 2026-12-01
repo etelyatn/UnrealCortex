@@ -1005,12 +1005,6 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::ReplaceWidget(const TSharedPtr<FJs
     const FString WidgetName = Params->GetStringField(TEXT("widget_name"));
     const FString WidgetClassName = Params->GetStringField(TEXT("widget_class"));
 
-    FString RequestedName;
-    if (!Params->TryGetStringField(TEXT("name"), RequestedName) || RequestedName.IsEmpty())
-    {
-        RequestedName = WidgetName;
-    }
-
     bool bKeepVariable = false;
     const bool bHasKeepVariable = Params->HasField(TEXT("keep_variable"));
     if (bHasKeepVariable
@@ -1036,6 +1030,10 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::ReplaceWidget(const TSharedPtr<FJs
             FString::Printf(TEXT("Widget not found: %s"), *WidgetName));
     }
 
+    // The replacement takes the old widget's own name (and casing). A different name is a separate,
+    // reference-rewriting operation: umg.rename_widget after the replacement.
+    const FString RequestedName = OldWidget->GetName();
+
     UPanelWidget* ParentPanel = OldWidget->GetParent();
     const bool bIsRoot = WBP->WidgetTree->RootWidget == OldWidget;
     if (!ParentPanel && !bIsRoot)
@@ -1053,15 +1051,16 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::ReplaceWidget(const TSharedPtr<FJs
     }
 
     // A subtree replacement would silently delete the children; the caller removes or reparents them first.
-    if (const UPanelWidget* OldPanel = Cast<UPanelWidget>(OldWidget))
+    // GetChildWidgets follows named-slot content too, which a UUserWidget instance can host without being
+    // a panel.
+    TArray<UWidget*> ExistingChildren;
+    UWidgetTree::GetChildWidgets(OldWidget, ExistingChildren);
+    if (ExistingChildren.Num() > 0)
     {
-        if (OldPanel->GetChildrenCount() > 0)
-        {
-            return FCortexCommandRouter::Error(
-                CortexErrorCodes::InvalidOperation,
-                FString::Printf(TEXT("Widget '%s' has %d child widget(s); replace_widget replaces one leaf widget, not a subtree"),
-                    *WidgetName, OldPanel->GetChildrenCount()));
-        }
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidOperation,
+            FString::Printf(TEXT("Widget '%s' has %d child widget(s); replace_widget replaces one leaf widget, not a subtree"),
+                *WidgetName, ExistingChildren.Num()));
     }
 
     UClass* WidgetClass = ResolveWidgetClass(WidgetClassName);
@@ -1070,17 +1069,6 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::ReplaceWidget(const TSharedPtr<FJs
         return FCortexCommandRouter::Error(
             CortexErrorCodes::InvalidWidgetClass,
             FString::Printf(TEXT("Unknown widget class: %s"), *WidgetClassName));
-    }
-
-    const FString OldObjectName = OldWidget->GetName();
-    const bool bSameName = RequestedName.Equals(OldObjectName, ESearchCase::IgnoreCase);
-    if (!bSameName
-        && (CortexUMGUtils::WidgetNameExists(WBP->WidgetTree, RequestedName)
-            || CortexUMGUtils::WidgetNameHeldByOtherClass(WBP->WidgetTree, RequestedName, WidgetClass)))
-    {
-        return FCortexCommandRouter::Error(
-            CortexErrorCodes::WidgetNameExists,
-            FString::Printf(TEXT("Widget name already exists: %s"), *RequestedName));
     }
 
     if (!bHasKeepVariable)
@@ -1110,8 +1098,8 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::ReplaceWidget(const TSharedPtr<FJs
         OldWidget->Slot->Modify();
     }
 
-    // The old widget still holds the requested name, so the replacement starts on a unique name and is
-    // renamed after the old object moves to the transient package (the engine Designer does the same).
+    // The old widget still holds the name, so the replacement starts on a unique name and is renamed
+    // after the old object moves to the transient package (the engine Designer does the same).
     const FName TemporaryName = MakeUniqueObjectName(WBP->WidgetTree, WidgetClass, FName(*RequestedName));
     UWidget* NewWidget = WBP->WidgetTree->ConstructWidget<UWidget>(WidgetClass, TemporaryName);
     if (!NewWidget)
@@ -1143,8 +1131,9 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::ReplaceWidget(const TSharedPtr<FJs
     }
     OldWidget->Slot = nullptr;
 
+    const FName OldObjectName = OldName;
     const FName TrashName = MakeUniqueObjectName(GetTransientPackage(), OldWidget->GetClass(),
-        *FString::Printf(TEXT("TRASH_%s"), *OldObjectName));
+        *FString::Printf(TEXT("TRASH_%s"), *OldObjectName.ToString()));
     OldWidget->Rename(*TrashName.ToString(), GetTransientPackage());
     if (NewWidget->GetFName() != FName(*RequestedName))
     {
@@ -1152,17 +1141,13 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::ReplaceWidget(const TSharedPtr<FJs
         {
             return FCortexCommandRouter::Error(
                 CortexErrorCodes::InvalidOperation,
-                FString::Printf(TEXT("Failed to rename the replacement to '%s'"), *RequestedName));
+                FString::Printf(TEXT("Failed to rename the replacement to its inherited name '%s'"), *RequestedName));
         }
     }
 
     // Every source widget keeps an identity-map entry for the compiler, variable or not; keep_variable
     // only controls the Blueprint variable flag. A missing entry would fail the compiler's GUID check.
     const FName NewName = NewWidget->GetFName();
-    if (OldName != NewName)
-    {
-        WBP->OnVariableRenamed(OldName, NewName);
-    }
     NewWidget->bIsVariable = bKeepVariable;
     if (!WBP->WidgetVariableNameToGuidMap.Contains(NewName))
     {
@@ -1171,30 +1156,22 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::ReplaceWidget(const TSharedPtr<FJs
 
     FBlueprintEditorUtils::MarkBlueprintAsModified(WBP);
 
+    // The name is unchanged, so Designer property bindings keep resolving by name; the class behind it
+    // changed, so a bound property the replacement does not expose would be pruned by the next compile.
     TArray<FString> Warnings;
-    if (OldName != NewName)
+    int32 BoundProperties = 0;
+    for (const FDelegateEditorBinding& Binding : WBP->Bindings)
     {
-        int32 AffectedBindings = 0;
-        for (const UWidgetAnimation* Animation : WBP->Animations)
+        if (Binding.ObjectName == OldName.ToString())
         {
-            if (!Animation)
-            {
-                continue;
-            }
-            for (const FWidgetAnimationBinding& Binding : Animation->AnimationBindings)
-            {
-                if (!Binding.bIsRootWidget && Binding.WidgetName == OldName)
-                {
-                    ++AffectedBindings;
-                }
-            }
+            ++BoundProperties;
         }
-        if (AffectedBindings > 0)
-        {
-            Warnings.Add(FString::Printf(
-                TEXT("Widget renamed from '%s' to '%s': %d animation binding(s) still target '%s' and now resolve to nothing"),
-                *OldName.ToString(), *NewName.ToString(), AffectedBindings, *OldName.ToString()));
-        }
+    }
+    if (BoundProperties > 0)
+    {
+        Warnings.Add(FString::Printf(
+            TEXT("Widget '%s' has %d Designer property binding(s); verify the replacement class exposes the bound properties before compiling"),
+            *OldName.ToString(), BoundProperties));
     }
 
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();

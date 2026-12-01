@@ -35,16 +35,17 @@ simplest sufficient primitive and avoids drifting copies.
 
 Contract:
 
-- `asset_path`, `widget_name` (existing), `widget_class` required; `name` optional (default: the old name),
-  `keep_variable` optional (default: the old widget's flag).
-- Leaf replacement only: refusing a widget with children avoids silently deleting a subtree; the error names
-  the child count.
-- Names: when `name` differs, the old widget is renamed to the transient package and the new widget takes the
-  requested name, mirroring `remove_widget`'s name release. Variable identity moves with
-  `OnVariableRenamed` (same GUID when the name changes) or is removed/added when `keep_variable` flips.
-- Response: `replaced`, `widget_name` (old), `name`, `actual_name`, `class`, `parent`, `slot_index`,
+- `asset_path`, `widget_name` (existing), `widget_class` required; `keep_variable` optional (default: the old
+  widget's flag).
+- The replacement **inherits the old widget's name and casing**. Renaming is deliberately not an option:
+  `rename_widget` owns the reference-rewriting rename (graph variable/event references, Designer property
+  bindings, animation bindings, desired focus). This keeps `replace_widget` from silently breaking those.
+- Leaf replacement only: `UWidgetTree::GetChildWidgets` (which follows named-slot content on UserWidget
+  instances, not just panel children) must be empty; the error names the child count.
+- Variable identity: the old name's `WidgetVariableNameToGuidMap` entry is retained (the compiler requires an
+  entry for every source widget); `keep_variable` only controls `bIsVariable`.
+- Response: `replaced`, `widget_name`, `name`, `actual_name`, `class`, `parent`, `slot_index`,
   `children_removed`, `is_variable`, `slot` (summary), `slot_properties` (full editable snapshot).
-- Warnings name any animation bindings that still target the old name when `name` changes.
 - One `FScopedTransaction`; the old widget, new widget, slot, parent, tree and Blueprint are journaled.
 
 ### `add_widget` takes the same slot property map `remove_widget` returns
@@ -79,9 +80,9 @@ otherwise.
 
 ## Non-goals
 
-- Replacing a panel together with its children (the engine's Designer fill path); refused explicitly.
-- Rewriting animation bindings to a new name; the default keeps the name, and an explicit rename returns a
-  warning.
+- Replacing a panel or named-slot host together with its content; refused explicitly.
+- Renaming as part of the replacement; call `rename_widget` after the replacement, which owns reference
+  rewriting.
 - Full binding records in the all-animations mode; the compact index is the breakage check.
 
 ## Verification

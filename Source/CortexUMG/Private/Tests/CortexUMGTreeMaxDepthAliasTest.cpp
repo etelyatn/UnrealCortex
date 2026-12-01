@@ -102,5 +102,7 @@ bool FCortexUMGGetTreeMaxDepthAliasTest::RunTest(const FString& Parameters)
 		Params->SetStringField(TEXT("max_depth"), TEXT("deep"));
 	});
 	TestFalse(TEXT("a non-numeric max_depth is refused"), BadAlias.bSuccess);
+	Blueprint->MarkAsGarbage();
+	Package->MarkAsGarbage();
 	return true;
 }

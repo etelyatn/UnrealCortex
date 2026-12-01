@@ -56,14 +56,15 @@ then the implementation lands, then evidence, docs, version bump, review and PR.
 
 ### 4. `replace_widget`
 
-- Validate: old widget exists; it has no children; class resolves; the requested name is free when it differs
-  from the old name.
-- `InitializeLegacyIdentityMap` first. Construct the replacement (a unique temporary name when the requested
-  name is still held by the old widget), journal tree/parent/old widget/slot/new widget, then
+- Validate: old widget exists; `UWidgetTree::GetChildWidgets` returns nothing (panels and named-slot content);
+  class resolves.
+- `InitializeLegacyIdentityMap` first. Construct the replacement on a unique temporary name (the old widget
+  still holds the inherited one), journal tree/parent/old widget/slot/new widget, then
   `Parent->ReplaceChildAt(Index, NewWidget)` or move `RootWidget`. Clear the old widget's `Slot` pointer,
-  rename the old widget into the transient package, rename the new widget to the requested name.
-- Identity map: `OnVariableRenamed(Old, New)` when the name changes, then apply `keep_variable`.
-- Warnings list animation bindings that still target the old name after an explicit rename.
+  rename the old widget into the transient package, rename the new widget to the old widget's exact name.
+- Identity map: retain the inherited name's GUID; `keep_variable` only sets `bIsVariable` (the compiler needs a
+  map entry for every source widget).
+- Renaming is not part of this command; use `rename_widget` afterwards so references are rewritten.
 - Response: `replaced`, names, class, parent, slot index, `children_removed` (0), `is_variable`, `slot`,
   `slot_properties`.
 
