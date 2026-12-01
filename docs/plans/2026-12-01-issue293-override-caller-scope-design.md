@@ -31,10 +31,11 @@ Neither field is wrong about the declaring function; both are wrong about the re
 A loaded call node is reported only when its dispatch scope is the removed Blueprint's class or a subclass of it:
 
 - A normal `UK2Node_CallFunction`: the self-context scope is the owning Blueprint's class; an external call's scope
-  is its `FunctionReference` target class. The Blueprint editor always names the declaring class in an external
-  function reference, even when the call is made through an owner's reference typed as the overriding Blueprint, so
-  the class of the pin linked into the self pin is also consulted. A call in the Blueprint itself, in a subclass, or
-  in another Blueprint through a reference typed as the Blueprint (or a subclass) qualifies.
+  is its `FunctionReference` target class. When a pin is linked into the call's self pin, that linked class is the
+  dispatch class instead: the Blueprint editor always names the declaring class in an external function reference,
+  and a Blueprint below the declaring class gets a self-context reference even when the call is made through a
+  target-typed reference. A call in the Blueprint itself, in a subclass, or in another Blueprint through a reference
+  typed as the Blueprint (or a subclass) qualifies.
 - A `UK2Node_CallParentFunction`: the dispatch class is the owning Blueprint's direct parent class, not the
   declaring class. Only a parent call in a subclass whose parent chain falls into the removed Blueprint's class
   qualifies (the common subclass-calls-parent case); the Blueprint's own `Call Parent` leaves its override and is
