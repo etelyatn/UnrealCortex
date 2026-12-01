@@ -791,10 +791,11 @@ def test_core_router_dispatches_normal_commands_via_tcp():
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
-def test_wait_ready_non_finite_timeout_falls_back_to_default_window(bad):
+@pytest.mark.parametrize("name", ["timeout", "timeout_s"])
+def test_wait_ready_non_finite_timeout_falls_back_to_default_window(bad, name):
     from cortex_mcp.tools.routers import _dispatch_timeout
 
-    assert _dispatch_timeout("editor.wait_ready", {"timeout": bad}) == 150.0
+    assert _dispatch_timeout("editor.wait_ready", {name: bad}) == 150.0
 
 
 @pytest.mark.parametrize(
@@ -802,6 +803,7 @@ def test_wait_ready_non_finite_timeout_falls_back_to_default_window(bad):
     [
         ("wait_ready", {}, 150.0),
         ("wait_ready", {"timeout": 300}, 330.0),
+        ("wait_ready", {"timeout_s": 300}, 330.0),
         ("live_coding_compile", {}, 1830.0),
     ],
 )
