@@ -130,10 +130,11 @@ TArray<FCortexCommandInfo> ReflectCommandInfos()
 			.Required(TEXT("symbol"), TEXT("string"), TEXT("Symbol name to search for"))
 			.Optional(TEXT("class_name"), TEXT("string"), TEXT("Restrict search to a class context"))
 			.Optional(TEXT("scope"), TEXT("string"), TEXT("Search scope"))
-			.Optional(TEXT("deep_scan"), TEXT("boolean"), TEXT("Scan Blueprint bytecode for references"))
+			.Optional(TEXT("deep_scan"), TEXT("boolean"), TEXT("Load and inspect unloaded Blueprint candidates (default false; skipped candidates are reported in not_scanned)"))
 			.Optional(TEXT("path_filter"), TEXT("string"), TEXT("Restrict matches to a path prefix"))
 			.Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum usage results to return"))
-			.Optional(TEXT("max_blueprints"), TEXT("number"), TEXT("Maximum Blueprints to inspect during deep scans")),
+			.Optional(TEXT("max_blueprints"), TEXT("number"), TEXT("Maximum candidate Blueprints to inspect in any scan mode (default 50); unscanned candidates are reported in not_scanned"))
+			.Optional(TEXT("not_scanned_limit"), TEXT("number"), TEXT("Maximum unscanned asset paths to list in not_scanned.paths (default 20; not_scanned.count is always the full number)")),
 		FCortexCommandInfo{ TEXT("search"), TEXT("Search classes by pattern") }
 			.Required(TEXT("pattern"), TEXT("string"), TEXT("Class-name pattern to search for"))
 			.Optional(TEXT("query"), TEXT("string"), TEXT("Alias for pattern"))

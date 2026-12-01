@@ -111,3 +111,84 @@ class TestBuildRecommendation:
         rec = _build_recommendation(6, {"high": 2, "medium": 3, "low": 1}, "Bar")
         assert "2 high-risk" in rec
         assert "3 medium-risk" in rec
+
+
+class TestImpactAnalysisNativeCoverage:
+    """impact_analysis reports the native find_usages coverage instead of re-deriving it."""
+
+    class _FakeMCP:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+
+            return register
+
+    class _Connection:
+        def __init__(self, payload):
+            self.payload = payload
+            self.calls = []
+
+        def send_command_cached(self, command, params, ttl=120):
+            self.calls.append((command, params))
+            return self.payload
+
+    def _run(self, payload):
+        import json
+
+        from reflect.impact import register_reflect_impact_tools
+
+        mcp = self._FakeMCP()
+        connection = self._Connection(payload)
+        register_reflect_impact_tools(mcp, connection)
+        result = json.loads(
+            mcp.tools["impact_analysis"](
+                target_class="ACharacter", symbol="JumpMaxHoldTime", deep_scan=True
+            )
+        )
+        return result, connection
+
+    def test_partial_coverage_uses_native_fields(self):
+        paths = [f"/Game/UI/WBP_{index}.WBP_{index}" for index in range(20)]
+        message = (
+            "Scanned 50 of 440 candidate Blueprints; the result is not exhaustive. "
+            "390 unloaded Blueprints were skipped; pass deep_scan=true to inspect them."
+        )
+        result, connection = self._run(
+            {
+                "success": True,
+                "data": {
+                    "blueprints_scanned": 50,
+                    "coverage": "partial",
+                    "coverage_message": message,
+                    "not_scanned": {"count": 390, "paths": paths, "paths_truncated": True},
+                    "usages": [],
+                },
+            }
+        )
+
+        assert connection.calls[0][0] == "reflect.find_usages"
+        assert result["summary"]["scan_coverage"] == "partial"
+        assert result["summary"]["unscanned_count"] == 390
+        assert result["not_scanned"]["reason"] == message
+        assert result["not_scanned"]["paths"] == paths
+        assert result["not_scanned"]["paths_truncated"] is True
+
+    def test_complete_coverage_omits_not_scanned(self):
+        result, _ = self._run(
+            {
+                "success": True,
+                "data": {
+                    "blueprints_scanned": 12,
+                    "coverage": "complete",
+                    "not_scanned": {"count": 0, "paths": [], "paths_truncated": False},
+                    "usages": [],
+                },
+            }
+        )
+
+        assert result["summary"]["scan_coverage"] == "complete"
+        assert "not_scanned" not in result
