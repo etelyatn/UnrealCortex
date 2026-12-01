@@ -54,6 +54,21 @@ class ACortexBPAdoptOtherActorParent : public AActor
 	GENERATED_BODY()
 };
 
+/** Native parent whose Transient object property replaces a same-named (unexposed) Blueprint variable. */
+UCLASS(Blueprintable)
+class ACortexBPTransientParent : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(Transient, BlueprintReadWrite)
+	TObjectPtr<UObject> RuntimeRef;
+
+	/** Same, for a Blueprint variable that was exposed to the editor and the snapshot. */
+	UPROPERTY(Transient, BlueprintReadWrite)
+	TObjectPtr<UObject> ExposedRuntimeRef;
+};
+
 /** Non-actor parent: placed-instance tests without a world. */
 UCLASS(Blueprintable)
 class UCortexBPAdoptObjectParent : public UObject

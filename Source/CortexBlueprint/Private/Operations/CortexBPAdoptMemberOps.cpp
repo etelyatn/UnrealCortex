@@ -1454,11 +1454,16 @@ namespace
 				}
 				if (!Mapping.bRename && Mapping.TypeMatch == TEXT("exact") && bTransferDefault)
 				{
-					const TSharedPtr<FJsonObject> Member = FindDifference(TEXT("cdo"), Mapping.NativeProperty);
-					if (Member.IsValid() && Member->GetStringField(TEXT("kind")) != TEXT("moved"))
+					// A transient member is runtime state, not a persisted default, so the snapshot cannot move it (#291).
+					const FProperty* TransientMember = Target->GeneratedClass ? FindFProperty<FProperty>(Target->GeneratedClass, *Mapping.NativeProperty) : nullptr;
+					if (TransientMember == nullptr || !TransientMember->HasAnyPropertyFlags(CPF_Transient))
 					{
-						OutError = FString::Printf(TEXT("The CDO value of '%s' did not survive the move (%s)"), *Mapping.NativeProperty, *Member->GetStringField(TEXT("kind")));
-						return false;
+						const TSharedPtr<FJsonObject> Member = FindDifference(TEXT("cdo"), Mapping.NativeProperty);
+						if (Member.IsValid() && Member->GetStringField(TEXT("kind")) != TEXT("moved"))
+						{
+							OutError = FString::Printf(TEXT("The CDO value of '%s' did not survive the move (%s)"), *Mapping.NativeProperty, *Member->GetStringField(TEXT("kind")));
+							return false;
+						}
 					}
 				}
 			}

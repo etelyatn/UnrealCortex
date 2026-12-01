@@ -1066,6 +1066,46 @@ bool FCortexBPRemoveInterfaceHashOnlyApplyTest::RunTest(const FString& Parameter
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPRemoveInterfaceCompileFlagHashTest,
+	"Cortex.Blueprint.ClassSettings.RemoveInterface.CompileFlagIndependentHash",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** Issue 291: the validation hash covers the asset state and plan, not the execution-only compile flag. */
+bool FCortexBPRemoveInterfaceCompileFlagHashTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	CORTEX_RI122_USE_HELPERS
+	FScope Scope;
+
+	UBlueprint* Interface = MakeInterface(Scope, TEXT("BPI_RemoveCompileHash"));
+	FImplementer Impl;
+	if (!TestNotNull(TEXT("Interface"), Interface) || !TestNotNull(TEXT("Interface class"), Interface->GeneratedClass.Get())
+		|| !TestTrue(TEXT("Implementer"), MakeImplementer(Scope, Interface, TEXT("BP_RemoveCompileHash"), Impl)))
+	{
+		return false;
+	}
+	UBlueprint* Blueprint = Impl.Blueprint;
+	const TSharedPtr<FJsonObject> Base = MakeParams(Blueprint, Interface);
+
+	const FCortexCommandResult WithCompile = FCortexBPClassSettingsOps::RemoveInterface(WithFlags(Base, true, true, true));
+	const FCortexCommandResult WithoutCompile = FCortexBPClassSettingsOps::RemoveInterface(WithFlags(Base, true, true, false));
+	if (!TestTrue(TEXT("Preview with compile succeeds"), WithCompile.bSuccess)
+		|| !TestTrue(TEXT("Preview without compile succeeds"), WithoutCompile.bSuccess)
+		|| !TestTrue(TEXT("Preview data"), WithCompile.Data.IsValid() && WithoutCompile.Data.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("The validation hash is independent of the compile flag"),
+		StringField(WithCompile.Data, TEXT("validation_hash")), StringField(WithoutCompile.Data, TEXT("validation_hash")));
+
+	// The reported flow: a dry run that left compile at its default authorizes the apply with compile:false.
+	const FCortexCommandResult Applied = FCortexBPClassSettingsOps::RemoveInterface(ApplyFrom(Base, WithCompile, true, false));
+	TestTrue(FString::Printf(TEXT("Apply with a different compile flag succeeds: [%s] %s"), *Applied.ErrorCode, *Applied.ErrorMessage), Applied.bSuccess);
+	TestEqual(TEXT("The interface is gone"), Blueprint->ImplementedInterfaces.Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPRemoveInterfaceRetainedKindsTest,
 	"Cortex.Blueprint.ClassSettings.RemoveInterface.RetainedKinds",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

@@ -826,7 +826,10 @@ FCortexCommandResult FCortexBPReparentOps::Execute(const TSharedPtr<FJsonObject>
 				OutError = FString::Printf(TEXT("The snapshot does not show variable '%s' removed"), *Name);
 				return false;
 			}
-			if (bCompiled)
+			// A transient member is runtime state, not a persisted default: the snapshot does not record it,
+			// so its absence/presence on one side is not a lost value (#291).
+			const FProperty* TransientMember = Target->GeneratedClass ? Target->GeneratedClass->FindPropertyByName(FName(*Name)) : nullptr;
+			if (bCompiled && !(TransientMember != nullptr && TransientMember->HasAnyPropertyFlags(CPF_Transient)))
 			{
 				// The default must have moved to the native member with its value intact.
 				const TSharedPtr<FJsonObject> Member = FindDifference(State->Differences, TEXT("cdo"), Name);
