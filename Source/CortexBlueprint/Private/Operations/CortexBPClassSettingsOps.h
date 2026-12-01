@@ -24,6 +24,7 @@ public:
 	 * Params: asset_path (string), interface_path (string), preserve_implementations (bool, required: true keeps function
 	 *         graphs as ordinary functions and events as custom events, false accepts the loss), dry_run (bool, default false),
 	 *         compile (bool, default true), expected_fingerprint + expected_validation_hash (required to apply; read from a dry run).
+	 *         The validation hash covers the asset state and plan, not the compile flag.
 	 * Apply verifies the predicted disposition on the live graphs before compiling and restores explicitly on a mismatch.
 	 */
 	static FCortexCommandResult RemoveInterface(const TSharedPtr<FJsonObject>& Params);
