@@ -7,7 +7,7 @@ Request: https://github.com/etelyatn/UnrealCortex/issues/291, reported by @etely
 1. A Blueprint object variable that a native `UPROPERTY(Transient)` member replaces no longer fails the `blueprint.reparent` or `blueprint.adopt_native_member` readback. The readback does not require a persisted CDO default to move into a transient member; the `variables` section still proves the Blueprint variable was removed.
 2. `blueprint.remove_interface` returns the same `validation_hash` for the same asset state and plan regardless of the execution-only `compile` flag. A dry run that left `compile` at its default authorizes an apply with `compile:false`; asset drift still invalidates the hash.
 
-Out of scope: the generic recovery behavior when a rollback cannot be verified (the asset stays `blocked` by the existing mutation guard). Issue 291 points that clause at #284, which remains open. The local reproduction of this report restored cleanly and did not block; removing the false readback removes the path that led to the reported block.
+The generic recovery behavior when a rollback cannot be verified is tracked by #284 and was resolved by the merged PR #302 (clear-recovery-block without a reload). This candidate merges it; the local reproduction of this report restored cleanly and did not block, and removing the false readback removes the path that led to the reported block.
 
 ## Source basis
 
