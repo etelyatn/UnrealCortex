@@ -3,6 +3,7 @@
 #include "Misc/PackageName.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "HAL/FileManager.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "GameFramework/Actor.h"
@@ -11,6 +12,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "UObject/Class.h"
 #include "UObject/Package.h"
+#include "UObject/ObjectSaveContext.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectHash.h"
@@ -615,6 +617,170 @@ bool FCortexBPSetClassDefaultsSuccessTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Get after set should succeed"), GetResult.bSuccess);
 
 	CleanupTestBlueprint(AssetPath);
+	return true;
+}
+
+namespace
+{
+	// Counts the package saves of one fixture package while it is alive.
+	struct FCortexBPSaveEventCounter
+	{
+		explicit FCortexBPSaveEventCounter(const UPackage* InPackage)
+			: Package(InPackage)
+		{
+			Handle = UPackage::PackageSavedWithContextEvent.AddLambda(
+				[this](const FString&, UPackage* Saved, FObjectPostSaveContext)
+				{
+					if (Saved == Package)
+					{
+						++Count;
+					}
+				});
+		}
+
+		~FCortexBPSaveEventCounter()
+		{
+			UPackage::PackageSavedWithContextEvent.Remove(Handle);
+		}
+
+		const UPackage* Package = nullptr;
+		FDelegateHandle Handle;
+		int32 Count = 0;
+	};
+
+	// Removes a file a failing (pre-fix) run may have written for an in-memory fixture package.
+	void DeleteSaveDefaultFixtureFile(const FString& AssetPath)
+	{
+		const FString PackageName = FPackageName::ObjectPathToPackageName(AssetPath);
+		IFileManager::Get().Delete(
+			*FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension()),
+			false, true, true);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPSetClassDefaultsDefaultLeavesUnsavedTest,
+	"Cortex.Blueprint.ClassDefaults.Set.DefaultLeavesUnsaved",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexBPSetClassDefaultsDefaultLeavesUnsavedTest::RunTest(const FString& Parameters)
+{
+	FEchoScopedFixture Fixture;
+	AActor* CDO = Cast<AActor>(Fixture.Create(AActor::StaticClass(), EchoFixtureUniquePath(TEXT("SaveDefault"))));
+	TestNotNull(TEXT("fixture CDO exists"), CDO);
+	if (!CDO)
+	{
+		return false;
+	}
+	UPackage* Package = Fixture.Blueprint->GetOutermost();
+	Package->SetDirtyFlag(false);
+	FCortexBPSaveEventCounter Saves(Package);
+
+	// No save flag: the documented default writes nothing to disk.
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), Fixture.AssetPath);
+	TSharedPtr<FJsonObject> Properties = MakeShared<FJsonObject>();
+	Properties->SetNumberField(TEXT("InitialLifeSpan"), 9.0);
+	Params->SetObjectField(TEXT("properties"), Properties);
+
+	FCortexBPCommandHandler Handler;
+	const FCortexCommandResult Result = Handler.Execute(TEXT("set_class_defaults"), Params);
+	TestTrue(TEXT("set_class_defaults without save succeeds"), Result.bSuccess);
+	bool bSaved = true;
+	TestTrue(TEXT("response reports saved"), Result.Data.IsValid() && Result.Data->TryGetBoolField(TEXT("saved"), bSaved));
+	TestFalse(TEXT("saved is false when save is not passed"), bSaved);
+	TestEqual(TEXT("package is not saved when save is not passed"), Saves.Count, 0);
+	TestTrue(TEXT("unsaved change leaves the package dirty"), Package->IsDirty());
+	const AActor* NewCDO = Cast<AActor>(Fixture.Blueprint->GeneratedClass->GetDefaultObject());
+	TestEqual(TEXT("class default applied in memory"), NewCDO ? NewCDO->InitialLifeSpan : 0.0f, 9.0f);
+
+	DeleteSaveDefaultFixtureFile(Fixture.AssetPath);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPSetClassDefaultsRefusalRestoresPackageTest,
+	"Cortex.Blueprint.ClassDefaults.Set.RefusalRestoresPackage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexBPSetClassDefaultsRefusalRestoresPackageTest::RunTest(const FString& Parameters)
+{
+	FEchoScopedFixture Fixture;
+	AActor* CDO = Cast<AActor>(Fixture.Create(AActor::StaticClass(), EchoFixtureUniquePath(TEXT("SaveRefusal"))));
+	TestNotNull(TEXT("fixture CDO exists"), CDO);
+	if (!CDO)
+	{
+		return false;
+	}
+	const float OriginalLifeSpan = CDO->InitialLifeSpan;
+	UPackage* Package = Fixture.Blueprint->GetOutermost();
+	Package->SetDirtyFlag(false);
+	FCortexBPSaveEventCounter Saves(Package);
+	FCortexBPCommandHandler Handler;
+
+	// The first property is applied, the second is refused: the whole request rolls back.
+	TSharedPtr<FJsonObject> Properties = MakeShared<FJsonObject>();
+	Properties->SetNumberField(TEXT("InitialLifeSpan"), OriginalLifeSpan + 7.0);
+	Properties->SetNumberField(TEXT("RootComponent"), 123.0);
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), Fixture.AssetPath);
+	Params->SetObjectField(TEXT("properties"), Properties);
+	const FCortexCommandResult Refused = Handler.Execute(TEXT("set_class_defaults"), Params);
+	TestFalse(TEXT("type mismatch refuses the request"), Refused.bSuccess);
+	TestEqual(TEXT("refusal code"), Refused.ErrorCode, CortexErrorCodes::TypeMismatch);
+	bool bRefusedSaved = true;
+	TestTrue(TEXT("refusal reports saved"),
+		Refused.ErrorDetails.IsValid() && Refused.ErrorDetails->TryGetBoolField(TEXT("saved"), bRefusedSaved));
+	TestFalse(TEXT("refusal saved is false"), bRefusedSaved);
+	TestFalse(TEXT("refusal leaves the package as clean as before"), Package->IsDirty());
+	const AActor* AfterCDO = Cast<AActor>(Fixture.Blueprint->GeneratedClass->GetDefaultObject());
+	TestEqual(TEXT("refusal rolls the applied property back"), AfterCDO ? AfterCDO->InitialLifeSpan : -1.0f, OriginalLifeSpan);
+
+	// A guarded request refused by its stale fingerprint states the same.
+	TSharedPtr<FJsonObject> StaleParams = MakeShared<FJsonObject>(*Params);
+	StaleParams->SetObjectField(TEXT("expected_fingerprint"), MakeShared<FJsonObject>());
+	const FCortexCommandResult Stale = Handler.Execute(TEXT("set_class_defaults"), StaleParams);
+	TestEqual(TEXT("stale fingerprint refusal code"), Stale.ErrorCode, CortexErrorCodes::StalePrecondition);
+	bool bStaleSaved = true;
+	TestTrue(TEXT("stale refusal reports saved"),
+		Stale.ErrorDetails.IsValid() && Stale.ErrorDetails->TryGetBoolField(TEXT("saved"), bStaleSaved));
+	TestFalse(TEXT("stale refusal saved is false"), bStaleSaved);
+
+	// Every batch item states whether its package was saved, including a refused one.
+	TSharedPtr<FJsonObject> Item = MakeShared<FJsonObject>();
+	Item->SetStringField(TEXT("target"), Fixture.AssetPath);
+	Item->SetObjectField(TEXT("properties"), Properties);
+	TSharedPtr<FJsonObject> BatchParams = MakeShared<FJsonObject>();
+	BatchParams->SetArrayField(TEXT("items"), { MakeShared<FJsonValueObject>(Item) });
+	const FCortexCommandResult Batch = Handler.Execute(TEXT("set_class_defaults"), BatchParams);
+	TestFalse(TEXT("refused batch item fails the batch"), Batch.bSuccess);
+	const TArray<TSharedPtr<FJsonValue>>* PerItem = nullptr;
+	const TSharedPtr<FJsonObject> BatchData = Batch.ErrorDetails.IsValid() ? Batch.ErrorDetails : Batch.Data;
+	TestTrue(TEXT("batch lists per_item"),
+		BatchData.IsValid() && BatchData->TryGetArrayField(TEXT("per_item"), PerItem) && PerItem != nullptr && PerItem->Num() == 1);
+	if (PerItem != nullptr && PerItem->Num() == 1)
+	{
+		bool bItemSaved = true;
+		TestTrue(TEXT("refused batch item reports saved"), (*PerItem)[0]->AsObject()->TryGetBoolField(TEXT("saved"), bItemSaved));
+		TestFalse(TEXT("refused batch item saved is false"), bItemSaved);
+	}
+	TestFalse(TEXT("batch refusal leaves the package as clean as before"), Package->IsDirty());
+
+	// A malformed batch is refused before any item runs.
+	TSharedPtr<FJsonObject> MalformedParams = MakeShared<FJsonObject>();
+	MalformedParams->SetStringField(TEXT("items"), TEXT("not-an-array"));
+	const FCortexCommandResult Malformed = Handler.Execute(TEXT("set_class_defaults"), MalformedParams);
+	TestEqual(TEXT("malformed batch refusal code"), Malformed.ErrorCode, CortexErrorCodes::InvalidField);
+	bool bMalformedSaved = true;
+	TestTrue(TEXT("malformed batch refusal reports saved"),
+		Malformed.ErrorDetails.IsValid() && Malformed.ErrorDetails->TryGetBoolField(TEXT("saved"), bMalformedSaved));
+	TestFalse(TEXT("malformed batch refusal saved is false"), bMalformedSaved);
+	TestEqual(TEXT("no refusal saves the package"), Saves.Count, 0);
+
+	DeleteSaveDefaultFixtureFile(Fixture.AssetPath);
 	return true;
 }
 

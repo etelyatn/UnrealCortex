@@ -321,10 +321,14 @@ namespace
 			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
 			Entry->SetStringField(TEXT("target"), ItemResult.Target);
 			Entry->SetBoolField(TEXT("success"), ItemResult.Result.bSuccess);
+			// Every item states whether its package was saved; a refused or unwritten item never saves.
+			bool bItemSaved = false;
 			if (ItemResult.Result.Data.IsValid())
 			{
 				Entry->SetObjectField(TEXT("data"), ItemResult.Result.Data);
+				ItemResult.Result.Data->TryGetBoolField(TEXT("saved"), bItemSaved);
 			}
+			Entry->SetBoolField(TEXT("saved"), bItemSaved);
 			if (!ItemResult.Result.ErrorCode.IsEmpty())
 			{
 				Entry->SetStringField(TEXT("error_code"), ItemResult.Result.ErrorCode);
@@ -356,6 +360,20 @@ namespace
 		}
 
 		return FCortexCommandRouter::Error(BatchResult.ErrorCode, BatchResult.ErrorMessage, Data);
+	}
+
+	// A refused request never saves; its error details say so.
+	static FCortexCommandResult WithRefusalUnsaved(FCortexCommandResult Result)
+	{
+		if (!Result.bSuccess)
+		{
+			if (!Result.ErrorDetails.IsValid())
+			{
+				Result.ErrorDetails = MakeShared<FJsonObject>();
+			}
+			Result.ErrorDetails->SetBoolField(TEXT("saved"), false);
+		}
+		return Result;
 	}
 
 	static bool ShouldExposePropertyForDiscovery(const FProperty* Property)
@@ -2212,7 +2230,7 @@ FCortexCommandResult FCortexBPClassDefaultsOps::SetClassDefaults(const TSharedPt
 		FCortexCommandResult ParseError;
 		if (!FCortexBatchMutation::ParseRequest(Params, TEXT("asset_path"), Request, ParseError))
 		{
-			return ParseError;
+			return WithRefusalUnsaved(ParseError);
 		}
 
 		return MakeClassDefaultsBatchCommandResult(FCortexBatchMutation::Run(
@@ -2221,6 +2239,13 @@ FCortexCommandResult FCortexBPClassDefaultsOps::SetClassDefaults(const TSharedPt
 			CommitBatchSetClassDefaults));
 	}
 
+	// Every single-target response states whether the package was saved (a batch reports it per item).
+	// A refusal never saves: the package is left as it was before the request.
+	return WithRefusalUnsaved(SetSingleClassDefaults(Params));
+}
+
+FCortexCommandResult FCortexBPClassDefaultsOps::SetSingleClassDefaults(const TSharedPtr<FJsonObject>& Params)
+{
 	if (Params.IsValid() && Params->HasField(TEXT("expected_fingerprint")))
 	{
 		TSharedPtr<FJsonObject> RequestParams = Params;
@@ -2283,7 +2308,8 @@ FCortexCommandResult FCortexBPClassDefaultsOps::SetClassDefaults(const TSharedPt
 	bool bCompile = true;
 	Params->TryGetBoolField(TEXT("compile"), bCompile);
 
-	bool bSave = true;
+	// Not saved unless asked: the change stays in memory and the package dirty.
+	bool bSave = false;
 	Params->TryGetBoolField(TEXT("save"), bSave);
 
 	bool bResyncEmbedded = false;
@@ -2337,6 +2363,9 @@ FCortexCommandResult FCortexBPClassDefaultsOps::SetClassDefaults(const TSharedPt
 		FScopedTransaction Transaction(FText::FromString(
 			FString::Printf(TEXT("Cortex: Set Class Defaults on %s"), *Blueprint->GetName())));
 
+		// A refused request rolls every applied value back and leaves the package as dirty as it was.
+		UPackage* TargetPackage = Blueprint->GetOutermost();
+		const bool bPackageWasDirty = TargetPackage->IsDirty();
 		CDO->Modify();
 		struct FAppliedPropertyChange
 		{
@@ -2349,13 +2378,15 @@ FCortexCommandResult FCortexBPClassDefaultsOps::SetClassDefaults(const TSharedPt
 		};
 		TArray<FAppliedPropertyChange> AppliedChanges;
 
-		const auto RollbackAppliedChanges = [&AppliedChanges, CDO]()
+		const auto RollbackAppliedChanges = [&AppliedChanges, CDO, TargetPackage, bPackageWasDirty]()
 		{
+			bool bAllRestored = true;
 			for (int32 Index = AppliedChanges.Num() - 1; Index >= 0; --Index)
 			{
 				FAppliedPropertyChange& Change = AppliedChanges[Index];
 				if (!Change.Property || !Change.ValuePtr)
 				{
+					bAllRestored = false;
 					continue;
 				}
 
@@ -2367,17 +2398,20 @@ FCortexCommandResult FCortexBPClassDefaultsOps::SetClassDefaults(const TSharedPt
 
 				if (!Change.PreviousValue.IsValid())
 				{
+					bAllRestored = false;
 					continue;
 				}
 
 				TArray<FString> RestoreWarnings;
-				FCortexSerializer::JsonToProperty(
+				bAllRestored &= FCortexSerializer::JsonToProperty(
 					Change.PreviousValue,
 					Change.Property,
 					Change.ValuePtr,
 					CDO,
 					RestoreWarnings);
 			}
+			// Only a verified rollback returns the package to its previous state; otherwise it stays dirty.
+			TargetPackage->SetDirtyFlag(bPackageWasDirty || !bAllRestored);
 		};
 
 		for (const auto& Entry : (*PropertiesObject)->Values)
