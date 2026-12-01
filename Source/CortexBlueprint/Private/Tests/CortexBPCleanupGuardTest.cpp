@@ -136,7 +136,7 @@ bool FCortexBPCleanupGuardedCdoOrderTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("Reparented"), Result.Data->GetBoolField(TEXT("reparented")));
 			TestEqual(TEXT("Engine adoption reported"), ReadStrings(Result.Data, TEXT("adopted_by_engine")), TArray<FString>{TEXT("bPowerOn")});
-			TestEqual(TEXT("Adopted variable removed"), ReadStrings(Result.Data, TEXT("removed_variables")), TArray<FString>{TEXT("bPowerOn")});
+			TestEqual(TEXT("Adopted variable is not reported as removed"), ReadStrings(Result.Data, TEXT("removed_variables")), TArray<FString>());
 			for (const FString& Warning : ReadStrings(Result.Data, TEXT("warnings")))
 			{
 				TestFalse(TEXT("No 'not found, skipped' warning"), Warning.Contains(TEXT("not found")));
