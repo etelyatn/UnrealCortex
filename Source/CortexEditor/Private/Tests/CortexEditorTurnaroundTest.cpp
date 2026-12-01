@@ -117,6 +117,40 @@ bool FCortexEditorWaitReadyTest::RunTest(const FString& Parameters)
 		ExpectInvalid(TEXT("reopen_assets entry that is not a string"), NumberAsset);
 	}
 
+	// #305 item 4: timeout_s is accepted as an alias of timeout; both at once are ambiguous.
+	{
+		TSharedPtr<FJsonObject> AliasParams = MakeShared<FJsonObject>();
+		AliasParams->SetNumberField(TEXT("timeout_s"), 2.0);
+		const TSharedRef<FDeferredResponse> AliasResponse = MakeShared<FDeferredResponse>();
+		const FCortexCommandResult Alias = FCortexEditorTurnaroundOps::WaitReadyWithProbe(
+			AliasParams,
+			[](FString& Blocker) { Blocker = TEXT("probe says not yet"); return false; },
+			0.05f,
+			[AliasResponse](FCortexCommandResult Result) { AliasResponse->Result = MoveTemp(Result); });
+		TestTrue(TEXT("a not-ready editor defers the timeout_s wait"), Alias.bIsDeferred);
+		TestTrue(TEXT("timeout_s sets the wait budget, not the 120 s default"),
+			Alias.DeferredTimeoutSeconds >= 2.0 && Alias.DeferredTimeoutSeconds < 30.0);
+
+		TSharedPtr<FJsonObject> BothParams = MakeShared<FJsonObject>();
+		BothParams->SetNumberField(TEXT("timeout"), 1.0);
+		BothParams->SetNumberField(TEXT("timeout_s"), 1.0);
+		const FCortexCommandResult Both = Handler->Execute(TEXT("wait_ready"), BothParams);
+		TestFalse(TEXT("timeout and timeout_s together are refused"), Both.bSuccess);
+		TestEqual(TEXT("both names code"), Both.ErrorCode, CortexErrorCodes::InvalidField);
+
+		TSharedPtr<FJsonObject> ZeroAlias = MakeShared<FJsonObject>();
+		ZeroAlias->SetNumberField(TEXT("timeout_s"), 0.0);
+		const FCortexCommandResult Zero = Handler->Execute(TEXT("wait_ready"), ZeroAlias);
+		TestFalse(TEXT("timeout_s 0 is refused"), Zero.bSuccess);
+		TestEqual(TEXT("timeout_s 0 code"), Zero.ErrorCode, CortexErrorCodes::InvalidField);
+
+		TSharedPtr<FJsonObject> CapAlias = MakeShared<FJsonObject>();
+		CapAlias->SetNumberField(TEXT("timeout_s"), 3601.0);
+		const FCortexCommandResult Cap = Handler->Execute(TEXT("wait_ready"), CapAlias);
+		TestFalse(TEXT("timeout_s above the cap is refused"), Cap.bSuccess);
+		TestEqual(TEXT("timeout_s above the cap code"), Cap.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+
 	// A resident asset (registered, not on disk) to reopen, and one that does not exist.
 	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
 	const FString PackageName = FString::Printf(TEXT("/Game/Temp/WaitReady_%s/Reopened"), *Suffix);

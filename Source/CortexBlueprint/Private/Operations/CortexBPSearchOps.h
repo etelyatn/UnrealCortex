@@ -8,7 +8,7 @@ class UBlueprint;
 class FCortexBPSearchOps
 {
 public:
-	/** Search a Blueprint for matching values across pins, class defaults, and widget tree. */
+	/** Search a Blueprint for matching values across pins, nodes, class defaults, and widget tree. */
 	static FCortexCommandResult Search(const TSharedPtr<FJsonObject>& Params);
 
 private:
@@ -26,11 +26,14 @@ private:
 		FString Key;
 	};
 
-	static void SearchGraphPins(
+	/** Pin defaults (pins) and node names/titles (nodes) of the graph tree, in one tree walk. */
+	static void SearchGraphContents(
 		UBlueprint* Blueprint,
 		const FString& Query,
 		bool bCaseSensitive,
 		int32 MaxResults,
+		bool bSearchPins,
+		bool bSearchNodes,
 		TArray<FSearchMatch>& OutMatches,
 		TArray<FString>& OutCutParentGuids);
 

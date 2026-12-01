@@ -80,7 +80,12 @@ def _dispatch_timeout(qualified: str, params: dict) -> float | None:
     if qualified in _LONG_SYNCHRONOUS_COMMANDS:
         return _LONG_SYNCHRONOUS_WINDOW
     if qualified == "editor.wait_ready":
-        return _requested_seconds(params.get("timeout"), _WAIT_READY_DEFAULT_SECONDS) + _DEFERRED_TIMEOUT_MARGIN
+        # `timeout_s` is the wrapper's receive-window name; callers who put it inside params mean the
+        # same readiness budget as `timeout` (#305).
+        budget = params.get("timeout")
+        if budget is None:
+            budget = params.get("timeout_s")
+        return _requested_seconds(budget, _WAIT_READY_DEFAULT_SECONDS) + _DEFERRED_TIMEOUT_MARGIN
     if qualified == "anim.sample_runtime_pose":
         return (
             _requested_seconds(params.get("timeout_seconds"), _SAMPLE_RUNTIME_POSE_DEFAULT_SECONDS)

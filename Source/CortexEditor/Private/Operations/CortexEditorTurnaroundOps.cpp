@@ -44,14 +44,23 @@ namespace CortexEditorTurnaroundPrivate
 			return true;
 		}
 
-		if (Params->HasField(TEXT("timeout")))
+		const bool bHasTimeout = Params->HasField(TEXT("timeout"));
+		const bool bHasTimeoutAlias = Params->HasField(TEXT("timeout_s"));
+		if (bHasTimeout && bHasTimeoutAlias)
 		{
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("Specify only one of timeout or timeout_s; they are the same wait budget"));
+			return false;
+		}
+		if (bHasTimeout || bHasTimeoutAlias)
+		{
+			const TCHAR* TimeoutField = bHasTimeout ? TEXT("timeout") : TEXT("timeout_s");
 			double Timeout = 0.0;
-			if (!Params->TryGetNumberField(TEXT("timeout"), Timeout) || !FMath::IsFinite(Timeout)
+			if (!Params->TryGetNumberField(TimeoutField, Timeout) || !FMath::IsFinite(Timeout)
 				|| Timeout <= 0.0 || Timeout > MaxTimeoutSeconds)
 			{
 				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-					TEXT("timeout must be a number of seconds greater than 0 and at most 3600"));
+					FString::Printf(TEXT("%s must be a number of seconds greater than 0 and at most 3600"), TimeoutField));
 				return false;
 			}
 			OutParams.TimeoutSeconds = Timeout;

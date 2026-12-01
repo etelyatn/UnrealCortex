@@ -298,6 +298,7 @@ bool FCortexBPNestedGraphReadPlainOutputTest::RunTest(const FString& Parameters)
 			Expected->SetStringField(TEXT("query"), TEXT("PlainPinNeedle"));
 			Expected->SetNumberField(TEXT("match_count"), 1);
 			Expected->SetBoolField(TEXT("truncated"), false);
+			Expected->SetArrayField(TEXT("searched"), { Str(TEXT("pins")) });
 			Expected->SetArrayField(TEXT("matches"), { Obj(Match) });
 			TestTrue(FString::Printf(TEXT("search output is exactly the legacy shape; actual: %s"), *Serialize(Search.Data)),
 				FJsonValue::CompareEqual(FJsonValueObject(Expected), FJsonValueObject(Search.Data)));

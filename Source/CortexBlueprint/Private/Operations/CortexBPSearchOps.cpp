@@ -9,6 +9,9 @@
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
+#include "K2Node_CallFunction.h"
+#include "K2Node_Composite.h"
+#include "K2Node_MacroInstance.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
 #include "Internationalization/Text.h"
@@ -18,7 +21,7 @@
 
 namespace
 {
-	const TSet<FString> ValidSearchAreas = {TEXT("pins"), TEXT("cdo"), TEXT("widgets")};
+	const TSet<FString> ValidSearchAreas = {TEXT("pins"), TEXT("nodes"), TEXT("cdo"), TEXT("widgets")};
 }
 
 bool FCortexBPSearchOps::MatchesQuery(const FString& Value, const FString& Query, bool bCaseSensitive)
@@ -70,7 +73,7 @@ FCortexCommandResult FCortexBPSearchOps::Search(const TSharedPtr<FJsonObject>& P
 			{
 				return FCortexCommandRouter::Error(
 					CortexErrorCodes::InvalidField,
-					TEXT("search_in entries must be strings: pins, cdo, widgets"));
+					TEXT("search_in entries must be strings: pins, nodes, cdo, widgets"));
 			}
 
 			const FString Area = Value->AsString();
@@ -78,7 +81,7 @@ FCortexCommandResult FCortexBPSearchOps::Search(const TSharedPtr<FJsonObject>& P
 			{
 				return FCortexCommandRouter::Error(
 					CortexErrorCodes::InvalidField,
-					FString::Printf(TEXT("Invalid search_in value: '%s'. Valid: pins, cdo, widgets"), *Area));
+					FString::Printf(TEXT("Invalid search_in value: '%s'. Valid: pins, nodes, cdo, widgets"), *Area));
 			}
 
 			SearchIn.Add(Area);
@@ -86,15 +89,16 @@ FCortexCommandResult FCortexBPSearchOps::Search(const TSharedPtr<FJsonObject>& P
 	}
 
 	const bool bSearchPins = SearchIn.Num() == 0 || SearchIn.Contains(TEXT("pins"));
+	const bool bSearchNodes = SearchIn.Num() == 0 || SearchIn.Contains(TEXT("nodes"));
 	const bool bSearchCDO = SearchIn.Num() == 0 || SearchIn.Contains(TEXT("cdo"));
 	const bool bSearchWidgets = SearchIn.Num() == 0 || SearchIn.Contains(TEXT("widgets"));
 
 	TArray<FSearchMatch> Matches;
-	// GraphGuids of the graphs whose nested graphs were not catalogued (depth limit): the pins below them were not searched.
+	// GraphGuids of the graphs whose nested graphs were not catalogued (depth limit): the contents below them were not searched.
 	TArray<FString> CutParentGuids;
-	if (bSearchPins)
+	if (bSearchPins || bSearchNodes)
 	{
-		SearchGraphPins(Blueprint, Query, bCaseSensitive, MaxResults, Matches, CutParentGuids);
+		SearchGraphContents(Blueprint, Query, bCaseSensitive, MaxResults, bSearchPins, bSearchNodes, Matches, CutParentGuids);
 	}
 	if (bSearchCDO && Matches.Num() < MaxResults)
 	{
@@ -110,6 +114,25 @@ FCortexCommandResult FCortexBPSearchOps::Search(const TSharedPtr<FJsonObject>& P
 	Data->SetStringField(TEXT("query"), Query);
 	Data->SetNumberField(TEXT("match_count"), Matches.Num());
 	Data->SetBoolField(TEXT("truncated"), Matches.Num() >= MaxResults);
+
+	TArray<TSharedPtr<FJsonValue>> SearchedArray;
+	if (bSearchPins)
+	{
+		SearchedArray.Add(MakeShared<FJsonValueString>(TEXT("pins")));
+	}
+	if (bSearchNodes)
+	{
+		SearchedArray.Add(MakeShared<FJsonValueString>(TEXT("nodes")));
+	}
+	if (bSearchCDO)
+	{
+		SearchedArray.Add(MakeShared<FJsonValueString>(TEXT("cdo")));
+	}
+	if (bSearchWidgets)
+	{
+		SearchedArray.Add(MakeShared<FJsonValueString>(TEXT("widgets")));
+	}
+	Data->SetArrayField(TEXT("searched"), SearchedArray);
 
 	TArray<TSharedPtr<FJsonValue>> MatchesArray;
 	MatchesArray.Reserve(Matches.Num());
@@ -159,11 +182,13 @@ FCortexCommandResult FCortexBPSearchOps::Search(const TSharedPtr<FJsonObject>& P
 	return FCortexCommandRouter::Success(Data);
 }
 
-void FCortexBPSearchOps::SearchGraphPins(
+void FCortexBPSearchOps::SearchGraphContents(
 	UBlueprint* Blueprint,
 	const FString& Query,
 	bool bCaseSensitive,
 	int32 MaxResults,
+	bool bSearchPins,
+	bool bSearchNodes,
 	TArray<FSearchMatch>& OutMatches,
 	TArray<FString>& OutCutParentGuids)
 {
@@ -208,12 +233,46 @@ void FCortexBPSearchOps::SearchGraphPins(
 
 			const FString NodeId = Node->GetName();
 
-			// A variable get/set node matches by its member name (#277): the member is not a pin default, so the pin scan never saw it.
-			const bool bIsGet = Node->IsA<UK2Node_VariableGet>();
-			if (bIsGet || Node->IsA<UK2Node_VariableSet>())
+			if (bSearchNodes)
 			{
-				const FString MemberName = CastChecked<UK2Node_Variable>(Node)->VariableReference.GetMemberName().ToString();
-				if (MatchesQuery(MemberName, Query, bCaseSensitive))
+				// A node matches by the member it names (a variable, called function, macro or composite graph) or, when no
+				// member matches, by its title. One node emits at most one node match, so a match_count stays meaningful.
+				FString MemberName;
+				FString MemberType;
+				const bool bIsGet = Node->IsA<UK2Node_VariableGet>();
+				if (bIsGet || Node->IsA<UK2Node_VariableSet>())
+				{
+					MemberName = CastChecked<UK2Node_Variable>(Node)->VariableReference.GetMemberName().ToString();
+					MemberType = bIsGet ? TEXT("variable_get") : TEXT("variable_set");
+				}
+				else if (const UK2Node_CallFunction* Call = Cast<UK2Node_CallFunction>(Node))
+				{
+					MemberName = Call->FunctionReference.GetMemberName().ToString();
+					if (MemberName.IsEmpty())
+					{
+						MemberName = Call->GetFunctionName().ToString();
+					}
+					MemberType = TEXT("call_function");
+				}
+				else if (const UK2Node_MacroInstance* Macro = Cast<UK2Node_MacroInstance>(Node))
+				{
+					if (const UEdGraph* MacroGraph = Macro->GetMacroGraph())
+					{
+						MemberName = MacroGraph->GetName();
+						MemberType = TEXT("macro_instance");
+					}
+				}
+				else if (const UK2Node_Composite* Composite = Cast<UK2Node_Composite>(Node))
+				{
+					if (Composite->BoundGraph)
+					{
+						MemberName = Composite->BoundGraph->GetName();
+						MemberType = TEXT("composite");
+					}
+				}
+
+				bool bAddedNodeMatch = false;
+				if (!MemberName.IsEmpty() && MatchesQuery(MemberName, Query, bCaseSensitive))
 				{
 					FSearchMatch Match;
 					Match.Location = FString::Printf(TEXT("%s/%s"), *LocationGraph, *NodeId);
@@ -221,11 +280,36 @@ void FCortexBPSearchOps::SearchGraphPins(
 					Match.GraphName = GraphName;
 					Match.GraphGuid = GraphGuid;
 					Match.Property = MemberName;
-					Match.Type = bIsGet ? TEXT("variable_get") : TEXT("variable_set");
+					Match.Type = MemberType;
 					Match.Value = MemberName;
 					OutMatches.Add(Match);
+					bAddedNodeMatch = true;
+				}
+
+				if (!bAddedNodeMatch)
+				{
+					// FullTitle is what SNodeTitle displays and carries friendly names; ListView is the compact menu form.
+					const FString Title = Node->GetNodeTitle(ENodeTitleType::FullTitle).ToString();
+					if (!Title.IsEmpty() && MatchesQuery(Title, Query, bCaseSensitive))
+					{
+						FSearchMatch Match;
+						Match.Location = FString::Printf(TEXT("%s/%s"), *LocationGraph, *NodeId);
+						Match.NodeId = NodeId;
+						Match.GraphName = GraphName;
+						Match.GraphGuid = GraphGuid;
+						Match.Property = TEXT("title");
+						Match.Type = TEXT("node_title");
+						Match.Value = Title;
+						OutMatches.Add(Match);
+					}
 				}
 			}
+
+			if (!bSearchPins)
+			{
+				continue;
+			}
+
 			for (UEdGraphPin* Pin : Node->Pins)
 			{
 				if (!Pin || OutMatches.Num() >= MaxResults)
