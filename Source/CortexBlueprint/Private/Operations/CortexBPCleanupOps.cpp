@@ -442,6 +442,28 @@ namespace CortexCleanupOps
 		return nullptr;
 	}
 
+	/** The graphs remove_functions takes out: each named function graph and every graph nested in it. */
+	TSet<const UEdGraph*> CleanupGraphsRemovedBy(UBlueprint* Blueprint, const TArray<FString>& FunctionNames)
+	{
+		TSet<const UEdGraph*> Removed;
+		for (const FString& FunctionName : FunctionNames)
+		{
+			const UEdGraph* Graph = FunctionName.IsEmpty() ? nullptr : CleanupFindFunctionGraph(Blueprint, FunctionName);
+			if (Graph == nullptr)
+			{
+				continue;
+			}
+			Removed.Add(Graph);
+			TArray<UEdGraph*> Nested;
+			Graph->GetAllChildrenGraphs(Nested);
+			for (const UEdGraph* Child : Nested)
+			{
+				Removed.Add(Child);
+			}
+		}
+		return Removed;
+	}
+
 	/** The CDO value text of a compiled class in the editor's export format (bools are "True"/"False"). */
 	FString CleanupCdoText(const UClass* Class, const FName Name, bool& bOutValid)
 	{
@@ -515,7 +537,10 @@ namespace CortexCleanupOps
 		bool bRequested = false;
 		/** A native member of the new parent replaces it; the nodes keep resolving to the inherited member (E1). */
 		bool bAdoptedByEngine = false;
+		/** Nodes naming the variable that stay in the Blueprint once the call's function graphs are gone. */
 		TArray<FCortexMemberReference> References;
+		/** Nodes naming the variable inside a function graph the same call removes: they leave with the graph. */
+		TArray<FCortexMemberReference> RemovedGraphReferences;
 		FProperty* Native = nullptr;
 		FString BeforeValue;
 		bool bBeforeValid = false;
@@ -524,6 +549,20 @@ namespace CortexCleanupOps
 		/** The engine-renamed name, once the apply has seen it. */
 		FString ActualName;
 	};
+
+	/** Collects the nodes naming Item.Name, split by whether a graph removal in the same call takes them away. */
+	void CleanupCollectReferences(UBlueprint* Blueprint, FCleanupVariableWork& Item, const TSet<const UEdGraph*>& RemovedGraphs)
+	{
+		TArray<FCortexMemberReference> All;
+		FCortexGraphMemberReferences::FindVariableReferences(Blueprint, FName(*Item.Name), All);
+		for (FCortexMemberReference& Reference : All)
+		{
+			const UEdGraphNode* Node = CleanupFindNodeByGuid(Blueprint, Reference.NodeGuid);
+			const UEdGraph* NodeGraph = Node != nullptr ? Node->GetGraph() : nullptr;
+			const bool bLeavesWithGraph = NodeGraph != nullptr && RemovedGraphs.Contains(NodeGraph);
+			(bLeavesWithGraph ? Item.RemovedGraphReferences : Item.References).Add(MoveTemp(Reference));
+		}
+	}
 
 	struct FCleanupOutcome
 	{
@@ -535,6 +574,10 @@ namespace CortexCleanupOps
 		TArray<FString> RemovedFunctions;
 		TArray<TSharedPtr<FJsonValue>> RemovedNodes;
 		TArray<TSharedPtr<FJsonValue>> ReferencingNodes;
+		/** Per remove_variables entry (and every engine adoption): {name, requested, outcome, native_member?, engine_renamed_to?}. */
+		TArray<TSharedPtr<FJsonValue>> Variables;
+		/** Every reason an apply would be refused: {kind, error_code, subject, message}. Empty means the call can apply. */
+		TArray<TSharedPtr<FJsonValue>> Blockers;
 		TArray<TSharedPtr<FJsonValue>> Warnings;
 		TArray<TSharedPtr<FJsonValue>> SaveGameFindings;
 		TArray<FString> RequiredAcknowledgment;
@@ -557,6 +600,8 @@ namespace CortexCleanupOps
 			Data->SetArrayField(TEXT("removed_functions"), CleanupJsonStrings(RemovedFunctions));
 			Data->SetArrayField(TEXT("removed_nodes"), RemovedNodes);
 			Data->SetArrayField(TEXT("referencing_nodes"), ReferencingNodes);
+			Data->SetArrayField(TEXT("variables"), Variables);
+			Data->SetArrayField(TEXT("blockers"), Blockers);
 			Data->SetArrayField(TEXT("warnings"), Warnings);
 			Data->SetArrayField(TEXT("save_game_findings"), SaveGameFindings);
 			Data->SetArrayField(TEXT("required_acknowledgment"), CleanupJsonStrings(RequiredAcknowledgment));
@@ -701,6 +746,10 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 		}
 	}
 
+	// Function graphs this call removes: nodes inside them leave with the graph, so they neither block a variable
+	// removal nor need a node removal of their own.
+	const TSet<const UEdGraph*> GraphsRemovedByCall = CleanupGraphsRemovedBy(Blueprint, RemoveFunctions);
+
 	TArray<FCleanupVariableWork> Work;
 	for (const FString& Name : RemoveVariables)
 	{
@@ -717,7 +766,7 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 		if (Item.bExists)
 		{
 			Item.VarGuid = Blueprint->NewVariables[Index].VarGuid;
-			FCortexGraphMemberReferences::FindVariableReferences(Blueprint, FName(*Name), Item.References);
+			CleanupCollectReferences(Blueprint, Item, GraphsRemovedByCall);
 			Item.BeforeValue = CleanupCdoText(Blueprint->GeneratedClass, FName(*Name), Item.bBeforeValid);
 		}
 		if (bReparent)
@@ -766,7 +815,7 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 		if (Item.bExists)
 		{
 			Item.VarGuid = Blueprint->NewVariables[Index].VarGuid;
-			FCortexGraphMemberReferences::FindVariableReferences(Blueprint, FName(*Name), Item.References);
+			CleanupCollectReferences(Blueprint, Item, GraphsRemovedByCall);
 			Item.BeforeValue = CleanupCdoText(Blueprint->GeneratedClass, FName(*Name), Item.bBeforeValid);
 		}
 		if (bReparent)
@@ -865,13 +914,20 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 	// The nodes each removal would affect, and the CDO values that must survive it.
 	for (const FCleanupVariableWork& Item : Work)
 	{
-		for (const FCortexMemberReference& Reference : Item.References)
+		const auto AddReferencingNode = [&Outcome, &Item](const FCortexMemberReference& Reference, const TCHAR* Resolution)
 		{
 			const TSharedRef<FJsonObject> NodeJson = FCortexGraphMemberReferences::ReferenceToJson(Reference);
 			NodeJson->SetStringField(TEXT("variable"), Item.Name);
-			NodeJson->SetStringField(TEXT("resolution"),
-				!Item.bExists ? TEXT("not_found") : Item.bAdoptedByEngine ? TEXT("preserved") : TEXT("removed"));
+			NodeJson->SetStringField(TEXT("resolution"), Resolution);
 			Outcome.ReferencingNodes.Add(MakeShared<FJsonValueObject>(NodeJson));
+		};
+		for (const FCortexMemberReference& Reference : Item.References)
+		{
+			AddReferencingNode(Reference, !Item.bExists ? TEXT("not_found") : Item.bAdoptedByEngine ? TEXT("preserved") : TEXT("removed"));
+		}
+		for (const FCortexMemberReference& Reference : Item.RemovedGraphReferences)
+		{
+			AddReferencingNode(Reference, TEXT("removed_with_function"));
 		}
 	}
 	// A dry run reports the pre-call values; the readback is completed with the post-compile values by the verify step.
@@ -897,8 +953,89 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 	Acknowledged.Append(AcknowledgedLosses);
 	Acknowledged = CleanupSortedUnique(Acknowledged);
 
+	// Every reason an apply would be refused, in the order the gates below check them. A dry run's can_apply is exactly
+	// "no blocker", and a refusal carries the same list, so a caller never has to infer a reason from side data.
+	{
+		const auto AddBlocker = [&Outcome](const TCHAR* Kind, const FString& ErrorCode, const FString& Subject, const FString& Message)
+		{
+			const TSharedRef<FJsonObject> Blocker = MakeShared<FJsonObject>();
+			Blocker->SetStringField(TEXT("kind"), Kind);
+			Blocker->SetStringField(TEXT("error_code"), ErrorCode);
+			Blocker->SetStringField(TEXT("subject"), Subject);
+			Blocker->SetStringField(TEXT("message"), Message);
+			Outcome.Blockers.Add(MakeShared<FJsonValueObject>(Blocker));
+		};
+		if (bReparent && Plan.bHasScsCollision && bCompile)
+		{
+			AddBlocker(TEXT("scs_collision"), CortexErrorCodes::NameCollision, FString(),
+				TEXT("An SCS component is named like a component of the new parent and would compile into a duplicate. "
+					"Clean up with compile:false and adopt the component with adopt_scs_into_native."));
+		}
+		for (const FString& Key : Blocking)
+		{
+			const FCortexBPReparentOps::FCollision* Collision = Plan.Collisions.FindByPredicate(
+				[&Key](const FCortexBPReparentOps::FCollision& Candidate) { return Candidate.Key() == Key; });
+			// An unverifiable variable is one the compiled class does not carry yet (a rename or an add without a compile).
+			const bool bNeedsCompile = Collision != nullptr && Collision->Resolution == TEXT("unverifiable");
+			AddBlocker(bNeedsCompile ? TEXT("compile_required") : TEXT("blocking_collision"), CortexErrorCodes::NameCollision, Key,
+				Collision != nullptr ? Collision->Detail : FString(TEXT("Blocking collision")));
+		}
+		for (const FCleanupVariableWork& Item : Work)
+		{
+			if (!bRemoveReferencingNodes && Item.bRequested && Item.bExists && !Item.bAdoptedByEngine && !Item.References.IsEmpty())
+			{
+				AddBlocker(TEXT("referenced_variable"), CortexErrorCodes::MemberReferenced, Item.Name,
+					FString::Printf(TEXT("Variable '%s' is referenced by %d node(s) outside the function graphs this call removes; "
+						"pass remove_referencing_nodes=true to remove them with the variable"), *Item.Name, Item.References.Num()));
+			}
+		}
+		for (const FString& Key : Outcome.RequiredAcknowledgment)
+		{
+			if (!Acknowledged.Contains(Key))
+			{
+				AddBlocker(TEXT("acknowledgment_missing"), CortexErrorCodes::PotentialDataLoss, Key,
+					FString::Printf(TEXT("Echo '%s' through %s to proceed"), *Key,
+						Key.StartsWith(TEXT("save_game:")) ? TEXT("acknowledged_losses") : TEXT("acknowledged_collisions")));
+			}
+		}
+		for (const FString& Key : Acknowledged)
+		{
+			if (!Outcome.RequiredAcknowledgment.Contains(Key))
+			{
+				AddBlocker(TEXT("acknowledgment_unexpected"), CortexErrorCodes::PotentialDataLoss, Key,
+					FString::Printf(TEXT("'%s' is not a required acknowledgment of this plan; the acknowledgments must equal required_acknowledgment exactly"), *Key));
+			}
+		}
+	}
+
+	// The per-variable outcomes the call plans; rebuilt after the apply so an engine rename is reported. Filled now so
+	// every refusal below (which appends the outcome without DescribeInto) carries them as well.
+	const auto RefreshVariables = [&Outcome, &Work]()
+	{
+		Outcome.Variables.Reset();
+		for (const FCleanupVariableWork& Item : Work)
+		{
+			const TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("name"), Item.Name);
+			Entry->SetBoolField(TEXT("requested"), Item.bRequested);
+			Entry->SetStringField(TEXT("outcome"),
+				!Item.bExists ? TEXT("not_found") : Item.bAdoptedByEngine ? TEXT("adopted_by_engine") : TEXT("removed"));
+			if (Item.bExists && Item.Native != nullptr)
+			{
+				Entry->SetStringField(TEXT("native_member"), FString::Printf(TEXT("%s::%s"), *Item.Native->GetOwnerClass()->GetName(), *Item.Name));
+			}
+			if (!Item.ActualName.IsEmpty() && !Item.ActualName.Equals(Item.Name))
+			{
+				Entry->SetStringField(TEXT("engine_renamed_to"), Item.ActualName);
+			}
+			Outcome.Variables.Add(MakeShared<FJsonValueObject>(Entry));
+		}
+	};
+	RefreshVariables();
+
 	const auto DescribeInto = [&](const TSharedRef<FJsonObject>& Data)
 	{
+		RefreshVariables();
 		Outcome.AppendTo(Data);
 		if (bReparent)
 		{
@@ -912,11 +1049,6 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 
 	if (bDryRun)
 	{
-		const bool bReferencesBlocked = !bRemoveReferencingNodes && Work.ContainsByPredicate(
-			[](const FCleanupVariableWork& Item)
-			{
-				return Item.bRequested && Item.bExists && !Item.bAdoptedByEngine && !Item.References.IsEmpty();
-			});
 		FCortexBPGuardedRun::FSpec DrySpec;
 		DrySpec.OpName = TEXT("cleanup_migration");
 		DrySpec.Blueprint = Blueprint;
@@ -928,10 +1060,7 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 		{
 			DescribeInto(Result.Data.ToSharedRef());
 			Result.Data->SetBoolField(TEXT("reparented"), false);
-			Result.Data->SetBoolField(TEXT("can_apply"), Blocking.IsEmpty()
-				&& !(bReparent && Plan.bHasScsCollision && bCompile)
-				&& !bReferencesBlocked
-				&& Acknowledged == Outcome.RequiredAcknowledgment);
+			Result.Data->SetBoolField(TEXT("can_apply"), Outcome.Blockers.IsEmpty());
 			bool bDryDirty = false;
 			if (Result.Data->TryGetBoolField(TEXT("dirty_after"), bDryDirty))
 			{
@@ -1015,11 +1144,11 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 	Spec.bSave = bSave;
 	Spec.Expected = Expected;
 
-	// Editor-parity sequence (BlueprintEditor.cpp, reparent): modify the Blueprint and its SCS nodes, remove the
-	// variables a native member replaces, assign the parent, refresh the nodes, then mark the sparse class data for
-	// conforming. Removing a variable before the parent assignment keeps its CDO value for the single compile (E4); an
-	// explicit removal happens afterwards by the GUID captured up front, because the engine renames a same-named
-	// incompatible variable at the skeleton rebuild (E1/E2, M5).
+	// Editor-parity sequence (BlueprintEditor.cpp, reparent): modify the Blueprint and its SCS nodes, remove the requested
+	// function graphs, remove the variables a native member replaces, assign the parent, refresh the nodes, then mark the
+	// sparse class data for conforming. Removing a variable before the parent assignment keeps its CDO value for the single
+	// compile (E4); an explicit removal happens afterwards by the GUID captured up front, because the engine renames a
+	// same-named incompatible variable at the skeleton rebuild (E1/E2, M5).
 	Spec.Apply = [&Work, &Outcome, &RemoveFunctions, NewParent, bReparent, bCompile, bRemoveReferencingNodes]
 		(UBlueprint* Target, FString& OutError)
 	{
@@ -1039,8 +1168,27 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 			}
 		}
 
+		// The function graphs go first: a variable only they reference then has no node left to destroy.
+		for (const FString& FunctionName : RemoveFunctions)
+		{
+			if (FunctionName.IsEmpty())
+			{
+				continue;
+			}
+			UEdGraph* GraphToRemove = CleanupFindFunctionGraph(Target, FunctionName);
+			if (GraphToRemove == nullptr)
+			{
+				Outcome.Warnings.Add(MakeShared<FJsonValueString>(
+					FString::Printf(TEXT("Function '%s' not found, skipped"), *FunctionName)));
+				continue;
+			}
+			FBlueprintEditorUtils::RemoveGraph(Target, GraphToRemove);
+			Outcome.RemovedFunctions.Add(FunctionName);
+		}
+
 		// Every variable a native member replaces is removed before the parent assignment, exactly like the editor's
-		// reparent: the compiler would otherwise remove or rename it at the skeleton rebuild and log the collision.
+		// reparent: the compiler would otherwise remove or rename it at the skeleton rebuild and log the collision. These
+		// are adoptions, not removals: they are reported through adopted_by_engine, never removed_variables.
 		for (const FString& Name : Outcome.AdoptedByEngine)
 		{
 			const int32 Index = FBlueprintEditorUtils::FindNewVariableIndex(Target, FName(*Name));
@@ -1049,13 +1197,6 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 				continue;
 			}
 			Target->NewVariables.RemoveAt(Index);
-			if (Work.ContainsByPredicate([&Name](const FCleanupVariableWork& Item)
-				{
-					return Item.bRequested && Item.Name == Name;
-				}))
-			{
-				Outcome.RemovedVariables.Add(Name);
-			}
 		}
 
 		if (bReparent)
@@ -1122,23 +1263,6 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 
 			Target->NewVariables.RemoveAt(Index);
 			Outcome.RemovedVariables.Add(Item.Name);
-		}
-
-		for (const FString& FunctionName : RemoveFunctions)
-		{
-			if (FunctionName.IsEmpty())
-			{
-				continue;
-			}
-			UEdGraph* GraphToRemove = CleanupFindFunctionGraph(Target, FunctionName);
-			if (GraphToRemove == nullptr)
-			{
-				Outcome.Warnings.Add(MakeShared<FJsonValueString>(
-					FString::Printf(TEXT("Function '%s' not found, skipped"), *FunctionName)));
-				continue;
-			}
-			FBlueprintEditorUtils::RemoveGraph(Target, GraphToRemove);
-			Outcome.RemovedFunctions.Add(FunctionName);
 		}
 
 		FBlueprintEditorUtils::MarkBlueprintAsModified(Target);
@@ -1224,6 +1348,15 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 				if (!Item.bAdoptedByEngine && bRemoveReferencingNodes && bPresent)
 				{
 					OutError = FString::Printf(TEXT("Referencing node %s was not removed"),
+						*Reference.NodeGuid.ToString(EGuidFormats::DigitsWithHyphens));
+					return false;
+				}
+			}
+			for (const FCortexMemberReference& Reference : Item.RemovedGraphReferences)
+			{
+				if (CleanupFindNodeByGuid(Target, Reference.NodeGuid) != nullptr)
+				{
+					OutError = FString::Printf(TEXT("Node %s inside a removed function graph is still present"),
 						*Reference.NodeGuid.ToString(EGuidFormats::DigitsWithHyphens));
 					return false;
 				}
