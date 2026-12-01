@@ -707,3 +707,115 @@ bool FCortexUMGAnimationBindingObjectPropertyChannelDigestSensitivityTest::RunTe
     return true;
 }
 
+
+// #299: omitting animation_name returns a compact index over every animation in one read.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexUMGAnimationBindingInspectAllTest,
+    "Cortex.UMG.AnimationBinding.InspectAll",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGAnimationBindingInspectAllTest::RunTest(const FString& Parameters)
+{
+    (void)Parameters;
+    FCortexUMGAnimationBindingFixture Fixture(*this);
+
+    TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+    Params->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+    const FCortexCommandResult Result = Fixture.Router.Execute(TEXT("umg.list_animation_bindings"), Params);
+    if (!TestTrue(FString::Printf(TEXT("all-animations read succeeds: [%s] %s"), *Result.ErrorCode,
+        *Result.ErrorMessage), Result.bSuccess && Result.Data.IsValid()))
+    {
+        return false;
+    }
+
+    TestEqual(TEXT("two animations"), Result.Data->GetIntegerField(TEXT("animation_count")), 2);
+    TestTrue(TEXT("reader_complete"), Result.Data->GetBoolField(TEXT("reader_complete")));
+
+    const TArray<TSharedPtr<FJsonValue>>* Animations = nullptr;
+    if (!TestTrue(TEXT("animations array"),
+        Result.Data->TryGetArrayField(TEXT("animations"), Animations) && Animations != nullptr))
+    {
+        return false;
+    }
+    TestEqual(TEXT("both animations are indexed"), Animations->Num(), 2);
+
+    TSharedPtr<FJsonObject> AppearancePtr;
+    TSharedPtr<FJsonObject> IdlePtr;
+    for (const TSharedPtr<FJsonValue>& Value : *Animations)
+    {
+        const TSharedPtr<FJsonObject> Entry = Value->AsObject();
+        const FString Name = Entry.IsValid() ? Entry->GetStringField(TEXT("animation_name")) : FString();
+        if (Name == TEXT("appearance"))
+        {
+            AppearancePtr = Entry;
+        }
+        else if (Name == TEXT("idle"))
+        {
+            IdlePtr = Entry;
+        }
+    }
+    if (TestTrue(TEXT("appearance is indexed"), AppearancePtr.IsValid()))
+    {
+        TestEqual(TEXT("appearance binding count"), AppearancePtr->GetIntegerField(TEXT("umg_binding_count")), 3);
+        const TArray<TSharedPtr<FJsonValue>>* Widgets = nullptr;
+        if (TestTrue(TEXT("appearance widgets"),
+            AppearancePtr->TryGetArrayField(TEXT("widgets"), Widgets) && Widgets != nullptr))
+        {
+            TArray<FString> Names;
+            for (const TSharedPtr<FJsonValue>& Widget : *Widgets)
+            {
+                Names.Add(Widget->AsString());
+            }
+            TestEqual(TEXT("three bound widgets"), Names.Num(), 3);
+            const TArray<FString> Expected = { TEXT("BodySizeBox"), TEXT("BorderBody"), TEXT("StorylineIcon") };
+            TestTrue(TEXT("widgets are sorted"), Names == Expected);
+        }
+    }
+    if (TestTrue(TEXT("idle is indexed"), IdlePtr.IsValid()))
+    {
+        TestEqual(TEXT("idle has no bindings"), IdlePtr->GetIntegerField(TEXT("umg_binding_count")), 0);
+    }
+
+    // Pagination pages the animation list, not one animation's bindings.
+    Params->SetNumberField(TEXT("limit"), 1);
+    const FCortexCommandResult Page1 = Fixture.Router.Execute(TEXT("umg.list_animation_bindings"), Params);
+    if (TestTrue(TEXT("first page succeeds"), Page1.bSuccess && Page1.Data.IsValid()))
+    {
+        const TSharedPtr<FJsonObject>* Pagination = nullptr;
+        if (TestTrue(TEXT("first page pagination"),
+            Page1.Data->TryGetObjectField(TEXT("pagination"), Pagination) && Pagination->IsValid()))
+        {
+            TestEqual(TEXT("first page returned"), (*Pagination)->GetIntegerField(TEXT("returned")), 1);
+            TestEqual(TEXT("first page next offset"), (*Pagination)->GetIntegerField(TEXT("next_offset")), 1);
+            TestFalse(TEXT("first page is incomplete"), (*Pagination)->GetBoolField(TEXT("is_complete")));
+        }
+    }
+    Params->SetNumberField(TEXT("offset"), 1);
+    const FCortexCommandResult Page2 = Fixture.Router.Execute(TEXT("umg.list_animation_bindings"), Params);
+    if (TestTrue(TEXT("second page succeeds without a fingerprint"), Page2.bSuccess && Page2.Data.IsValid()))
+    {
+        const TSharedPtr<FJsonObject>* Pagination = nullptr;
+        if (TestTrue(TEXT("second page pagination"),
+            Page2.Data->TryGetObjectField(TEXT("pagination"), Pagination) && Pagination->IsValid()))
+        {
+            TestEqual(TEXT("second page returned"), (*Pagination)->GetIntegerField(TEXT("returned")), 1);
+            TestTrue(TEXT("second page is complete"), (*Pagination)->GetBoolField(TEXT("is_complete")));
+        }
+    }
+
+    // Named-only options refuse instead of silently changing meaning.
+    TSharedPtr<FJsonObject> Detail = MakeShared<FJsonObject>();
+    Detail->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+    Detail->SetBoolField(TEXT("include_track_content"), true);
+    const FCortexCommandResult DetailResult = Fixture.Router.Execute(TEXT("umg.list_animation_bindings"), Detail);
+    TestFalse(TEXT("include_track_content without animation_name is refused"), DetailResult.bSuccess);
+    TestEqual(TEXT("... as INVALID_FIELD"), DetailResult.ErrorCode, FString(CortexErrorCodes::InvalidField));
+
+    TSharedPtr<FJsonObject> Guarded = MakeShared<FJsonObject>();
+    Guarded->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+    Guarded->SetObjectField(TEXT("expected_fingerprint"), MakeShared<FJsonObject>());
+    const FCortexCommandResult GuardedResult = Fixture.Router.Execute(TEXT("umg.list_animation_bindings"), Guarded);
+    TestFalse(TEXT("expected_fingerprint without animation_name is refused"), GuardedResult.bSuccess);
+    TestEqual(TEXT("... as INVALID_FIELD"), GuardedResult.ErrorCode, FString(CortexErrorCodes::InvalidField));
+    return true;
+}

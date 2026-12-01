@@ -152,9 +152,22 @@ FCortexCommandResult FCortexBPVariableReferencesOps::FindVariableReferences(cons
 	{
 		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: asset_path"));
 	}
-	if (!Params->TryGetStringField(TEXT("variable"), Variable) || Variable.IsEmpty())
+	FString VariableAlias;
+	const bool bHasVariable = Params->TryGetStringField(TEXT("variable"), Variable) && !Variable.IsEmpty();
+	const bool bHasAlias = Params->TryGetStringField(TEXT("variable_name"), VariableAlias) && !VariableAlias.IsEmpty();
+	if (!bHasVariable && !bHasAlias)
 	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: variable"));
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField, TEXT("Missing required param: variable (alias: variable_name)"));
+	}
+	if (bHasVariable && bHasAlias && Variable != VariableAlias)
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField, TEXT("Pass either variable or variable_name, not both"));
+	}
+	if (!bHasVariable)
+	{
+		Variable = VariableAlias;
 	}
 
 	FString LoadError;
