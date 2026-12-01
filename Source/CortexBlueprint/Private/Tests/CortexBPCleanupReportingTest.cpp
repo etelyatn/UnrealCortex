@@ -131,6 +131,12 @@ bool FCortexBPCleanupDryRunBlockersTest::RunTest(const FString& Parameters)
 		{
 			TestEqual(TEXT("Stray key"), Unexpected->GetStringField(TEXT("subject")), FString(TEXT("variable:NotInThePlan")));
 		}
+		// A refusal reports the per-variable outcomes too, not only a successful call or a dry run.
+		const TSharedPtr<FJsonObject> Planned = FindEntry(Refused.ErrorDetails, TEXT("variables"), TEXT("name"), TEXT("CounterToRemove"));
+		if (TestTrue(TEXT("Refusal lists the requested variable"), Planned.IsValid()))
+		{
+			TestEqual(TEXT("Planned outcome"), Planned->GetStringField(TEXT("outcome")), FString(TEXT("removed")));
+		}
 	}
 	TestTrue(TEXT("Refusal keeps the variable"), HasVariable(Blueprint, TEXT("CounterToRemove")));
 

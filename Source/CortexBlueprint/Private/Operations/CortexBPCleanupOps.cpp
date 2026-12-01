@@ -1008,7 +1008,9 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 		}
 	}
 
-	const auto DescribeInto = [&](const TSharedRef<FJsonObject>& Data)
+	// The per-variable outcomes the call plans; rebuilt after the apply so an engine rename is reported. Filled now so
+	// every refusal below (which appends the outcome without DescribeInto) carries them as well.
+	const auto RefreshVariables = [&Outcome, &Work]()
 	{
 		Outcome.Variables.Reset();
 		for (const FCleanupVariableWork& Item : Work)
@@ -1028,6 +1030,12 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 			}
 			Outcome.Variables.Add(MakeShared<FJsonValueObject>(Entry));
 		}
+	};
+	RefreshVariables();
+
+	const auto DescribeInto = [&](const TSharedRef<FJsonObject>& Data)
+	{
+		RefreshVariables();
 		Outcome.AppendTo(Data);
 		if (bReparent)
 		{
@@ -1160,8 +1168,7 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 			}
 		}
 
-		// The function graphs go first: a variable only they reference then has no node left to destroy, and a function that
-		// clashes with a member of the new parent is gone before the parent is assigned.
+		// The function graphs go first: a variable only they reference then has no node left to destroy.
 		for (const FString& FunctionName : RemoveFunctions)
 		{
 			if (FunctionName.IsEmpty())
