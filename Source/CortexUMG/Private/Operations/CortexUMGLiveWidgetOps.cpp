@@ -265,7 +265,8 @@ TSharedPtr<FJsonObject> PointJson(const FVector2D& Point)
 TSharedPtr<FJsonObject> BuildGeometryJson(const UWidget* Widget, const FLiveWidgetGeometryContext& Context)
 {
     TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
-    Json->SetBoolField(TEXT("slate_built"), Widget->GetCachedWidget().IsValid());
+    const bool bSlateBuilt = Widget->GetCachedWidget().IsValid();
+    Json->SetBoolField(TEXT("slate_built"), bSlateBuilt);
 
     const FGeometry& Geometry = Widget->GetCachedGeometry();
     const FVector2D AbsolutePosition = Geometry.GetAbsolutePosition();
@@ -275,7 +276,7 @@ TSharedPtr<FJsonObject> BuildGeometryJson(const UWidget* Widget, const FLiveWidg
 
     FVector2D ViewportPosition = FVector2D::ZeroVector;
     bool bHasViewportPosition = false;
-    if (Context.bHasViewport)
+    if (bSlateBuilt && Context.bHasViewport)
     {
         const FVector2D ViewportLocalSize = Context.ViewportGeometry.GetLocalSize();
         if (ViewportLocalSize.X > 0.0 && ViewportLocalSize.Y > 0.0)

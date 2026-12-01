@@ -408,6 +408,9 @@ bool FCortexUMGLiveWidgetsGeometryTest::RunTest(const FString& Parameters)
 		if (TestNotNull(TEXT("the unbuilt instance still reports geometry"), UnbuiltGeometry.Get()))
 		{
 			TestFalse(TEXT("the unbuilt instance has no Slate widget"), UnbuiltGeometry->GetBoolField(TEXT("slate_built")));
+			const TSharedPtr<FJsonValue> UnbuiltViewportPosition = UnbuiltGeometry->TryGetField(TEXT("viewport_position"));
+			TestTrue(TEXT("the unbuilt instance has a null viewport position"),
+				UnbuiltViewportPosition.IsValid() && UnbuiltViewportPosition->IsNull());
 		}
 		return true;
 	}));
@@ -1044,6 +1047,9 @@ bool FCortexUMGLiveWidgetsDiffRejectsMalformedSnapshotTest::RunTest(const FStrin
 			TEXT("[{\"index\":0,\"name\":\"x\",\"class\":\"c\",\"in_viewport\":false,\"visibility\":\"Visible\",\"widgets\":{},\"missing\":[],\"geometry\":{}}]")},
 		{TEXT("string truncated"), TEXT("2"), TEXT("\"no\""), TEXT("[]")},
 		{TEXT("missing truncated"), TEXT("2"), nullptr, TEXT("[]")},
+		{TEXT("integer format_version 1"), TEXT("1"), TEXT("false"), TEXT("[]")},
+		{TEXT("instance without geometry"), TEXT("2"), TEXT("false"),
+			TEXT("[{\"index\":0,\"name\":\"x\",\"class\":\"c\",\"in_viewport\":false,\"visibility\":\"Visible\",\"widgets\":{},\"missing\":[]}]")},
 	};
 
 	const auto WriteSnapshot = [this](const FString& Label, const FMalformedCase& Case)

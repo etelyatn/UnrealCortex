@@ -766,6 +766,12 @@ bool FCortexBPSearchCallNodesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the PrintString call node should be added"), AddPrintResult.bSuccess);
 	TestFalse(TEXT("the PrintString call node has an id"), PrintNodeId.IsEmpty());
 
+	FString LocationNodeId;
+	const FCortexCommandResult AddLocationResult = AddCallNode(TEXT("K2_GetActorLocation"), LocationNodeId);
+	TestTrue(FString::Printf(TEXT("the GetActorLocation call node should be added (%s: %s)"),
+		*AddLocationResult.ErrorCode, *AddLocationResult.ErrorMessage), AddLocationResult.bSuccess);
+	TestFalse(TEXT("the GetActorLocation call node has an id"), LocationNodeId.IsEmpty());
+
 	const auto FindMatch = [](const TSharedPtr<FJsonObject>& Data, const TCHAR* Type, const FString& NodeId)
 	{
 		const TArray<TSharedPtr<FJsonValue>>* Matches = nullptr;
@@ -855,6 +861,17 @@ bool FCortexBPSearchCallNodesTest::RunTest(const FString& Parameters)
 	{
 		TestNotNull(TEXT("a display-title fragment matches as node_title"),
 			FindMatch(TitleResult.Data, TEXT("node_title"), PrintNodeId).Get());
+	}
+
+	// FullTitle carries a context line ("Target is ..."); only the displayed first line is the title.
+	const TSharedPtr<FJsonObject> ContextParams = MakeShared<FJsonObject>();
+	ContextParams->SetStringField(TEXT("asset_path"), AssetPath);
+	ContextParams->SetStringField(TEXT("query"), TEXT("Target is"));
+	const FCortexCommandResult ContextResult = Handler.Execute(TEXT("search"), ContextParams);
+	if (TestTrue(TEXT("context-line search succeeds"), ContextResult.bSuccess) && ContextResult.Data.IsValid())
+	{
+		TestFalse(TEXT("a context-line-only fragment does not match the node title"),
+			FindMatch(ContextResult.Data, TEXT("node_title"), LocationNodeId).IsValid());
 	}
 
 	const TSharedPtr<FJsonObject> NodesParams = MakeShared<FJsonObject>();

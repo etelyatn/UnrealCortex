@@ -328,6 +328,13 @@ bool FCortexEditorCursorOps::TryPlaceCursorAtScreenPosition(const FVector2D& Scr
 	// Invert FSceneViewport::SetMouse: screen -> window-local -> viewport pixels (not DPI-scaled).
 	const FVector2D LocalPosition = Viewport->GetCachedGeometry().AbsoluteToLocal(ScreenPosition);
 	const FVector2D PixelPosition = LocalPosition * (FVector2D(ViewportSize.X, ViewportSize.Y) / ViewportLocalSize);
+	// Bound before the int32 conversion (the same guard set_pie_cursor applies to its request).
+	if (!FMath::IsFinite(PixelPosition.X) || !FMath::IsFinite(PixelPosition.Y)
+		|| FMath::Abs(PixelPosition.X) > CortexCursorMaxCoordinate
+		|| FMath::Abs(PixelPosition.Y) > CortexCursorMaxCoordinate)
+	{
+		return false;
+	}
 	const int32 PixelX = FMath::RoundToInt32(PixelPosition.X);
 	const int32 PixelY = FMath::RoundToInt32(PixelPosition.Y);
 	if (PixelX < 0 || PixelY < 0 || PixelX >= ViewportSize.X || PixelY >= ViewportSize.Y)

@@ -130,6 +130,7 @@ struct FInjectMouseHoverState
 {
 	TSharedPtr<SWidget> ViewportWidget;
 	FVector2D Target = FVector2D::ZeroVector;
+	FVector2D AwayPoint = FVector2D::ZeroVector;
 	FVector2D OriginalCursor = FVector2D::ZeroVector;
 	FCortexCommandResult Result;
 	bool bSkipped = false;
@@ -167,16 +168,23 @@ public:
 		}
 
 		FSlateApplication& Slate = FSlateApplication::Get();
-		State->ViewportWidget = ViewportClient->GetGameViewportWidget();
-		State->OriginalCursor = Slate.GetCursorPos();
+		if (!State->ViewportWidget.IsValid())
+		{
+			State->ViewportWidget = ViewportClient->GetGameViewportWidget();
+			State->OriginalCursor = Slate.GetCursorPos();
+		}
 
 		// The test needs the viewport widget to start unhovered so a re-sample can be observed.
 		const FGeometry Geometry = State->ViewportWidget->GetCachedGeometry();
 		if (Geometry.GetLocalSize().X <= 0.0 || Geometry.GetLocalSize().Y <= 0.0)
 		{
-			Test->AddError(TEXT("The PIE viewport widget has no laid-out geometry"));
-			State->bSkipped = true;
-			return true;
+			if (++Attempts > 120)
+			{
+				Test->AddError(TEXT("The PIE viewport widget has no laid-out geometry"));
+				State->bSkipped = true;
+				return true;
+			}
+			return false;
 		}
 		const TSharedPtr<SWindow> Window = Slate.FindWidgetWindow(State->ViewportWidget.ToSharedRef());
 		if (!Window.IsValid())
@@ -195,6 +203,7 @@ public:
 			State->bSkipped = true;
 			return true;
 		}
+		State->AwayPoint = AwayPoint;
 		Slate.SetCursorPos(AwayPoint);
 		return true;
 	}
@@ -202,6 +211,7 @@ public:
 private:
 	FAutomationTestBase* Test;
 	TSharedRef<FInjectMouseHoverState> State;
+	int32 Attempts = 0;
 };
 
 /** Waits a fixed number of frames so Slate has laid out and painted the viewport. */
@@ -297,6 +307,27 @@ public:
 		Test->TestTrue(TEXT("The viewport widget stays hovered after the real-cursor re-sample"),
 			State->ViewportWidget->IsHovered());
 
+		// Outside the PIE viewport the move keeps the Slate-only fallback and must not claim a cursor move.
+		const TSharedPtr<FJsonObject> FallbackParams = MakeShared<FJsonObject>();
+		FallbackParams->SetStringField(TEXT("action"), TEXT("move"));
+		FallbackParams->SetNumberField(TEXT("x"), State->AwayPoint.X);
+		FallbackParams->SetNumberField(TEXT("y"), State->AwayPoint.Y);
+		const FCortexCommandResult Fallback = Handler->Execute(TEXT("inject_mouse"), FallbackParams);
+		if (Test->TestTrue(TEXT("the outside-viewport move succeeds"), Fallback.bSuccess)
+			&& Test->TestTrue(TEXT("the outside-viewport move has data"), Fallback.Data.IsValid()))
+		{
+			Test->TestFalse(TEXT("the outside-viewport move reports no real cursor move"),
+				Fallback.Data->GetBoolField(TEXT("cursor_moved")));
+			Test->TestTrue(TEXT("the outside-viewport move carries dispatched"),
+				Fallback.Data->HasField(TEXT("dispatched")));
+			Test->TestEqual(TEXT("the outside-viewport move echoes the requested x"),
+				Fallback.Data->GetNumberField(TEXT("x")), State->AwayPoint.X);
+			Test->TestEqual(TEXT("the outside-viewport move echoes the requested y"),
+				Fallback.Data->GetNumberField(TEXT("y")), State->AwayPoint.Y);
+		}
+		Test->TestTrue(TEXT("the outside-viewport move leaves the OS cursor at the injected point"),
+			FVector2D::Distance(Slate.GetCursorPos(), State->Target) <= 2.0);
+
 		if (FVector2D::Distance(Slate.GetCursorPos(), State->Target) <= 2.0)
 		{
 			Slate.SetCursorPos(State->OriginalCursor);
@@ -312,6 +343,154 @@ private:
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorPIEInjectKeyPressAndReleaseTest,
+	"Cortex.Editor.Input.PIE.InjectKey.PressAndRelease",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorPIEInjectKeyPressAndReleaseTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TSharedRef<FCortexEditorCommandHandler> Handler = MakeShared<FCortexEditorCommandHandler>();
+
+	const TSharedPtr<FJsonObject> PressParams = MakeShared<FJsonObject>();
+	PressParams->SetStringField(TEXT("key"), TEXT("W"));
+	PressParams->SetStringField(TEXT("action"), TEXT("press"));
+
+	const TSharedPtr<FJsonObject> ReleaseParams = MakeShared<FJsonObject>();
+	ReleaseParams->SetStringField(TEXT("key"), TEXT("W"));
+	ReleaseParams->SetStringField(TEXT("action"), TEXT("release"));
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEPlayingCommand(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexRunEditorCommandAndExpectSuccess(this, TEXT("inject_key press"), [Handler, PressParams]()
+	{
+		return Handler->Execute(TEXT("inject_key"), PressParams);
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexRunEditorCommandAndExpectSuccess(this, TEXT("inject_key release"), [Handler, ReleaseParams]()
+	{
+		return Handler->Execute(TEXT("inject_key"), ReleaseParams);
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEStoppedCommand(this));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorPIEInjectKeyTapTest,
+	"Cortex.Editor.Input.PIE.InjectKey.Tap",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorPIEInjectKeyTapTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TSharedRef<FCortexEditorCommandHandler> Handler = MakeShared<FCortexEditorCommandHandler>();
+
+	const TSharedPtr<FJsonObject> ParamsObj = MakeShared<FJsonObject>();
+	ParamsObj->SetStringField(TEXT("key"), TEXT("SpaceBar"));
+	ParamsObj->SetStringField(TEXT("action"), TEXT("tap"));
+	ParamsObj->SetNumberField(TEXT("duration_ms"), 200.0);
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEPlayingCommand(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexRunEditorCommandAndExpectSuccess(this, TEXT("inject_key tap"), [Handler, ParamsObj]()
+	{
+		return Handler->Execute(TEXT("inject_key"), ParamsObj);
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEStoppedCommand(this));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorPIEInjectMouseClickTest,
+	"Cortex.Editor.Input.PIE.InjectMouse.Click",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorPIEInjectMouseClickTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TSharedRef<FCortexEditorCommandHandler> Handler = MakeShared<FCortexEditorCommandHandler>();
+
+	const TSharedPtr<FJsonObject> ParamsObj = MakeShared<FJsonObject>();
+	ParamsObj->SetStringField(TEXT("action"), TEXT("click"));
+	ParamsObj->SetStringField(TEXT("button"), TEXT("left"));
+	ParamsObj->SetNumberField(TEXT("x"), 960.0);
+	ParamsObj->SetNumberField(TEXT("y"), 540.0);
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEPlayingCommand(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexRunEditorCommandAndExpectSuccess(this, TEXT("inject_mouse click"), [Handler, ParamsObj]()
+	{
+		return Handler->Execute(TEXT("inject_mouse"), ParamsObj);
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEStoppedCommand(this));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorPIEInjectMouseMoveTest,
+	"Cortex.Editor.Input.PIE.InjectMouse.Move",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorPIEInjectMouseMoveTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TSharedRef<FCortexEditorCommandHandler> Handler = MakeShared<FCortexEditorCommandHandler>();
+
+	const TSharedPtr<FJsonObject> ParamsObj = MakeShared<FJsonObject>();
+	ParamsObj->SetStringField(TEXT("action"), TEXT("move"));
+	ParamsObj->SetNumberField(TEXT("x"), 1000.0);
+	ParamsObj->SetNumberField(TEXT("y"), 600.0);
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEPlayingCommand(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexRunEditorCommandAndExpectSuccess(this, TEXT("inject_mouse move"), [Handler, ParamsObj]()
+	{
+		return Handler->Execute(TEXT("inject_mouse"), ParamsObj);
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEStoppedCommand(this));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorPIEInjectMouseScrollTest,
+	"Cortex.Editor.Input.PIE.InjectMouse.Scroll",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorPIEInjectMouseScrollTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TSharedRef<FCortexEditorCommandHandler> Handler = MakeShared<FCortexEditorCommandHandler>();
+
+	const TSharedPtr<FJsonObject> ParamsObj = MakeShared<FJsonObject>();
+	ParamsObj->SetStringField(TEXT("action"), TEXT("scroll"));
+	ParamsObj->SetNumberField(TEXT("delta"), 1.0);
+	ParamsObj->SetNumberField(TEXT("x"), 960.0);
+	ParamsObj->SetNumberField(TEXT("y"), 540.0);
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEPlayingCommand(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexRunEditorCommandAndExpectSuccess(this, TEXT("inject_mouse scroll"), [Handler, ParamsObj]()
+	{
+		return Handler->Execute(TEXT("inject_mouse"), ParamsObj);
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEStoppedCommand(this));
+	return true;
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexEditorPIEInjectMouseMoveHoverPersistsTest,
 	"Cortex.Editor.Input.PIE.InjectMouse.MoveHoverPersists",

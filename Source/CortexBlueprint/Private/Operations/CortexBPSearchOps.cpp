@@ -288,8 +288,14 @@ void FCortexBPSearchOps::SearchGraphContents(
 
 				if (!bAddedNodeMatch)
 				{
-					// FullTitle is what SNodeTitle displays and carries friendly names; ListView is the compact menu form.
-					const FString Title = Node->GetNodeTitle(ENodeTitleType::FullTitle).ToString();
+					// FullTitle is what SNodeTitle displays and carries friendly names; only its first line is the
+					// title (later lines are the context, e.g. "Target is Actor").
+					FString Title = Node->GetNodeTitle(ENodeTitleType::FullTitle).ToString();
+					int32 FirstLineEnd = INDEX_NONE;
+					if (Title.FindChar(TEXT('\n'), FirstLineEnd))
+					{
+						Title.LeftInline(FirstLineEnd);
+					}
 					if (!Title.IsEmpty() && MatchesQuery(Title, Query, bCaseSensitive))
 					{
 						FSearchMatch Match;

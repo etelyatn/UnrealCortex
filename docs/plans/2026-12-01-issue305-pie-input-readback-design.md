@@ -35,7 +35,7 @@ Linked items: #274 item 20 (gameplay deprojection; `set_pie_cursor` already cove
 ### 2. `blueprint.search` gets a `nodes` scope and reports the scopes searched
 
 - New `search_in` value `nodes`, default on with pins, cdo and widgets.
-- `nodes` matches, per node: variable get/set member name (`variable_get`/`variable_set`, moved from the pins area), call function member name (`call_function`, `UK2Node_CallFunction` and subclasses), macro graph name (`macro_instance`), composite bound-graph name (`composite`), and the node title (`node_title`, `ENodeTitleType::ListView`). A node emits at most one node match: the specific member match wins over the title match.
+- `nodes` matches, per node: variable get/set member name (`variable_get`/`variable_set`, moved from the pins area), call function member name (`call_function`, `UK2Node_CallFunction` and subclasses), macro graph name (`macro_instance`), composite bound-graph name (`composite`), and the displayed node title (`node_title`, the first line of `ENodeTitleType::FullTitle`; later context lines such as "Target is Actor" are not matched). A node emits at most one node match: the specific member match wins over the title match.
 - `pins` matches only pin defaults; the #277 variable matches move to `nodes`. Default searches keep returning exactly those matches; an explicit `search_in: ["pins"]` no longer returns variable nodes, and the #277 test is updated to request `nodes`.
 - Every response carries `searched`: the enabled areas in the fixed order pins, nodes, cdo, widgets. A 0 therefore names what was inspected.
 - Function graph declarations are reached through their entry node title (`node_title`); no separate graph-definition match is added, so a definition cannot masquerade as a call site.
@@ -50,7 +50,7 @@ Each `get_live_widgets` instance and each named child widget carries a `geometry
 | `absolute_position` | `FGeometry::GetAbsolutePosition()` in Slate screen coordinates (same space as `inject_mouse` x/y) |
 | `absolute_size` | `FGeometry::GetAbsoluteSize()` in screen pixels |
 | `local_size` | `FGeometry::GetLocalSize()` in Slate units |
-| `viewport_position` | top-left in PIE viewport pixels (the space `set_pie_cursor` accepts), mapped through `FSceneViewport::GetCachedGeometry()` and `GetSizeXY()`; null without a PIE scene viewport |
+| `viewport_position` | top-left in PIE viewport pixels (the space `set_pie_cursor` accepts), mapped through `FSceneViewport::GetCachedGeometry()` and `GetSizeXY()`; null without a PIE scene viewport or before the widget is built |
 
 `snapshot_live_widgets` stores the same readback; `diff_live_widgets` compares it with the same flattening. `SnapshotFormatVersion` becomes 2 because the instance shape changed; a version-1 snapshot is refused with the existing unsupported-format message. `geometry` is a required instance field for format 2.
 
@@ -83,8 +83,8 @@ Each `get_live_widgets` instance and each named child widget carries a `geometry
 
 | Criterion | Proof |
 |---|---|
-| Hover persists after `inject_mouse move`; cursor position is the requested point; a re-sample keeps hover | `Cortex.Editor.Input.PIE.InjectMouse.MoveHoverPersists`: after the move, `Slate.GetCursorPos()` equals the target, `cursor_moved=true`, a synthetic platform re-sample leaves the probe hovered |
-| Outside-viewport/absent-cursor fallback is reported, not faked | same test path: `cursor_moved=false` when the point is outside the PIE viewport and the Slate event is still dispatched (unit-level assertion in the same test or a sibling) |
+| Hover persists after `inject_mouse move`; cursor position is the requested point; a re-sample keeps hover | `Cortex.Editor.Input.PIE.InjectMouse.MoveHoverPersists`: after the move, `Slate.GetCursorPos()` equals the target, `cursor_moved=true`, a synthetic platform re-sample leaves the PIE viewport widget hovered (the embedded PIE overlay is outside the editor window's Slate hit-test path, so the viewport widget is the observable Slate target) |
+| Outside-viewport/absent-cursor fallback is reported, not faked | `Cortex.Editor.Input.PIE.InjectMouse.MoveHoverPersists`: a second move at the editor-window corner (outside the viewport) returns `cursor_moved=false`, keeps `x`/`y`, carries `dispatched`, and leaves the OS cursor at the injected point |
 | Call nodes and function graphs match; title fragments match; a 0 names the scopes | `Cortex.Blueprint.Search.CallNodes`: a self function call matches `call_function`; the function entry title matches `node_title`; `searched` lists the enabled scopes and `search_in:["nodes"]` narrows it |
 | Variable nodes still match by member name under default and `nodes`; `pins` no longer matches them | updated `Cortex.Blueprint.Search.VariableNodes` |
 | Live/widget geometry is present, nonzero for a viewport widget, mapped to viewport pixels, and flags unbuilt widgets | `Cortex.UMG.LiveWidgets.Geometry`: `slate_built`, sizes > 0, viewport position inside the viewport, unbuilt instance `slate_built=false` |
