@@ -217,6 +217,48 @@ bool FCortexBPAdoptMemberSameNameTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPAdoptMemberTransientReadbackTest,
+	"Cortex.Blueprint.AdoptMember.TransientMemberReadback",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** Issue 291: adopting a transient native member has no persisted CDO default to read back. */
+bool FCortexBPAdoptMemberTransientReadbackTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAdoptTest;
+
+	UBlueprint* Blueprint = MakeBlueprint(TEXT("AdoptTransient"), AActor::StaticClass());
+	if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+	{
+		return false;
+	}
+	FEdGraphPinType ObjectPin = MakePin(UEdGraphSchema_K2::PC_Object);
+	ObjectPin.PinSubCategoryObject = UObject::StaticClass();
+	AddVariable(Blueprint, TEXT("RuntimeRef"), ObjectPin);
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	// State A is compiled against AActor; the native parent is handed over without a compile, as the adopt route expects.
+	Blueprint->ParentClass = ACortexBPTransientParent::StaticClass();
+
+	const FCortexCommandResult Result = FCortexBPAdoptMemberOps::Execute(
+		AdoptParams(Blueprint, {Mapping(TEXT("RuntimeRef"), TEXT("RuntimeRef"))}));
+	if (!Result.bSuccess)
+	{
+		AddInfo(Explain(Result));
+	}
+	if (TestTrue(TEXT("Adoption succeeds"), Result.bSuccess) && Result.Data.IsValid())
+	{
+		TestEqual(TEXT("readback matched"), Result.Data->GetStringField(TEXT("readback_status")), FString(TEXT("matched")));
+		TestEqual(TEXT("The variable is reported removed"),
+			KindOf(FindDifference(Result.Data, TEXT("variables"), TEXT("RuntimeRef"))), FString(TEXT("removed")));
+		TestEqual(TEXT("The transient target still moves in the snapshot; the readback tolerates its runtime value"),
+			KindOf(FindDifference(Result.Data, TEXT("cdo"), TEXT("RuntimeRef"))), FString(TEXT("moved")));
+	}
+	TestFalse(TEXT("The Blueprint variable is gone"), HasVariable(Blueprint, TEXT("RuntimeRef")));
+
+	Discard(Blueprint);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPAdoptMemberTransferDefaultFalseTest,
 	"Cortex.Blueprint.AdoptMember.TransferDefaultFalse",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

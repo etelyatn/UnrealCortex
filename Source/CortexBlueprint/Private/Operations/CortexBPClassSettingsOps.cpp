@@ -806,15 +806,15 @@ namespace
 		return Functions;
 	}
 
+	/** The hash covers the asset state and plan; execution flags such as compile are not part of it. */
 	FString RemovalValidationHash(
 		const FString& AssetPackage, const FString& InterfacePath, const FInterfaceRemovalPlan& Plan,
-		const bool bCompile, const TSharedPtr<FJsonObject>& Fingerprint)
+		const TSharedPtr<FJsonObject>& Fingerprint)
 	{
 		TSharedRef<FJsonObject> Intent = MakeShared<FJsonObject>();
 		Intent->SetStringField(TEXT("asset_path"), AssetPackage);
 		Intent->SetStringField(TEXT("interface"), InterfacePath);
 		Intent->SetBoolField(TEXT("preserve_implementations"), Plan.bPreserve);
-		Intent->SetBoolField(TEXT("compile"), bCompile);
 		Intent->SetArrayField(TEXT("functions"), PlanFunctionsToJson(Plan));
 		Intent->SetObjectField(TEXT("expected_fingerprint"), Fingerprint);
 		const FString Source = TEXT("blueprint_remove_interface_v1|") + FCortexSafeFileContract::SerializeCanonicalJson(Intent);
@@ -1148,7 +1148,7 @@ FCortexCommandResult FCortexBPClassSettingsOps::RemoveInterface(const TSharedPtr
 	const FInterfaceRemovalPlan Plan = BuildRemovalPlan(Blueprint, *Description, InterfaceClass, bPreserve);
 	const TSharedPtr<FJsonObject> Fingerprint = FCortexBPMigrationGuard::ComputeFingerprint(Blueprint);
 	const FString ValidationHash = RemovalValidationHash(
-		Blueprint->GetOutermost()->GetName(), InterfaceClassPath, Plan, bCompile, Fingerprint);
+		Blueprint->GetOutermost()->GetName(), InterfaceClassPath, Plan, Fingerprint);
 
 	const auto Describe = [&](const TSharedPtr<FJsonObject>& Data)
 	{

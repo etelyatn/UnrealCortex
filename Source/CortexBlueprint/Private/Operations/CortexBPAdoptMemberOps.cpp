@@ -1454,11 +1454,17 @@ namespace
 				}
 				if (!Mapping.bRename && Mapping.TypeMatch == TEXT("exact") && bTransferDefault)
 				{
-					const TSharedPtr<FJsonObject> Member = FindDifference(TEXT("cdo"), Mapping.NativeProperty);
-					if (Member.IsValid() && Member->GetStringField(TEXT("kind")) != TEXT("moved"))
+					// A transient native target is runtime state for the migration decision: do not require its
+					// CDO record to be moved (#291). The variables check above still proves the source variable's removal.
+					const FProperty* TransientMember = Target->GeneratedClass ? FindFProperty<FProperty>(Target->GeneratedClass, *Mapping.NativeProperty) : nullptr;
+					if (TransientMember == nullptr || !TransientMember->HasAnyPropertyFlags(CPF_Transient))
 					{
-						OutError = FString::Printf(TEXT("The CDO value of '%s' did not survive the move (%s)"), *Mapping.NativeProperty, *Member->GetStringField(TEXT("kind")));
-						return false;
+						const TSharedPtr<FJsonObject> Member = FindDifference(TEXT("cdo"), Mapping.NativeProperty);
+						if (Member.IsValid() && Member->GetStringField(TEXT("kind")) != TEXT("moved"))
+						{
+							OutError = FString::Printf(TEXT("The CDO value of '%s' did not survive the move (%s)"), *Mapping.NativeProperty, *Member->GetStringField(TEXT("kind")));
+							return false;
+						}
 					}
 				}
 			}

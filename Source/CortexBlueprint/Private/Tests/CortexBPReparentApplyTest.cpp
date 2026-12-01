@@ -156,6 +156,76 @@ bool FCortexBPReparentAppliesWithReadbackTest::RunTest(const FString& Parameters
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPReparentTransientMemberTest,
+	"Cortex.Blueprint.Reparent.TransientMemberReadback",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** Issue 291: a transient native member is runtime state, not a serialized default the readback can require to move. */
+bool FCortexBPReparentTransientMemberTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAdoptTest;
+	using namespace CortexReparentTest;
+
+	UBlueprint* Blueprint = MakeBlueprint(TEXT("ReparentTransient"), AActor::StaticClass());
+	if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+	{
+		return false;
+	}
+	FEdGraphPinType ObjectPin = MakePin(UEdGraphSchema_K2::PC_Object);
+	ObjectPin.PinSubCategoryObject = UObject::StaticClass();
+	AddVariable(Blueprint, TEXT("RuntimeRef"), ObjectPin);
+	AddVariable(Blueprint, TEXT("ExposedRuntimeRef"), ObjectPin);
+	AddVariable(Blueprint, TEXT("PersistentRuntimeRef"), ObjectPin);
+	// A runtime-only variable is not exposed to the editor or Blueprint, so the persisted-default
+	// snapshot does not record it; the native Transient member is exposed and did get recorded.
+	const int32 VariableIndex = FBlueprintEditorUtils::FindNewVariableIndex(Blueprint, TEXT("RuntimeRef"));
+	const int32 TransientVariableIndex = FBlueprintEditorUtils::FindNewVariableIndex(Blueprint, TEXT("PersistentRuntimeRef"));
+	if (!TestTrue(TEXT("Variable index"), VariableIndex != INDEX_NONE)
+		|| !TestTrue(TEXT("Transient variable index"), TransientVariableIndex != INDEX_NONE))
+	{
+		Discard(Blueprint);
+		return false;
+	}
+	Blueprint->NewVariables[VariableIndex].PropertyFlags = CPF_None;
+	Blueprint->NewVariables[TransientVariableIndex].PropertyFlags |= CPF_Transient;
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+
+	const FString Target = ACortexBPTransientParent::StaticClass()->GetPathName();
+	const TArray<FString> Acknowledgment = AcknowledgmentFor(Blueprint, Target);
+	TestTrue(TEXT("Acknowledgment lists the unexposed variable"), Acknowledgment.Contains(TEXT("variable:RuntimeRef")));
+	TestTrue(TEXT("Acknowledgment lists the exposed variable"), Acknowledgment.Contains(TEXT("variable:ExposedRuntimeRef")));
+	TestTrue(TEXT("Acknowledgment lists the transient variable"), Acknowledgment.Contains(TEXT("variable:PersistentRuntimeRef")));
+
+	TSharedPtr<FJsonObject> Params = ReparentParams(Blueprint, Target);
+	SetStrings(Params, TEXT("acknowledged_collisions"), Acknowledgment);
+	const FCortexCommandResult Result = FCortexBPReparentOps::Execute(Params);
+	if (TestTrue(FString::Printf(TEXT("Reparent succeeds: [%s] %s"), *Result.ErrorCode, *Result.ErrorMessage), Result.bSuccess)
+		&& Result.Data.IsValid())
+	{
+		TestEqual(TEXT("readback matched"), Result.Data->GetStringField(TEXT("readback_status")), FString(TEXT("matched")));
+		TestEqual(TEXT("The unexposed variable is reported removed"),
+			KindOf(FindDifference(Result.Data, TEXT("variables"), TEXT("RuntimeRef"))), FString(TEXT("removed")));
+		TestEqual(TEXT("The exposed variable is reported removed"),
+			KindOf(FindDifference(Result.Data, TEXT("variables"), TEXT("ExposedRuntimeRef"))), FString(TEXT("removed")));
+		TestEqual(TEXT("The transient variable is reported removed"),
+			KindOf(FindDifference(Result.Data, TEXT("variables"), TEXT("PersistentRuntimeRef"))), FString(TEXT("removed")));
+		TestEqual(TEXT("The unexposed variable appears only as the added transient target; the readback ignores it"),
+			KindOf(FindDifference(Result.Data, TEXT("cdo"), TEXT("RuntimeRef"))), FString(TEXT("added")));
+		TestEqual(TEXT("The exposed transient target moves"),
+			KindOf(FindDifference(Result.Data, TEXT("cdo"), TEXT("ExposedRuntimeRef"))), FString(TEXT("moved")));
+		TestEqual(TEXT("A transient Blueprint variable still moves into a non-transient native member"),
+			KindOf(FindDifference(Result.Data, TEXT("cdo"), TEXT("PersistentRuntimeRef"))), FString(TEXT("moved")));
+	}
+	TestFalse(TEXT("The transient Blueprint variable is gone"), HasVariable(Blueprint, TEXT("PersistentRuntimeRef")));
+	TestTrue(TEXT("Parent is the target"), Blueprint->ParentClass == ACortexBPTransientParent::StaticClass());
+	TestFalse(TEXT("The unexposed Blueprint variable is gone"), HasVariable(Blueprint, TEXT("RuntimeRef")));
+	TestFalse(TEXT("The exposed Blueprint variable is gone"), HasVariable(Blueprint, TEXT("ExposedRuntimeRef")));
+
+	Discard(Blueprint);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPReparentFailsClosedTest,
 	"Cortex.Blueprint.Reparent.FailsClosed",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
