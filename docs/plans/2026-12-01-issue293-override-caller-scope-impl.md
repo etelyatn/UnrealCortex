@@ -8,21 +8,23 @@
 
 | Area | File | Change |
 |---|---|---|
-| Caller scan | `Source/CortexGraph/Private/Operations/CortexGraphOverrideEvents.cpp` | Dispatch class for a normal call is its self/target scope; for `UK2Node_CallParentFunction` it is the owning Blueprint's direct parent class. A call is reported only when that class is the removed Blueprint's generated/skeleton class or a subclass. |
-| Completeness | same | Referencers come from the removed Blueprint's package only. The declaring engine package and ancestor class packages are no longer scanned; the loaded-referencer cache stays. |
-| Contract docs | `Source/CortexGraph/Private/Operations/CortexGraphOverrideEvents.h`, `Source/CortexGraph/Private/CortexGraphCommandHandler.cpp` | Describe direct-dispatch callers and Blueprint-package completeness. |
-| Tests | `Source/CortexGraph/Private/Tests/CortexGraphIssue293OverrideCallerScopeTest.cpp` | Sibling parent/self calls excluded, subclass self call and owner target-typed call included; engine event reports no unloaded referencers. |
+| Caller scan | `Source/CortexGraph/Private/Operations/CortexGraphOverrideEvents.cpp` | Dispatch class for a normal call is its self/target scope, plus the class of the pin linked into the self pin for editor-made external calls; for `UK2Node_CallParentFunction` it is the owning Blueprint's direct parent class. A call is reported only when that class is the removed Blueprint's generated/skeleton class or a subclass. |
+| Completeness | same | Candidate packages are the removed Blueprint's package, every derived Blueprint package from `IAssetRegistry::GetDerivedClassNames`, and the referencers of each. The declaring engine package and ancestor class packages are no longer scanned; the loaded-candidate cache stays. |
+| Contract docs | `Source/CortexGraph/Private/Operations/CortexGraphOverrideEvents.h`, `Source/CortexGraph/Private/CortexGraphCommandHandler.cpp` | Describe direct-dispatch callers, linked self-pin scope and derived-package completeness. |
+| Tests | `Source/CortexGraph/Private/Tests/CortexGraphIssue293OverrideCallerScopeTest.cpp` | Sibling parent/self/declaring-class-linked calls excluded; subclass self call, target-typed external call and editor-made owner call included; unsaved engine event has no unloaded referencers; an unloaded grandchild package blocks completeness. |
 | Tests | `Source/CortexGraph/Private/Tests/CortexGraphIssue277RemoveNodesOverrideTest.cpp`, `CortexGraphIssue277ReviewTest.cpp` | Narrowed caller expectations and target-package completeness fixtures. |
 
 ## Semantics
 
 - `blueprint_callers` is a direct-dispatch set: a call node qualifies when its dispatch class is
   `Normalize(Blueprint->GeneratedClass)` or a child of it. For `UK2Node_CallFunction` the dispatch class is the
-  resolved reference's self/target scope; for `UK2Node_CallParentFunction` it is the owning Blueprint's
-  `ParentClass` (the implementation the node invokes).
+  node's own self/target reference scope; when the reference names an ancestor (which the Blueprint editor always
+  does for an external call), the class of the pin linked into the self pin is used instead. For
+  `UK2Node_CallParentFunction` it is the owning Blueprint's `ParentClass` (the implementation the node invokes).
 - Sibling and unrelated Blueprint calls no longer qualify, even when the function is declared on a common ancestor.
-- `blueprint_callers_complete` requires the declaration resolved, the asset registry ready, and every referencer of
-  the Blueprint's own package loaded. `unloaded_referencers` stores those packages (sorted, capped at 50).
+- `blueprint_callers_complete` requires the declaration resolved, the asset registry ready, and every candidate
+  package loaded. Candidates are the Blueprint's own package, its derived Blueprint packages, and their
+  asset-registry referencers. `unloaded_referencers` stores the unloaded candidates (sorted, capped at 50).
 - An unresolved declaration still publishes empty callers, an empty unloaded list and `complete: false`.
 - Removal behavior, cascade expansion, response envelope and native-caller reporting are unchanged.
 

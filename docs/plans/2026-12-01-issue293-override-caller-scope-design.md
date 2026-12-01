@@ -31,28 +31,31 @@ Neither field is wrong about the declaring function; both are wrong about the re
 A loaded call node is reported only when its dispatch scope is the removed Blueprint's class or a subclass of it:
 
 - A normal `UK2Node_CallFunction`: the self-context scope is the owning Blueprint's class; an external call's scope
-  is its `FunctionReference` target class. A call in the Blueprint itself, in a subclass, or in another Blueprint
-  through a reference typed as the Blueprint (or a subclass) qualifies.
+  is its `FunctionReference` target class. The Blueprint editor always names the declaring class in an external
+  function reference, even when the call is made through an owner's reference typed as the overriding Blueprint, so
+  the class of the pin linked into the self pin is also consulted. A call in the Blueprint itself, in a subclass, or
+  in another Blueprint through a reference typed as the Blueprint (or a subclass) qualifies.
 - A `UK2Node_CallParentFunction`: the dispatch class is the owning Blueprint's direct parent class, not the
   declaring class. Only a parent call in a subclass whose parent chain falls into the removed Blueprint's class
   qualifies (the common subclass-calls-parent case); the Blueprint's own `Call Parent` leaves its override and is
   excluded.
-- Calls through an ancestor class (the declaring class, `UserWidget`, or an intermediate base) are not attributed to
-  the removed Blueprint. The pre-flight describes direct call sites; dynamic dispatch through an ancestor-typed
-  variable is not statically attributable.
+- Calls through an ancestor class (the declaring class, `UserWidget`, or an intermediate base) with no target-typed
+  link are not attributed to the removed Blueprint. The pre-flight describes direct call sites; dynamic dispatch
+  through an ancestor-typed variable is not statically attributable.
 - Nodes in the removal set are still excluded. The scan still resolves a copy of each reference and never rewrites
   the node.
 
 ### Completeness and `unloaded_referencers`
 
-A package can contain a call dispatched to this Blueprint only if it references the Blueprint's package (its own
-package is loaded by definition; subclass and owner packages carry a hard reference to it). Completeness therefore
-uses the asset-registry referencers of the removed Blueprint's package, not of the class chain up to the declaring
-class:
+A call dispatched to this Blueprint or a derived Blueprint can live in the class's own package or in a package that
+references it. Asset-registry package dependencies are direct, so a grandchild Blueprint imports its parent's
+package, not this Blueprint's; the derived class set supplies the intermediate packages. Completeness therefore uses
+the candidate caller packages: the removed Blueprint's package, every derived Blueprint package, and the
+asset-registry referencers of all of them. The class chain up to the declaring class is no longer used:
 
 - `blueprint_callers_complete` is true only when the declaration resolved, the asset registry is ready, and every
-  referencer of the Blueprint's package is loaded (a resident package with an unloaded asset is not inspected).
-- `unloaded_referencers` lists those unloaded referencers (sorted, capped at 50) and
+  candidate package is loaded (a resident package with an unloaded asset is not inspected).
+- `unloaded_referencers` lists the unloaded candidates (sorted, capped at 50) and
   `unloaded_referencer_count` is their full count. An unresolved declaration keeps an empty list and no completeness
   claim, as before.
 - The declaring engine/native package and ancestor class packages no longer contribute referencers.
@@ -66,10 +69,14 @@ class:
 
 ## Verification
 
-- `Cortex.Graph.Issue293.RemoveNodes.CallerScope`: a sibling Blueprint's `Call Parent` and self-context call are not
-  callers; a subclass self-context call and an external call typed as the removed Blueprint are callers.
+- `Cortex.Graph.Issue293.RemoveNodes.CallerScope`: a sibling Blueprint's `Call Parent`, self-context call and
+  declaring-class-linked call are not callers; a subclass self-context call, an external call typed as the removed
+  Blueprint, and an editor-made owner call linked from a target-typed variable are callers.
 - `Cortex.Graph.Issue293.RemoveNodes.EngineEventReferencers`: removing `ReceiveBeginPlay` from an unsaved Blueprint
   reports zero unloaded referencers and claims completeness, regardless of the unloaded `/Script/Engine` corpus.
+- `Cortex.Graph.Issue293.RemoveNodes.DerivedPackageCompleteness`: a saved child and grandchild are registered derived
+  classes; the unloaded grandchild package is not a direct referencer of the target package but is listed as an
+  unloaded candidate and blocks the completeness claim.
 - Updated #277 tests pin the same narrowing (`OverrideEvents`, `OverrideEventsCompleteness`,
   `OverrideEventsResidentPackageUnloadedAsset`, `OverrideEventsCallerRedirect`) and the existing scope/refusal tests
   stay green.
