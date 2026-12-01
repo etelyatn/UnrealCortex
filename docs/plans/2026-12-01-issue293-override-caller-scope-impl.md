@@ -18,9 +18,10 @@
 
 - `blueprint_callers` is a direct-dispatch set: a call node qualifies when its dispatch class is
   `Normalize(Blueprint->GeneratedClass)` or a child of it. For a normal `UK2Node_CallFunction` whose self pin is
-  linked, the class of the linked pin is the dispatch class (self-context or external); otherwise the node's own
-  self/target reference scope is used. For `UK2Node_CallParentFunction` the dispatch class is the owning Blueprint's
-  `ParentClass` (the implementation the node invokes).
+  linked, the class of the linked pin is the dispatch class (self-context or external); a linked `PSC_Self` pin
+  resolves to the owning Blueprint's class. Otherwise the node's own self/target reference scope is used. For
+  `UK2Node_CallParentFunction` the dispatch class is the owning Blueprint's `ParentClass` (the implementation the
+  node invokes).
 - Sibling and unrelated Blueprint calls no longer qualify, even when the function is declared on a common ancestor.
 - `blueprint_callers_complete` requires the declaration resolved, the asset registry ready, and every candidate
   package loaded. Candidates are the Blueprint's own package, its derived Blueprint packages, and their

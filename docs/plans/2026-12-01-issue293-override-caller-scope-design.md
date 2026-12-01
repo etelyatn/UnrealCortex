@@ -34,7 +34,8 @@ A loaded call node is reported only when its dispatch scope is the removed Bluep
   is its `FunctionReference` target class. When a pin is linked into the call's self pin, that linked class is the
   dispatch class instead: the Blueprint editor always names the declaring class in an external function reference,
   and a Blueprint below the declaring class gets a self-context reference even when the call is made through a
-  target-typed reference. A call in the Blueprint itself, in a subclass, or in another Blueprint through a reference
+  target-typed reference. A Self node's linked pin carries `PSC_Self` rather than a class object and resolves to the
+  owning Blueprint's class. A call in the Blueprint itself, in a subclass, or in another Blueprint through a reference
   typed as the Blueprint (or a subclass) qualifies.
 - A `UK2Node_CallParentFunction`: the dispatch class is the owning Blueprint's direct parent class, not the
   declaring class. Only a parent call in a subclass whose parent chain falls into the removed Blueprint's class
