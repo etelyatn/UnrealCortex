@@ -522,7 +522,8 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("max_results"), TEXT("number"), TEXT("Maximum matches to return")));
 	Commands.Add(FCortexCommandInfo{TEXT("find_variable_references"), TEXT("List every get and set node of one variable (a Blueprint variable or an inherited native property), matched by resolved member owner, not by name alone (a function-local variable of the same name is not this member). Response: variable, declared_in (owner class path, or the Blueprint), is_native, get_count, set_count and references [{kind get|set, node_id, node_guid, graph_name, graph_guid, subgraph_path, entries: [{name, node_guid}] (the live entries that reach the node, same reachability as graph_metrics), consumers: [{node_guid, node_class, title, pin}] (distinct nodes on the node's output links, through reroutes)}]. An unknown variable is INVALID_FIELD. Read-only")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
-		.Required(TEXT("variable"), TEXT("string"), TEXT("Blueprint variable or inherited native property name")));
+		.Optional(TEXT("variable"), TEXT("string"), TEXT("Blueprint variable or inherited native property name (exactly one of variable, variable_name)"))
+		.Optional(TEXT("variable_name"), TEXT("string"), TEXT("Alias for variable")));
 	Commands.Add(FCortexCommandInfo{TEXT("export_text_inventory"), TEXT("Export every FText of a Blueprint (class defaults, widgets, text pin defaults) as a sorted inventory with source kind and string table identity (read-only)")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
 		.Optional(TEXT("out_path"), TEXT("string"), TEXT("Write the full inventory JSON to this file (under Project Saved, Content or Config) and return only asset_path, out_path and counts; required when the inline response would exceed 40000 characters"))

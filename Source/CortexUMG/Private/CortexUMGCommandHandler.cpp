@@ -70,6 +70,10 @@ FCortexCommandResult FCortexUMGCommandHandler::Execute(
     {
         return FCortexUMGWidgetTreeOps::RemoveWidget(Params);
     }
+    if (Command == TEXT("replace_widget"))
+    {
+        return FCortexUMGWidgetTreeOps::ReplaceWidget(Params);
+    }
     if (Command == TEXT("reparent"))
     {
         return FCortexUMGWidgetTreeOps::Reparent(Params);
@@ -215,16 +219,23 @@ namespace
 const TArray<FCortexCommandInfo>& UMGCommandInfos()
 {
     static const TArray<FCortexCommandInfo> Infos = {
-        FCortexCommandInfo{ TEXT("add_widget"), TEXT("Add a widget to the tree") }
+        FCortexCommandInfo{ TEXT("add_widget"), TEXT("Add a widget to the tree; slot applies the parent slot's editable properties in the same call") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Required(TEXT("widget_class"), TEXT("string"), TEXT("Widget class to create"))
             .Required(TEXT("name"), TEXT("string"), TEXT("Widget name"))
             .Optional(TEXT("parent_name"), TEXT("string"), TEXT("Parent widget name (alias: parent)"))
             .Optional(TEXT("parent"), TEXT("string"), TEXT("Alias for parent_name"))
-            .Optional(TEXT("slot_index"), TEXT("number"), TEXT("Insertion index within the parent")),
-        FCortexCommandInfo{ TEXT("remove_widget"), TEXT("Remove a widget and subtree") }
+            .Optional(TEXT("slot_index"), TEXT("number"), TEXT("Insertion index within the parent"))
+            .Optional(TEXT("slot"), TEXT("object"), TEXT("Slot layout properties validated before construction and applied after insertion, keyed by the parent slot's editable UPROPERTY names (Padding, HorizontalAlignment, VerticalAlignment, Size, LayoutData, ZOrder, bAutoSize, ...); enum strings accept Fill or HAlign_Fill")),
+        FCortexCommandInfo{ TEXT("remove_widget"), TEXT("Remove a widget and subtree; reports parent, slot_index, slot summary and the slot_properties map add_widget.slot accepts") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Required(TEXT("widget_name"), TEXT("string"), TEXT("Widget to remove")),
+        FCortexCommandInfo{ TEXT("replace_widget"), TEXT("Replace one leaf widget in place; the existing panel slot (index and every layout property) is preserved. The old name is kept unless name is given") }
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
+            .Required(TEXT("widget_name"), TEXT("string"), TEXT("Existing widget to replace"))
+            .Required(TEXT("widget_class"), TEXT("string"), TEXT("Replacement widget class"))
+            .Optional(TEXT("name"), TEXT("string"), TEXT("Replacement widget name; defaults to the old name"))
+            .Optional(TEXT("keep_variable"), TEXT("boolean"), TEXT("Keep the old widget's variable flag; defaults to its current value")),
         FCortexCommandInfo{ TEXT("reparent"), TEXT("Move widget to different parent") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Required(TEXT("widget_name"), TEXT("string"), TEXT("Widget to move"))
@@ -234,6 +245,7 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Optional(TEXT("include_property_bindings"), TEXT("boolean"), TEXT("Read complete serialized Designer bindings including orphan targets and guard fingerprint"))
             .Optional(TEXT("depth"), TEXT("number"), TEXT("Deepest retained level; root is 0. Omitted keeps full depth"))
+            .Optional(TEXT("max_depth"), TEXT("number"), TEXT("Alias for depth; used only when depth is absent"))
             .Optional(TEXT("max_nodes"), TEXT("number"), TEXT("Maximum emitted widgets, root included; integer >= 1"))
             .Optional(TEXT("names_only"), TEXT("boolean"), TEXT("Keep hierarchy/name/child counts and drop class identity")),
         FCortexCommandInfo{ TEXT("get_widget"), TEXT("Get single widget details") }
@@ -350,9 +362,9 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
         FCortexCommandInfo{ TEXT("remove_animation"), TEXT("Remove an animation") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Required(TEXT("animation_name"), TEXT("string"), TEXT("Animation to remove")),
-        FCortexCommandInfo{ TEXT("list_animation_bindings"), TEXT("List canonical UMG animation bindings and correlated MovieScene data") }
+        FCortexCommandInfo{ TEXT("list_animation_bindings"), TEXT("List canonical UMG animation bindings and correlated MovieScene data for one animation, or a compact index of every animation when animation_name is omitted") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
-            .Required(TEXT("animation_name"), TEXT("string"), TEXT("Animation name to inspect"))
+            .Optional(TEXT("animation_name"), TEXT("string"), TEXT("Animation name; omit for the all-animations index (animation_count, animations with binding counts and widget names, pagination)"))
             .Optional(TEXT("offset"), TEXT("number"), TEXT("0-based pagination offset"))
             .Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum bindings to return (1-200, default: 50)"))
             .Optional(TEXT("include_track_content"), TEXT("boolean"), TEXT("Include detailed per-track property/section/channel content (default: false)"))

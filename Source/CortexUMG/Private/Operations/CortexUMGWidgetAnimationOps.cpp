@@ -208,9 +208,12 @@ FCortexCommandResult FCortexUMGWidgetAnimationOps::ListAnimationBindings(
     }
 
     FString AnimName;
-    if (!Params->TryGetStringField(TEXT("animation_name"), AnimName) || AnimName.TrimStartAndEnd().IsEmpty())
+    const bool bHasAnimationName = Params->HasField(TEXT("animation_name"));
+    if (bHasAnimationName
+        && (!Params->TryGetStringField(TEXT("animation_name"), AnimName) || AnimName.TrimStartAndEnd().IsEmpty()))
     {
-        return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("animation_name is required"));
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidField, TEXT("animation_name must be a non-empty string"));
     }
 
     int32 Offset = 0;
@@ -244,6 +247,120 @@ FCortexCommandResult FCortexUMGWidgetAnimationOps::ListAnimationBindings(
     int64 DetailedRemainingChars =
         CortexUMGAnimationTrackUtils::MaxDetailedResponseChars - 2048;
     bool bDetailedTooLarge = false;
+
+    // All-animations index: one compact row per animation, for checking what an edit can break without
+    // one call per animation. Named-only options refuse instead of silently changing meaning.
+    if (!bHasAnimationName)
+    {
+        if (bIncludeTrackContent)
+        {
+            return FCortexCommandRouter::Error(
+                CortexErrorCodes::InvalidField,
+                TEXT("include_track_content requires animation_name"));
+        }
+        if (Params->HasField(TEXT("expected_fingerprint")))
+        {
+            return FCortexCommandRouter::Error(
+                CortexErrorCodes::InvalidField,
+                TEXT("expected_fingerprint requires animation_name; the all-animations index is not guarded"));
+        }
+
+        FCortexCommandResult AllLoadError;
+        UWidgetBlueprint* AllWBP = CortexUMGUtils::LoadWidgetBlueprint(AssetPath, AllLoadError);
+        if (!AllWBP)
+        {
+            return AllLoadError;
+        }
+
+        TArray<UWidgetAnimation*> Animations;
+        for (UWidgetAnimation* Animation : AllWBP->Animations)
+        {
+            if (Animation)
+            {
+                Animations.Add(Animation);
+            }
+        }
+
+        const int32 TotalAnimations = Animations.Num();
+        const int32 ReturnedAnimations = Offset < TotalAnimations
+            ? FMath::Min(TotalAnimations - Offset, Limit)
+            : 0;
+
+        TArray<TSharedPtr<FJsonValue>> AnimationsArray;
+        for (int32 Index = Offset; Index < Offset + ReturnedAnimations; ++Index)
+        {
+            const UWidgetAnimation* Animation = Animations[Index];
+            const UMovieScene* Scene = Animation->MovieScene;
+
+            int32 SceneBindingCount = 0;
+            int32 TrackCount = 0;
+            if (Scene)
+            {
+                SceneBindingCount = Scene->GetBindings().Num();
+                for (const FMovieSceneBinding& SceneBinding : Scene->GetBindings())
+                {
+                    TrackCount += SceneBinding.GetTracks().Num();
+                }
+                TrackCount += Scene->GetTracks().Num();
+            }
+
+            TSet<FName> UniqueWidgets;
+            for (const FWidgetAnimationBinding& Binding : Animation->AnimationBindings)
+            {
+                if (!Binding.bIsRootWidget && Binding.WidgetName != NAME_None)
+                {
+                    UniqueWidgets.Add(Binding.WidgetName);
+                }
+            }
+            TArray<FString> Widgets;
+            Widgets.Reserve(UniqueWidgets.Num());
+            for (const FName& WidgetName : UniqueWidgets)
+            {
+                Widgets.Add(WidgetName.ToString());
+            }
+            Widgets.Sort();
+
+            TArray<TSharedPtr<FJsonValue>> WidgetValues;
+            WidgetValues.Reserve(Widgets.Num());
+            for (const FString& WidgetName : Widgets)
+            {
+                WidgetValues.Add(MakeShared<FJsonValueString>(WidgetName));
+            }
+
+            TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+            Entry->SetStringField(TEXT("animation_name"), Animation->GetName());
+            Entry->SetNumberField(TEXT("umg_binding_count"), Animation->AnimationBindings.Num());
+            Entry->SetNumberField(TEXT("movie_scene_binding_count"), SceneBindingCount);
+            Entry->SetNumberField(TEXT("track_count"), TrackCount);
+            Entry->SetBoolField(TEXT("has_movie_scene"), Scene != nullptr);
+            Entry->SetArrayField(TEXT("widgets"), WidgetValues);
+            AnimationsArray.Add(MakeShared<FJsonValueObject>(Entry));
+        }
+
+        TSharedPtr<FJsonObject> PaginationObj = MakeShared<FJsonObject>();
+        PaginationObj->SetNumberField(TEXT("total"), TotalAnimations);
+        PaginationObj->SetNumberField(TEXT("offset"), Offset);
+        PaginationObj->SetNumberField(TEXT("limit"), Limit);
+        PaginationObj->SetNumberField(TEXT("returned"), ReturnedAnimations);
+        if (Offset + ReturnedAnimations < TotalAnimations)
+        {
+            PaginationObj->SetNumberField(TEXT("next_offset"), Offset + ReturnedAnimations);
+            PaginationObj->SetBoolField(TEXT("is_complete"), false);
+        }
+        else
+        {
+            PaginationObj->SetField(TEXT("next_offset"), MakeShared<FJsonValueNull>());
+            PaginationObj->SetBoolField(TEXT("is_complete"), true);
+        }
+
+        TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+        Data->SetStringField(TEXT("asset_path"), AssetPath);
+        Data->SetNumberField(TEXT("animation_count"), TotalAnimations);
+        Data->SetArrayField(TEXT("animations"), AnimationsArray);
+        Data->SetObjectField(TEXT("pagination"), PaginationObj);
+        Data->SetBoolField(TEXT("reader_complete"), true);
+        return FCortexCommandRouter::Success(Data);
+    }
 
     FCortexCommandResult LoadError;
     UWidgetBlueprint* WBP = CortexUMGUtils::LoadWidgetBlueprint(AssetPath, LoadError);

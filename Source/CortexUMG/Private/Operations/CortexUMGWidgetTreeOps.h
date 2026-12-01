@@ -10,6 +10,7 @@ class FCortexUMGWidgetTreeOps
 public:
     static FCortexCommandResult AddWidget(const TSharedPtr<FJsonObject>& Params);
     static FCortexCommandResult RemoveWidget(const TSharedPtr<FJsonObject>& Params);
+    static FCortexCommandResult ReplaceWidget(const TSharedPtr<FJsonObject>& Params);
     static FCortexCommandResult Reparent(const TSharedPtr<FJsonObject>& Params);
     static FCortexCommandResult GetTree(const TSharedPtr<FJsonObject>& Params);
     static FCortexCommandResult GetWidget(const TSharedPtr<FJsonObject>& Params);
