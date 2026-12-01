@@ -778,3 +778,65 @@ bool FCortexBPRemoveGraphBatchCompositeMacroTest::RunTest(const FString&)
 	}
 	return true;
 }
+
+// Issue 283 item 1: the set form (`names[]`) authorizes an apply with `expected_validation_hash` alone, exactly like the
+// single-name form, and a fingerprint alone is refused with the missing-hash precondition.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPRemoveGraphBatchHashOnlyTest,
+	"Cortex.Blueprint.RemoveGraph.Batch.HashOnlyApply",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPRemoveGraphBatchHashOnlyTest::RunTest(const FString&)
+{
+	FCortexBPCommandHandler Handler;
+	FRGBatchFixture Fixture;
+	if (!RGBatchMakeFixture(*this, Handler, TEXT("HashOnly"), /*bMacro=*/false, Fixture))
+	{
+		RGBatchRetire(Fixture.Blueprint);
+		return false;
+	}
+
+	const TSharedPtr<FJsonObject> Request = RGBatchRequest(
+		Fixture.Path, { TEXT("BatchFuncA"), TEXT("BatchFuncB") }, /*bCompile=*/false);
+	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
+	if (!TestTrue(FString::Printf(TEXT("the set preview succeeds: %s"), *Preview.ErrorMessage), Preview.bSuccess)
+		|| !Preview.Data.IsValid())
+	{
+		RGBatchRetire(Fixture.Blueprint);
+		return false;
+	}
+	TestTrue(TEXT("the preview publishes a validation hash"),
+		Preview.Data->HasField(TEXT("validation_hash")));
+	TestNotNull(TEXT("BatchFuncA exists before the apply"), RGBatchFindFunction(Fixture.Blueprint, TEXT("BatchFuncA")));
+
+	// A fingerprint without the hash does not authorize the apply: the hash is the required guard.
+	{
+		TSharedPtr<FJsonObject> FingerprintOnly = MakeShared<FJsonObject>(*Request);
+		FingerprintOnly->SetBoolField(TEXT("dry_run"), false);
+		FingerprintOnly->SetObjectField(TEXT("expected_fingerprint"),
+			Preview.Data->GetObjectField(TEXT("fingerprint_before")));
+		const FCortexCommandResult Refused = Handler.Execute(TEXT("remove_graph"), FingerprintOnly);
+		TestFalse(TEXT("a fingerprint without the hash is refused"), Refused.bSuccess);
+		TestEqual(TEXT("the missing hash is STALE_PRECONDITION"),
+			Refused.ErrorCode, FString(CortexErrorCodes::StalePrecondition));
+		TestTrue(TEXT("the refusal names expected_validation_hash"),
+			Refused.ErrorMessage.Contains(TEXT("expected_validation_hash")));
+		TestNotNull(TEXT("the refused apply removes nothing"), RGBatchFindFunction(Fixture.Blueprint, TEXT("BatchFuncA")));
+	}
+
+	// The preview's validation hash alone authorizes the apply; no fingerprint is supplied.
+	{
+		TSharedPtr<FJsonObject> HashOnly = MakeShared<FJsonObject>(*Request);
+		HashOnly->SetBoolField(TEXT("dry_run"), false);
+		HashOnly->SetStringField(TEXT("expected_validation_hash"),
+			Preview.Data->GetStringField(TEXT("validation_hash")));
+		TestFalse(TEXT("the apply carries no expected_fingerprint"), HashOnly->HasField(TEXT("expected_fingerprint")));
+		const FCortexCommandResult Applied = Handler.Execute(TEXT("remove_graph"), HashOnly);
+		TestTrue(FString::Printf(TEXT("the hash-only set apply succeeds: %s"), *Applied.ErrorMessage), Applied.bSuccess);
+		TestNull(TEXT("BatchFuncA is gone"), RGBatchFindFunction(Fixture.Blueprint, TEXT("BatchFuncA")));
+		TestNull(TEXT("BatchFuncB is gone"), RGBatchFindFunction(Fixture.Blueprint, TEXT("BatchFuncB")));
+	}
+
+	RGBatchRetire(Fixture.Blueprint);
+	return true;
+}
