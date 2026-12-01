@@ -40,10 +40,11 @@ namespace CortexGraphIssue293Test
 		UK2Node_Event* TargetEvent = nullptr;
 		UK2Node_CallParentFunction* SiblingParentCall = nullptr;
 		UK2Node_CallFunction* SiblingSelfCall = nullptr;
-		UK2Node_CallFunction* SiblingAncestorLinkedCall = nullptr;
+		UK2Node_CallFunction* SiblingTargetLinkedCall = nullptr;
 		UK2Node_CallFunction* SubclassSelfCall = nullptr;
 		UK2Node_CallFunction* OwnerTargetCall = nullptr;
 		UK2Node_CallFunction* OwnerEditorCall = nullptr;
+		UK2Node_CallFunction* OwnerAncestorLinkedCall = nullptr;
 	};
 
 	UK2Node_CallFunction* MakeSelfCall(UEdGraph* Graph, const FName FunctionName)
@@ -128,9 +129,11 @@ namespace CortexGraphIssue293Test
 		{
 			return false;
 		}
-		// An owner holds the target through a reference typed as its class; the sibling holds the declaring class.
+		// An owner holds the target through a reference typed as its class; the sibling is a child of the declaring
+		// class and holds the target the same way, so its call reference is self-context.
 		AddObjectVariable(Out.Owner, TEXT("TargetObject"), TargetClass);
-		AddObjectVariable(Out.Sibling, TEXT("FixtureObject"), ACortexGraphIssue277Actor::StaticClass());
+		AddObjectVariable(Out.Owner, TEXT("FixtureObject"), ACortexGraphIssue277Actor::StaticClass());
+		AddObjectVariable(Out.Sibling, TEXT("TargetObject"), TargetClass);
 		Out.TargetGraph = FBlueprintEditorUtils::FindEventGraph(Out.Target);
 		Out.SiblingGraph = FBlueprintEditorUtils::FindEventGraph(Out.Sibling);
 		Out.SubclassGraph = FBlueprintEditorUtils::FindEventGraph(Out.Subclass);
@@ -159,10 +162,11 @@ namespace CortexGraphIssue293Test
 		Out.SiblingParentCall->AllocateDefaultPins();
 
 		Out.SiblingSelfCall = MakeSelfCall(Out.SiblingGraph, TEXT("NativeHook"));
-		Out.SiblingAncestorLinkedCall = MakeEditorCall(Out.SiblingGraph, NativeHook, TEXT("FixtureObject"));
+		Out.SiblingTargetLinkedCall = MakeEditorCall(Out.SiblingGraph, NativeHook, TEXT("TargetObject"));
 		Out.SubclassSelfCall = MakeSelfCall(Out.SubclassGraph, TEXT("NativeHook"));
 		Out.OwnerTargetCall = MakeCallThroughClass(Out.OwnerGraph, TEXT("NativeHook"), TargetClass);
 		Out.OwnerEditorCall = MakeEditorCall(Out.OwnerGraph, NativeHook, TEXT("TargetObject"));
+		Out.OwnerAncestorLinkedCall = MakeEditorCall(Out.OwnerGraph, NativeHook, TEXT("FixtureObject"));
 
 		return Test.TestTrue(TEXT("the target override event exists and is an override"),
 				Out.TargetEvent != nullptr && Out.TargetEvent->bOverrideFunction)
@@ -172,8 +176,13 @@ namespace CortexGraphIssue293Test
 				Out.OwnerEditorCall->FunctionReference.GetMemberParentClass() == ACortexGraphIssue277Actor::StaticClass())
 			&& Test.TestTrue(TEXT("fixture precondition: the editor-made owner call is linked from a target-typed pin"),
 				LinkedSelfClass(Out.OwnerEditorCall) == TargetClass)
-			&& Test.TestTrue(TEXT("fixture precondition: the ancestor-typed call is linked from a declaring-class pin"),
-				LinkedSelfClass(Out.SiblingAncestorLinkedCall) == ACortexGraphIssue277Actor::StaticClass());
+			&& Test.TestTrue(TEXT("fixture precondition: the sibling-linked call is self-context"),
+				Out.SiblingTargetLinkedCall->FunctionReference.IsSelfContext())
+			&& Test.TestTrue(TEXT("fixture precondition: the sibling-linked call is linked from a target-typed pin"),
+				LinkedSelfClass(Out.SiblingTargetLinkedCall) == TargetClass)
+			&& Test.TestTrue(TEXT("fixture precondition: the owner ancestor call is external and declaring-class linked"),
+				!Out.OwnerAncestorLinkedCall->FunctionReference.IsSelfContext()
+				&& LinkedSelfClass(Out.OwnerAncestorLinkedCall) == ACortexGraphIssue277Actor::StaticClass());
 	}
 
 	void Release(FCallerScopeFixture& Fixture)
@@ -248,8 +257,10 @@ bool FCortexGraphIssue293OverrideCallerScopeTest::RunTest(const FString& Paramet
 				HasCaller(Entry, Fixture.OwnerTargetCall));
 			TestTrue(TEXT("an editor-made owner call through a target-typed variable is a caller"),
 				HasCaller(Entry, Fixture.OwnerEditorCall));
+			TestTrue(TEXT("a self-context call in a child of the declaring class linked to the target is a caller"),
+				HasCaller(Entry, Fixture.SiblingTargetLinkedCall));
 			TestFalse(TEXT("a linked call through a declaring-class-typed variable is not a caller"),
-				HasCaller(Entry, Fixture.SiblingAncestorLinkedCall));
+				HasCaller(Entry, Fixture.OwnerAncestorLinkedCall));
 		}
 	}
 

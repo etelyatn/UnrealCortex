@@ -101,12 +101,17 @@ namespace
 			return Scope != nullptr && (Scope == TargetClass || Scope->IsChildOf(TargetClass));
 		}
 
-		const UClass* const Scope = ResolveOverrideCallScopeClass(Call->FunctionReference, Owner);
-		if (Scope != nullptr && (Scope == TargetClass || Scope->IsChildOf(TargetClass)))
+		const UEdGraphSchema_K2* const Schema = GetDefault<UEdGraphSchema_K2>();
+		const UEdGraphPin* const SelfPin = Schema != nullptr ? Schema->FindSelfPin(*Call, EGPD_Input) : nullptr;
+		if (SelfPin != nullptr && SelfPin->LinkedTo.Num() > 0)
 		{
-			return true;
+			// A linked target pin runs the call on the linked object, whether the reference is self-context (the
+			// owning Blueprint is a child of the declaring class) or external.
+			return IsLinkedSelfPinDispatchedTo(Call, TargetClass);
 		}
-		return !Call->FunctionReference.IsSelfContext() && IsLinkedSelfPinDispatchedTo(Call, TargetClass);
+
+		const UClass* const Scope = ResolveOverrideCallScopeClass(Call->FunctionReference, Owner);
+		return Scope != nullptr && (Scope == TargetClass || Scope->IsChildOf(TargetClass));
 	}
 
 	void CollectOverrideCallerSites(
