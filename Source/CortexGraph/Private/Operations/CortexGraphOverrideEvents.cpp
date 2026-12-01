@@ -8,6 +8,7 @@
 #include "EdGraph/EdGraphNode.h"
 #include "Engine/Blueprint.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CallParentFunction.h"
 #include "K2Node_Event.h"
 #include "UObject/UObjectIterator.h"
 
@@ -32,7 +33,7 @@ namespace
 		return (GeneratedBy != nullptr && GeneratedBy->GeneratedClass != nullptr) ? GeneratedBy->GeneratedClass.Get() : Class;
 	}
 
-	/** The class a call reference dispatches through: its explicit target class, or the owning Blueprint's class for a self-context call. */
+	/** The class a normal call reference dispatches through: its explicit target class, or the owning Blueprint's class for a self-context call. */
 	const UClass* ResolveOverrideCallScopeClass(const FMemberReference& Reference, const UBlueprint* Owner)
 	{
 		if (Reference.IsSelfContext())
@@ -46,10 +47,26 @@ namespace
 		return NormalizeOverrideEventClass(Reference.GetMemberParentClass());
 	}
 
+	/**
+	 * The class whose instance receives the call. A parent-function call invokes the owning Blueprint's direct parent
+	 * class whatever class its reference names, so a Call Parent in an unrelated Blueprint can never reach this
+	 * Blueprint's override. Every other call dispatches through the node's own self or external scope: the resolved
+	 * copy supplies the matched name only, because following a redirect rewrites the copy's owner while the node's
+	 * target pin still dispatches through its original scope.
+	 */
+	const UClass* ResolveOverrideDispatchClass(const UK2Node_CallFunction* Call, const UBlueprint* Owner)
+	{
+		if (Call->IsA<UK2Node_CallParentFunction>())
+		{
+			return Owner != nullptr && Owner->ParentClass != nullptr ? NormalizeOverrideEventClass(Owner->ParentClass.Get()) : nullptr;
+		}
+		return ResolveOverrideCallScopeClass(Call->FunctionReference, Owner);
+	}
+
 	void CollectOverrideCallerSites(
 		UBlueprint* Scanned,
 		const FName FunctionName,
-		const UClass* DeclaringClass,
+		const UClass* TargetClass,
 		const TSet<const UEdGraphNode*>& Excluded,
 		TArray<FOverrideCallerSite>& OutSites)
 	{
@@ -77,8 +94,8 @@ namespace
 				{
 					continue;
 				}
-				const UClass* Scope = ResolveOverrideCallScopeClass(ResolvedCall, Scanned);
-				if (Scope == nullptr || (DeclaringClass != nullptr && !Scope->IsChildOf(DeclaringClass)))
+				const UClass* Scope = ResolveOverrideDispatchClass(Call, Scanned);
+				if (Scope == nullptr || TargetClass == nullptr || (Scope != TargetClass && !Scope->IsChildOf(TargetClass)))
 				{
 					continue;
 				}
@@ -153,13 +170,19 @@ TArray<TSharedPtr<FJsonValue>> FCortexGraphOverrideEvents::Describe(UBlueprint* 
 		return Result;
 	}
 
-	// A Blueprint that calls the function reaches it through the Blueprint's own class or through any class up to the
-	// declaring class, so completeness is judged over the referencers of every package in that chain (a native
-	// class's /Script package included). A referencer that is not resident cannot be inspected without loading it,
-	// which a preview must not do; it is reported so the caller list is never read as exhaustive when it is not.
+	// A call dispatched to this Blueprint must live in a package that references the Blueprint's package (the
+	// Blueprint's own graphs are loaded by definition; subclass and owner packages reference its class). Referencers
+	// of the declaring engine or ancestor packages cannot be attributed to this Blueprint and are not counted. A
+	// referencer that is not resident cannot be inspected without loading it, which a preview must not do; it is
+	// reported so the caller list is never read as exhaustive when it is not.
 	IAssetRegistry* const AssetRegistry = IAssetRegistry::Get();
 	const bool bRegistryReady = AssetRegistry != nullptr && !AssetRegistry->IsLoadingAssets();
-	TMap<FName, TArray<FName>> ReferencerCache;
+	const FName BlueprintPackage = Blueprint->GetOutermost()->GetFName();
+	TArray<FName> BlueprintReferencers;
+	if (bRegistryReady)
+	{
+		AssetRegistry->GetReferencers(BlueprintPackage, BlueprintReferencers, UE::AssetRegistry::EDependencyCategory::Package);
+	}
 	TMap<FName, bool> ReferencerLoadedCache;
 
 	for (UK2Node_Event* Event : Overrides)
@@ -186,41 +209,18 @@ TArray<TSharedPtr<FJsonValue>> FCortexGraphOverrideEvents::Describe(UBlueprint* 
 			bNativeDefault = NativeAncestor != nullptr && NativeAncestor->ImplementsInterface(Declaring);
 		}
 
-		TArray<FName> ChainPackages;
-		const UClass* ChainClass = !bDeclarationResolved ? nullptr : (Blueprint->GeneratedClass != nullptr ? Blueprint->GeneratedClass.Get() : Blueprint->SkeletonGeneratedClass.Get());
-		for (; ChainClass != nullptr; ChainClass = ChainClass->GetSuperClass())
-		{
-			ChainPackages.AddUnique(ChainClass->GetOutermost()->GetFName());
-			if (DeclaringNormalized != nullptr && NormalizeOverrideEventClass(ChainClass) == DeclaringNormalized)
-			{
-				break;
-			}
-		}
-		if (Declaring != nullptr)
-		{
-			ChainPackages.AddUnique(Declaring->GetOutermost()->GetFName());
-		}
-		ChainPackages.AddUnique(Blueprint->GetOutermost()->GetFName());
+		const UClass* TargetClass = NormalizeOverrideEventClass(
+			Blueprint->GeneratedClass != nullptr ? Blueprint->GeneratedClass.Get() : Blueprint->SkeletonGeneratedClass.Get());
 
-		bool bCallersComplete = bRegistryReady && bDeclarationResolved;
+		bool bCallersComplete = bRegistryReady && bDeclarationResolved && TargetClass != nullptr;
 		TSet<FName> UnloadedReferencerSet;
-		if (bRegistryReady && bDeclarationResolved)
+		if (bCallersComplete)
 		{
-			for (const FName& ChainPackage : ChainPackages)
+			for (const FName& Referencer : BlueprintReferencers)
 			{
-				TArray<FName>* Cached = ReferencerCache.Find(ChainPackage);
-				if (Cached == nullptr)
+				if (!Referencer.IsNone() && Referencer != BlueprintPackage && !IsOverrideReferencerLoaded(*AssetRegistry, Referencer, ReferencerLoadedCache))
 				{
-					TArray<FName> Referencers;
-					AssetRegistry->GetReferencers(ChainPackage, Referencers, UE::AssetRegistry::EDependencyCategory::Package);
-					Cached = &ReferencerCache.Add(ChainPackage, MoveTemp(Referencers));
-				}
-				for (const FName& Referencer : *Cached)
-				{
-					if (!Referencer.IsNone() && !ChainPackages.Contains(Referencer) && !IsOverrideReferencerLoaded(*AssetRegistry, Referencer, ReferencerLoadedCache))
-					{
-						UnloadedReferencerSet.Add(Referencer);
-					}
+					UnloadedReferencerSet.Add(Referencer);
 				}
 			}
 			bCallersComplete = UnloadedReferencerSet.IsEmpty();
@@ -235,12 +235,12 @@ TArray<TSharedPtr<FJsonValue>> FCortexGraphOverrideEvents::Describe(UBlueprint* 
 		}
 
 		TArray<FOverrideCallerSite> Sites;
-		for (TObjectIterator<UBlueprint> It; bDeclarationResolved && It; ++It)
+		for (TObjectIterator<UBlueprint> It; bDeclarationResolved && TargetClass != nullptr && It; ++It)
 		{
 			UBlueprint* Scanned = *It;
 			if (Scanned != nullptr && IsValid(Scanned) && !Scanned->HasAnyFlags(RF_ClassDefaultObject))
 			{
-				CollectOverrideCallerSites(Scanned, FunctionName, DeclaringNormalized, Excluded, Sites);
+				CollectOverrideCallerSites(Scanned, FunctionName, TargetClass, Excluded, Sites);
 			}
 		}
 		Sites.Sort([](const FOverrideCallerSite& Left, const FOverrideCallerSite& Right)

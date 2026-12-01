@@ -505,28 +505,55 @@ bool FCortexGraphIssue277ReviewOverrideResidentPackageTest::RunTest(const FStrin
 	using namespace CortexGraphIssue277Test;
 	using namespace CortexGraphIssue277ReviewTest;
 
-	// A saved Blueprint deriving from the fixture actor references the declaring /Script package.
+	IAssetRegistry* const AssetRegistry = IAssetRegistry::Get();
+	if (!TestNotNull(TEXT("the asset registry is available"), AssetRegistry)) { return false; }
+
+	// The removed Blueprint is saved so a second package can reference it.
+	FString OwnedTargetName;
+	UPackage* TargetPackage = CreateCortexGraphTestPackage(TEXT("BP_Issue277ResidentTarget"), OwnedTargetName);
+	UBlueprint* Target = FKismetEditorUtilities::CreateBlueprint(
+		ACortexGraphIssue277Actor::StaticClass(), TargetPackage, FName(TEXT("BP_Issue277ResidentTarget")), BPTYPE_Normal,
+		UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+	if (!TestNotNull(TEXT("target Blueprint created"), Target)) { return false; }
+	UEdGraph* EventGraph = FBlueprintEditorUtils::FindEventGraph(Target);
+	UK2Node_Event* Event = EventGraph != nullptr ? AddOverride(Target, EventGraph, TEXT("NativeHook"), ACortexGraphIssue277Actor::StaticClass()) : nullptr;
+	if (!TestNotNull(TEXT("the override event exists"), Event))
+	{
+		Cleanup(TargetPackage, Target);
+		DeleteCortexGraphTestPackageFile(nullptr, OwnedTargetName);
+		return false;
+	}
+
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	SaveArgs.SaveFlags = SAVE_NoError;
+	const FString TargetPackageName = TargetPackage->GetName();
+	const FString TargetFilename = FPackageName::LongPackageNameToFilename(TargetPackageName, FPackageName::GetAssetPackageExtension());
+	const bool bTargetSaved = UPackage::SavePackage(TargetPackage, Target, *TargetFilename, SaveArgs);
+
+	// A saved Blueprint deriving from the target references the target's package.
 	FString OwnedReferencerName;
 	UPackage* ReferencerPackage = CreateCortexGraphTestPackage(TEXT("BP_Issue277ResidentReferencer"), OwnedReferencerName);
 	UBlueprint* Referencer = FKismetEditorUtilities::CreateBlueprint(
-		ACortexGraphIssue277Actor::StaticClass(), ReferencerPackage, FName(TEXT("BP_Issue277ResidentReferencer")), BPTYPE_Normal,
+		Target->GeneratedClass.Get(), ReferencerPackage, FName(TEXT("BP_Issue277ResidentReferencer")), BPTYPE_Normal,
 		UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
-	if (!TestNotNull(TEXT("referencer Blueprint created"), Referencer)) { return false; }
+	if (!TestNotNull(TEXT("referencer Blueprint created"), Referencer))
+	{
+		Cleanup(TargetPackage, Target);
+		DeleteCortexGraphTestPackageFile(nullptr, OwnedTargetName);
+		return false;
+	}
 	FKismetEditorUtilities::CompileBlueprint(Referencer);
 
 	const FString ReferencerPackageName = ReferencerPackage->GetName();
 	const FString ReferencerFilename = FPackageName::LongPackageNameToFilename(ReferencerPackageName, FPackageName::GetAssetPackageExtension());
-	FSavePackageArgs SaveArgs;
-	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
-	SaveArgs.SaveFlags = SAVE_NoError;
-	const bool bSaved = UPackage::SavePackage(ReferencerPackage, Referencer, *ReferencerFilename, SaveArgs);
-	IAssetRegistry* const AssetRegistry = IAssetRegistry::Get();
-	if (bSaved && AssetRegistry != nullptr)
+	const bool bReferencerSaved = UPackage::SavePackage(ReferencerPackage, Referencer, *ReferencerFilename, SaveArgs);
+	if (bTargetSaved && bReferencerSaved)
 	{
-		AssetRegistry->ScanFilesSynchronous(TArray<FString>{ ReferencerFilename }, true);
+		AssetRegistry->ScanFilesSynchronous(TArray<FString>{ TargetFilename, ReferencerFilename }, true);
 	}
 
-	// Keep the package resident while its Blueprint object is unloaded.
+	// Keep the referencer package resident while its Blueprint object is unloaded.
 	ReferencerPackage->AddToRoot();
 	const FString ReferencerObjectPath = Referencer->GetPathName();
 	if (GEditor && GEditor->Trans)
@@ -538,49 +565,40 @@ bool FCortexGraphIssue277ReviewOverrideResidentPackageTest::RunTest(const FStrin
 	Referencer = nullptr;
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 
-	TArray<FName> ScriptReferencers;
-	if (AssetRegistry != nullptr)
-	{
-		AssetRegistry->GetReferencers(FName(TEXT("/Script/CortexGraph")), ScriptReferencers, UE::AssetRegistry::EDependencyCategory::Package);
-	}
-	const bool bFixtureReady = bSaved && AssetRegistry != nullptr
+	TArray<FName> TargetReferencers;
+	AssetRegistry->GetReferencers(TargetPackage->GetFName(), TargetReferencers, UE::AssetRegistry::EDependencyCategory::Package);
+	const bool bFixtureReady = bTargetSaved && bReferencerSaved
 		&& FindPackage(nullptr, *ReferencerPackageName) != nullptr
 		&& FindObject<UObject>(nullptr, *ReferencerObjectPath) == nullptr
-		&& ScriptReferencers.Contains(FName(*ReferencerPackageName));
-	if (TestTrue(TEXT("fixture precondition: a saved referencer of /Script/CortexGraph with a resident package and an unloaded Blueprint"), bFixtureReady))
+		&& TargetReferencers.Contains(FName(*ReferencerPackageName));
+	if (TestTrue(TEXT("fixture precondition: a saved referencer of the target package with a resident package and an unloaded Blueprint"), bFixtureReady))
 	{
-		UPackage* TargetPackage = nullptr;
-		UBlueprint* Target = CreateBlueprint(ACortexGraphIssue277Actor::StaticClass(), TEXT("BP_Issue277ReviewResidentTarget"), TargetPackage);
-		if (TestNotNull(TEXT("target Blueprint created"), Target))
+		FCortexCommandRouter Router;
+		RegisterIssue277GraphDomain(Router);
+		const FCortexCommandResult Preview = ReviewRemove(Router, Target, EventGraph, Event->GetName());
+		const TSharedPtr<FJsonObject> Entry = Preview.bSuccess ? FindOverrideEntry(Preview, TEXT("NativeHook")) : nullptr;
+		if (TestTrue(FString::Printf(TEXT("the preview reports NativeHook: %s"), *Preview.ErrorMessage), Entry.IsValid()))
 		{
-			UEdGraph* EventGraph = FBlueprintEditorUtils::FindEventGraph(Target);
-			UK2Node_Event* Event = AddOverride(Target, EventGraph, TEXT("NativeHook"), ACortexGraphIssue277Actor::StaticClass());
-			FCortexCommandRouter Router;
-			RegisterIssue277GraphDomain(Router);
-			const FCortexCommandResult Preview = Event != nullptr ? ReviewRemove(Router, Target, EventGraph, Event->GetName()) : FCortexCommandResult();
-			const TSharedPtr<FJsonObject> Entry = Preview.bSuccess ? FindOverrideEntry(Preview, TEXT("NativeHook")) : nullptr;
-			if (TestTrue(FString::Printf(TEXT("the preview reports NativeHook: %s"), *Preview.ErrorMessage), Entry.IsValid()))
+			TestFalse(TEXT("a resident package with an unloaded Blueprint cannot be claimed inspected"),
+				Entry->GetBoolField(TEXT("blueprint_callers_complete")));
+			const TArray<TSharedPtr<FJsonValue>>* Listed = nullptr;
+			bool bListed = false;
+			if (Entry->TryGetArrayField(TEXT("unloaded_referencers"), Listed) && Listed != nullptr)
 			{
-				TestFalse(TEXT("a resident package with an unloaded Blueprint cannot be claimed inspected"),
-					Entry->GetBoolField(TEXT("blueprint_callers_complete")));
-				const TArray<TSharedPtr<FJsonValue>>* Listed = nullptr;
-				bool bListed = false;
-				if (Entry->TryGetArrayField(TEXT("unloaded_referencers"), Listed) && Listed != nullptr)
+				for (const TSharedPtr<FJsonValue>& Value : *Listed)
 				{
-					for (const TSharedPtr<FJsonValue>& Value : *Listed)
-					{
-						bListed |= Value.IsValid() && Value->AsString() == ReferencerPackageName;
-					}
+					bListed |= Value.IsValid() && Value->AsString() == ReferencerPackageName;
 				}
-				TestTrue(TEXT("the resident-but-unloaded referencer is listed"), bListed);
 			}
+			TestTrue(TEXT("the resident-but-unloaded referencer is listed"), bListed);
 		}
-		Cleanup(TargetPackage, Target);
 	}
 
+	Cleanup(TargetPackage, Target);
 	ReferencerPackage->RemoveFromRoot();
 	ReferencerPackage->ClearFlags(RF_Standalone);
 	ReferencerPackage->MarkAsGarbage();
+	DeleteCortexGraphTestPackageFile(nullptr, OwnedTargetName);
 	DeleteCortexGraphTestPackageFile(nullptr, OwnedReferencerName);
 	return true;
 }
@@ -737,10 +755,11 @@ bool FCortexGraphIssue277ReviewOverrideCallerRedirectTest::RunTest(const FString
 		return false;
 	}
 
-	// The call names the function by a stale name that a core redirect maps to NativeHook.
+	// The call names the function by a stale name that a core redirect maps to NativeHook. Its dispatch scope is the
+	// removed Blueprint's class, so the redirected name must still be matched as a direct caller.
 	FReviewRedirectScope Redirect(TEXT("OldCallHook277"), TEXT("NativeHook"));
 	UK2Node_CallFunction* Call = NewObject<UK2Node_CallFunction>(CallerGraph);
-	Call->FunctionReference.SetExternalMember(FName(TEXT("OldCallHook277")), ACortexGraphIssue277Actor::StaticClass());
+	Call->FunctionReference.SetExternalMember(FName(TEXT("OldCallHook277")), Target->GeneratedClass.Get());
 	Call->CreateNewGuid();
 	CallerGraph->AddNode(Call, false, false);
 	FMemberReference Probe = Call->FunctionReference;
