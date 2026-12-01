@@ -1049,7 +1049,7 @@ bool FCortexUMGLiveWidgetsDiffRejectsMalformedSnapshotTest::RunTest(const FStrin
 		{TEXT("missing truncated"), TEXT("2"), nullptr, TEXT("[]")},
 		{TEXT("integer format_version 1"), TEXT("1"), TEXT("false"), TEXT("[]")},
 		{TEXT("instance without geometry"), TEXT("2"), TEXT("false"),
-			TEXT("[{\"index\":0,\"name\":\"x\",\"class\":\"c\",\"in_viewport\":false,\"visibility\":\"Visible\",\"widgets\":{},\"missing\":[]}]")},
+			TEXT("[{\"index\":0,\"name\":\"x\",\"class\":\"c\",\"in_viewport\":false,\"visibility\":\"Visible\",\"widgets\":{},\"missing\":[],\"properties\":{}}]")},
 	};
 
 	const auto WriteSnapshot = [this](const FString& Label, const FMalformedCase& Case)
