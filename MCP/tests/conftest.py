@@ -271,7 +271,7 @@ def _map_tool_call(name: str, args: dict) -> tuple[str, dict]:
 
     umg_names = {
         "add_widget", "remove_widget", "reparent", "get_tree", "get_widget", "list_widget_classes",
-        "duplicate_widget", "set_widget_variable", "set_color", "set_text", "set_font", "set_brush",
+        "duplicate_widget", "replace_widget", "set_widget_variable", "set_color", "set_text", "set_font", "set_brush",
         "set_padding", "set_anchor", "set_alignment", "set_size", "set_visibility", "set_property",
         "get_property", "get_schema", "create_animation", "list_animations", "remove_animation",
         "list_animation_bindings", "remove_animation_binding",

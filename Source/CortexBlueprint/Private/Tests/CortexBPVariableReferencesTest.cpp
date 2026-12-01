@@ -592,15 +592,28 @@ bool FCortexBPFindVariableReferencesErrorsTest::RunTest(const FString& Parameter
 	TestFalse(TEXT("a missing asset is refused"), NoAsset.bSuccess);
 	TestEqual(TEXT("... as BLUEPRINT_NOT_FOUND"), NoAsset.ErrorCode, FString(CortexErrorCodes::BlueprintNotFound));
 
+	// #299: variable_name is an accepted alias of variable.
+	TSharedPtr<FJsonObject> AliasParams = MakeShared<FJsonObject>();
+	AliasParams->SetStringField(TEXT("asset_path"), Scope.Blueprint->GetPathName());
+	AliasParams->SetStringField(TEXT("variable_name"), TEXT("bCanBeDamaged"));
+	const FCortexCommandResult Alias = Handler.Execute(TEXT("find_variable_references"), AliasParams);
+	TestTrue(TEXT("variable_name is accepted"), Alias.bSuccess && Alias.Data.IsValid());
+	if (Alias.Data.IsValid())
+	{
+		TestEqual(TEXT("the alias names the same variable"),
+			Alias.Data->GetStringField(TEXT("variable")), FString(TEXT("bCanBeDamaged")));
+	}
+
 	const TArray<FCortexCommandInfo> Commands = Handler.GetSupportedCommands();
 	const FCortexCommandInfo* Info = Commands.FindByPredicate(
 		[](const FCortexCommandInfo& Candidate) { return Candidate.Name == TEXT("find_variable_references"); });
 	if (TestNotNull(TEXT("find_variable_references is declared"), Info))
 	{
-		for (const TCHAR* Name : { TEXT("asset_path"), TEXT("variable") })
+		for (const TCHAR* Name : { TEXT("asset_path"), TEXT("variable"), TEXT("variable_name") })
 		{
-			TestTrue(FString::Printf(TEXT("%s is a required param"), Name),
-				Info->Params.ContainsByPredicate([Name](const FCortexParamInfo& Param) { return Param.Name == Name && Param.bRequired; }));
+			const bool bFound = Info->Params.ContainsByPredicate(
+				[Name](const FCortexParamInfo& Param) { return Param.Name == Name; });
+			TestTrue(FString::Printf(TEXT("%s is a declared param"), Name), bFound);
 		}
 	}
 	return true;
