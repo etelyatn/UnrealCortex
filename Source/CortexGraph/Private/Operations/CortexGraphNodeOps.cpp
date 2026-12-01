@@ -12,6 +12,7 @@
 #include "CortexSerializer.h"
 #include "CortexGraphBindingStorage.h"
 #include "CortexEditorUtils.h"
+#include "CortexGraphExecCascade.h"
 #include "CortexGraphLayoutOps.h"
 #include "CortexBatchScope.h"
 #include "Engine/Blueprint.h"
@@ -2246,6 +2247,22 @@ FCortexCommandResult FCortexGraphNodeOps::RemoveNodes(const TSharedPtr<FJsonObje
 		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("dry_run must be a boolean"));
 	}
 
+	bool bCascadeExecChain = false;
+	if (Params->HasField(TEXT("cascade_exec_chain")))
+	{
+		const TSharedPtr<FJsonValue> CascadeValue = Params->TryGetField(TEXT("cascade_exec_chain"));
+		if (!CascadeValue.IsValid() || CascadeValue->Type != EJson::Boolean
+			|| !Params->TryGetBoolField(TEXT("cascade_exec_chain"), bCascadeExecChain))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("cascade_exec_chain must be a boolean"));
+		}
+	}
+	if (bCascadeExecChain && bHasKeepIds)
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("cascade_exec_chain requires node_ids; a keep set removes every other node already"));
+	}
+
 	FCortexCommandResult LoadError;
 	if (!ValidateWritableGraphNodeBlueprintAssetPath(AssetPath, LoadError))
 	{
@@ -2344,6 +2361,42 @@ FCortexCommandResult FCortexGraphNodeOps::RemoveNodes(const TSharedPtr<FJsonObje
 		ToRemove.Add(Node);
 	}
 
+	TArray<TSharedPtr<FJsonValue>> CascadeNodeJson;
+	if (bCascadeExecChain && ToRemove.Num() > 0)
+	{
+		// Terminators and nodes the editor refuses to delete are boundaries: the cascade never removes them and stops
+		// when it reaches one.
+		TSet<UEdGraphNode*> BlockedNodes;
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (Node != nullptr
+				&& (Node->IsA<UK2Node_FunctionEntry>() || Node->IsA<UK2Node_FunctionResult>() || !Node->CanUserDeleteNode()))
+			{
+				BlockedNodes.Add(Node);
+			}
+		}
+		const TSet<UEdGraphNode*> Explicit(ToRemove);
+		TSet<UEdGraphNode*> Expanded(ToRemove);
+		FCortexGraphExecCascade::GatherOwnedChain(ToRemove, Expanded, BlockedNodes);
+
+		TArray<UEdGraphNode*> Rebuilt;
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (Node != nullptr && Expanded.Contains(Node))
+			{
+				Rebuilt.Add(Node);
+			}
+		}
+		for (UEdGraphNode* Node : Rebuilt)
+		{
+			if (!Explicit.Contains(Node))
+			{
+				CascadeNodeJson.Add(MakeShared<FJsonValueString>(Node->GetName()));
+			}
+		}
+		ToRemove = MoveTemp(Rebuilt);
+	}
+
 	TArray<TSharedPtr<FJsonValue>> RemovedJson;
 	int32 DisconnectedPins = 0;
 	for (const UEdGraphNode* Node : ToRemove)
@@ -2386,6 +2439,8 @@ FCortexCommandResult FCortexGraphNodeOps::RemoveNodes(const TSharedPtr<FJsonObje
 	Data->SetArrayField(TEXT("kept"), KeptJson);
 	Data->SetNumberField(TEXT("remaining_node_count"), RetainedCount);
 	Data->SetNumberField(TEXT("disconnected_pins"), DisconnectedPins);
+	Data->SetBoolField(TEXT("cascade_exec_chain"), bCascadeExecChain);
+	Data->SetArrayField(TEXT("cascade_node_ids"), CascadeNodeJson);
 	Data->SetArrayField(TEXT("override_events"), OverrideEventsJson);
 	return FCortexCommandRouter::Success(Data);
 }

@@ -1,5 +1,6 @@
 #include "Operations/CortexBPRemoveGraphOps.h"
 
+#include "CortexGraphExecCascade.h"
 #include "CortexGraphFingerprint.h"
 #include "Operations/CortexBPAssetOps.h"
 #include "CortexEngineCompat.h"
@@ -207,96 +208,6 @@ FString CanonicalObject(const TSharedPtr<FJsonObject>& Object)
 	return Result;
 }
 
-void GatherCascadeExecNodes(UEdGraphNode* StartNode, TSet<UEdGraphNode*>& OutRemovalSet)
-{
-	if (!StartNode)
-	{
-		return;
-	}
-
-	OutRemovalSet.Add(StartNode);
-	TArray<UEdGraphNode*> Queue;
-	Queue.Add(StartNode);
-	int32 QueueIndex = 0;
-	while (QueueIndex < Queue.Num())
-	{
-		UEdGraphNode* Current = Queue[QueueIndex++];
-		if (!Current)
-		{
-			continue;
-		}
-		for (UEdGraphPin* Pin : Current->Pins)
-		{
-			if (!Pin || Pin->Direction != EGPD_Output)
-			{
-				continue;
-			}
-			const bool bCurrentIsKnot = Cast<UK2Node_Knot>(Current) != nullptr;
-			const bool bPinIsExec = Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
-			if (!bPinIsExec && !bCurrentIsKnot)
-			{
-				continue;
-			}
-			for (UEdGraphPin* LinkedPin : Pin->LinkedTo)
-			{
-				if (!LinkedPin)
-				{
-					continue;
-				}
-				UEdGraphNode* LinkedNode = LinkedPin->GetOwningNode();
-				if (!LinkedNode || OutRemovalSet.Contains(LinkedNode))
-				{
-					continue;
-				}
-				if (bCurrentIsKnot && !bPinIsExec)
-				{
-					const bool bDestinationExecOrKnot = Cast<UK2Node_Knot>(LinkedNode)
-						|| LinkedPin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
-					if (!bDestinationExecOrKnot)
-					{
-						continue;
-					}
-				}
-				bool bHasExternalExecInput = false;
-				for (UEdGraphPin* NodePin : LinkedNode->Pins)
-				{
-					if (!NodePin || NodePin->Direction != EGPD_Input)
-					{
-						continue;
-					}
-					const bool bNodePinIsExec = NodePin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
-				const bool bLinkedIsKnot = Cast<UK2Node_Knot>(LinkedNode) != nullptr;
-				if (!bNodePinIsExec && !bLinkedIsKnot)
-				{
-					continue;
-				}
-				for (UEdGraphPin* IncomingPin : NodePin->LinkedTo)
-				{
-					if (IncomingPin)
-					{
-						UEdGraphNode* IncomingNode = IncomingPin->GetOwningNode();
-						if (IncomingNode && !OutRemovalSet.Contains(IncomingNode))
-						{
-							bHasExternalExecInput = true;
-							break;
-						}
-					}
-				}
-				if (bHasExternalExecInput)
-				{
-					break;
-				}
-				}
-				if (!bHasExternalExecInput)
-				{
-					OutRemovalSet.Add(LinkedNode);
-					Queue.Add(LinkedNode);
-				}
-			}
-		}
-	}
-}
-
 void AddNodeInventory(UEdGraphNode* Node, TArray<TSharedPtr<FJsonValue>>& OutInventory)
 {
 	if (!Node)
@@ -458,7 +369,7 @@ bool BuildPlan(
 		TSet<UEdGraphNode*> RemovalSet;
 		if (bCascadeExecChain)
 		{
-			GatherCascadeExecNodes(FoundEvent, RemovalSet);
+			FCortexGraphExecCascade::GatherOwnedChain({ FoundEvent }, RemovalSet, TSet<UEdGraphNode*>());
 		}
 		else
 		{
