@@ -11,6 +11,7 @@
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "Engine/Blueprint.h"
+#include "K2Node_AddDelegate.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
@@ -388,6 +389,73 @@ bool FCortexBPRemoveVariableGuardTest::RunTest(const FString& Parameters)
 			}
 			TestEqual(TEXT("Snapshot after equals snapshot before"), Differences.Num(), 0);
 		}
+		RetireBlueprint(Blueprint);
+	}
+
+	// --- An event dispatcher removes as a variable; a binding node is listed first and removed with it ---
+	{
+		UBlueprint* Blueprint = MakeBlueprint(TEXT("GuardedRemoveDispatcher"), AActor::StaticClass());
+		if (!TestNotNull(TEXT("Dispatcher Blueprint"), Blueprint))
+		{
+			return false;
+		}
+		TSharedPtr<FJsonObject> AddParams = MakeShared<FJsonObject>();
+		AddParams->SetStringField(TEXT("asset_path"), Blueprint->GetPathName());
+		AddParams->SetStringField(TEXT("name"), TEXT("OnDone"));
+		AddParams->SetStringField(TEXT("type"), TEXT("dispatcher"));
+		const FCortexCommandResult Added = FCortexBPStructureOps::AddVariable(AddParams);
+		if (!TestTrue(FString::Printf(TEXT("dispatching variable is added: %s"), *Added.ErrorMessage), Added.bSuccess))
+		{
+			RetireBlueprint(Blueprint);
+			return false;
+		}
+
+		bool bSignatureGraphExisted = false;
+		for (const UEdGraph* Graph : Blueprint->DelegateSignatureGraphs)
+		{
+			bSignatureGraphExisted |= Graph != nullptr && Graph->GetName() == TEXT("OnDone");
+		}
+		TestTrue(TEXT("the dispatcher signature graph exists before the removal"), bSignatureGraphExisted);
+
+		UEdGraph* EventGraph = FBlueprintEditorUtils::FindEventGraph(Blueprint);
+		FGraphNodeCreator<UK2Node_AddDelegate> Creator(*EventGraph);
+		UK2Node_AddDelegate* Binding = Creator.CreateNode();
+		Binding->DelegateReference.SetSelfMember(FName(TEXT("OnDone")));
+		Creator.Finalize();
+		const FGuid BindingGuid = Binding->NodeGuid;
+		FKismetEditorUtilities::CompileBlueprint(Blueprint);
+
+		TSharedPtr<FJsonObject> DryParams = RemoveVariableParams(Blueprint, TEXT("OnDone"));
+		DryParams->SetBoolField(TEXT("dry_run"), true);
+		const FCortexCommandResult Dry = FCortexBPStructureOps::RemoveVariable(DryParams);
+		if (TestTrue(FString::Printf(TEXT("the dispatcher dry run succeeds: %s"), *Dry.ErrorMessage), Dry.bSuccess) && Dry.Data.IsValid())
+		{
+			TestEqual(TEXT("the binding node is listed as the one reference"), static_cast<int32>(Dry.Data->GetNumberField(TEXT("reference_count"))), 1);
+			TestTrue(TEXT("the binding node is listed by guid"),
+				FindReferencingNode(Dry.Data, TEXT("referencing_nodes"), BindingGuid.ToString(EGuidFormats::DigitsWithHyphens)) != nullptr);
+			TestFalse(TEXT("a referenced dispatcher cannot apply without removing its nodes"), Dry.Data->GetBoolField(TEXT("can_apply")));
+		}
+		TestTrue(TEXT("the dispatcher still exists after the dry run"), CortexReparentTest::HasVariable(Blueprint, TEXT("OnDone")));
+		TestTrue(TEXT("the binding node still exists after the dry run"), CortexAdoptMemberTest::HasNodeGuid(Blueprint, BindingGuid));
+
+		TSharedPtr<FJsonObject> ApplyParams = RemoveVariableParams(Blueprint, TEXT("OnDone"));
+		ApplyParams->SetBoolField(TEXT("remove_referencing_nodes"), true);
+		ApplyParams->SetBoolField(TEXT("compile"), true);
+		const FCortexCommandResult Applied = FCortexBPStructureOps::RemoveVariable(ApplyParams);
+		if (TestTrue(FString::Printf(TEXT("the dispatcher removal succeeds: %s"), *Applied.ErrorMessage), Applied.bSuccess) && Applied.Data.IsValid())
+		{
+			TestTrue(TEXT("removed is true"), Applied.Data->GetBoolField(TEXT("removed")));
+			TestEqual(TEXT("the dispatcher compiles away"), Applied.Data->GetStringField(TEXT("compile_status")), FString(TEXT("success")));
+			TestEqual(TEXT("the binding node is removed with the dispatcher"), CountArray(Applied.Data, TEXT("removed_nodes")), 1);
+		}
+		TestFalse(TEXT("the dispatcher variable is gone"), CortexReparentTest::HasVariable(Blueprint, TEXT("OnDone")));
+		TestFalse(TEXT("the binding node is gone"), CortexAdoptMemberTest::HasNodeGuid(Blueprint, BindingGuid));
+		bool bSignatureGraphRemains = false;
+		for (const UEdGraph* Graph : Blueprint->DelegateSignatureGraphs)
+		{
+			bSignatureGraphRemains |= Graph != nullptr && Graph->GetName() == TEXT("OnDone");
+		}
+		TestFalse(TEXT("the dispatcher signature graph is gone after the compile"), bSignatureGraphRemains);
 		RetireBlueprint(Blueprint);
 	}
 
