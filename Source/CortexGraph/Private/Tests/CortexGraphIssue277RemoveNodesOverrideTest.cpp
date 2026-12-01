@@ -33,6 +33,8 @@ namespace CortexGraphIssue277OverrideTest
 		UK2Node_CallFunction* SelfNativeCall = nullptr;
 		UK2Node_CallFunction* ExternalNativeCall = nullptr;
 		UK2Node_CallFunction* ExternalImplementableCall = nullptr;
+		UK2Node_CallFunction* OwnerNativeCall = nullptr;
+		UK2Node_CallFunction* OwnerImplementableCall = nullptr;
 		UK2Node_CallFunction* PlainPrintCall = nullptr;
 		UK2Node_CallFunction* CallerPrintCall = nullptr;
 	};
@@ -42,6 +44,17 @@ namespace CortexGraphIssue277OverrideTest
 		UK2Node_CallFunction* Call = NewObject<UK2Node_CallFunction>(Graph);
 		Call->CreateNewGuid();
 		Call->SetFromFunction(Function);
+		Graph->AddNode(Call, false, false);
+		Call->AllocateDefaultPins();
+		return Call;
+	}
+
+	/** A call whose external target is the given class, as an owner Blueprint's reference-typed call is. */
+	UK2Node_CallFunction* MakeCallThroughClass(UEdGraph* Graph, UFunction* Function, UClass* TargetClass)
+	{
+		UK2Node_CallFunction* Call = NewObject<UK2Node_CallFunction>(Graph);
+		Call->CreateNewGuid();
+		Call->FunctionReference.SetExternalMember(Function->GetFName(), TargetClass);
 		Graph->AddNode(Call, false, false);
 		Call->AllocateDefaultPins();
 		return Call;
@@ -86,6 +99,13 @@ namespace CortexGraphIssue277OverrideTest
 		Out.SelfNativeCall = MakeCall(Out.InternalCaller, NativeHook);
 		Out.ExternalNativeCall = MakeCall(Out.CallerGraph, NativeHook);
 		Out.ExternalImplementableCall = MakeCall(Out.CallerGraph, ImplementableHook);
+		UClass* const TargetClass = Out.Target->GeneratedClass != nullptr ? Out.Target->GeneratedClass.Get() : Out.Target->SkeletonGeneratedClass.Get();
+		if (!Test.TestNotNull(TEXT("the target class resolves"), TargetClass))
+		{
+			return false;
+		}
+		Out.OwnerNativeCall = MakeCallThroughClass(Out.CallerGraph, NativeHook, TargetClass);
+		Out.OwnerImplementableCall = MakeCallThroughClass(Out.CallerGraph, ImplementableHook, TargetClass);
 		Out.CallerPrintCall = MakeCall(Out.CallerGraph, PrintString);
 		return Test.TestTrue(TEXT("the override events exist and are overrides"),
 			Out.NativeEvent && Out.ImplementableEvent && Out.NativeEvent->bOverrideFunction && Out.ImplementableEvent->bOverrideFunction
@@ -158,7 +178,9 @@ namespace CortexGraphIssue277OverrideTest
 			Test.TestEqual(FString::Printf(TEXT("%s: native callers are not enumerable"), Label), Native->GetStringField(TEXT("native_callers")), FString(TEXT("not_enumerable")));
 			Test.TestTrue(FString::Printf(TEXT("%s: the in-asset call is a Blueprint caller"), Label),
 				HasCaller(Native, Fixture.Target, Fixture.InternalCaller, Fixture.SelfNativeCall));
-			Test.TestTrue(FString::Printf(TEXT("%s: the call from another Blueprint is a Blueprint caller"), Label),
+			Test.TestTrue(FString::Printf(TEXT("%s: a call through the removed Blueprint's class is a Blueprint caller"), Label),
+				HasCaller(Native, Fixture.Caller, Fixture.CallerGraph, Fixture.OwnerNativeCall));
+			Test.TestFalse(FString::Printf(TEXT("%s: a call through the declaring ancestor is not attributed to this Blueprint"), Label),
 				HasCaller(Native, Fixture.Caller, Fixture.CallerGraph, Fixture.ExternalNativeCall));
 			Test.TestFalse(FString::Printf(TEXT("%s: a call of the other hook is not a caller of NativeHook"), Label),
 				HasCallerGuid(Native, Fixture.ExternalImplementableCall));
@@ -173,7 +195,9 @@ namespace CortexGraphIssue277OverrideTest
 			Test.TestTrue(FString::Printf(TEXT("%s: ImplementableHook is a native declaration"), Label), Implementable->GetBoolField(TEXT("native_declaration")));
 			Test.TestFalse(FString::Printf(TEXT("%s: ImplementableHook has no native default"), Label), Implementable->GetBoolField(TEXT("has_native_default")));
 			Test.TestEqual(FString::Printf(TEXT("%s: native callers are not enumerable"), Label), Implementable->GetStringField(TEXT("native_callers")), FString(TEXT("not_enumerable")));
-			Test.TestTrue(FString::Printf(TEXT("%s: the call from another Blueprint is a Blueprint caller"), Label),
+			Test.TestTrue(FString::Printf(TEXT("%s: a call through the removed Blueprint's class is a Blueprint caller"), Label),
+				HasCaller(Implementable, Fixture.Caller, Fixture.CallerGraph, Fixture.OwnerImplementableCall));
+			Test.TestFalse(FString::Printf(TEXT("%s: a call through the declaring ancestor is not attributed to this Blueprint"), Label),
 				HasCaller(Implementable, Fixture.Caller, Fixture.CallerGraph, Fixture.ExternalImplementableCall));
 			Test.TestFalse(FString::Printf(TEXT("%s: a call of the other hook is not a caller of ImplementableHook"), Label),
 				HasCallerGuid(Implementable, Fixture.SelfNativeCall) || HasCallerGuid(Implementable, Fixture.ExternalNativeCall));
@@ -283,10 +307,10 @@ bool FCortexGraphIssue277RemoveNodesOverrideScopeTest::RunTest(const FString& Pa
 }
 
 /**
- * Callers reach an override's function through the declaring class, not through the overriding Blueprint's package, so
- * blueprint_callers_complete must account for unloaded referencers of every package in the class chain up to the
- * declaring class. AActor::ReceiveBeginPlay is declared in /Script/Engine, which every uncooked asset in the editor's
- * registry that uses engine classes references and almost none of which is loaded: completeness cannot be claimed.
+ * A call dispatched to this override must live in a package that references the overriding Blueprint's package, so
+ * blueprint_callers_complete accounts for unloaded referencers of that package only. AActor::ReceiveBeginPlay is
+ * declared in /Script/Engine, which every uncooked asset that uses engine classes references; those referencers can
+ * never be attributed to this Blueprint and must not decide its completeness.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexGraphIssue277RemoveNodesOverrideCompletenessTest,
@@ -333,20 +357,21 @@ bool FCortexGraphIssue277RemoveNodesOverrideCompletenessTest::RunTest(const FStr
 		TestTrue(TEXT("ReceiveBeginPlay is a native declaration"), Entry->GetBoolField(TEXT("native_declaration")));
 		TestEqual(TEXT("declared_in is AActor"), Entry->GetStringField(TEXT("declared_in")), AActor::StaticClass()->GetPathName());
 
-		// The independent expectation: unloaded referencers of the packages in the class chain (this Blueprint, /Script/Engine).
+		// The independent expectation: unloaded referencers of the removed Blueprint's package. The declaring
+		// /Script/Engine referencers are not attributable and no longer count.
 		IAssetRegistry* AssetRegistry = IAssetRegistry::Get();
 		const bool bRegistryReady = AssetRegistry != nullptr && !AssetRegistry->IsLoadingAssets();
-		const TArray<FName> ChainPackages = { Package->GetFName(), AActor::StaticClass()->GetOutermost()->GetFName() };
+		const TArray<FName> BlueprintPackages = { Package->GetFName() };
 		TSet<FName> ExpectedUnloaded;
 		if (bRegistryReady)
 		{
-			for (const FName& ChainPackage : ChainPackages)
+			for (const FName& BlueprintPackage : BlueprintPackages)
 			{
 				TArray<FName> Referencers;
-				AssetRegistry->GetReferencers(ChainPackage, Referencers, UE::AssetRegistry::EDependencyCategory::Package);
+				AssetRegistry->GetReferencers(BlueprintPackage, Referencers, UE::AssetRegistry::EDependencyCategory::Package);
 				for (const FName& Referencer : Referencers)
 				{
-					if (!ChainPackages.Contains(Referencer) && FindPackage(nullptr, *Referencer.ToString()) == nullptr)
+					if (!BlueprintPackages.Contains(Referencer) && FindPackage(nullptr, *Referencer.ToString()) == nullptr)
 					{
 						ExpectedUnloaded.Add(Referencer);
 					}
@@ -354,11 +379,9 @@ bool FCortexGraphIssue277RemoveNodesOverrideCompletenessTest::RunTest(const FStr
 			}
 		}
 
-		TestFalse(TEXT("callers through the native declaring class cannot be claimed complete while its referencers are unloaded"),
-			Entry->GetBoolField(TEXT("blueprint_callers_complete")));
-		TestEqual(TEXT("completeness agrees with the unloaded referencers of the whole class chain"),
+		TestEqual(TEXT("completeness agrees with the unloaded referencers of the Blueprint package"),
 			Entry->GetBoolField(TEXT("blueprint_callers_complete")), bRegistryReady && ExpectedUnloaded.IsEmpty());
-		TestTrue(TEXT("the unloaded referencers of the declaring /Script package exist in the sandbox"), !bRegistryReady || ExpectedUnloaded.Num() > 0);
+		TestEqual(TEXT("the unsaved Blueprint package has no unloaded referencers"), ExpectedUnloaded.Num(), 0);
 		TestEqual(TEXT("unloaded_referencer_count is the full count"),
 			static_cast<int32>(Entry->GetNumberField(TEXT("unloaded_referencer_count"))), ExpectedUnloaded.Num());
 
