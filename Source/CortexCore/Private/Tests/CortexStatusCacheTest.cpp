@@ -1,7 +1,15 @@
 #include "Misc/AutomationTest.h"
 #include "CortexCommandRouter.h"
 #include "CortexCoreModule.h"
+#include "CortexTcpServer.h"
+#include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStatusProjectPathTest,
+	"Cortex.Core.Status.ProjectPath",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexStatusCacheFieldsTest,
@@ -36,5 +44,22 @@ bool FCortexStatusCacheFieldsTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	return true;
+}
+
+bool FCortexStatusProjectPathTest::RunTest(const FString& Parameters)
+{
+	FCortexCoreModule& CoreModule = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"));
+	const FCortexCommandResult Result = CoreModule.GetCommandRouter().Execute(TEXT("get_status"), MakeShared<FJsonObject>());
+	TestTrue(TEXT("get_status should succeed"), Result.bSuccess);
+
+	FString ProjectPath;
+	if (Result.Data.IsValid())
+	{
+		Result.Data->TryGetStringField(TEXT("project_path"), ProjectPath);
+	}
+	TestFalse(TEXT("get_status reports project_path"), ProjectPath.IsEmpty());
+	TestTrue(TEXT("project_path names this editor's .uproject"), ProjectPath.EndsWith(TEXT(".uproject")));
+	TestTrue(TEXT("project_path matches the project file"), CortexProjectPathsMatch(ProjectPath, FPaths::GetProjectFilePath()));
 	return true;
 }

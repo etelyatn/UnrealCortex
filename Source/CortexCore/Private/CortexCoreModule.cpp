@@ -110,6 +110,11 @@ int32 FCortexCoreModule::GetClientCount() const
     return TcpServer.IsValid() ? TcpServer->GetClientCount() : 0;
 }
 
+TArray<FCortexClientInfo> FCortexCoreModule::GetClientInfos() const
+{
+    return TcpServer.IsValid() ? TcpServer->GetClientInfos() : TArray<FCortexClientInfo>();
+}
+
 int32 FCortexCoreModule::GetDomainCount() const
 {
     return CommandRouter.IsValid() ? CommandRouter->GetRegisteredDomains().Num() : 0;

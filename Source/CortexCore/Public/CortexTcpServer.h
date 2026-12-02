@@ -17,6 +17,22 @@ struct FCortexPendingDeferred
 	double TimeoutSeconds = 30.0;
 };
 
+/** Who is on the other end of a connection, as reported by its client_hello handshake. Empty until then. */
+struct FCortexClientInfo
+{
+	FString Client;
+	FString Harness;
+	/** Full path of the .uproject the client is configured for. */
+	FString ProjectPath;
+	int32 Pid = 0;
+};
+
+/**
+ * True when two project paths name the same file, ignoring slash style, case, "..", and a trailing slash.
+ * Empty paths never match. Used to tell whether a client works on this editor's workspace instance.
+ */
+CORTEXCORE_API bool CortexProjectPathsMatch(const FString& A, const FString& B);
+
 class CORTEXCORE_API FCortexTcpServer
 {
 public:
@@ -41,6 +57,9 @@ public:
 
 	/** Get number of active clients. Excludes sockets accepted since the last tick (pending promotion). Game-thread-only. */
 	int32 GetClientCount() const;
+
+	/** One entry per active client, in connection order. Clients that sent no client_hello have empty fields. Game-thread-only. */
+	TArray<FCortexClientInfo> GetClientInfos() const;
 
 	static constexpr int32 MaxMessageSize = 2 * 1024 * 1024;  // 2MB
 
@@ -72,6 +91,7 @@ private:
 	friend class FCortexTcpServerRejectsOversizedRequestTest;
 	friend class FCortexTcpServerAcceptsRequestAtMaxMessageSizeTest;
 	friend class FCortexTcpServerStaleDeferredCallbackIgnoredTest;
+	friend class FCortexTcpServerClientHelloRecordsClientInfoTest;
 #endif
 
 	/** Close and destroy a client socket */
@@ -105,6 +125,9 @@ private:
 	FCriticalSection PendingSocketsCS;
 	/** Raw UTF-8 bytes per client; lines are decoded whole and bounded by MaxMessageSize. */
 	TMap<FSocket*, TArray<uint8>> ReceiveBuffers;
+	/** Identity reported by each client's client_hello; removed with the socket. */
+	TMap<FSocket*, FCortexClientInfo> ClientInfos;
+	FCortexCommandResult HandleClientHello(FSocket* InClientSocket, const TSharedPtr<FJsonObject>& Params);
 	void CheckDeferredTimeouts();
 	/** Thread-safe flag for running state. Overall server state queries (GetBoundPort, GetClientCount) remain game-thread-only. */
 	FThreadSafeBool bRunning = false;

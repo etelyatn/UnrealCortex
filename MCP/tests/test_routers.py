@@ -1,6 +1,7 @@
 """Unit tests for consolidated domain routers."""
 
 import asyncio
+import dataclasses
 import json
 from copy import deepcopy
 from pathlib import Path
@@ -568,6 +569,30 @@ def test_core_router_prefers_live_discovered_editor_for_connected_editor():
     assert payload["available_editors"] == [
         {"pid": 93488, "port": 8742, "started_at": "2026-04-30T16:00:35Z"}
     ]
+
+
+def test_core_router_get_status_reports_project_path_of_connected_editor():
+    """Two instances share project_name; project_path tells them apart."""
+    connection = MagicMock()
+    connection.port = 8742
+    connection._pid = 1000
+    connection.send_command.return_value = {"data": {"project_name": "CortexSandbox"}}
+    router = make_router("core", connection, "core docs")
+    editors = [
+        dataclasses.replace(
+            _editor(8742, 1000, "2026-01-01T00:00:00Z"),
+            project_path="C:/Root/CortexSandboxMirror/CortexSandbox.uproject",
+        )
+    ]
+
+    with patch("cortex_mcp.tools.routers._discover_all_editors", return_value=editors):
+        payload = json.loads(router("get_status"))
+
+    assert payload["connected_editor"] == {
+        "pid": 1000,
+        "port": 8742,
+        "project_path": "C:/Root/CortexSandboxMirror/CortexSandbox.uproject",
+    }
 
 
 def test_core_router_uses_cached_send_for_get_data_catalog():

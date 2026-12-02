@@ -543,6 +543,14 @@ class TestProjectValidation:
         result = _parse_port_file(port_file)
         assert result is not None
         assert result.project == "CortexSandbox"
+        assert result.project_path == "C:/test.uproject"
+
+    def test_parse_port_file_without_project_path_defaults_empty(self, tmp_path):
+        port_file = tmp_path / "CortexPort-1234.txt"
+        port_file.write_text('{"port":8742,"pid":1234,"started_at":""}')
+        result = _parse_port_file(port_file)
+        assert result is not None
+        assert result.project_path == ""
 
     def test_discover_port_populates_expected_project(self, tmp_path):
         """_discover_port should return project name from port file."""
@@ -613,7 +621,8 @@ class TestProjectValidation:
             mock_sock_cls.return_value = mock_sock
             conn.connect()
             mock_validate.assert_called_once()
-            mock_send.assert_called_once_with("ping", {})
+            mock_send.assert_called_once()
+            assert mock_send.call_args.args[0] == "client_hello"
 
     def test_connect_flow_calls_validate_even_without_expected_project(self):
         """Full connect() flow should always call _validate_project (it no-ops internally)."""
@@ -629,10 +638,154 @@ class TestProjectValidation:
             mock_sock_cls.return_value = mock_sock
             conn.connect()
             mock_validate.assert_called_once()
-            mock_send.assert_called_once_with("ping", {})
+            mock_send.assert_called_once()
+            assert mock_send.call_args.args[0] == "client_hello"
 
-    def test_connect_handshake_logs_warning_when_ping_fails(self):
-        """Handshake ping failure should not block connection establishment."""
+    def test_validate_project_raises_when_project_path_differs(self):
+        """Instances share a project name; a different .uproject path is the wrong editor."""
+        conn = UEConnection(port=99999)
+        conn._expected_project = "CortexSandbox"
+        conn._expected_project_path = "C:/Root/CortexSandbox/CortexSandbox.uproject"
+        conn._socket = MagicMock()
+        conn._socket.recv.return_value = (
+            b'{"success":true,"data":{"project_name":"CortexSandbox",'
+            b'"project_path":"C:/Root/CortexSandboxMirror/CortexSandbox.uproject"}}\n'
+        )
+
+        with pytest.raises(ConnectionError, match="CortexSandboxMirror"):
+            conn._validate_project()
+        assert conn._socket is None
+
+    def test_validate_project_accepts_same_path_in_other_spelling(self):
+        conn = UEConnection(port=99999)
+        conn._expected_project = "CortexSandbox"
+        conn._expected_project_path = "c:\\Root\\CortexSandbox\\CortexSandbox.uproject"
+        conn._socket = MagicMock()
+        conn._socket.recv.return_value = (
+            b'{"success":true,"data":{"project_name":"CortexSandbox",'
+            b'"project_path":"C:/Root/CortexSandbox/CortexSandbox.uproject"}}\n'
+        )
+
+        conn._validate_project()
+        assert conn._socket is not None
+
+    def test_validate_project_tolerates_editor_without_project_path(self):
+        """Older plugin builds do not report project_path; the name check still applies."""
+        conn = UEConnection(port=99999)
+        conn._expected_project = "CortexSandbox"
+        conn._expected_project_path = "C:/Root/CortexSandbox/CortexSandbox.uproject"
+        conn._socket = MagicMock()
+        conn._socket.recv.return_value = (
+            b'{"success":true,"data":{"project_name":"CortexSandbox"}}\n'
+        )
+
+        conn._validate_project()
+        assert conn._socket is not None
+
+    def test_validate_project_checks_path_even_without_project_name(self):
+        """A port file without a project name must not switch off the instance check."""
+        conn = UEConnection(port=99999)
+        conn._expected_project = ""
+        conn._expected_project_path = "C:/Root/CortexSandbox/CortexSandbox.uproject"
+        conn._socket = MagicMock()
+        conn._socket.recv.return_value = (
+            b'{"success":true,"data":{"project_name":"CortexSandbox",'
+            b'"project_path":"C:/Root/CortexSandboxMirror/CortexSandbox.uproject"}}\n'
+        )
+
+        with pytest.raises(ConnectionError, match="CortexSandboxMirror"):
+            conn._validate_project()
+
+    def test_client_hello_reports_resolved_path(self, tmp_path):
+        """The editor compares spellings only, so send the resolved path (junctions, subst drives)."""
+        from cortex_mcp.tcp_client import _client_hello_params
+
+        (tmp_path / "CortexSandbox.uproject").write_text("{}", encoding="utf-8")
+        with patch.dict(os.environ, {"CORTEX_PROJECT_DIR": str(tmp_path)}), patch(
+            "cortex_mcp.tcp_client.os.path.realpath", side_effect=lambda p: p + ".resolved"
+        ):
+            params = _client_hello_params()
+
+        assert params["project_path"].endswith("CortexSandbox.uproject.resolved")
+
+    def test_client_hello_params_identify_this_server(self):
+        from cortex_mcp.tcp_client import _client_hello_params
+
+        with patch.dict(
+            os.environ, {"CORTEX_PROJECT_DIR": "C:/Root/CortexSandboxMirror", "CLAUDECODE": "1"}
+        ):
+            params = _client_hello_params()
+
+        assert params["client"] == "cortex_mcp"
+        assert params["pid"] == os.getpid()
+        assert params["harness"] == "Claude Code"
+        assert "project_dir" not in params
+        assert params["project_path"] == ""  # no .uproject under the fake root
+
+    def test_client_hello_params_harness_empty_when_unknown(self):
+        from cortex_mcp.tcp_client import _client_hello_params
+
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "OPENCODE")}
+        with patch.dict(os.environ, env, clear=True):
+            assert _client_hello_params()["harness"] == ""
+
+    def test_client_hello_reports_uproject_path_of_configured_instance(self, tmp_path):
+        from cortex_mcp.tcp_client import _client_hello_params
+
+        (tmp_path / "CortexSandbox.uproject").write_text("{}", encoding="utf-8")
+        with patch.dict(os.environ, {"CORTEX_PROJECT_DIR": str(tmp_path)}):
+            params = _client_hello_params()
+
+        assert Path(params["project_path"]) == tmp_path / "CortexSandbox.uproject"
+
+    def test_discovery_ignores_port_file_of_another_instance(self, tmp_path):
+        """A port file copied from another instance must not win 'most recent editor'."""
+        mine = tmp_path / "Mine"
+        other = tmp_path / "Other"
+        for root in (mine, other):
+            (root / "Saved").mkdir(parents=True)
+            (root / "CortexSandbox.uproject").write_text("{}", encoding="utf-8")
+        (mine / "Saved" / "CortexPort-1111.txt").write_text(
+            json.dumps(
+                {
+                    "port": 8742,
+                    "pid": 1111,
+                    "project": "CortexSandbox",
+                    "project_path": str(mine / "CortexSandbox.uproject"),
+                    "started_at": "2026-01-01T00:00:00Z",
+                }
+            )
+        )
+        (mine / "Saved" / "CortexPort-2222.txt").write_text(
+            json.dumps(
+                {
+                    "port": 8743,
+                    "pid": 2222,
+                    "project": "CortexSandbox",
+                    "project_path": str(other / "CortexSandbox.uproject"),
+                    "started_at": "2026-02-01T00:00:00Z",
+                }
+            )
+        )
+        with patch.dict(os.environ, {"CORTEX_PROJECT_DIR": str(mine)}), patch(
+            "cortex_mcp.tcp_client._is_editor_alive", return_value=True
+        ):
+            editors = _discover_all_editors()
+
+        assert [e.pid for e in editors] == [1111]
+
+    def test_same_path_accepts_equivalent_spellings(self, tmp_path):
+        from cortex_mcp.tcp_client import _same_path
+
+        target = tmp_path / "A" / "CortexSandbox.uproject"
+        target.parent.mkdir()
+        target.write_text("{}", encoding="utf-8")
+        assert _same_path(str(target), str(target.parent / ".." / "A" / "CortexSandbox.uproject"))
+        assert _same_path(str(target).upper(), str(target).lower())
+        assert not _same_path(str(target), str(tmp_path / "B" / "CortexSandbox.uproject"))
+
+    def test_connect_handshake_logs_warning_when_hello_fails(self):
+        """Handshake client_hello failure should not block connection establishment."""
         conn = UEConnection(port=99999)
 
         with patch.object(conn, "_validate_project"), patch.object(

@@ -1191,6 +1191,9 @@ FCortexCommandResult FCortexCommandRouter::HandleGetStatus(const TSharedPtr<FJso
 	// Project name
 	Data->SetStringField(TEXT("project_name"), FApp::GetProjectName());
 
+	// Instances of one workspace share the project name; the full path tells them apart.
+	Data->SetStringField(TEXT("project_path"), FPaths::ConvertRelativePathToFull(FPaths::GetProjectFilePath()));
+
 	// Subsystem availability
 	TSharedPtr<FJsonObject> Subsystems = MakeShared<FJsonObject>();
 	Subsystems->SetBoolField(TEXT("asset_registry"), IAssetRegistry::Get() != nullptr);

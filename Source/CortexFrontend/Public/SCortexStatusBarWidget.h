@@ -25,10 +25,13 @@ private:
 	/** Get CortexCore module pointer (null-safe, checked each frame). */
 	FCortexCoreModule* GetCoreModule() const;
 
-	/** Dot color: green (running + clients), yellow (running, no clients), red (down). */
+	/** True when a connected client reports a .uproject other than this editor's (wrong workspace instance). */
+	bool HasMismatchedClient() const;
+
+	/** Dot color: green (running + clients), yellow (running, no clients), orange (a client reports another workspace folder), red (down). */
 	FSlateColor GetDotColor() const;
 
-	/** Label: "Cortex :8742" or "Cortex" when down. */
+	/** Label: "Cortex <instance folder> :8742" or "Cortex" when down. */
 	FText GetLabelText() const;
 
 	/** Tooltip with full status description. */

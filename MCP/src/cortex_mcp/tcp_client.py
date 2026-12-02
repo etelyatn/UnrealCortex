@@ -121,6 +121,7 @@ class EditorConnection:
     started_at: str
     port_file: pathlib.Path
     project: str = ""
+    project_path: str = ""
 
 
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -195,6 +196,7 @@ def _parse_port_file(
                 started_at=started_at,
                 port_file=port_file,
                 project=data.get("project", ""),
+                project_path=data.get("project_path", ""),
             )
 
         # Legacy plain integer format
@@ -232,6 +234,39 @@ def _get_expected_project() -> str:
     return ""
 
 
+def _get_expected_project_path() -> str:
+    """Full path of the .uproject this server is configured for ("" if unknown)."""
+    root = resolve_project_dir()
+    if root is None:
+        return ""
+    uprojects = list(root.glob("*.uproject"))
+    return str(uprojects[0]) if uprojects else ""
+
+
+def _same_path(a: str, b: str) -> bool:
+    """True when both strings name the same file, tolerating slash/case spelling, junctions and 8.3 names."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+# Environment variables that identify the AI harness that launched this server.
+_HARNESS_ENV = (("CLAUDECODE", "Claude Code"), ("OPENCODE", "OpenCode"))
+
+
+def _client_hello_params() -> dict:
+    """Identity sent to the editor on connect, shown in the editor's Cortex status widget."""
+    # The editor compares paths by spelling only, so send the resolved path (junctions, subst drives).
+    project_path = _get_expected_project_path()
+    return {
+        "client": "cortex_mcp",
+        "harness": next((name for var, name in _HARNESS_ENV if os.environ.get(var)), ""),
+        "project_path": os.path.realpath(project_path) if project_path else "",
+        "pid": os.getpid(),
+    }
+
+
 def _find_saved_dir() -> pathlib.Path | None:
     """Find the Saved/ directory for the current project.
 
@@ -254,10 +289,17 @@ def _discover_all_editors() -> list[EditorConnection]:
     if not port_files:
         return []
 
+    expected_path = _get_expected_project_path()
     editors = []
     for pf in port_files:
         conn = _parse_port_file(pf)
         if conn is None:
+            continue
+        if expected_path and conn.project_path and not _same_path(conn.project_path, expected_path):
+            # A port file copied or shared from another workspace instance must never win discovery.
+            logger.warning(
+                "Ignoring %s: it belongs to '%s', not '%s'", pf.name, conn.project_path, expected_path
+            )
             continue
         if conn.pid and not _is_editor_alive(conn.pid):
             logger.debug("Skipping stale port file %s (PID %d dead)", pf.name, conn.pid)
@@ -271,6 +313,23 @@ def _discover_all_editors() -> list[EditorConnection]:
         )
 
     return editors
+
+
+def connected_editor_info(
+    editors: list[EditorConnection], port: int, fallback_pid: int | None
+) -> dict:
+    """Describe the editor a connection targets for get_status.
+
+    ``project_path`` is included when the port file recorded it, so agents can
+    tell apart editors of different workspace instances that share a project name.
+    """
+    connected = next((editor for editor in editors if editor.port == port), None)
+    if connected is None:
+        return {"pid": fallback_pid, "port": port}
+    info: dict = {"pid": connected.pid, "port": connected.port}
+    if connected.project_path:
+        info["project_path"] = connected.project_path
+    return info
 
 
 def _read_project_path(editor: EditorConnection) -> str | None:
@@ -329,6 +388,7 @@ class UEConnection:
         self._pid: int | None = None
         self._project_path: str | None = None
         self._expected_project: str = ""
+        self._expected_project_path: str = ""
         # An explicit port pins the connection; reconnects must not rediscover.
         self._explicit_port = port is not None
         if port is not None:
@@ -337,6 +397,7 @@ class UEConnection:
         else:
             # Auto-discovery — validate project to prevent cross-project connections
             self._expected_project = _get_expected_project()
+            self._expected_project_path = _get_expected_project_path()
             discovered = _discover_port()
             if discovered is not None:
                 self.port, self._pid, self._project_path, discovered_project = discovered
@@ -396,9 +457,11 @@ class UEConnection:
             self._socket = sock
             try:
                 self._validate_project()
-                # Liveness-only handshake: _validate_project already exchanged get_status, so a
-                # full capabilities payload here is a wasted round trip (issue #224 item 12).
-                self._send_and_receive("ping", {})
+                # Liveness handshake that also tells the editor who is connected (its status widget
+                # lists it). Editors without client_hello answer with an error, which still proves
+                # liveness. _validate_project already exchanged get_status, so a full capabilities
+                # payload here is a wasted round trip (issue #224 item 12).
+                self._send_and_receive("client_hello", _client_hello_params())
             except _ProjectMismatchError:
                 raise
             except ConnectionError as e:
@@ -910,12 +973,24 @@ class UEConnection:
         answer to a later request, and a silent editor fails the connect instead of skipping
         the check. Raises _ProjectMismatchError to prevent operating on the wrong editor.
         """
-        if self._socket is None or not self._expected_project:
+        if self._socket is None or not (self._expected_project or self._expected_project_path):
             return
 
         response = self._send_and_receive("get_status", {})
         actual_project = response.get("data", {}).get("project_name", "")
-        if actual_project and actual_project != self._expected_project:
+        actual_path = response.get("data", {}).get("project_path", "")
+        if (
+            actual_path
+            and self._expected_project_path
+            and not _same_path(actual_path, self._expected_project_path)
+        ):
+            self.disconnect()
+            raise _ProjectMismatchError(
+                f"Connected to the editor of '{actual_path}' but this server is configured for "
+                f"'{self._expected_project_path}' (port {self.port}). Same project name, different "
+                f"workspace instance: check for port files copied from another instance."
+            )
+        if actual_project and self._expected_project and actual_project != self._expected_project:
             self.disconnect()
             raise _ProjectMismatchError(
                 f"Connected to editor for '{actual_project}' but expected "
