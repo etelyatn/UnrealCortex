@@ -683,39 +683,69 @@ bool FCortexGraphPatchPlacement::Plan(
 		return false;
 	};
 
+	auto TryResolvePending = [&](const FCortexPatchPlacementNode& Request, const bool bRelaxed, FIntPoint& OutPosition) -> bool
+	{
+		if (Request.bHasPlacement)
+		{
+			FIntPoint AnchorPosition;
+			UEdGraphNode* Anchor = nullptr;
+			if (!TryGetIdentityPosition(Request.Placement.AnchorId, AnchorPosition, Anchor))
+			{
+				return false;
+			}
+			if (!ComputeBeside(AnchorPosition, SizeOf(Anchor), SizeOf(Request.PlannedNode), Request.Placement, OutPosition))
+			{
+				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+					TEXT("placement puts the node outside the supported coordinate range; use a smaller gap"));
+				return false;
+			}
+			return true;
+		}
+		return TryAutoPlacement(Request, OutPosition, bRelaxed);
+	};
+
 	bool bRelaxed = false;
-	for (int32 Pass = 0; Pass < PlacementMaxPasses && Pending.Num() > 0; ++Pass)
+	const int32 PassLimit = FMath::Max(PlacementMaxPasses, 2 * Nodes.Num() + 1);
+	for (int32 Pass = 0; Pass < PassLimit && Pending.Num() > 0; ++Pass)
 	{
 		bool bProgress = false;
-		for (auto It = Pending.CreateIterator(); It; ++It)
+		if (bRelaxed)
 		{
-			const FString ClientId = *It;
-			const FCortexPatchPlacementNode* const* RequestPtr = RequestByClientId.Find(ClientId);
-			if (!RequestPtr) { It.RemoveCurrent(); continue; }
-			const FCortexPatchPlacementNode& Request = **RequestPtr;
-			FIntPoint Position;
-			if (Request.bHasPlacement)
+			// A relaxed pass breaks exactly one stalled node, chosen in request order, then strict
+			// passes resume. Relaxing every waiting node at once would let request order decide the
+			// whole branch.
+			for (const FCortexPatchPlacementNode& Request : Nodes)
 			{
-				FIntPoint AnchorPosition;
-				UEdGraphNode* Anchor = nullptr;
-				if (!TryGetIdentityPosition(Request.Placement.AnchorId, AnchorPosition, Anchor))
+				if (!Pending.Contains(Request.ClientId)) continue;
+				FIntPoint Position;
+				if (!TryResolvePending(Request, true, Position))
 				{
+					if (!OutError.ErrorMessage.IsEmpty()) return false;
 					continue;
 				}
-				if (!ComputeBeside(AnchorPosition, SizeOf(Anchor), SizeOf(Request.PlannedNode), Request.Placement, Position))
-				{
-					OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-						TEXT("placement puts the node outside the supported coordinate range; use a smaller gap"));
-					return false;
-				}
+				PlaceResolved(Request, Position, true);
+				Pending.Remove(Request.ClientId);
+				bProgress = true;
+				break;
 			}
-			else if (!TryAutoPlacement(Request, Position, bRelaxed))
+		}
+		else
+		{
+			for (auto It = Pending.CreateIterator(); It; ++It)
 			{
-				continue;
+				const FString ClientId = *It;
+				const FCortexPatchPlacementNode* const* RequestPtr = RequestByClientId.Find(ClientId);
+				if (!RequestPtr) { It.RemoveCurrent(); continue; }
+				FIntPoint Position;
+				if (!TryResolvePending(**RequestPtr, false, Position))
+				{
+					if (!OutError.ErrorMessage.IsEmpty()) return false;
+					continue;
+				}
+				PlaceResolved(**RequestPtr, Position, true);
+				It.RemoveCurrent();
+				bProgress = true;
 			}
-			PlaceResolved(Request, Position, true);
-			It.RemoveCurrent();
-			bProgress = true;
 		}
 		if (!bProgress)
 		{
