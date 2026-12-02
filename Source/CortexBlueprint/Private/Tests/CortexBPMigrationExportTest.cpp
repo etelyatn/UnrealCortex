@@ -528,10 +528,6 @@ bool FCortexBPMigrationExportRefusalsTest::RunTest(const FString& Parameters)
 	Both->SetArrayField(TEXT("paths"), JsonStrings({Prefix + TEXT("/BP_Parent.BP_Parent")}));
 	ExpectRefused(TEXT("both path_prefix and paths"), Both, CortexErrorCodes::InvalidField);
 
-	TSharedPtr<FJsonObject> NoOut = MakeShared<FJsonObject>();
-	NoOut->SetStringField(TEXT("path_prefix"), Prefix);
-	ExpectRefused(TEXT("missing out_path"), NoOut, CortexErrorCodes::InvalidField);
-
 	TSharedPtr<FJsonObject> BadType = ExportParams(Prefix, OutPath);
 	BadType->SetArrayField(TEXT("types"), JsonStrings({TEXT("Spaceship")}));
 	ExpectRefused(TEXT("unknown type"), BadType, CortexErrorCodes::InvalidField);
@@ -560,6 +556,175 @@ bool FCortexBPMigrationExportRefusalsTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult AnalyzeResult = Run(TEXT("analyze_for_migration"), AnalyzeParams);
 	TestFalse(TEXT("analyze_for_migration still refuses graph_metrics"), AnalyzeResult.bSuccess);
 	TestEqual(TEXT("analyze refusal code"), AnalyzeResult.ErrorCode, CortexErrorCodes::InvalidField);
+
+	Fixture.Cleanup();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPMigrationExportInlineTest,
+	"Cortex.Blueprint.MigrationExport.Inline",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPMigrationExportInlineTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexBPMigrationExportTestSupport;
+	FExportFixture Fixture;
+	if (!Fixture.Create(*this, /*bWithWidget=*/true))
+	{
+		Fixture.Cleanup();
+		return false;
+	}
+
+	// A small export returns the JSONL rows and the index inline, with no paths.
+	TSharedPtr<FJsonObject> InlineParams = MakeShared<FJsonObject>();
+	InlineParams->SetStringField(TEXT("path_prefix"), Fixture.Dir);
+	const FCortexCommandResult Inline = Run(TEXT("export_migration_analysis"), InlineParams);
+	if (!TestTrue(*FString::Printf(TEXT("inline export succeeds (%s: %s)"), *Inline.ErrorCode, *Inline.ErrorMessage),
+		Inline.bSuccess && Inline.Data.IsValid()))
+	{
+		Fixture.Cleanup();
+		return false;
+	}
+	TestEqual(TEXT("inline total"), TotalOf(Inline.Data, TEXT("total")), 3);
+	TestFalse(TEXT("inline carries no out_path"), Inline.Data->HasField(TEXT("out_path")));
+	TestFalse(TEXT("inline carries no index_path"), Inline.Data->HasField(TEXT("index_path")));
+	const TArray<TSharedPtr<FJsonValue>>* InlineAssets = nullptr;
+	TestTrue(TEXT("inline carries assets"),
+		Inline.Data->TryGetArrayField(TEXT("assets"), InlineAssets) && InlineAssets != nullptr);
+	TestEqual(TEXT("inline asset rows"), InlineAssets != nullptr ? InlineAssets->Num() : -1, 3);
+	const TSharedPtr<FJsonObject>* InlineIndex = nullptr;
+	TestTrue(TEXT("inline carries the index"),
+		Inline.Data->TryGetObjectField(TEXT("index"), InlineIndex) && InlineIndex != nullptr);
+	const TArray<TSharedPtr<FJsonObject>> InlineIndexRows = IndexRows(InlineIndex != nullptr ? *InlineIndex : nullptr);
+	TestEqual(TEXT("inline index rows"), InlineIndexRows.Num(), 3);
+
+	// The file export carries the same rows and index entries.
+	const FString OutPath = Fixture.ReportPath(TEXT("inline"));
+	const FCortexCommandResult File = Run(TEXT("export_migration_analysis"), ExportParams(Fixture.Dir, OutPath));
+	if (!TestTrue(*FString::Printf(TEXT("file export succeeds (%s: %s)"), *File.ErrorCode, *File.ErrorMessage),
+		File.bSuccess && File.Data.IsValid()))
+	{
+		Fixture.Cleanup();
+		return false;
+	}
+	const TArray<TSharedPtr<FJsonObject>> FileRows = ReadJsonLines(OutPath);
+	const TArray<TSharedPtr<FJsonObject>> FileIndexRows = IndexRows(ReadJsonDocument(IndexPathOf(OutPath)));
+	if (TestEqual(TEXT("file rows"), FileRows.Num(), 3) && InlineAssets != nullptr)
+	{
+		for (const TSharedPtr<FJsonValue>& Value : *InlineAssets)
+		{
+			const TSharedPtr<FJsonObject> InlineRow = Value->AsObject();
+			if (!TestTrue(TEXT("inline row object"), InlineRow.IsValid()))
+			{
+				continue;
+			}
+			const TSharedPtr<FJsonObject> FileRow = FindByAssetPath(FileRows, InlineRow->GetStringField(TEXT("asset_path")));
+			if (TestTrue(TEXT("file row exists"), FileRow.IsValid()))
+			{
+				TestEqual(TEXT("inline row equals the file row"), Canonical(InlineRow), Canonical(FileRow));
+			}
+		}
+	}
+	if (TestEqual(TEXT("file index rows"), FileIndexRows.Num(), 3))
+	{
+		for (const TSharedPtr<FJsonObject>& InlineRow : InlineIndexRows)
+		{
+			const TSharedPtr<FJsonObject> FileRow = FindByAssetPath(FileIndexRows, InlineRow->GetStringField(TEXT("asset_path")));
+			if (TestTrue(TEXT("file index row exists"), FileRow.IsValid()))
+			{
+				TestEqual(TEXT("index row equals the file row"), Canonical(InlineRow), Canonical(FileRow));
+			}
+		}
+	}
+
+	// A wide Blueprint cannot fit inline; the same request with out_path succeeds.
+	const auto MakeWide = [&](const FString& SubDir, const FString& Name, const int32 Count) -> UBlueprint*
+	{
+		UBlueprint* Wide = Fixture.MakeSaved(SubDir, Name, AActor::StaticClass());
+		if (Wide == nullptr)
+		{
+			return nullptr;
+		}
+		FEdGraphPinType BoolPin;
+		BoolPin.PinCategory = UEdGraphSchema_K2::PC_Boolean;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			FBlueprintEditorUtils::AddMemberVariable(
+				Wide, FName(*FString::Printf(TEXT("Wide_%04d"), Index)), BoolPin);
+		}
+		FKismetEditorUtilities::CompileBlueprint(Wide);
+		return FExportFixture::Save(Wide) ? Wide : nullptr;
+	};
+	UBlueprint* Wide = MakeWide(TEXT(""), TEXT("BP_Wide"), 800);
+	if (!TestNotNull(TEXT("wide fixture saved"), Wide))
+	{
+		Fixture.Cleanup();
+		return false;
+	}
+	const FString WidePath = Wide->GetPathName();
+	TSharedPtr<FJsonObject> WideInlineParams = MakeShared<FJsonObject>();
+	WideInlineParams->SetArrayField(TEXT("paths"), JsonStrings({WidePath}));
+	const FCortexCommandResult WideInline = Run(TEXT("export_migration_analysis"), WideInlineParams);
+	if (TestTrue(TEXT("wide inline returns an envelope"), WideInline.bSuccess && WideInline.Data.IsValid()))
+	{
+		FString Error;
+		TestEqual(TEXT("wide inline reports RESPONSE_TOO_LARGE"),
+			WideInline.Data->TryGetStringField(TEXT("_error"), Error) ? Error : FString(), FString(TEXT("RESPONSE_TOO_LARGE")));
+		bool bReaderComplete = true;
+		TestTrue(TEXT("wide inline declares reader_complete"),
+			WideInline.Data->TryGetBoolField(TEXT("reader_complete"), bReaderComplete));
+		TestFalse(TEXT("wide inline is incomplete"), bReaderComplete);
+		double Number = 0.0;
+		TestTrue(TEXT("wide inline enumerated"), WideInline.Data->TryGetNumberField(TEXT("enumerated"), Number));
+		TestEqual(TEXT("wide inline enumerated value"), static_cast<int32>(Number), 1);
+		TestTrue(TEXT("wide inline analyzed"), WideInline.Data->TryGetNumberField(TEXT("analyzed"), Number));
+		TestEqual(TEXT("wide inline analyzed value"), static_cast<int32>(Number), 1);
+		TestFalse(TEXT("wide inline carries no assets"), WideInline.Data->HasField(TEXT("assets")));
+		FString Hint;
+		TestTrue(TEXT("wide inline names out_path"),
+			WideInline.Data->TryGetStringField(TEXT("hint"), Hint) && Hint.Contains(TEXT("out_path")));
+		double Ceiling = 0.0;
+		TestTrue(TEXT("wide inline reports the ceiling"),
+			WideInline.Data->TryGetNumberField(TEXT("max_response_chars"), Ceiling));
+		TestEqual(TEXT("wide inline ceiling value"), static_cast<int32>(Ceiling), 40000);
+	}
+
+	const FString WideOut = Fixture.ReportPath(TEXT("wide"));
+	TSharedPtr<FJsonObject> WideFileParams = MakeShared<FJsonObject>();
+	WideFileParams->SetArrayField(TEXT("paths"), JsonStrings({WidePath}));
+	WideFileParams->SetStringField(TEXT("out_path"), WideOut);
+	const FCortexCommandResult WideFile = Run(TEXT("export_migration_analysis"), WideFileParams);
+	if (TestTrue(TEXT("wide file export succeeds"), WideFile.bSuccess && WideFile.Data.IsValid()))
+	{
+		TestTrue(TEXT("wide file writes the JSONL"), IFileManager::Get().FileExists(*WideOut));
+		TestTrue(TEXT("wide file writes the index"), IFileManager::Get().FileExists(*IndexPathOf(WideOut)));
+	}
+
+	// A prefix of several oversized rows stops after the first analyzed asset instead of running the whole folder.
+	UBlueprint* WideA = MakeWide(TEXT("/FastFail"), TEXT("BP_WideA"), 300);
+	UBlueprint* WideB = MakeWide(TEXT("/FastFail"), TEXT("BP_WideB"), 300);
+	if (!TestNotNull(TEXT("fast-fail fixture A"), WideA) || !TestNotNull(TEXT("fast-fail fixture B"), WideB))
+	{
+		Fixture.Cleanup();
+		return false;
+	}
+	TSharedPtr<FJsonObject> FastFailParams = MakeShared<FJsonObject>();
+	FastFailParams->SetStringField(TEXT("path_prefix"), Fixture.Dir + TEXT("/FastFail"));
+	const FCortexCommandResult FastFail = Run(TEXT("export_migration_analysis"), FastFailParams);
+	if (TestTrue(TEXT("fast-fail inline returns an envelope"), FastFail.bSuccess && FastFail.Data.IsValid()))
+	{
+		FString Error;
+		TestEqual(TEXT("fast-fail reports RESPONSE_TOO_LARGE"),
+			FastFail.Data->TryGetStringField(TEXT("_error"), Error) ? Error : FString(), FString(TEXT("RESPONSE_TOO_LARGE")));
+		double Number = 0.0;
+		TestTrue(TEXT("fast-fail enumerated"), FastFail.Data->TryGetNumberField(TEXT("enumerated"), Number));
+		TestEqual(TEXT("fast-fail enumerated value"), static_cast<int32>(Number), 2);
+		TestTrue(TEXT("fast-fail analyzed"), FastFail.Data->TryGetNumberField(TEXT("analyzed"), Number));
+		TestEqual(TEXT("fast-fail analyzed stops at the first row"), static_cast<int32>(Number), 1);
+		TestFalse(TEXT("fast-fail carries no assets"), FastFail.Data->HasField(TEXT("assets")));
+	}
 
 	Fixture.Cleanup();
 	return true;

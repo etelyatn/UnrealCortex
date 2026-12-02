@@ -9,7 +9,8 @@ class FJsonObject;
 
 /**
  * Validated request shared by the bulk Blueprint commands (blueprint.compile_all, blueprint.export_migration_analysis):
- * exactly one of path_prefix / paths, an optional types filter and a resolved out_path.
+ * exactly one of path_prefix / paths, an optional types filter and an optional resolved out_path. OutPath is empty
+ * when the caller omitted it and the command supports an inline result.
  */
 struct FCortexBPEnumerationRequest
 {
@@ -49,11 +50,14 @@ class FCortexBPAssetEnumeration
 public:
 	/**
 	 * Validate Params: exactly one of path_prefix (folder) / paths (asset paths), optional types (shared Blueprint type
-	 * vocabulary, case-insensitive) and required out_path (FCortexSafeFileContract::ResolveWritePath). On failure OutError
-	 * carries the refusal and nothing has been touched.
+	 * vocabulary, case-insensitive) and out_path (FCortexSafeFileContract::ResolveWritePath). bRequireOutPath keeps
+	 * compile_all's required report file; when false an absent out_path leaves OutPath empty for an inline result.
+	 * A present but empty out_path is always INVALID_FIELD. On failure OutError carries the refusal and nothing has
+	 * been touched.
 	 */
 	static bool ParseRequest(
-		const TSharedPtr<FJsonObject>& Params, FCortexBPEnumerationRequest& OutRequest, FCortexCommandResult& OutError);
+		const TSharedPtr<FJsonObject>& Params, FCortexBPEnumerationRequest& OutRequest, FCortexCommandResult& OutError,
+		bool bRequireOutPath = true);
 
 	/** Enumerate the request through the Asset Registry, scanning the folder or the missing packages on demand. */
 	static FCortexBPEnumeration Enumerate(const FCortexBPEnumerationRequest& Request);

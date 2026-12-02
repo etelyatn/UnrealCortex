@@ -13,12 +13,16 @@
 #include "Operations/CortexBPAssetEnumeration.h"
 #include "Operations/CortexBPAssetOps.h"
 #include "Operations/CortexBPGraphMetricsOps.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "UObject/GarbageCollection.h"
 
 namespace CortexBPMigrationExportPrivate
 {
 	/** Failing assets echoed in the response; the full list is in the JSONL file. */
 	constexpr int32 MaxFirstFailures = 10;
+	/** Shared inline ceiling; the MCP response guard uses the same 40000-character budget. */
+	constexpr int32 MaxInlineResponseChars = 40000;
 
 	enum class EStatus : uint8 { Exported, Failed, Skipped, NotFound };
 
@@ -29,8 +33,10 @@ namespace CortexBPMigrationExportPrivate
 		EStatus Status = EStatus::Failed;
 		FString ErrorCode;
 		FString ErrorMessage;
-		/** Serialized JSONL line without the line break. */
+		/** Serialized JSONL line without the line break; file mode only. */
 		FString Line;
+		/** Full row object; inline mode only. */
+		TSharedPtr<FJsonObject> Payload;
 		/** Index entry, set for exported Blueprints only. */
 		TSharedPtr<FJsonObject> Index;
 	};
@@ -56,7 +62,8 @@ namespace CortexBPMigrationExportPrivate
 		return Json;
 	}
 
-	FRow MakeErrorRow(const FString& AssetPath, const FString& Type, const EStatus Status, const FString& Code, const FString& Message)
+	FRow MakeErrorRow(const FString& AssetPath, const FString& Type, const EStatus Status, const FString& Code,
+		const FString& Message, const bool bInline)
 	{
 		FRow Row;
 		Row.AssetPath = AssetPath;
@@ -64,7 +71,15 @@ namespace CortexBPMigrationExportPrivate
 		Row.Status = Status;
 		Row.ErrorCode = Code;
 		Row.ErrorMessage = Message;
-		Row.Line = FCortexSafeFileContract::SerializeCanonicalJson(ErrorObject(Row).ToSharedRef());
+		const TSharedRef<FJsonObject> Json = ErrorObject(Row).ToSharedRef();
+		if (bInline)
+		{
+			Row.Payload = Json;
+		}
+		else
+		{
+			Row.Line = FCortexSafeFileContract::SerializeCanonicalJson(Json);
+		}
 		return Row;
 	}
 
@@ -145,7 +160,7 @@ namespace CortexBPMigrationExportPrivate
 		bool bGraphMetrics = true;
 	};
 
-	FRow ExportOne(const FCortexBPEnumeratedAsset& Found, const FSelection& Selection, bool& bLoaded)
+	FRow ExportOne(const FCortexBPEnumeratedAsset& Found, const FSelection& Selection, bool& bLoaded, const bool bInline)
 	{
 		const FString AssetPath = Found.Asset.GetObjectPathString();
 
@@ -154,14 +169,14 @@ namespace CortexBPMigrationExportPrivate
 		if (FCortexAssetMutationGuard::IsPathBlocked(AssetPath, BlockReason))
 		{
 			return MakeErrorRow(AssetPath, Found.Type, EStatus::Skipped, CortexErrorCodes::InvalidOperation,
-				FString::Printf(TEXT("Asset is blocked after failed recovery: %s"), *BlockReason));
+				FString::Printf(TEXT("Asset is blocked after failed recovery: %s"), *BlockReason), bInline);
 		}
 
 		FString LoadError;
 		UBlueprint* Blueprint = FCortexBPAssetOps::LoadBlueprint(AssetPath, LoadError);
 		if (!Blueprint)
 		{
-			return MakeErrorRow(AssetPath, Found.Type, EStatus::Failed, CortexErrorCodes::BlueprintNotFound, LoadError);
+			return MakeErrorRow(AssetPath, Found.Type, EStatus::Failed, CortexErrorCodes::BlueprintNotFound, LoadError, bInline);
 		}
 		bLoaded = true;
 
@@ -186,7 +201,14 @@ namespace CortexBPMigrationExportPrivate
 		{
 			Json->SetObjectField(TEXT("graph_metrics"), Metrics);
 		}
-		Row.Line = FCortexSafeFileContract::SerializeCanonicalJson(Json);
+		if (bInline)
+		{
+			Row.Payload = Json;
+		}
+		else
+		{
+			Row.Line = FCortexSafeFileContract::SerializeCanonicalJson(Json);
+		}
 		return Row;
 	}
 }
@@ -197,7 +219,7 @@ FCortexCommandResult FCortexBPMigrationExportOps::ExportMigrationAnalysis(const 
 
 	FCortexBPEnumerationRequest Request;
 	FCortexCommandResult RequestError;
-	if (!FCortexBPAssetEnumeration::ParseRequest(Params, Request, RequestError))
+	if (!FCortexBPAssetEnumeration::ParseRequest(Params, Request, RequestError, /*bRequireOutPath=*/false))
 	{
 		return RequestError;
 	}
@@ -216,8 +238,13 @@ FCortexCommandResult FCortexBPMigrationExportOps::ExportMigrationAnalysis(const 
 		Selection.bGraphMetrics = Sections.Contains(FCortexBPAnalysisOps::GraphMetricsSectionName);
 	}
 
+	const bool bFileOutput = !Request.OutPath.AbsolutePath.IsEmpty();
+
 	// The index sits next to the JSONL and obeys the same path policy; refused before any Blueprint is touched.
 	FCortexResolvedFilePath IndexPath;
+	FString PreviousJsonl;
+	bool bHadPreviousJsonl = false;
+	if (bFileOutput)
 	{
 		const FString& OutAbsolute = Request.OutPath.AbsolutePath;
 		const FString Requested = FPaths::Combine(FPaths::GetPath(OutAbsolute), FPaths::GetBaseFilename(OutAbsolute)) + TEXT(".index.json");
@@ -227,40 +254,104 @@ FCortexCommandResult FCortexBPMigrationExportOps::ExportMigrationAnalysis(const 
 		{
 			return FCortexCommandRouter::Error(PathErrorCode, PathErrorMessage);
 		}
-	}
 
-	// Preserve the previous JSONL up front (fail-closed) so a failed index publication can restore the pair.
-	FString PreviousJsonl;
-	const bool bHadPreviousJsonl = IFileManager::Get().FileExists(*Request.OutPath.AbsolutePath);
-	if (bHadPreviousJsonl)
-	{
-		FString ReadCode;
-		FString ReadMessage;
-		if (!FCortexSafeFileContract::ReadTextFile(Request.OutPath, PreviousJsonl, ReadCode, ReadMessage))
+		// Preserve the previous JSONL up front (fail-closed) so a failed index publication can restore the pair.
+		bHadPreviousJsonl = IFileManager::Get().FileExists(*Request.OutPath.AbsolutePath);
+		if (bHadPreviousJsonl)
 		{
-			return FCortexCommandRouter::Error(
-				ReadCode.IsEmpty() ? CortexErrorCodes::SaveFailed : ReadCode,
-				FString::Printf(TEXT("Cannot preserve the previous export at '%s' before replacing it: %s"),
-					*Request.OutPath.AbsolutePath, *ReadMessage));
+			FString ReadCode;
+			FString ReadMessage;
+			if (!FCortexSafeFileContract::ReadTextFile(Request.OutPath, PreviousJsonl, ReadCode, ReadMessage))
+			{
+				return FCortexCommandRouter::Error(
+					ReadCode.IsEmpty() ? CortexErrorCodes::SaveFailed : ReadCode,
+					FString::Printf(TEXT("Cannot preserve the previous export at '%s' before replacing it: %s"),
+						*Request.OutPath.AbsolutePath, *ReadMessage));
+			}
 		}
 	}
 	const FCortexBPEnumeration Enumeration = FCortexBPAssetEnumeration::Enumerate(Request);
 
-	TArray<FRow> Rows;
-	for (const FString& Missing : Enumeration.NotFound)
-	{
-		Rows.Add(MakeErrorRow(Missing, TEXT("Unknown"), EStatus::NotFound, CortexErrorCodes::BlueprintNotFound,
-			TEXT("No Blueprint asset is registered at this path")));
-	}
-	bool bLoadedAny = false;
+	// The early inline bound uses registry tags only; no Blueprint is loaded for it.
+	TSharedPtr<FJsonObject> EnumerationByType = MakeShared<FJsonObject>();
 	for (const FCortexBPEnumeratedAsset& Found : Enumeration.Assets)
 	{
-		Rows.Add(ExportOne(Found, Selection, bLoadedAny));
+		const FString Type = Found.Type.IsEmpty() ? FString(TEXT("Unknown")) : Found.Type;
+		EnumerationByType->SetNumberField(Type, EnumerationByType->HasField(Type)
+			? EnumerationByType->GetNumberField(Type) + 1 : 1);
+	}
+	const int32 EnumeratedCount = Enumeration.Assets.Num() + Enumeration.NotFound.Num();
+
+	TArray<FRow> Rows;
+	int32 InlineChars = 0;
+	int32 AnalyzedCount = 0;
+	bool bInlineOversize = false;
+	const auto AddRow = [&](FRow&& Row) -> bool
+	{
+		++AnalyzedCount;
+		if (bFileOutput)
+		{
+			Rows.Add(MoveTemp(Row));
+			return true;
+		}
+		// Both the JSONL row and its index summary ship inline; stop before the document grows past the
+		// shared ceiling so a whole-project inline call does not analyse everything and then refuse.
+		InlineChars += FCortexSafeFileContract::SerializeCanonicalJson(Row.Payload.ToSharedRef()).Len() + 1;
+		if (Row.Index.IsValid())
+		{
+			InlineChars += FCortexSafeFileContract::SerializeCanonicalJson(Row.Index.ToSharedRef()).Len() + 1;
+		}
+		if (InlineChars > MaxInlineResponseChars)
+		{
+			bInlineOversize = true;
+			return false;
+		}
+		Rows.Add(MoveTemp(Row));
+		return true;
+	};
+	const auto MakeOversizeEnvelope = [&](const int32 Analyzed) -> FCortexCommandResult
+	{
+		TSharedPtr<FJsonObject> Bounded = MakeShared<FJsonObject>();
+		Bounded->SetStringField(TEXT("_error"), TEXT("RESPONSE_TOO_LARGE"));
+		Bounded->SetBoolField(TEXT("reader_complete"), false);
+		Bounded->SetNumberField(TEXT("enumerated"), EnumeratedCount);
+		Bounded->SetNumberField(TEXT("analyzed"), Analyzed);
+		Bounded->SetObjectField(TEXT("by_type"), EnumerationByType);
+		Bounded->SetNumberField(TEXT("max_response_chars"), MaxInlineResponseChars);
+		Bounded->SetStringField(TEXT("hint"),
+			TEXT("Pass out_path to write the JSONL export and its index to files."));
+		return FCortexCommandRouter::Success(Bounded);
+	};
+
+	for (const FString& Missing : Enumeration.NotFound)
+	{
+		FRow Row = MakeErrorRow(Missing, TEXT("Unknown"), EStatus::NotFound, CortexErrorCodes::BlueprintNotFound,
+			TEXT("No Blueprint asset is registered at this path"), !bFileOutput);
+		if (!AddRow(MoveTemp(Row)))
+		{
+			break;
+		}
+	}
+	bool bLoadedAny = false;
+	if (!bInlineOversize)
+	{
+		for (const FCortexBPEnumeratedAsset& Found : Enumeration.Assets)
+		{
+			FRow Row = ExportOne(Found, Selection, bLoadedAny, !bFileOutput);
+			if (!AddRow(MoveTemp(Row)))
+			{
+				break;
+			}
+		}
 	}
 	if (bLoadedAny)
 	{
 		// Loaded Blueprints are not kept; one collection for the whole run.
 		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	}
+	if (bInlineOversize)
+	{
+		return MakeOversizeEnvelope(AnalyzedCount);
 	}
 	Algo::SortBy(Rows, &FRow::AssetPath, [](const FString& A, const FString& B) { return A.Compare(B, ESearchCase::CaseSensitive) < 0; });
 
@@ -268,19 +359,9 @@ FCortexCommandResult FCortexBPMigrationExportOps::ExportMigrationAnalysis(const 
 	TSharedPtr<FJsonObject> ByType = MakeShared<FJsonObject>();
 	TArray<TSharedPtr<FJsonValue>> IndexRows;
 	TArray<TSharedPtr<FJsonValue>> FirstFailures;
-	int32 JsonlChars = 0;
 	for (const FRow& Row : Rows)
 	{
-		JsonlChars += Row.Line.Len() + 1;
-	}
-	FString Jsonl;
-	Jsonl.Reserve(JsonlChars);
-	for (FRow& Row : Rows)
-	{
 		++Counts[static_cast<int32>(Row.Status)];
-		Jsonl.Append(Row.Line);
-		Jsonl.AppendChar(TEXT('\n'));
-		Row.Line.Empty();
 		if (Row.Status != EStatus::NotFound)
 		{
 			ByType->SetNumberField(Row.Type, ByType->HasField(Row.Type) ? ByType->GetNumberField(Row.Type) + 1 : 1);
@@ -292,6 +373,22 @@ FCortexCommandResult FCortexBPMigrationExportOps::ExportMigrationAnalysis(const 
 		else if (Row.Status == EStatus::Failed && FirstFailures.Num() < MaxFirstFailures)
 		{
 			FirstFailures.Add(MakeShared<FJsonValueObject>(ErrorObject(Row)));
+		}
+	}
+
+	FString Jsonl;
+	if (bFileOutput)
+	{
+		int32 JsonlChars = 0;
+		for (const FRow& Row : Rows)
+		{
+			JsonlChars += Row.Line.Len() + 1;
+		}
+		Jsonl.Reserve(JsonlChars);
+		for (const FRow& Row : Rows)
+		{
+			Jsonl.Append(Row.Line);
+			Jsonl.AppendChar(TEXT('\n'));
 		}
 	}
 
@@ -312,6 +409,45 @@ FCortexCommandResult FCortexBPMigrationExportOps::ExportMigrationAnalysis(const 
 	Index->SetObjectField(TEXT("totals"), Totals);
 	Index->SetObjectField(TEXT("by_type"), ByType);
 	Index->SetArrayField(TEXT("assets"), IndexRows);
+
+	const auto AppendWarnings = [&Request, &Enumeration](const TSharedRef<FJsonObject>& Target)
+	{
+		if (Request.bHasPrefix && Enumeration.MatchedAssets == 0)
+		{
+			TArray<TSharedPtr<FJsonValue>> Warnings;
+			Warnings.Add(MakeShared<FJsonValueString>(
+				FString::Printf(TEXT("path_prefix '%s' matched no Blueprints"), *Request.Prefix)));
+			Target->SetArrayField(TEXT("warnings"), Warnings);
+		}
+	};
+
+	if (!bFileOutput)
+	{
+		TArray<TSharedPtr<FJsonValue>> AssetValues;
+		AssetValues.Reserve(Rows.Num());
+		for (const FRow& Row : Rows)
+		{
+			AssetValues.Add(MakeShared<FJsonValueObject>(Row.Payload));
+		}
+		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+		Data->SetArrayField(TEXT("assets"), AssetValues);
+		Data->SetObjectField(TEXT("index"), Index);
+		Data->SetObjectField(TEXT("totals"), Totals);
+		Data->SetObjectField(TEXT("by_type"), ByType);
+		Data->SetArrayField(TEXT("first_failures"), FirstFailures);
+		AppendWarnings(Data.ToSharedRef());
+
+		// The row budget is an early bound; the complete document also carries the index and metadata.
+		FString CompactText;
+		const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+			TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&CompactText);
+		FJsonSerializer::Serialize(Data.ToSharedRef(), Writer);
+		if (CompactText.Len() > MaxInlineResponseChars)
+		{
+			return MakeOversizeEnvelope(Rows.Num());
+		}
+		return FCortexCommandRouter::Success(Data);
+	}
 
 	// The JSONL and its index are one export. Publish the JSONL, then the index; when the index cannot be published the
 	// previous JSONL is restored (or the new one removed) so the pair on disk never mixes two runs.
@@ -349,12 +485,6 @@ FCortexCommandResult FCortexBPMigrationExportOps::ExportMigrationAnalysis(const 
 	Data->SetObjectField(TEXT("totals"), Totals);
 	Data->SetObjectField(TEXT("by_type"), ByType);
 	Data->SetArrayField(TEXT("first_failures"), FirstFailures);
-	if (Request.bHasPrefix && Enumeration.MatchedAssets == 0)
-	{
-		TArray<TSharedPtr<FJsonValue>> Warnings;
-		Warnings.Add(MakeShared<FJsonValueString>(
-			FString::Printf(TEXT("path_prefix '%s' matched no Blueprints"), *Request.Prefix)));
-		Data->SetArrayField(TEXT("warnings"), Warnings);
-	}
+	AppendWarnings(Data.ToSharedRef());
 	return FCortexCommandRouter::Success(Data);
 }
