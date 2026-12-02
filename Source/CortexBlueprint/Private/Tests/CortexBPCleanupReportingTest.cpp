@@ -1,14 +1,17 @@
 #include "Misc/AutomationTest.h"
 
 #include "CortexBPAdoptMemberTestSupport.h"
+#include "CortexBPEmbeddedTestTypes.h"
 #include "CortexBPRenameMemberTestSupport.h"
 #include "CortexCommandRouter.h"
 #include "CortexTypes.h"
+#include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "EdGraph/EdGraph.h"
 #include "Engine/Blueprint.h"
 #include "GameFramework/Actor.h"
+#include "K2Node_CallFunction.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Operations/CortexBPCleanupOps.h"
@@ -404,5 +407,143 @@ bool FCortexBPCleanupVariableOutcomesTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Adopted variable no longer declared"), HasVariable(Blueprint, TEXT("bPowerOn")));
 
 	RetireBlueprint(Blueprint);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPCleanupAdoptedRemovalAckConsistencyTest,
+	"Cortex.Blueprint.Cleanup.Reporting.AdoptedRemovalAckConsistency",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPCleanupAdoptedRemovalAckConsistencyTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexReparentTest;
+	using CortexRenameTest::RetireBlueprint;
+
+	const FString Target = ACortexBPAdoptParent::StaticClass()->GetPathName();
+
+	UBlueprint* Blueprint = MakeActorBlueprint(TEXT("CleanupAdoptedAckConsistency"));
+	if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+	{
+		return false;
+	}
+	AddVariable(Blueprint, TEXT("bPowerOn"), BoolPin(), TEXT("true"));
+	AddVariable(Blueprint, TEXT("CounterToRemove"), DoublePin(), TEXT("1"));
+	UK2Node_VariableGet* Get = AddVariableGet(Blueprint, TEXT("CounterToRemove"));
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	if (!TestNotNull(TEXT("Get node"), Get))
+	{
+		RetireBlueprint(Blueprint);
+		return false;
+	}
+
+	// Issue 306 item 1: when an adopted variable is listed in remove_variables, neither the top-level
+	// required_acknowledgment nor reparent_plan.required_acknowledgment should still list it, and any
+	// refusal details must match Outcome.RequiredAcknowledgment instead of clobbering it with Plan.
+	TSharedPtr<FJsonObject> DryParams = ReportParams(Blueprint);
+	DryParams->SetStringField(TEXT("new_parent_class"), Target);
+	DryParams->SetBoolField(TEXT("dry_run"), true);
+	SetStrings(DryParams, TEXT("remove_variables"), {TEXT("bPowerOn")});
+	const FCortexCommandResult Dry = FCortexBPCleanupOps::CleanupMigration(DryParams);
+	if (TestTrue(TEXT("Dry run succeeds"), Dry.bSuccess && Dry.Data.IsValid()))
+	{
+		TestTrue(TEXT("Dry run can apply without ack"), Dry.Data->GetBoolField(TEXT("can_apply")));
+		TestEqual(TEXT("Top-level required_acknowledgment is empty"),
+			ReadStrings(Dry.Data, TEXT("required_acknowledgment")), TArray<FString>());
+		const TSharedPtr<FJsonObject>* ReparentPlanPtr = nullptr;
+		if (TestTrue(TEXT("Dry run carries reparent_plan"),
+			Dry.Data->TryGetObjectField(TEXT("reparent_plan"), ReparentPlanPtr) && ReparentPlanPtr != nullptr && ReparentPlanPtr->IsValid()))
+		{
+			TestEqual(TEXT("reparent_plan.required_acknowledgment also excludes listed variable"),
+				ReadStrings(*ReparentPlanPtr, TEXT("required_acknowledgment")), TArray<FString>());
+		}
+	}
+
+	// Passing the stale variable:<name> acknowledgment must refuse AND report required_acknowledgment: [].
+	TSharedPtr<FJsonObject> AckParams = ReportParams(Blueprint);
+	AckParams->SetStringField(TEXT("new_parent_class"), Target);
+	SetStrings(AckParams, TEXT("remove_variables"), {TEXT("bPowerOn")});
+	SetStrings(AckParams, TEXT("acknowledged_collisions"), {TEXT("variable:bPowerOn")});
+	const FCortexCommandResult UnexpectedAck = FCortexBPCleanupOps::CleanupMigration(AckParams);
+	TestFalse(TEXT("Unexpected ack refuses"), UnexpectedAck.bSuccess);
+	TestEqual(TEXT("Unexpected ack error code"), UnexpectedAck.ErrorCode, CortexErrorCodes::PotentialDataLoss);
+	if (TestTrue(TEXT("Unexpected ack error details"), UnexpectedAck.ErrorDetails.IsValid()))
+	{
+		TestTrue(TEXT("Blocker names acknowledgment_unexpected"),
+			FindEntry(UnexpectedAck.ErrorDetails, TEXT("blockers"), TEXT("kind"), TEXT("acknowledgment_unexpected")).IsValid());
+		TestEqual(TEXT("Refusal details required_acknowledgment must not contradict blocker"),
+			ReadStrings(UnexpectedAck.ErrorDetails, TEXT("required_acknowledgment")), TArray<FString>());
+	}
+
+	// Another refusal path (referenced variable) must also keep Outcome.RequiredAcknowledgment (empty).
+	TSharedPtr<FJsonObject> RefParams = ReportParams(Blueprint);
+	RefParams->SetStringField(TEXT("new_parent_class"), Target);
+	SetStrings(RefParams, TEXT("remove_variables"), {TEXT("bPowerOn"), TEXT("CounterToRemove")});
+	const FCortexCommandResult Referenced = FCortexBPCleanupOps::CleanupMigration(RefParams);
+	TestFalse(TEXT("Referenced variable refuses"), Referenced.bSuccess);
+	TestEqual(TEXT("Referenced error code"), Referenced.ErrorCode, CortexErrorCodes::MemberReferenced);
+	if (TestTrue(TEXT("Referenced error details"), Referenced.ErrorDetails.IsValid()))
+	{
+		TestEqual(TEXT("Referenced refusal details required_acknowledgment excludes bPowerOn"),
+			ReadStrings(Referenced.ErrorDetails, TEXT("required_acknowledgment")), TArray<FString>());
+	}
+
+	// Applying without acknowledged_collisions succeeds and adopts bPowerOn.
+	TSharedPtr<FJsonObject> ApplyParams = ReportParams(Blueprint);
+	ApplyParams->SetStringField(TEXT("new_parent_class"), Target);
+	SetStrings(ApplyParams, TEXT("remove_variables"), {TEXT("bPowerOn")});
+	const FCortexCommandResult Applied = FCortexBPCleanupOps::CleanupMigration(ApplyParams);
+	TestTrue(TEXT("Apply without redundant ack succeeds"), Applied.bSuccess);
+	TestFalse(TEXT("Adopted variable no longer declared"), HasVariable(Blueprint, TEXT("bPowerOn")));
+
+	RetireBlueprint(Blueprint);
+
+	// Issue 306 F-7: refusal details merge Plan type_changing_call_sites warnings and Outcome warnings.
+	{
+		UBlueprint* WarnBP = MakeActorBlueprint(TEXT("CleanupRefusalMergedWarnings"));
+		if (TestNotNull(TEXT("WarnBP"), WarnBP))
+		{
+			FEdGraphPinType MeshPin = MakePin(UEdGraphSchema_K2::PC_Object);
+			MeshPin.PinSubCategoryObject = UStaticMeshComponent::StaticClass();
+			AddVariable(WarnBP, TEXT("Target"), MeshPin);
+			AddVariable(WarnBP, TEXT("BlockedVar"), DoublePin(), TEXT("1"));
+			FKismetEditorUtilities::CompileBlueprint(WarnBP);
+			UK2Node_VariableGet* GetTarget = AddVariableGet(WarnBP, TEXT("Target"));
+			UK2Node_VariableGet* GetBlocked = AddVariableGet(WarnBP, TEXT("BlockedVar"));
+			UK2Node_CallFunction* CallSite = nullptr;
+			if (UEdGraph* EventGraph = FBlueprintEditorUtils::FindEventGraph(WarnBP);
+				EventGraph != nullptr && GetTarget != nullptr)
+			{
+				FGraphNodeCreator<UK2Node_CallFunction> Creator(*EventGraph);
+				UK2Node_CallFunction* Call = Creator.CreateNode();
+				Call->FunctionReference.SetExternalMember(TEXT("SetStaticMesh"), UStaticMeshComponent::StaticClass());
+				Creator.Finalize();
+				UEdGraphPin* SelfPin = Call->FindPin(UEdGraphSchema_K2::PN_Self);
+				if (SelfPin != nullptr && GetDefault<UEdGraphSchema_K2>()->TryCreateConnection(GetTarget->GetValuePin(), SelfPin))
+				{
+					CallSite = Call;
+				}
+			}
+			if (TestNotNull(TEXT("CallSite"), CallSite) && TestNotNull(TEXT("GetBlocked"), GetBlocked))
+			{
+				TSharedPtr<FJsonObject> WarnParams = ReportParams(WarnBP);
+				WarnParams->SetStringField(TEXT("new_parent_class"), ACortexBPBaseTypeParent::StaticClass()->GetPathName());
+				SetStrings(WarnParams, TEXT("remove_variables"), {TEXT("MissingVar"), TEXT("BlockedVar")});
+				const FCortexCommandResult Refused = FCortexBPCleanupOps::CleanupMigration(WarnParams);
+				TestFalse(TEXT("BlockedVar reference refuses"), Refused.bSuccess);
+				if (TestTrue(TEXT("Refusal details valid"), Refused.ErrorDetails.IsValid()))
+				{
+					const TArray<FString> Warnings = ReadStrings(Refused.ErrorDetails, TEXT("warnings"));
+					TestTrue(TEXT("Merged warnings include Plan type-changing call-site warning"),
+						Warnings.ContainsByPredicate([](const FString& W) { return W.Contains(TEXT("reparenting")); }));
+					TestTrue(TEXT("Merged warnings include Outcome missing-variable warning"),
+						Warnings.ContainsByPredicate([](const FString& W) { return W.Contains(TEXT("MissingVar")); }));
+				}
+			}
+			RetireBlueprint(WarnBP);
+		}
+	}
+
 	return true;
 }

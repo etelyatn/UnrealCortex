@@ -21,6 +21,8 @@
 #include "EdGraphSchema_K2.h"
 #include "Components/SceneComponent.h"
 #include "Curves/CurveFloat.h"
+#include "K2Node_Event.h"
+#include "Tests/CortexGraphIssue277TestTypes.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 namespace CortexGraphPatchApplyTest
@@ -552,6 +554,177 @@ bool FCortexGraphPatchApplyMalformedFunctionGraphTest::RunTest(const FString& Pa
 		FCortexGraphPatchState::ComputeFingerprint(Blueprint)->GetStringField(TEXT("graph_authoring_hash")), FingerprintBefore);
 	TestEqual(TEXT("a refused malformed target adds no node"), Malformed->Nodes.Num(), NodesBefore);
 	CortexGraphPatchApplyTest::Cleanup(Package, Blueprint);
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Issue 306 item 2: Event family override event in ubergraph (bare and qualified selector)
+// ---------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphPatchApplyOverrideEventTest,
+	"Cortex.Graph.Authoring.Apply.OverrideEventInUbergraph",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphPatchApplyOverrideEventTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	UPackage* Package = nullptr;
+	UBlueprint* Blueprint = CortexGraphIssue277Test::CreateBlueprint(
+		ACortexGraphIssue277Actor::StaticClass(), TEXT("BP_PatchApplyOverrideEvent_306"), Package);
+	TestNotNull(TEXT("override event fixture Blueprint created"), Blueprint);
+	if (!Blueprint)
+	{
+		return false;
+	}
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+
+	UEdGraph* EventGraph = Blueprint->UbergraphPages.Num() > 0 ? Blueprint->UbergraphPages[0] : nullptr;
+	if (!TestNotNull(TEXT("EventGraph exists"), EventGraph))
+	{
+		CortexGraphIssue277Test::Cleanup(Package, Blueprint);
+		return false;
+	}
+
+	auto MakeEventPatchRequest = [&](const TCHAR* PatchId, const TCHAR* ClientId, const TCHAR* NodeClass, const TCHAR* FunctionName)
+	{
+		TSharedPtr<FJsonObject> Request = CortexGraphPatchApplyTest::MakeRequest(Blueprint, 0);
+		Request->SetStringField(TEXT("patch_id"), PatchId);
+		TSharedPtr<FJsonObject> Node = MakeShared<FJsonObject>();
+		Node->SetStringField(TEXT("client_id"), ClientId);
+		Node->SetStringField(TEXT("node_class"), NodeClass);
+		TSharedPtr<FJsonObject> NodeParams = MakeShared<FJsonObject>();
+		NodeParams->SetStringField(TEXT("function_name"), FunctionName);
+		Node->SetObjectField(TEXT("params"), NodeParams);
+		TArray<TSharedPtr<FJsonValue>> Nodes;
+		Nodes.Add(MakeShared<FJsonValueObject>(Node));
+		Request->SetArrayField(TEXT("nodes"), Nodes);
+		Request->SetBoolField(TEXT("compile"), true);
+		return Request;
+	};
+
+	// 1. Bare BlueprintImplementableEvent selector (no owner_class prefix) via Event family in EventGraph.
+	{
+		TSharedPtr<FJsonObject> Request = MakeEventPatchRequest(
+			TEXT("00000000-0000-0000-0000-000000003061"),
+			TEXT("impl_event"),
+			TEXT("Event"),
+			TEXT("ImplementableHook"));
+		FCortexGraphPreparedPatch Prepared;
+		FCortexCommandResult Error;
+		const bool bPreviewOk = PrepareForApply(Blueprint, Request, Prepared, Error);
+		TestTrue(FString::Printf(TEXT("bare override event preview succeeds: %s"), *Error.ErrorMessage), bPreviewOk);
+		if (bPreviewOk)
+		{
+			FCortexCommandResult ApplyError;
+			const bool bApplyOk = FCortexGraphPatchOps::Apply(Blueprint, Prepared, ApplyError);
+			TestTrue(FString::Printf(TEXT("bare override event apply succeeds: %s"), *ApplyError.ErrorMessage), bApplyOk);
+		}
+		bool bFoundEvent = false;
+		for (UEdGraphNode* Node : EventGraph->Nodes)
+		{
+			if (const UK2Node_Event* EventNode = Cast<UK2Node_Event>(Node))
+			{
+				if (EventNode->EventReference.GetMemberName() == TEXT("ImplementableHook"))
+				{
+					bFoundEvent = true;
+					TestTrue(TEXT("override flag set"), EventNode->bOverrideFunction);
+					TestTrue(TEXT("event parent is declaring native class"),
+						EventNode->EventReference.GetMemberParentClass() == ACortexGraphIssue277Actor::StaticClass());
+				}
+			}
+		}
+		TestTrue(TEXT("ImplementableHook override node exists in EventGraph"), bFoundEvent);
+		TestEqual(TEXT("Blueprint compiles clean"), static_cast<int32>(Blueprint->Status), static_cast<int32>(BS_UpToDate));
+
+		// Replaying the exact same patch_id and client_id must reconcile as unchanged, not hit CanPasteHere.
+		TSharedPtr<FJsonObject> ReplayRequest = MakeEventPatchRequest(
+			TEXT("00000000-0000-0000-0000-000000003061"),
+			TEXT("impl_event"),
+			TEXT("Event"),
+			TEXT("ImplementableHook"));
+		ReplayRequest->SetBoolField(TEXT("allow_noop"), true);
+		FCortexGraphPreparedPatch ReplayPreview;
+		FCortexCommandResult ReplayPreviewError;
+		const bool bReplayPreviewOk = PrepareForApply(Blueprint, ReplayRequest, ReplayPreview, ReplayPreviewError);
+		TestTrue(FString::Printf(TEXT("replayed override event preview succeeds: %s"), *ReplayPreviewError.ErrorMessage), bReplayPreviewOk);
+		if (bReplayPreviewOk)
+		{
+			FCortexGraphPatchOutcome ReplayOutcome;
+			FCortexCommandResult ReplayExecuteError;
+			const bool bReplayExecOk = FCortexGraphPatchOps::Execute(Blueprint, ReplayRequest, ReplayOutcome, ReplayExecuteError);
+			TestTrue(FString::Printf(TEXT("replayed override event execute succeeds: %s"), *ReplayExecuteError.ErrorMessage), bReplayExecOk);
+			TestEqual(TEXT("replayed override event reports unchanged"), ReplayOutcome.ApplyStatus, FString(TEXT("unchanged")));
+		}
+	}
+
+	// 2. Qualified <NativeClass>.<EventName> selector via K2Node_Event in EventGraph.
+	{
+		TSharedPtr<FJsonObject> Request = MakeEventPatchRequest(
+			TEXT("00000000-0000-0000-0000-000000003062"),
+			TEXT("native_event"),
+			TEXT("K2Node_Event"),
+			TEXT("CortexGraphIssue277Actor.NativeHook"));
+		FCortexGraphPreparedPatch Prepared;
+		FCortexCommandResult Error;
+		const bool bPreviewOk = PrepareForApply(Blueprint, Request, Prepared, Error);
+		TestTrue(FString::Printf(TEXT("qualified override event preview succeeds: %s"), *Error.ErrorMessage), bPreviewOk);
+		if (bPreviewOk)
+		{
+			FCortexCommandResult ApplyError;
+			const bool bApplyOk = FCortexGraphPatchOps::Apply(Blueprint, Prepared, ApplyError);
+			TestTrue(FString::Printf(TEXT("qualified override event apply succeeds: %s"), *ApplyError.ErrorMessage), bApplyOk);
+		}
+		TestEqual(TEXT("Blueprint compiles clean after second override"), static_cast<int32>(Blueprint->Status), static_cast<int32>(BS_UpToDate));
+	}
+
+	// 3. Duplicate override event with a different patch_id is refused with a specific event reason.
+	{
+		TSharedPtr<FJsonObject> Request = MakeEventPatchRequest(
+			TEXT("00000000-0000-0000-0000-000000003063"),
+			TEXT("dup_event"),
+			TEXT("Event"),
+			TEXT("ImplementableHook"));
+		FCortexGraphPreparedPatch Prepared;
+		FCortexCommandResult Error;
+		TestFalse(TEXT("duplicate override event is refused"),
+			FCortexGraphPatchOps::Preflight(Blueprint, Request, Prepared, Error));
+		TestEqual(TEXT("duplicate override event error code"), Error.ErrorCode, CortexErrorCodes::InvalidOperation);
+		TestTrue(TEXT("refusal names the event instead of blaming the Event family"),
+			Error.ErrorMessage.Contains(TEXT("ImplementableHook")));
+		TestFalse(TEXT("refusal does not claim node class is incompatible"),
+			Error.ErrorMessage.Contains(TEXT("incompatible with the selected graph")));
+	}
+
+	CortexGraphIssue277Test::Cleanup(Package, Blueprint);
+
+	// 4. Empty owner_class string behaves like omitted owner_class (uses declaring class, not skeleton).
+	{
+		UPackage* EmptyOwnerPkg = nullptr;
+		UBlueprint* EmptyOwnerBP = CortexGraphIssue277Test::CreateBlueprint(
+			ACortexGraphIssue277Actor::StaticClass(), TEXT("BP_PatchApplyEmptyOwnerEvent_306"), EmptyOwnerPkg);
+		if (TestNotNull(TEXT("empty owner fixture Blueprint created"), EmptyOwnerBP))
+		{
+			FKismetEditorUtilities::CompileBlueprint(EmptyOwnerBP);
+			TSharedPtr<FJsonObject> Request = CortexGraphPatchApplyTest::MakeRequest(EmptyOwnerBP, 0);
+			Request->SetStringField(TEXT("patch_id"), TEXT("00000000-0000-0000-0000-000000003064"));
+			TSharedPtr<FJsonObject> Node = MakeShared<FJsonObject>();
+			Node->SetStringField(TEXT("client_id"), TEXT("empty_owner_ev"));
+			Node->SetStringField(TEXT("node_class"), TEXT("Event"));
+			TSharedPtr<FJsonObject> NodeParams = MakeShared<FJsonObject>();
+			NodeParams->SetStringField(TEXT("function_name"), TEXT("ImplementableHook"));
+			NodeParams->SetStringField(TEXT("owner_class"), TEXT(""));
+			Node->SetObjectField(TEXT("params"), NodeParams);
+			TArray<TSharedPtr<FJsonValue>> Nodes;
+			Nodes.Add(MakeShared<FJsonValueObject>(Node));
+			Request->SetArrayField(TEXT("nodes"), Nodes);
+			FCortexGraphPreparedPatch Prepared;
+			FCortexCommandResult Error;
+			const bool bPreviewOk = PrepareForApply(EmptyOwnerBP, Request, Prepared, Error);
+			TestTrue(FString::Printf(TEXT("empty owner_class override event preview succeeds: %s"), *Error.ErrorMessage), bPreviewOk);
+			CortexGraphIssue277Test::Cleanup(EmptyOwnerPkg, EmptyOwnerBP);
+		}
+	}
+
 	return true;
 }
 #endif

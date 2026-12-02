@@ -2352,7 +2352,7 @@ bool FCortexGraphPatchOps::Preflight(
 			Composite->PostPlacedNewNode();
 			Composite->AllocateDefaultPins();
 		}
-		if (!PlannedNode->IsCompatibleWithGraph(CompatibilityGraph) || !PlannedNode->CanPasteHere(CompatibilityGraph))
+		if (!PlannedNode->IsCompatibleWithGraph(CompatibilityGraph))
 		{
 			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
 				FString::Printf(TEXT("Node class '%s' is incompatible with the selected graph"), *NodeClass));
@@ -2396,6 +2396,22 @@ bool FCortexGraphPatchOps::Preflight(
 		}
 		else
 		{
+			if (!PlannedNode->CanPasteHere(CompatibilityGraph))
+			{
+				if (const UK2Node_Event* EventNode = Cast<UK2Node_Event>(PlannedNode);
+					EventNode != nullptr && !EventNode->IsA<UK2Node_CustomEvent>() && !EventNode->EventReference.GetMemberName().IsNone())
+				{
+					OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+						FString::Printf(
+							TEXT("Event '%s' cannot be placed in graph '%s' (it may already be overridden, hidden by the parent class, or declared by an unrelated class)"),
+							*EventNode->EventReference.GetMemberName().ToString(),
+							*CompatibilityGraph->GetName()));
+					return false;
+				}
+				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+					FString::Printf(TEXT("Node class '%s' is incompatible with the selected graph"), *NodeClass));
+				return false;
+			}
 			CreatedClientIds.Add(ClientId);
 		}
 
