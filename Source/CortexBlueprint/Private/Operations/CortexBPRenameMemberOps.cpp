@@ -150,9 +150,16 @@ namespace CortexBPRenameMemberPrivate
 			}
 			Target->SetArrayField(TEXT("blocking"), BlockerValues);
 
+			// dependents is the caller's retargeting checklist: a child with no member references needs no
+			// action. The full Dependents list still feeds the child collision/override checks above, and
+			// those paths are reported in blocking items; unscanned hits stay visible because they are risk.
 			TArray<TSharedPtr<FJsonValue>> DependentValues;
 			for (const FCortexBPDependentHit& Hit : Dependents)
 			{
+				if (Hit.References.Num() == 0 && !Hit.bUnscanned)
+				{
+					continue;
+				}
 				DependentValues.Add(MakeShared<FJsonValueObject>(Hit.ToJson()));
 			}
 			Target->SetArrayField(TEXT("dependents"), DependentValues);

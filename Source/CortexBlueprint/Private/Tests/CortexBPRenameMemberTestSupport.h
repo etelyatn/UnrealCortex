@@ -332,4 +332,36 @@ namespace CortexRenameTest
 		}
 		return false;
 	}
+
+	/** True when a blocking item names Path; child collisions/overrides live here, not in the dependents checklist. */
+	inline bool HasPathInBlockerItems(const TSharedPtr<FJsonObject>& Details, const FString& Path)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Blocking = nullptr;
+		if (!Details.IsValid() || !Details->TryGetArrayField(TEXT("blocking"), Blocking) || Blocking == nullptr)
+		{
+			return false;
+		}
+		for (const TSharedPtr<FJsonValue>& BlockerValue : *Blocking)
+		{
+			const TSharedPtr<FJsonObject>* Blocker = nullptr;
+			if (!BlockerValue->TryGetObject(Blocker) || Blocker == nullptr)
+			{
+				continue;
+			}
+			const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
+			if (!(*Blocker)->TryGetArrayField(TEXT("items"), Items) || Items == nullptr)
+			{
+				continue;
+			}
+			for (const TSharedPtr<FJsonValue>& ItemValue : *Items)
+			{
+				FString Item;
+				if (ItemValue->TryGetString(Item) && Item.Contains(Path))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
 }
