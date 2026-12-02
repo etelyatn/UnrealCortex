@@ -172,8 +172,10 @@ TSharedRef<SWidget> SCortexStatusBarWidget::BuildDropdownContent()
 			.AutoWidth()
 			.Padding(4.0f, 2.0f)
 			[
+				// Long values (client folders, the project folder) wrap instead of running off the screen.
 				SNew(STextBlock)
 				.Text(Value)
+				.WrapTextAt(380.0f)
 			];
 	};
 
