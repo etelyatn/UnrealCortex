@@ -835,3 +835,97 @@ bool FCortexUMGRenameWidgetSlotFirstAnimationBindingTest::RunTest(const FString&
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCortexUMGRenameWidgetReferencerSameNameTest,
+    "Cortex.UMG.RenameWidgetReferencerSameName",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGRenameWidgetReferencerSameNameTest::RunTest(const FString& Parameters)
+{
+    (void)Parameters;
+    FCortexUMGAnimationBindingFixture Fixture(*this);
+    UWidgetBlueprint* WBP = Fixture.Blueprint.Get();
+    UWidget* Widget = WBP->WidgetTree->FindWidget(TEXT("BodySizeBox"));
+    if (!TestNotNull(TEXT("existing widget"), Widget)) return false;
+    Widget->bIsVariable = true;
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(WBP);
+    FKismetEditorUtilities::CompileBlueprint(WBP);
+    if (!TestNotNull(TEXT("compiled target contains widget property"),
+        FindFProperty<FObjectPropertyBase>(WBP->GeneratedClass, TEXT("BodySizeBox")))) return false;
+
+    TSharedPtr<FJsonObject> GetFingerprint = MakeShared<FJsonObject>();
+    GetFingerprint->SetStringField(TEXT("asset_path"), WBP->GetPathName());
+    FCortexCommandResult State = Fixture.Router.Execute(TEXT("umg.get_tree"), GetFingerprint);
+    if (!TestTrue(TEXT("tree inspection succeeds"), State.bSuccess)) return false;
+    const TSharedPtr<FJsonObject>* BeforePtr = nullptr;
+    if (!TestTrue(TEXT("tree inspection supplies fingerprint"),
+        State.Data->TryGetObjectField(TEXT("fingerprint"), BeforePtr))) return false;
+
+    // Issue 306 item 3: Blueprint B references WBP's class (holds an instance variable) AND has
+    // its own self-context variable with the same name as the renamed widget, without reading WBP's widget.
+    UPackage* DependentPackage = CreatePackage(*(TEXT("/Temp/CortexRenameSameName_") + FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+    UBlueprint* Dependent = FKismetEditorUtilities::CreateBlueprint(UObject::StaticClass(),
+        DependentPackage, TEXT("RenameReferencerSameName"), BPTYPE_Normal,
+        UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass(), TEXT("CortexWidgetRenameTest"));
+    if (!TestNotNull(TEXT("referencer Blueprint created"), Dependent)) return false;
+    ON_SCOPE_EXIT
+    {
+        WBP->CachedDependents.Remove(Dependent);
+        Dependent->CachedDependencies.Remove(WBP);
+        Dependent->MarkAsGarbage();
+        DependentPackage->MarkAsGarbage();
+    };
+
+    FEdGraphPinType InstanceType;
+    InstanceType.PinCategory = UEdGraphSchema_K2::PC_Object;
+    InstanceType.PinSubCategoryObject = WBP->GeneratedClass;
+    if (!TestTrue(TEXT("class-instance variable created"),
+        FBlueprintEditorUtils::AddMemberVariable(Dependent, TEXT("WidgetInstance"), InstanceType))) return false;
+
+    FEdGraphPinType OwnBoolType;
+    OwnBoolType.PinCategory = UEdGraphSchema_K2::PC_Boolean;
+    if (!TestTrue(TEXT("same-named own variable created"),
+        FBlueprintEditorUtils::AddMemberVariable(Dependent, TEXT("BodySizeBox"), OwnBoolType))) return false;
+
+    UEdGraph* DependentGraph = FBlueprintEditorUtils::CreateNewGraph(Dependent, TEXT("EventGraph"),
+        UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
+    Dependent->UbergraphPages.Add(DependentGraph);
+    UK2Node_VariableGet* InstanceGetter = NewObject<UK2Node_VariableGet>(DependentGraph);
+    InstanceGetter->VariableReference.SetSelfMember(TEXT("WidgetInstance"));
+    InstanceGetter->CreateNewGuid();
+    DependentGraph->AddNode(InstanceGetter, false, false);
+    InstanceGetter->AllocateDefaultPins();
+
+    UK2Node_VariableGet* OwnGetter = NewObject<UK2Node_VariableGet>(DependentGraph);
+    OwnGetter->VariableReference.SetSelfMember(TEXT("BodySizeBox"));
+    OwnGetter->CreateNewGuid();
+    DependentGraph->AddNode(OwnGetter, false, false);
+    OwnGetter->AllocateDefaultPins();
+
+    FKismetEditorUtilities::CompileBlueprint(Dependent);
+    if (!TestEqual(TEXT("referencer compiles cleanly"), static_cast<int32>(Dependent->Status), static_cast<int32>(BS_UpToDate))) return false;
+
+    Dependent->bCachedDependenciesUpToDate = false;
+    TArray<UBlueprint*> DiscoveredDependents;
+    FBlueprintEditorUtils::FindDependentBlueprints(WBP, DiscoveredDependents);
+    TestTrue(TEXT("engine lists referencer as class dependent"), DiscoveredDependents.Contains(Dependent));
+    DependentPackage->SetDirtyFlag(false);
+
+    TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+    Params->SetStringField(TEXT("asset_path"), WBP->GetPathName());
+    Params->SetStringField(TEXT("widget_name"), TEXT("BodySizeBox"));
+    Params->SetStringField(TEXT("new_name"), TEXT("RenamedBodySizeBox"));
+    Params->SetObjectField(TEXT("expected_fingerprint"), *BeforePtr);
+
+    const FCortexCommandResult Renamed = Fixture.Router.Execute(TEXT("umg.rename_widget"), Params);
+    TestTrue(FString::Printf(TEXT("asset-scope rename is not blocked by referencer's own same-named variable: %s"), *Renamed.ErrorMessage),
+        Renamed.bSuccess);
+    TestFalse(TEXT("referencer stays clean"), DependentPackage->IsDirty());
+    TestEqual(TEXT("referencer status restored without recompile"), static_cast<int32>(Dependent->Status), static_cast<int32>(BS_UpToDate));
+    TestEqual(TEXT("referencer's own variable getter is untouched"),
+        OwnGetter->VariableReference.GetMemberName(), FName(TEXT("BodySizeBox")));
+    FKismetEditorUtilities::CompileBlueprint(Dependent);
+    TestEqual(TEXT("referencer still compiles cleanly after rename"), static_cast<int32>(Dependent->Status), static_cast<int32>(BS_UpToDate));
+
+    return true;
+}

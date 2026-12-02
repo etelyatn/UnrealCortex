@@ -921,7 +921,22 @@ bool FCortexGraphNodeContract::ApplyNodeConstructionParams(
 			FCortexCommandResult Error;
 			if (FCortexGraphSymbolResolver::ResolveFunction(Blueprint, NodeParams, Symbol, Error))
 			{
-				EventNode->EventReference.SetExternalMember(Symbol.MemberName, Symbol.ContextClass);
+				// Without an explicit owner, ResolveFunction defaults ContextClass to the Blueprint's own
+				// skeleton class; override events must point at the declaring ancestor/interface class so
+				// UK2Node_Event::CanPasteHere recognizes them as valid overrides.
+				FString OwnerClassParam;
+				FString VarClassParam;
+				FString DelegateClassParam;
+				const bool bOwnerDeclared =
+					(NodeParams->TryGetStringField(TEXT("owner_class"), OwnerClassParam) && !OwnerClassParam.IsEmpty())
+					|| (NodeParams->TryGetStringField(TEXT("variable_class"), VarClassParam) && !VarClassParam.IsEmpty())
+					|| (NodeParams->TryGetStringField(TEXT("delegate_class"), DelegateClassParam) && !DelegateClassParam.IsEmpty())
+					|| FunctionName.Contains(TEXT("."));
+				UClass* EventOwner = bOwnerDeclared ? Symbol.ContextClass : Symbol.DeclaringClass;
+				UClass* ResolvedEventOwner = EventOwner ? EventOwner->GetAuthoritativeClass() : nullptr;
+				EventNode->EventReference.SetExternalMember(
+					Symbol.MemberName,
+					ResolvedEventOwner ? ResolvedEventOwner : (Symbol.ContextClass ? Symbol.ContextClass->GetAuthoritativeClass() : nullptr));
 				EventNode->bOverrideFunction = true;
 			}
 			else

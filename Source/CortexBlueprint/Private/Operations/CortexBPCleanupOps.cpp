@@ -1042,9 +1042,31 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 			const TSharedRef<FJsonObject> PlanJson = MakeShared<FJsonObject>();
 			Plan.AppendTo(PlanJson);
 			PlanJson->SetArrayField(TEXT("blocking"), CleanupJsonStrings(Blocking));
+			PlanJson->SetArrayField(TEXT("required_acknowledgment"), CleanupJsonStrings(RequiredCollisions));
 			Data->SetObjectField(TEXT("reparent_plan"), PlanJson);
 		}
 		Data->SetBoolField(TEXT("compiled"), bCompile);
+	};
+
+	const auto BuildRefusalDetails = [&]() -> TSharedRef<FJsonObject>
+	{
+		const TSharedRef<FJsonObject> Details = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> CombinedWarnings;
+		if (bReparent)
+		{
+			Plan.AppendTo(Details);
+			const TArray<TSharedPtr<FJsonValue>>* PlanWarnings = nullptr;
+			if (Details->TryGetArrayField(TEXT("warnings"), PlanWarnings) && PlanWarnings != nullptr)
+			{
+				CombinedWarnings.Append(*PlanWarnings);
+			}
+		}
+		Outcome.AppendTo(Details);
+		CombinedWarnings.Append(Outcome.Warnings);
+		Details->SetArrayField(TEXT("warnings"), CombinedWarnings);
+		Details->SetArrayField(TEXT("blocking"), CleanupJsonStrings(Blocking));
+		Details->SetBoolField(TEXT("reparented"), false);
+		return Details;
 	};
 
 	if (bDryRun)
@@ -1073,10 +1095,7 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 	// An SCS node named like a component of the new parent would compile into a duplicate (mirrors reparent).
 	if (bReparent && Plan.bHasScsCollision && bCompile)
 	{
-		const TSharedRef<FJsonObject> Details = MakeShared<FJsonObject>();
-		Outcome.AppendTo(Details);
-		Plan.AppendTo(Details);
-		Details->SetBoolField(TEXT("reparented"), false);
+		const TSharedRef<FJsonObject> Details = BuildRefusalDetails();
 		return FCortexCommandRouter::Error(CortexErrorCodes::NameCollision,
 			TEXT("An SCS component is named like a component of the new parent and would compile into a duplicate. "
 				"Clean up with compile:false and adopt the component with adopt_scs_into_native."),
@@ -1084,11 +1103,7 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 	}
 	if (!Blocking.IsEmpty())
 	{
-		const TSharedRef<FJsonObject> Details = MakeShared<FJsonObject>();
-		Outcome.AppendTo(Details);
-		Plan.AppendTo(Details);
-		Details->SetArrayField(TEXT("blocking"), CleanupJsonStrings(Blocking));
-		Details->SetBoolField(TEXT("reparented"), false);
+		const TSharedRef<FJsonObject> Details = BuildRefusalDetails();
 		return FCortexCommandRouter::Error(CortexErrorCodes::NameCollision,
 			FString::Printf(TEXT("Cannot clean up %s into %s: blocking collisions: %s (rename or remove them first)"),
 				*AssetPath, *NewParent->GetName(), *FString::Join(Blocking, TEXT(", "))),
@@ -1107,11 +1122,8 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 		}
 		if (!Referencing.IsEmpty())
 		{
-			const TSharedRef<FJsonObject> Details = MakeShared<FJsonObject>();
-			Outcome.AppendTo(Details);
-			Plan.AppendTo(Details);
+			const TSharedRef<FJsonObject> Details = BuildRefusalDetails();
 			Details->SetArrayField(TEXT("referencing"), CleanupJsonStrings(Referencing));
-			Details->SetBoolField(TEXT("reparented"), false);
 			return FCortexCommandRouter::Error(CortexErrorCodes::MemberReferenced,
 				TEXT("Variables scheduled for removal are referenced by graph nodes; removing them would destroy those nodes. "
 					"Pass remove_referencing_nodes=true to remove the nodes with the variables."),
@@ -1122,11 +1134,8 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 
 	if (Acknowledged != Outcome.RequiredAcknowledgment)
 	{
-		const TSharedRef<FJsonObject> Details = MakeShared<FJsonObject>();
-		Outcome.AppendTo(Details);
-		Plan.AppendTo(Details);
+		const TSharedRef<FJsonObject> Details = BuildRefusalDetails();
 		Details->SetArrayField(TEXT("acknowledged"), CleanupJsonStrings(Acknowledged));
-		Details->SetBoolField(TEXT("reparented"), false);
 		return FCortexCommandRouter::Error(CortexErrorCodes::PotentialDataLoss,
 			FString::Printf(TEXT("Cleaning up %s changes Blueprint state or SaveGame data. Echo required_acknowledgment through "
 				"acknowledged_collisions (variable:/scs: keys) and acknowledged_losses (save_game: keys) to proceed."),

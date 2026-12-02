@@ -1676,6 +1676,8 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RenameWidget(const TSharedPtr<FJso
     TArray<FAssetPlan*> Modified;
     /** Planned dependents the rename must not change: verified unchanged after the engine rename. */
     TArray<FAssetPlan*> Unmodified;
+    /** Loaded dependents without references in asset scope, restored if the engine rename spuriously dirties them. */
+    TArray<FAssetPlan> AssetScopeUnmodified;
     TArray<FRenamedMember> Members;
     if (bChanged)
     {
@@ -1699,21 +1701,26 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RenameWidget(const TSharedPtr<FJso
             for (UBlueprint* Dependent : Dependents)
             {
                 if (!Dependent || Dependent == WBP) continue;
-                TArray<UEdGraph*> Graphs;
-                Dependent->GetAllGraphs(Graphs);
-                for (UEdGraph* Graph : Graphs)
+                TArray<FReference> References;
+                ScanReferences(Dependent, ERole::Referencer, WBP, Members, References);
+                if (!References.IsEmpty())
                 {
-                    for (UEdGraphNode* Node : Graph->Nodes)
-                    {
-                        const UK2Node* K2Node = Cast<UK2Node>(Node);
-                        if (K2Node && Members.ContainsByPredicate([K2Node](const FRenamedMember& Member)
-                            { return K2Node->ReferencesVariable(Member.OldName, nullptr); }))
-                        {
-                            return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
-                                FString::Printf(TEXT("Widget rename would modify an unguarded dependent Blueprint: %s"), *Dependent->GetPathName()));
-                        }
-                    }
+                    return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+                        FString::Printf(TEXT("Widget rename would modify an unguarded dependent Blueprint: %s"), *Dependent->GetPathName()));
                 }
+                FAssetPlan UnmodifiedAsset;
+                UnmodifiedAsset.AssetPath = Dependent->GetPathName();
+                UnmodifiedAsset.Blueprint = Dependent;
+                UnmodifiedAsset.bWasDirty = Dependent->GetPackage()->IsDirty();
+                UnmodifiedAsset.OriginalStatus = static_cast<uint8>(Dependent->Status);
+                UnmodifiedAsset.Fingerprint = MakeObjectAssetFingerprint(Dependent).ToJson();
+                UnmodifiedAsset.VariableNodeSignature = ComputeVariableNodeSignature(Dependent);
+                UnmodifiedAsset.GeneratedClass = Dependent->GeneratedClass;
+                AssetScopeUnmodified.Add(MoveTemp(UnmodifiedAsset));
+            }
+            for (FAssetPlan& UnmodifiedAsset : AssetScopeUnmodified)
+            {
+                Unmodified.Add(&UnmodifiedAsset);
             }
         }
         // Case-only names cannot reliably change object identity through FName.
@@ -1931,6 +1938,25 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RenameWidget(const TSharedPtr<FJso
             }
         }
 
+        // The engine rename marks any dependent with a same-named variable modified even when no node changed.
+        auto RestoreUnmodifiedIfUnchanged = [](const FAssetPlan& Asset) -> bool
+        {
+            UBlueprint* Dependent = Asset.Blueprint.Get();
+            if (Dependent == nullptr
+                || FCortexBatchMutation::FingerprintsMatch(MakeObjectAssetFingerprint(Dependent).ToJson(), Asset.Fingerprint))
+            {
+                return true;
+            }
+            if (ComputeVariableNodeSignature(Dependent) == Asset.VariableNodeSignature)
+            {
+                RestorePlannedStatus(Asset);
+                Dependent->GetPackage()->SetDirtyFlag(Asset.bWasDirty);
+            }
+            return FCortexBatchMutation::FingerprintsMatch(MakeObjectAssetFingerprint(Dependent).ToJson(), Asset.Fingerprint);
+        };
+
+        TArray<TSharedPtr<FJsonValue>> Remaining;
+        TArray<TSharedPtr<FJsonValue>> Unexpected;
         if (bDependents)
         {
             // The engine rename already visited every dependent it could find; this pass makes the
@@ -1945,7 +1971,6 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RenameWidget(const TSharedPtr<FJso
             }
             InjectUnmodifiedDependentFaults(Plan.Dependents);
 
-            TArray<TSharedPtr<FJsonValue>> Remaining;
             auto Rescan = [&](const UBlueprint* Blueprint, ERole Role, const FString& Path)
             {
                 TArray<FReference> Survivors;
@@ -1969,128 +1994,119 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RenameWidget(const TSharedPtr<FJso
             {
                 Rescan(Asset->Blueprint.Get(), Asset->Role, Asset->AssetPath);
             }
+        }
 
-            // A planned dependent without references must come out as planned. The engine rename can mark
-            // such a Blueprint modified without changing it (a same-named variable of its own); that is
-            // returned to the planned dirty flag and status, anything that actually changed fails the request.
-            TArray<TSharedPtr<FJsonValue>> Unexpected;
-            for (FAssetPlan* Asset : Unmodified)
+        // Any reference-free dependent must come out as planned. The engine rename can mark
+        // such a Blueprint modified without changing it (a same-named variable of its own); that is
+        // returned to the planned dirty flag and status, anything that actually changed fails the request.
+        for (FAssetPlan* Asset : Unmodified)
+        {
+            if (!RestoreUnmodifiedIfUnchanged(*Asset))
             {
-                UBlueprint* Dependent = Asset->Blueprint.Get();
-                if (Dependent == nullptr
-                    || FCortexBatchMutation::FingerprintsMatch(MakeObjectAssetFingerprint(Dependent).ToJson(), Asset->Fingerprint))
+                Unexpected.Add(MakeShared<FJsonValueString>(Asset->AssetPath));
+            }
+        }
+
+        if (!Remaining.IsEmpty() || !Unexpected.IsEmpty() || (bDependents && WBP->WidgetTree->FindWidget(OldFName) != nullptr))
+        {
+            // Close the request's own transaction scope, then apply that finished transaction backwards.
+            // Inside an outer transaction (a batch) nothing can be undone from here and the outer
+            // transaction must not be cancelled; the verification below then reports it truthfully.
+            if (bOwnsTransaction)
+            {
+                Transaction.Reset();
+                // Opening the transaction dropped any redo history and may have evicted old entries, so the
+                // queue length before it proves nothing: undo only the exact transaction recorded at open.
+                if (OurTransactionIndex != INDEX_NONE && GEditor->Trans != nullptr
+                    && GEditor->Trans->GetQueueLength() == OurTransactionIndex + 1
+                    && GEditor->Trans->GetUndoContext(/*bCheckWhetherUndoPossible=*/false).TransactionId == OurTransactionId
+                    && GEditor->UndoTransaction(/*bCanRedo=*/false))
                 {
-                    continue;
-                }
-                if (ComputeVariableNodeSignature(Dependent) == Asset->VariableNodeSignature)
-                {
-                    RestorePlannedStatus(*Asset);
-                    Dependent->GetPackage()->SetDirtyFlag(Asset->bWasDirty);
-                }
-                if (!FCortexBatchMutation::FingerprintsMatch(MakeObjectAssetFingerprint(Dependent).ToJson(), Asset->Fingerprint))
-                {
-                    Unexpected.Add(MakeShared<FJsonValueString>(Asset->AssetPath));
+                    // The undo restored the widget tree but not the compiled skeleton the rename regenerated.
+                    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(WBP);
                 }
             }
 
-            if (!Remaining.IsEmpty() || !Unexpected.IsEmpty() || WBP->WidgetTree->FindWidget(OldFName) != nullptr)
+            // An asset is restored only when its content is verified back to the plan and its fingerprint
+            // (which includes the dirty flag) matches again; the original dirty flag is applied for that check.
+            TArray<TSharedPtr<FJsonValue>> Restored;
+            TArray<TSharedPtr<FJsonValue>> Blocked;
+            bool bAllRestored = true;
+            auto Settle = [&](UObject* Asset, const FString& Path, bool bContentRestored, bool bWasDirty,
+                const TSharedPtr<FJsonObject>& ExpectedFingerprint, TFunctionRef<TSharedPtr<FJsonObject>()> CurrentFingerprint)
             {
-                // Close the request's own transaction scope, then apply that finished transaction backwards.
-                // Inside an outer transaction (a batch) nothing can be undone from here and the outer
-                // transaction must not be cancelled; the verification below then reports it truthfully.
-                if (bOwnsTransaction)
+                UPackage* Package = Asset->GetPackage();
+                const bool bDirtyNow = Package->IsDirty();
+                bool bVerified = false;
+                if (bContentRestored)
                 {
-                    Transaction.Reset();
-                    // Opening the transaction dropped any redo history and may have evicted old entries, so the
-                    // queue length before it proves nothing: undo only the exact transaction recorded at open.
-                    if (OurTransactionIndex != INDEX_NONE && GEditor->Trans != nullptr
-                        && GEditor->Trans->GetQueueLength() == OurTransactionIndex + 1
-                        && GEditor->Trans->GetUndoContext(/*bCheckWhetherUndoPossible=*/false).TransactionId == OurTransactionId
-                        && GEditor->UndoTransaction(/*bCanRedo=*/false))
-                    {
-                        // The undo restored the widget tree but not the compiled skeleton the rename regenerated.
-                        FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(WBP);
-                    }
-                }
-
-                // An asset is restored only when its content is verified back to the plan and its fingerprint
-                // (which includes the dirty flag) matches again; the original dirty flag is applied for that check.
-                TArray<TSharedPtr<FJsonValue>> Restored;
-                TArray<TSharedPtr<FJsonValue>> Blocked;
-                bool bAllRestored = true;
-                auto Settle = [&](UObject* Asset, const FString& Path, bool bContentRestored, bool bWasDirty,
-                    const TSharedPtr<FJsonObject>& ExpectedFingerprint, TFunctionRef<TSharedPtr<FJsonObject>()> CurrentFingerprint)
-                {
-                    UPackage* Package = Asset->GetPackage();
-                    const bool bDirtyNow = Package->IsDirty();
-                    bool bVerified = false;
-                    if (bContentRestored)
-                    {
-                        Package->SetDirtyFlag(bWasDirty);
-                        bVerified = FCortexBatchMutation::FingerprintsMatch(CurrentFingerprint(), ExpectedFingerprint);
-                        if (!bVerified)
-                        {
-                            Package->SetDirtyFlag(bDirtyNow);
-                        }
-                    }
+                    Package->SetDirtyFlag(bWasDirty);
+                    bVerified = FCortexBatchMutation::FingerprintsMatch(CurrentFingerprint(), ExpectedFingerprint);
                     if (!bVerified)
                     {
-                        bAllRestored = false;
-                        FCortexAssetMutationGuard::Block(Asset,
-                            TEXT("umg.rename_widget dependents rollback could not be verified; the asset may be partially renamed"));
-                        Blocked.Add(MakeShared<FJsonValueString>(Path));
-                    }
-                    TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
-                    Json->SetStringField(TEXT("asset_path"), Path);
-                    Json->SetBoolField(TEXT("fingerprint_restored"), bVerified);
-                    Restored.Add(MakeShared<FJsonValueObject>(Json));
-                };
-                Settle(WBP, WBP->GetPathName(),
-                    WBP->WidgetTree->FindWidget(OldFName) != nullptr && WBP->WidgetTree->FindWidget(NewFName) == nullptr,
-                    Before->GetBoolField(TEXT("is_dirty")), Before,
-                    [&]() { return MakeWidgetBlueprintFingerprint(WBP).ToJson(); });
-                for (FAssetPlan* Asset : Modified)
-                {
-                    if (UBlueprint* Dependent = Asset->Blueprint.Get())
-                    {
-                        TArray<FReference> Current;
-                        ScanReferences(Dependent, Asset->Role, WBP, Members, Current);
-                        const bool bContentRestored = Current.Num() == Asset->References.Num();
-                        if (bContentRestored)
-                        {
-                            RestorePlannedStatus(*Asset);
-                        }
-                        Settle(Dependent, Asset->AssetPath, bContentRestored, Asset->bWasDirty,
-                            Asset->Fingerprint, [&]() { return MakeObjectAssetFingerprint(Dependent).ToJson(); });
+                        Package->SetDirtyFlag(bDirtyNow);
                     }
                 }
-                for (FAssetPlan* Asset : Unmodified)
+                if (!bVerified)
                 {
-                    if (UBlueprint* Dependent = Asset->Blueprint.Get())
-                    {
-                        const bool bContentRestored = ComputeVariableNodeSignature(Dependent) == Asset->VariableNodeSignature;
-                        if (bContentRestored)
-                        {
-                            RestorePlannedStatus(*Asset);
-                        }
-                        Settle(Dependent, Asset->AssetPath, bContentRestored, Asset->bWasDirty,
-                            Asset->Fingerprint, [&]() { return MakeObjectAssetFingerprint(Dependent).ToJson(); });
-                    }
+                    bAllRestored = false;
+                    FCortexAssetMutationGuard::Block(Asset,
+                        TEXT("umg.rename_widget dependents rollback could not be verified; the asset may be partially renamed"));
+                    Blocked.Add(MakeShared<FJsonValueString>(Path));
                 }
-
-                TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-                Details->SetArrayField(TEXT("remaining_references"), Remaining);
-                Details->SetArrayField(TEXT("unexpected_changes"), Unexpected);
-                Details->SetArrayField(TEXT("restored"), Restored);
-                Details->SetArrayField(TEXT("blocked"), Blocked);
-                Details->SetStringField(TEXT("rollback_status"), bAllRestored ? TEXT("restored") : TEXT("unverified"));
-                Details->SetObjectField(TEXT("plan"), PlanJson);
-                return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
-                    bAllRestored
-                        ? TEXT("Dependent rename left references to the old member or changed an unplanned Blueprint; the request was undone and verified")
-                        : TEXT("Dependent rename left references to the old member or changed an unplanned Blueprint, and the request could not be undone and verified; the affected assets are blocked"),
-                    Details);
+                TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+                Json->SetStringField(TEXT("asset_path"), Path);
+                Json->SetBoolField(TEXT("fingerprint_restored"), bVerified);
+                Restored.Add(MakeShared<FJsonValueObject>(Json));
+            };
+            Settle(WBP, WBP->GetPathName(),
+                WBP->WidgetTree->FindWidget(OldFName) != nullptr && WBP->WidgetTree->FindWidget(NewFName) == nullptr,
+                Before->GetBoolField(TEXT("is_dirty")), Before,
+                [&]() { return MakeWidgetBlueprintFingerprint(WBP).ToJson(); });
+            for (FAssetPlan* Asset : Modified)
+            {
+                if (UBlueprint* Dependent = Asset->Blueprint.Get())
+                {
+                    TArray<FReference> Current;
+                    ScanReferences(Dependent, Asset->Role, WBP, Members, Current);
+                    const bool bContentRestored = Current.Num() == Asset->References.Num();
+                    if (bContentRestored)
+                    {
+                        RestorePlannedStatus(*Asset);
+                    }
+                    Settle(Dependent, Asset->AssetPath, bContentRestored, Asset->bWasDirty,
+                        Asset->Fingerprint, [&]() { return MakeObjectAssetFingerprint(Dependent).ToJson(); });
+                }
             }
+            for (FAssetPlan* Asset : Unmodified)
+            {
+                if (UBlueprint* Dependent = Asset->Blueprint.Get())
+                {
+                    const bool bContentRestored = ComputeVariableNodeSignature(Dependent) == Asset->VariableNodeSignature;
+                    if (bContentRestored)
+                    {
+                        RestorePlannedStatus(*Asset);
+                    }
+                    Settle(Dependent, Asset->AssetPath, bContentRestored, Asset->bWasDirty,
+                        Asset->Fingerprint, [&]() { return MakeObjectAssetFingerprint(Dependent).ToJson(); });
+                }
+            }
+
+            TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+            Details->SetArrayField(TEXT("remaining_references"), Remaining);
+            Details->SetArrayField(TEXT("unexpected_changes"), Unexpected);
+            Details->SetArrayField(TEXT("restored"), Restored);
+            Details->SetArrayField(TEXT("blocked"), Blocked);
+            Details->SetStringField(TEXT("rollback_status"), bAllRestored ? TEXT("restored") : TEXT("unverified"));
+            if (PlanJson.IsValid())
+            {
+                Details->SetObjectField(TEXT("plan"), PlanJson);
+            }
+            return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+                bAllRestored
+                    ? TEXT("Dependent rename left references to the old member or changed an unplanned Blueprint; the request was undone and verified")
+                    : TEXT("Dependent rename left references to the old member or changed an unplanned Blueprint, and the request could not be undone and verified; the affected assets are blocked"),
+                Details);
         }
     }
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
