@@ -13,6 +13,8 @@
 #include "MovieSceneSection.h"
 #include "Tracks/MovieSceneFloatTrack.h"
 #include "Tracks/MovieSceneBoolTrack.h"
+#include "Tracks/MovieSceneEventTrack.h"
+#include "Channels/MovieSceneChannelProxy.h"
 #include "Sections/MovieSceneFloatSection.h"
 #include "Sections/MovieSceneBoolSection.h"
 #include "Channels/MovieSceneFloatChannel.h"
@@ -523,6 +525,72 @@ FCortexCommandResult FCortexUMGWidgetAnimationOps::ListAnimationBindings(
         return A.AnimationGuid < B.AnimationGuid;
     });
 
+    // One track's entry, shared by binding tracks and master tracks: class, section/channel/key counts,
+    // and with include_track_content the detailed readback. False when the response budget is exceeded.
+    // Master tracks are repeated on every page, so their detail is read only on the first page (offset 0):
+    // otherwise a large event track would spend the shared budget and refuse every page of the read.
+    auto DescribeTrackEntry = [&](UMovieSceneTrack* Track, bool bMasterTrack, TSharedPtr<FJsonObject>& OutEntry) -> bool
+    {
+        OutEntry = MakeShared<FJsonObject>();
+        OutEntry->SetStringField(TEXT("track_name"), Track->GetTrackName().ToString());
+        OutEntry->SetStringField(TEXT("track_class"), Track->GetClass()->GetPathName());
+
+        TArray<UMovieSceneSection*> Sections = Track->GetAllSections();
+        OutEntry->SetNumberField(TEXT("section_count"), Sections.Num());
+
+        int32 ChannelCount = 0;
+        int32 KeyCount = 0;
+        for (UMovieSceneSection* Section : Sections)
+        {
+            if (!Section)
+            {
+                continue;
+            }
+            const FMovieSceneChannelProxy& ChannelProxy = Section->GetChannelProxy();
+            ChannelCount += ChannelProxy.NumChannels();
+            for (const FMovieSceneChannelEntry& Entry : ChannelProxy.GetAllEntries())
+            {
+                for (FMovieSceneChannel* Channel : Entry.GetChannels())
+                {
+                    if (Channel)
+                    {
+                        KeyCount += Channel->GetNumKeys();
+                    }
+                }
+            }
+        }
+        OutEntry->SetNumberField(TEXT("channel_count"), ChannelCount);
+        OutEntry->SetNumberField(TEXT("key_count"), KeyCount);
+
+        if (bIncludeTrackContent && (!bMasterTrack || Offset == 0))
+        {
+            TSharedPtr<FJsonObject> Detailed;
+            TArray<FString> TrackDiagnostics;
+            const UMovieSceneEventTrack* EventTrack = bMasterTrack ? Cast<UMovieSceneEventTrack>(Track) : nullptr;
+            const bool bDescribed = EventTrack
+                ? CortexUMGAnimationTrackUtils::DescribeEventTrack(
+                    EventTrack, ConstMS->GetTickResolution(), DetailedRemainingChars, Detailed)
+                : CortexUMGAnimationTrackUtils::DescribeTrack(
+                    Track, DetailedRemainingChars, Detailed, TrackDiagnostics);
+            if (!bDescribed)
+            {
+                return false;
+            }
+            if (Detailed.IsValid())
+            {
+                for (const auto& Pair : Detailed->Values)
+                {
+                    OutEntry->SetField(CortexEngineCompat::JsonKeyToString(Pair.Key), Pair.Value);
+                }
+            }
+            for (const FString& Diagnostic : TrackDiagnostics)
+            {
+                DiagnosticsArray.Add(MakeShared<FJsonValueString>(Diagnostic));
+            }
+        }
+        return true;
+    };
+
     TArray<TSharedPtr<FJsonValue>> BindingsArray;
     int32 ReturnedCount = 0;
     if (Offset < TotalBindings)
@@ -612,60 +680,12 @@ FCortexCommandResult FCortexUMGWidgetAnimationOps::ListAnimationBindings(
                         {
                             continue;
                         }
-                        TSharedPtr<FJsonObject> TrackObj = MakeShared<FJsonObject>();
-                        TrackObj->SetStringField(TEXT("track_name"), Track->GetTrackName().ToString());
-                        TrackObj->SetStringField(TEXT("track_class"), Track->GetClass()->GetPathName());
-
-                        TArray<UMovieSceneSection*> Sections = Track->GetAllSections();
-                        TrackObj->SetNumberField(TEXT("section_count"), Sections.Num());
-
-                        int32 ChannelCount = 0;
-                        int32 KeyCount = 0;
-                        for (UMovieSceneSection* Section : Sections)
+                        TSharedPtr<FJsonObject> TrackObj;
+                        if (!DescribeTrackEntry(Track, false, TrackObj))
                         {
-                            if (!Section)
-                            {
-                                continue;
-                            }
-                            const FMovieSceneChannelProxy& ChannelProxy = Section->GetChannelProxy();
-                            ChannelCount += ChannelProxy.NumChannels();
-                            for (const FMovieSceneChannelEntry& Entry : ChannelProxy.GetAllEntries())
-                            {
-                                for (FMovieSceneChannel* Channel : Entry.GetChannels())
-                                {
-                                    if (Channel)
-                                    {
-                                        KeyCount += Channel->GetNumKeys();
-                                    }
-                                }
-                            }
+                            bDetailedTooLarge = true;
+                            break;
                         }
-                        TrackObj->SetNumberField(TEXT("channel_count"), ChannelCount);
-                        TrackObj->SetNumberField(TEXT("key_count"), KeyCount);
-
-                        if (bIncludeTrackContent)
-                        {
-                            TSharedPtr<FJsonObject> Detailed;
-                            TArray<FString> TrackDiagnostics;
-                            if (!CortexUMGAnimationTrackUtils::DescribeTrack(
-                                    Track, DetailedRemainingChars, Detailed, TrackDiagnostics))
-                            {
-                                bDetailedTooLarge = true;
-                                break;
-                            }
-                            if (Detailed.IsValid())
-                            {
-                                for (const auto& Pair : Detailed->Values)
-                                {
-                                    TrackObj->SetField(CortexEngineCompat::JsonKeyToString(Pair.Key), Pair.Value);
-                                }
-                            }
-                            for (const FString& Diagnostic : TrackDiagnostics)
-                            {
-                                DiagnosticsArray.Add(MakeShared<FJsonValueString>(Diagnostic));
-                            }
-                        }
-
                         TracksArray.Add(MakeShared<FJsonValueObject>(TrackObj));
                     }
                 }
@@ -675,6 +695,35 @@ FCortexCommandResult FCortexUMGWidgetAnimationOps::ListAnimationBindings(
             B->SetArrayField(TEXT("tracks"), TracksArray);
 
             BindingsArray.Add(MakeShared<FJsonValueObject>(B));
+        }
+    }
+
+    // Master (unbound) tracks, such as event tracks, belong to no widget binding. Listed in full, in the
+    // canonical class-then-name order the fingerprint uses, and not paginated: an animation has few.
+    TArray<TSharedPtr<FJsonValue>> MasterTracksArray;
+    if (ConstMS && !bDetailedTooLarge)
+    {
+        TArray<UMovieSceneTrack*> MasterTracks = ConstMS->GetTracks();
+        MasterTracks.RemoveAll([](const UMovieSceneTrack* Track) { return Track == nullptr; });
+        MasterTracks.Sort([](const UMovieSceneTrack& A, const UMovieSceneTrack& B)
+        {
+            const FString ClassA = A.GetClass()->GetPathName();
+            const FString ClassB = B.GetClass()->GetPathName();
+            if (ClassA != ClassB)
+            {
+                return ClassA < ClassB;
+            }
+            return A.GetTrackName().ToString() < B.GetTrackName().ToString();
+        });
+        for (UMovieSceneTrack* Track : MasterTracks)
+        {
+            TSharedPtr<FJsonObject> TrackObj;
+            if (!DescribeTrackEntry(Track, true, TrackObj))
+            {
+                bDetailedTooLarge = true;
+                break;
+            }
+            MasterTracksArray.Add(MakeShared<FJsonValueObject>(TrackObj));
         }
     }
 
@@ -765,6 +814,7 @@ FCortexCommandResult FCortexUMGWidgetAnimationOps::ListAnimationBindings(
     Data->SetNumberField(TEXT("movie_scene_binding_count"), MSBindingCount);
     Data->SetNumberField(TEXT("track_count"), TotalTrackCount);
     Data->SetArrayField(TEXT("bindings"), BindingsArray);
+    Data->SetArrayField(TEXT("master_tracks"), MasterTracksArray);
     Data->SetObjectField(TEXT("pagination"), PaginationObj);
     Data->SetArrayField(TEXT("diagnostics"), DiagnosticsArray);
     Data->SetBoolField(TEXT("reader_complete"), true);

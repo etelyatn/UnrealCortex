@@ -10,6 +10,12 @@
 #include "Tracks/MovieSceneFloatTrack.h"
 #include "Tracks/MovieScenePropertyTrack.h"
 #include "Tracks/MovieSceneColorTrack.h"
+#include "Tracks/MovieSceneEventTrack.h"
+#include "Sections/MovieSceneEventRepeaterSection.h"
+#include "Sections/MovieSceneEventTriggerSection.h"
+#include "Channels/MovieSceneEvent.h"
+#include "K2Node_CustomEvent.h"
+#include "K2Node_Event.h"
 #include "Sections/MovieSceneFloatSection.h"
 #include "Sections/MovieSceneColorSection.h"
 #include "Channels/MovieSceneChannelProxy.h"
@@ -1243,6 +1249,136 @@ namespace CortexUMGAnimationTrackUtils
         if (RemainingChars < 0)
         {
             OutTrack.Reset();
+            return false;
+        }
+        OutTrack = TrackJson;
+        return true;
+    }
+
+    FString DescribeEventEndpoint(const FMovieSceneEvent& Event)
+    {
+        FString Name;
+#if WITH_EDITORONLY_DATA
+        if (Event.WeakEndpoint.IsValid())
+        {
+            if (const UK2Node_CustomEvent* CustomEvent = Cast<UK2Node_CustomEvent>(Event.WeakEndpoint.Get()))
+            {
+                Name = CustomEvent->CustomFunctionName.ToString();
+            }
+            else if (const UK2Node_Event* EventNode = Cast<UK2Node_Event>(Event.WeakEndpoint.Get()))
+            {
+                Name = EventNode->EventReference.GetMemberName().ToString();
+            }
+        }
+#endif
+        if (Name.IsEmpty() && Event.Ptrs.Function)
+        {
+            Name = Event.Ptrs.Function->GetName();
+        }
+        return Name;
+    }
+
+    bool DescribeEventTrack(
+        const UMovieSceneEventTrack* Track,
+        const FFrameRate& TickResolution,
+        int64& RemainingChars,
+        TSharedPtr<FJsonObject>& OutTrack)
+    {
+        OutTrack.Reset();
+        if (!Track)
+        {
+            return false;
+        }
+
+        const TArray<UMovieSceneSection*> Sections = Track->GetAllSections();
+        int32 KeyCount = 0;
+        for (const UMovieSceneSection* Section : Sections)
+        {
+            if (const UMovieSceneEventTriggerSection* Trigger = Cast<UMovieSceneEventTriggerSection>(Section))
+            {
+                KeyCount += Trigger->EventChannel.GetData().GetTimes().Num();
+            }
+        }
+        if (EstimateTrackDetailChars(Sections.Num(), KeyCount) > RemainingChars)
+        {
+            return false;
+        }
+
+        const TCHAR* PositionName = TEXT("AtStartOfEvaluation");
+        switch (Track->EventPosition)
+        {
+        case EFireEventsAtPosition::AtEndOfEvaluation:
+            PositionName = TEXT("AtEndOfEvaluation");
+            break;
+        case EFireEventsAtPosition::AfterSpawn:
+            PositionName = TEXT("AfterSpawn");
+            break;
+        default:
+            break;
+        }
+
+        TSharedPtr<FJsonObject> TrackJson = MakeShared<FJsonObject>();
+        TrackJson->SetBoolField(TEXT("content_supported"), true);
+        TrackJson->SetBoolField(TEXT("fire_events_when_forwards"), static_cast<bool>(Track->bFireEventsWhenForwards));
+        TrackJson->SetBoolField(TEXT("fire_events_when_backwards"), static_cast<bool>(Track->bFireEventsWhenBackwards));
+        TrackJson->SetStringField(TEXT("event_position"), PositionName);
+
+        TArray<TSharedPtr<FJsonValue>> SectionsOut;
+        for (const UMovieSceneSection* Section : Sections)
+        {
+            if (!Section)
+            {
+                continue;
+            }
+            const TRange<FFrameNumber> Range = Section->GetRange();
+            TSharedPtr<FJsonObject> SectionJson = MakeShared<FJsonObject>();
+            if (Range.GetLowerBound().IsOpen())
+            {
+                SectionJson->SetField(TEXT("start_seconds"), MakeShared<FJsonValueNull>());
+            }
+            else
+            {
+                SectionJson->SetNumberField(TEXT("start_seconds"), TickResolution.AsSeconds(Range.GetLowerBoundValue()));
+            }
+            if (Range.GetUpperBound().IsOpen())
+            {
+                SectionJson->SetField(TEXT("end_seconds"), MakeShared<FJsonValueNull>());
+            }
+            else
+            {
+                SectionJson->SetNumberField(TEXT("end_seconds"), TickResolution.AsSeconds(Range.GetUpperBoundValue()));
+            }
+
+            TArray<TSharedPtr<FJsonValue>> KeysOut;
+            if (const UMovieSceneEventTriggerSection* Trigger = Cast<UMovieSceneEventTriggerSection>(Section))
+            {
+                const TArrayView<const FFrameNumber> Times = Trigger->EventChannel.GetData().GetTimes();
+                const TArrayView<const FMovieSceneEvent> Events = Trigger->EventChannel.GetData().GetValues();
+                const int32 Count = FMath::Min(Times.Num(), Events.Num());
+                for (int32 Index = 0; Index < Count; ++Index)
+                {
+                    TSharedPtr<FJsonObject> KeyJson = MakeShared<FJsonObject>();
+                    KeyJson->SetNumberField(TEXT("frame_number"), Times[Index].Value);
+                    KeyJson->SetNumberField(TEXT("time_seconds"), TickResolution.AsSeconds(Times[Index]));
+                    KeyJson->SetStringField(TEXT("endpoint"), DescribeEventEndpoint(Events[Index]));
+                    KeyJson->SetStringField(TEXT("bound_object_property"), Events[Index].Ptrs.BoundObjectProperty.ToString());
+                    KeysOut.Add(MakeShared<FJsonValueObject>(KeyJson));
+                }
+            }
+            else if (const UMovieSceneEventRepeaterSection* Repeater = Cast<UMovieSceneEventRepeaterSection>(Section))
+            {
+                // A repeater has no keys: its one endpoint is called on every frame of the section.
+                SectionJson->SetStringField(TEXT("repeater_endpoint"), DescribeEventEndpoint(Repeater->Event));
+            }
+            SectionJson->SetArrayField(TEXT("keys"), KeysOut);
+            SectionsOut.Add(MakeShared<FJsonValueObject>(SectionJson));
+        }
+        TrackJson->SetArrayField(TEXT("sections"), SectionsOut);
+        TrackJson->SetNumberField(TEXT("section_count"), SectionsOut.Num());
+
+        RemainingChars -= EstimateAsciiPrettyChars(MakeShared<FJsonValueObject>(TrackJson));
+        if (RemainingChars < 0)
+        {
             return false;
         }
         OutTrack = TrackJson;
