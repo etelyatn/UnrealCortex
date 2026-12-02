@@ -13,7 +13,9 @@
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/GameMode.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CallParentFunction.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_IfThenElse.h"
 #include "K2Node_VariableGet.h"
@@ -380,6 +382,22 @@ namespace CortexGraphIssue315Test
 	{
 		TSharedPtr<FJsonObject> Endpoint = MakeShared<FJsonObject>();
 		Endpoint->SetBoolField(TEXT("entry"), true);
+		Endpoint->SetStringField(TEXT("pin"), Pin);
+		return Endpoint;
+	}
+
+	inline TSharedPtr<FJsonObject> Issue315ParentCallEndpoint(const TCHAR* Pin)
+	{
+		TSharedPtr<FJsonObject> Endpoint = MakeShared<FJsonObject>();
+		Endpoint->SetBoolField(TEXT("parent_call"), true);
+		Endpoint->SetStringField(TEXT("pin"), Pin);
+		return Endpoint;
+	}
+
+	inline TSharedPtr<FJsonObject> Issue315ResultEndpoint(const TCHAR* Pin)
+	{
+		TSharedPtr<FJsonObject> Endpoint = MakeShared<FJsonObject>();
+		Endpoint->SetBoolField(TEXT("result"), true);
 		Endpoint->SetStringField(TEXT("pin"), Pin);
 		return Endpoint;
 	}
@@ -1054,6 +1072,7 @@ bool FCortexGraphIssue315ExecOrderIndependenceTest::RunTest(const FString& Param
 	if (!Issue315CreateFixture(*this, TEXT("BP_Issue315ExecOrder"), Fixture)) { Issue315Cleanup(Fixture); return false; }
 	UK2Node_CallFunction* LiveA = Issue315AddPrint(Fixture.Graph, 0, 6900);
 	UK2Node_CallFunction* LiveC = Issue315AddPrint(Fixture.Graph, 3000, 6900);
+	UK2Node_CallFunction* LiveD = Issue315AddPrint(Fixture.Graph, 1200, 6900);
 
 	UEdGraph* Planning = Issue315MakePlanningGraph(Fixture.Blueprint);
 	UK2Node_IfThenElse* First = Issue315AddPlannedBranch(Planning);
@@ -1072,6 +1091,8 @@ bool FCortexGraphIssue315ExecOrderIndependenceTest::RunTest(const FString& Param
 	const TArray<FCortexPatchPlacementEdge> Connections = {
 		{ LiveA->NodeGuid.ToString(), TEXT("then"), TEXT("first"), TEXT("execute"), true },
 		{ TEXT("first"), TEXT("then"), TEXT("second"), TEXT("execute"), true },
+		// A data producer that is already placed must not pull the exec node while its exec predecessor is unresolved.
+		{ LiveD->NodeGuid.ToString(), TEXT("then"), TEXT("second"), TEXT("self"), false },
 		// A data-like outgoing link must not pull the exec node left while its exec predecessor is unresolved.
 		{ TEXT("second"), TEXT("then"), LiveC->NodeGuid.ToString(), TEXT("self"), false }
 	};
@@ -1141,6 +1162,68 @@ bool FCortexGraphIssue315NewEventImplementationTest::RunTest(const FString& Para
 	{
 		if (!Other || Other == LiveNote) continue;
 		TestFalse(FString::Printf(TEXT("the new event node does not overlap %s"), *Other->GetName()),
+			Issue315Overlaps(NotePosition, NoteSize, Issue315Position(Other), Issue315MeasureBody(Other)));
+	}
+
+	Issue315Cleanup(Fixture);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphIssue315NewFunctionImplementationTest,
+	"Cortex.Graph.Issue315.Placement.NewFunctionImplementation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphIssue315NewFunctionImplementationTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphIssue315Test;
+
+	FIssue315Fixture Fixture;
+	FString OwnedPackageName;
+	Fixture.Package = CreateCortexGraphTestPackage(TEXT("BP_Issue315NewFunction"), OwnedPackageName);
+	Fixture.Blueprint = FKismetEditorUtilities::CreateBlueprint(
+		AGameMode::StaticClass(), Fixture.Package, FName("BP_Issue315NewFunction"), BPTYPE_Normal,
+		UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+	if (!TestNotNull(TEXT("game mode fixture Blueprint created"), Fixture.Blueprint)) { Issue315Cleanup(Fixture); return false; }
+	Fixture.Graph = FBlueprintEditorUtils::FindEventGraph(Fixture.Blueprint);
+	if (!TestNotNull(TEXT("game mode event graph exists"), Fixture.Graph)) { Issue315Cleanup(Fixture); return false; }
+
+	FCortexCommandRouter Router = Issue315MakeRouter();
+	TSharedPtr<FJsonObject> Request = Issue315Request(Fixture.Blueprint, Fixture.Graph, FGuid::NewGuid().ToString());
+	TSharedPtr<FJsonObject> Target = MakeShared<FJsonObject>();
+	TSharedPtr<FJsonObject> Implementation = MakeShared<FJsonObject>();
+	Implementation->SetStringField(TEXT("owner_class"), TEXT("/Script/Engine.GameMode"));
+	Implementation->SetStringField(TEXT("function_name"), TEXT("ReadyToStartMatch"));
+	Target->SetObjectField(TEXT("implementation"), Implementation);
+	Request->SetObjectField(TEXT("target"), Target);
+	TSharedPtr<FJsonObject> Note = Issue315Node(TEXT("note"), TEXT("CallFunction"));
+	TSharedPtr<FJsonObject> NoteParams = MakeShared<FJsonObject>();
+	NoteParams->SetStringField(TEXT("function_name"), TEXT("KismetSystemLibrary.PrintString"));
+	Note->SetObjectField(TEXT("params"), NoteParams);
+	Issue315SetNodes(Request, { Note });
+	Issue315SetEdges(TEXT("disconnect"), Request, {
+		Issue315Edge(Issue315EntryEndpoint(TEXT("then")), Issue315ResultEndpoint(TEXT("execute")))
+	});
+	Issue315SetEdges(TEXT("connections"), Request, {
+		Issue315Edge(Issue315EntryEndpoint(TEXT("then")), Issue315Endpoint(TEXT("note"), TEXT("execute"))),
+		Issue315Edge(Issue315Endpoint(TEXT("note"), TEXT("then")), Issue315ResultEndpoint(TEXT("execute")))
+	});
+
+	const TSharedPtr<FJsonObject> Preview = Issue315Preview(*this, Router, Request);
+	if (!Preview.IsValid()) { Issue315Cleanup(Fixture); return false; }
+	const TSharedPtr<FJsonObject> Applied = Issue315ApplyPreviewed(*this, Router, Request, Preview);
+	if (!Applied.IsValid()) { Issue315Cleanup(Fixture); return false; }
+	UEdGraphNode* LiveNote = Issue315MappedNode(Fixture.Blueprint, Applied, TEXT("note"));
+	if (!TestNotNull(TEXT("the new function node exists"), LiveNote)) { Issue315Cleanup(Fixture); return false; }
+	UEdGraph* ImplementationGraph = LiveNote->GetGraph();
+	if (!TestNotNull(TEXT("the new function graph exists"), ImplementationGraph)) { Issue315Cleanup(Fixture); return false; }
+	const FIntPoint NotePosition = Issue315Position(LiveNote);
+	const FIntPoint NoteSize = Issue315MeasureBody(LiveNote);
+	for (UEdGraphNode* Other : ImplementationGraph->Nodes)
+	{
+		if (!Other || Other == LiveNote) continue;
+		TestFalse(FString::Printf(TEXT("the new function node does not overlap %s"), *Other->GetName()),
 			Issue315Overlaps(NotePosition, NoteSize, Issue315Position(Other), Issue315MeasureBody(Other)));
 	}
 

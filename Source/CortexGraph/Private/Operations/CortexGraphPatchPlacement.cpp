@@ -473,10 +473,22 @@ bool FCortexGraphPatchPlacement::Plan(
 	// is placed and added before a dependent placement reads its anchor, so a collision search can
 	// never move an anchor after another node was positioned against the old spot.
 	TArray<FPlacementBody> Obstacles;
-	Obstacles.Reserve(LiveNodes.Num() + Nodes.Num());
+	Obstacles.Reserve(LiveNodes.Num() + Nodes.Num() + ReservedNodes.Num());
 	for (UEdGraphNode* Live : LiveNodes)
 	{
 		Obstacles.Add({ Positions.FindRef(Live), SizeOf(Live) });
+	}
+	for (const auto& Pair : ReservedNodes)
+	{
+		UEdGraphNode* Reserved = Pair.Value;
+		const bool bLiveIdentity = Reserved && Reserved->NodeGuid.IsValid() && LiveByGuid.Contains(Reserved->NodeGuid);
+		if (!Reserved || bLiveIdentity)
+		{
+			// A live reserved identity was already added from LiveNodes (a planning copy is not a
+			// second body at the old position).
+			continue;
+		}
+		Obstacles.Add({ FIntPoint(Reserved->NodePosX, Reserved->NodePosY), SizeOf(Reserved) });
 	}
 	auto Fits = [&Obstacles](const FPlacementBody& Candidate)
 	{
@@ -590,6 +602,27 @@ bool FCortexGraphPatchPlacement::Plan(
 		if (!Planned)
 		{
 			return false;
+		}
+		FIntPoint PendingPosition;
+		// A pending higher-priority anchor keeps the node in the fixed point: an exec successor must
+		// wait for its exec predecessor, and a pure source must wait for its consumer, instead of
+		// falling through to a lower-priority neighbour that depends only on request order.
+		for (const FResolvedEdge& Edge : ResolvedConnections)
+		{
+			if (Edge.To == Planned && Edge.bExec && !TryGetNodePosition(Edge.From, PendingPosition))
+			{
+				return false;
+			}
+		}
+		if (!HasExecPins(Planned))
+		{
+			for (const FResolvedEdge& Edge : ResolvedConnections)
+			{
+				if (Edge.From == Planned && !Edge.bExec && !TryGetNodePosition(Edge.To, PendingPosition))
+				{
+					return false;
+				}
+			}
 		}
 		// Exec insertion (or generally an exec successor): right of its producer, on the producer's row.
 		for (const FResolvedEdge& Edge : ResolvedConnections)
