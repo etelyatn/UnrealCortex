@@ -16,6 +16,24 @@ struct FCortexGraphEntry
 	FName OwningInterface = NAME_None;
 };
 
+enum class ECortexNodePlacementSide : uint8
+{
+	Left,
+	Right,
+	Above,
+	Below
+};
+
+/** `placement`: put a new node beside an anchor node's body, with an optional pixel offset. */
+struct FCortexNodePlacementRequest
+{
+	bool bRequested = false;
+	FString AnchorId;
+	ECortexNodePlacementSide Side = ECortexNodePlacementSide::Right;
+	int32 Gap = 80;
+	FIntPoint Offset = FIntPoint::ZeroValue;
+};
+
 class FCortexGraphNodeOps
 {
 public:
@@ -40,6 +58,10 @@ public:
 	static UEdGraph* FindGraph(UBlueprint* Blueprint, const FString& GraphName, FCortexCommandResult& OutError);
 	/** The estimated body size of a node (its Slate desired size, rounded up), as auto-layout and add_node placement measure it. False when no widget exists. */
 	static bool EstimateNodeBodySize(UEdGraphNode* Node, FIntPoint& OutSize);
+	/** Parses the shared `placement` grammar: {relative_to, side, gap?, offset?}. */
+	static bool ParseNodePlacementRequest(const TSharedPtr<FJsonObject>& Params, FCortexNodePlacementRequest& OutRequest, FCortexCommandResult& OutError);
+	/** Computes a placement beside an anchor body; false when the coordinate would leave the supported range. */
+	static bool ComputeNodePlacementPosition(UEdGraphNode* Anchor, const FIntPoint& AnchorSize, const FIntPoint& NewNodeSize, const FCortexNodePlacementRequest& Placement, FIntPoint& OutPosition);
 	static UEdGraphNode* FindNode(UEdGraph* Graph, const FString& NodeId, FCortexCommandResult& OutError);
 	static UEdGraphPin* FindPin(UEdGraphNode* Node, const FString& PinName, FCortexCommandResult& OutError);
 	/** Refuse an asset path outside the writable content roots (the check every graph mutator runs before loading). */

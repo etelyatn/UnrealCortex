@@ -5,6 +5,7 @@
 #include "Operations/CortexGraphSymbolResolver.h"
 #include "CortexAssetFingerprint.h"
 #include "CortexBatchMutation.h"
+#include "CortexEngineCompat.h"
 #include "CortexGraphModule.h"
 #include "CortexGraphNodeVariation.h"
 #include "K2Node_FunctionEntry.h"
@@ -139,24 +140,7 @@ bool ResolveMutableNodeGraph(
 	return true;
 }
 
-enum class ECortexNodePlacementSide : uint8
-{
-	Left,
-	Right,
-	Above,
-	Below
-};
-
-/** graph.add_node `placement`: the new node goes beside an anchor node's body. */
-struct FCortexNodePlacementRequest
-{
-	bool bRequested = false;
-	FString AnchorId;
-	ECortexNodePlacementSide Side = ECortexNodePlacementSide::Right;
-	int32 Gap = 80;
-};
-
-bool ParseNodePlacementRequest(const TSharedPtr<FJsonObject>& Params, FCortexNodePlacementRequest& OutRequest, FCortexCommandResult& OutError)
+bool ParseNodePlacementRequestImpl(const TSharedPtr<FJsonObject>& Params, FCortexNodePlacementRequest& OutRequest, FCortexCommandResult& OutError)
 {
 	OutRequest = FCortexNodePlacementRequest();
 	if (!Params->HasField(TEXT("placement")))
@@ -167,8 +151,18 @@ bool ParseNodePlacementRequest(const TSharedPtr<FJsonObject>& Params, FCortexNod
 	const TSharedPtr<FJsonObject>* PlacementObject = nullptr;
 	if (!Params->TryGetObjectField(TEXT("placement"), PlacementObject) || PlacementObject == nullptr || !PlacementObject->IsValid())
 	{
-		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("placement must be an object {relative_to, side, gap?}"));
+		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("placement must be an object {relative_to, side, gap?, offset?}"));
 		return false;
+	}
+	for (const auto& Pair : (*PlacementObject)->Values)
+	{
+		const FString Name = CortexEngineCompat::JsonKeyToString(Pair.Key);
+		if (Name != TEXT("relative_to") && Name != TEXT("side") && Name != TEXT("gap") && Name != TEXT("offset"))
+		{
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("Unknown placement field '%s'"), *Name));
+			return false;
+		}
 	}
 	if (Params->HasField(TEXT("position")))
 	{
@@ -218,7 +212,67 @@ bool ParseNodePlacementRequest(const TSharedPtr<FJsonObject>& Params, FCortexNod
 		OutRequest.Gap = FMath::RoundToInt(GapValue);
 	}
 
+	if ((*PlacementObject)->HasField(TEXT("offset")))
+	{
+		const TSharedPtr<FJsonObject>* OffsetObject = nullptr;
+		if (!(*PlacementObject)->TryGetObjectField(TEXT("offset"), OffsetObject) || OffsetObject == nullptr || !OffsetObject->IsValid()
+			|| !(*OffsetObject)->HasField(TEXT("x")) || !(*OffsetObject)->HasField(TEXT("y")))
+		{
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("placement.offset must be an object with numeric x and y"));
+			return false;
+		}
+		int32 OffsetX = 0;
+		int32 OffsetY = 0;
+		if (!(*OffsetObject)->TryGetNumberField(TEXT("x"), OffsetX) || !(*OffsetObject)->TryGetNumberField(TEXT("y"), OffsetY))
+		{
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("placement.offset x and y must be integers"));
+			return false;
+		}
+		for (const auto& Pair : (*OffsetObject)->Values)
+		{
+			const FString Name = CortexEngineCompat::JsonKeyToString(Pair.Key);
+			if (Name != TEXT("x") && Name != TEXT("y"))
+			{
+				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("Unknown placement.offset field '%s'"), *Name));
+				return false;
+			}
+		}
+		OutRequest.Offset = FIntPoint(OffsetX, OffsetY);
+	}
+
 	OutRequest.bRequested = true;
+	return true;
+}
+
+bool ComputeNodePlacementPositionImpl(UEdGraphNode* Anchor, const FIntPoint& AnchorSize, const FIntPoint& NewNodeSize, const FCortexNodePlacementRequest& Placement, FIntPoint& OutPosition)
+{
+	if (!Anchor)
+	{
+		return false;
+	}
+	int64 PlacedX = static_cast<int64>(Anchor->NodePosX) + Placement.Offset.X;
+	int64 PlacedY = static_cast<int64>(Anchor->NodePosY) + Placement.Offset.Y;
+	switch (Placement.Side)
+	{
+	case ECortexNodePlacementSide::Left:
+		PlacedX -= static_cast<int64>(Placement.Gap) + NewNodeSize.X;
+		break;
+	case ECortexNodePlacementSide::Right:
+		PlacedX += static_cast<int64>(AnchorSize.X) + Placement.Gap;
+		break;
+	case ECortexNodePlacementSide::Above:
+		PlacedY -= static_cast<int64>(Placement.Gap) + NewNodeSize.Y;
+		break;
+	case ECortexNodePlacementSide::Below:
+		PlacedY += static_cast<int64>(AnchorSize.Y) + Placement.Gap;
+		break;
+	}
+	if (PlacedX < MIN_int32 || PlacedX > MAX_int32 || PlacedY < MIN_int32 || PlacedY > MAX_int32)
+	{
+		return false;
+	}
+	OutPosition = FIntPoint(static_cast<int32>(PlacedX), static_cast<int32>(PlacedY));
 	return true;
 }
 
@@ -436,6 +490,16 @@ TSharedPtr<FJsonObject> AllocateProbePins(
 	return Pins;
 }
 
+}
+
+bool FCortexGraphNodeOps::ParseNodePlacementRequest(const TSharedPtr<FJsonObject>& Params, FCortexNodePlacementRequest& OutRequest, FCortexCommandResult& OutError)
+{
+	return ParseNodePlacementRequestImpl(Params, OutRequest, OutError);
+}
+
+bool FCortexGraphNodeOps::ComputeNodePlacementPosition(UEdGraphNode* Anchor, const FIntPoint& AnchorSize, const FIntPoint& NewNodeSize, const FCortexNodePlacementRequest& Placement, FIntPoint& OutPosition)
+{
+	return ComputeNodePlacementPositionImpl(Anchor, AnchorSize, NewNodeSize, Placement, OutPosition);
 }
 
 UBlueprint* FCortexGraphNodeOps::LoadBlueprint(const FString& AssetPath, FCortexCommandResult& OutError)
@@ -1184,33 +1248,10 @@ FCortexCommandResult FCortexGraphNodeOps::AddNode(const TSharedPtr<FJsonObject>&
 	// A node body is never wider or taller than this, so left/above placement can be range-checked before the node exists
 	// (creating a composite node also creates its bound graph, which removing the node would leave behind).
 	constexpr int32 PlacementMaxBodyExtent = 1000000;
-	// The placed coordinates are computed in 64 bits: an int32 sum can wrap to the wrong side of the anchor.
-	auto TryComputePlacement = [&](const FIntPoint& NewNodeSize, int32& OutX, int32& OutY) -> bool
+	auto TryComputePlacement = [&](const FIntPoint& NewNodeSize, FIntPoint& OutPosition) -> bool
 	{
-		int64 PlacedX = PlacementAnchor->NodePosX;
-		int64 PlacedY = PlacementAnchor->NodePosY;
-		switch (Placement.Side)
-		{
-		case ECortexNodePlacementSide::Left:
-			PlacedX -= static_cast<int64>(Placement.Gap) + NewNodeSize.X;
-			break;
-		case ECortexNodePlacementSide::Right:
-			PlacedX += static_cast<int64>(PlacementAnchorSize.X) + Placement.Gap;
-			break;
-		case ECortexNodePlacementSide::Above:
-			PlacedY -= static_cast<int64>(Placement.Gap) + NewNodeSize.Y;
-			break;
-		case ECortexNodePlacementSide::Below:
-			PlacedY += static_cast<int64>(PlacementAnchorSize.Y) + Placement.Gap;
-			break;
-		}
-		if (PlacedX < MIN_int32 || PlacedX > MAX_int32 || PlacedY < MIN_int32 || PlacedY > MAX_int32)
-		{
-			return false;
-		}
-		OutX = static_cast<int32>(PlacedX);
-		OutY = static_cast<int32>(PlacedY);
-		return true;
+		return FCortexGraphNodeOps::ComputeNodePlacementPosition(
+			PlacementAnchor, PlacementAnchorSize, NewNodeSize, Placement, OutPosition);
 	};
 	const FString PlacementRangeMessage = TEXT("placement puts the node outside the supported coordinate range; use a smaller gap");
 	if (Placement.bRequested)
@@ -1232,9 +1273,8 @@ FCortexCommandResult FCortexGraphNodeOps::AddNode(const TSharedPtr<FJsonObject>&
 		}
 		// Refused before anything is created: right/below depend only on the anchor, left/above are checked against the
 		// maximum body extent, so the later positioning cannot leave the int32 range.
-		int32 CheckX = 0;
-		int32 CheckY = 0;
-		if (!TryComputePlacement(FIntPoint(PlacementMaxBodyExtent, PlacementMaxBodyExtent), CheckX, CheckY))
+		FIntPoint CheckPosition;
+		if (!TryComputePlacement(FIntPoint(PlacementMaxBodyExtent, PlacementMaxBodyExtent), CheckPosition))
 		{
 			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, PlacementRangeMessage);
 		}
@@ -1319,12 +1359,11 @@ FCortexCommandResult FCortexGraphNodeOps::AddNode(const TSharedPtr<FJsonObject>&
 			NewNodeSize.X = FMath::Min(NewNodeSize.X, PlacementMaxBodyExtent);
 			NewNodeSize.Y = FMath::Min(NewNodeSize.Y, PlacementMaxBodyExtent);
 		}
-		int32 PlacedX = 0;
-		int32 PlacedY = 0;
-		if (TryComputePlacement(NewNodeSize, PlacedX, PlacedY))
+		FIntPoint PlacedPosition;
+		if (TryComputePlacement(NewNodeSize, PlacedPosition))
 		{
-			NewNode->NodePosX = PlacedX;
-			NewNode->NodePosY = PlacedY;
+			NewNode->NodePosX = PlacedPosition.X;
+			NewNode->NodePosY = PlacedPosition.Y;
 		}
 	}
 
@@ -3007,6 +3046,32 @@ FCortexCommandResult FCortexGraphNodeOps::AutoLayout(const TSharedPtr<FJsonObjec
 	ECortexLayoutMode Mode = (ModeStr == TEXT("incremental"))
 		? ECortexLayoutMode::Incremental : ECortexLayoutMode::Full;
 
+	TArray<FString> RequestedNodeIds;
+	if (Params->HasField(TEXT("node_ids")))
+	{
+		if (Mode != ECortexLayoutMode::Incremental)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("node_ids is only valid with mode=incremental"));
+		}
+		const TArray<TSharedPtr<FJsonValue>>* NodeIdValues = nullptr;
+		if (!Params->TryGetArrayField(TEXT("node_ids"), NodeIdValues) || !NodeIdValues || NodeIdValues->Num() == 0)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("node_ids must be a non-empty array of node ids or node_guids"));
+		}
+		for (const TSharedPtr<FJsonValue>& Value : *NodeIdValues)
+		{
+			FString NodeId;
+			if (!Value.IsValid() || !Value->TryGetString(NodeId) || NodeId.IsEmpty())
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+					TEXT("node_ids entries must be non-empty strings"));
+			}
+			RequestedNodeIds.AddUnique(NodeId);
+		}
+	}
+
 	FString GraphFilter;
 	Params->TryGetStringField(TEXT("graph_name"), GraphFilter);
 
@@ -3065,6 +3130,40 @@ FCortexCommandResult FCortexGraphNodeOps::AutoLayout(const TSharedPtr<FJsonObjec
 				Graphs.Add(Entry.Graph);
 			}
 		}
+	}
+
+	TSet<UEdGraphNode*> TargetNodes;
+	for (const FString& RequestedNodeId : RequestedNodeIds)
+	{
+		FGuid RequestedGuid;
+		const bool bGuid = FGuid::Parse(RequestedNodeId, RequestedGuid);
+		TArray<UEdGraphNode*> Matches;
+		for (UEdGraph* Graph : Graphs)
+		{
+			for (UEdGraphNode* Node : Graph->Nodes)
+			{
+				if (Node && (Node->GetName() == RequestedNodeId || (bGuid && Node->NodeGuid == RequestedGuid)))
+				{
+					Matches.AddUnique(Node);
+				}
+			}
+		}
+		if (Matches.Num() == 0)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::NodeNotFound,
+				FString::Printf(TEXT("node_ids target not found in the selected graph(s): %s"), *RequestedNodeId));
+		}
+		if (Matches.Num() > 1)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("node_ids target '%s' is ambiguous across the selected graphs; address it by node_guid"), *RequestedNodeId));
+		}
+		if (Matches[0]->GetClass()->GetName().Contains(TEXT("Comment")))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+				FString::Printf(TEXT("node_ids target '%s' is a comment node; comments are not laid out"), *RequestedNodeId));
+		}
+		TargetNodes.Add(Matches[0]);
 	}
 
 	int32 TotalNodesProcessed = 0;
@@ -3150,8 +3249,131 @@ FCortexCommandResult FCortexGraphNodeOps::AutoLayout(const TSharedPtr<FJsonObjec
 			}
 		}
 
+		TMap<FString, FIntPoint> PreferredPositions;
+		Config.MovableNodeIds.Reset();
+		if (Mode == ECortexLayoutMode::Incremental)
+		{
+			TSet<UEdGraphNode*> MovableNodes;
+			if (RequestedNodeIds.Num() > 0)
+			{
+				for (UEdGraphNode* Node : TargetNodes)
+				{
+					if (Node && Node->GetGraph() == Graph)
+					{
+						MovableNodes.Add(Node);
+					}
+				}
+				if (MovableNodes.Num() == 0)
+				{
+					continue;
+				}
+			}
+			else
+			{
+				for (UEdGraphNode* Node : Graph->Nodes)
+				{
+					if (Node && !Node->GetClass()->GetName().Contains(TEXT("Comment"))
+						&& Node->NodePosX == 0 && Node->NodePosY == 0)
+					{
+						MovableNodes.Add(Node);
+					}
+				}
+			}
+
+			TMap<FString, const FCortexLayoutNode*> LayoutNodeById;
+			for (const FCortexLayoutNode& LayoutNode : LayoutNodes)
+			{
+				LayoutNodeById.Add(LayoutNode.Id, &LayoutNode);
+			}
+			auto IsEstablished = [&MovableNodes](UEdGraphNode* Node)
+			{
+				return Node && !MovableNodes.Contains(Node) && !Node->GetClass()->GetName().Contains(TEXT("Comment"));
+			};
+			auto BodySize = [&LayoutNodeById](UEdGraphNode* Node)
+			{
+				const FCortexLayoutNode* const* Found = LayoutNodeById.Find(Node->GetName());
+				return Found ? FIntPoint((*Found)->Width, (*Found)->Height) : FIntPoint(200, 100);
+			};
+			auto PinRowOffset = [](UEdGraphNode* Consumer, UEdGraphPin* ConsumedPin)
+			{
+				int32 VisibleIndex = 0;
+				for (UEdGraphPin* Pin : Consumer->Pins)
+				{
+					if (!Pin || Pin->Direction != EGPD_Input || Pin->bHidden) continue;
+					if (Pin == ConsumedPin) return 32 + VisibleIndex * 24;
+					++VisibleIndex;
+				}
+				return 32;
+			};
+
+			for (UEdGraphNode* Node : MovableNodes)
+			{
+				const FCortexLayoutNode* const* LayoutNode = LayoutNodeById.Find(Node->GetName());
+				if (!LayoutNode) continue;
+				FIntPoint Preferred = FIntPoint::ZeroValue;
+				bool bFound = false;
+
+				// Established exec predecessor: place on its row, after its body.
+				for (UEdGraphPin* Pin : Node->Pins)
+				{
+					if (bFound || !Pin || Pin->Direction != EGPD_Input || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec) continue;
+					for (UEdGraphPin* LinkedPin : Pin->LinkedTo)
+					{
+						UEdGraphNode* Producer = LinkedPin ? LinkedPin->GetOwningNode() : nullptr;
+						if (IsEstablished(Producer))
+						{
+							Preferred = FIntPoint(
+								Producer->NodePosX + BodySize(Producer).X + Config.HorizontalSpacing,
+								Producer->NodePosY);
+							bFound = true;
+							break;
+						}
+					}
+				}
+				// Any established input producer: same right-of-producer placement.
+				for (UEdGraphPin* Pin : Node->Pins)
+				{
+					if (bFound || !Pin || Pin->Direction != EGPD_Input) continue;
+					for (UEdGraphPin* LinkedPin : Pin->LinkedTo)
+					{
+						UEdGraphNode* Producer = LinkedPin ? LinkedPin->GetOwningNode() : nullptr;
+						if (IsEstablished(Producer))
+						{
+							Preferred = FIntPoint(
+								Producer->NodePosX + BodySize(Producer).X + Config.HorizontalSpacing,
+								Producer->NodePosY);
+							bFound = true;
+							break;
+						}
+					}
+				}
+				// Established consumer: place left of it, offset toward the consumed input pin.
+				for (UEdGraphPin* Pin : Node->Pins)
+				{
+					if (bFound || !Pin || Pin->Direction != EGPD_Output) continue;
+					for (UEdGraphPin* LinkedPin : Pin->LinkedTo)
+					{
+						UEdGraphNode* Consumer = LinkedPin ? LinkedPin->GetOwningNode() : nullptr;
+						if (IsEstablished(Consumer))
+						{
+							Preferred = FIntPoint(
+								Consumer->NodePosX - (*LayoutNode)->Width - Config.HorizontalSpacing,
+								Consumer->NodePosY + PinRowOffset(Consumer, LinkedPin));
+							bFound = true;
+							break;
+						}
+					}
+				}
+				if (bFound)
+				{
+					PreferredPositions.Add(Node->GetName(), Preferred);
+				}
+				Config.MovableNodeIds.Add(Node->GetName());
+			}
+		}
+
 		FCortexLayoutResult LayoutResult = FCortexGraphLayoutOps::CalculateLayout(
-			LayoutNodes, Config, ExistingPositions);
+			LayoutNodes, Config, ExistingPositions, PreferredPositions);
 
 		bool bGraphChanged = false;
 		for (const auto& Pair : LayoutResult.Positions)

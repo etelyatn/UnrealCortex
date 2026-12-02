@@ -4,7 +4,8 @@
 FCortexLayoutResult FCortexGraphLayoutOps::CalculateLayout(
 	const TArray<FCortexLayoutNode>& Nodes,
 	const FCortexLayoutConfig& Config,
-	const TMap<FString, FIntPoint>& ExistingPositions)
+	const TMap<FString, FIntPoint>& ExistingPositions,
+	const TMap<FString, FIntPoint>& PreferredPositions)
 {
 	if (Nodes.Num() == 0)
 	{
@@ -145,10 +146,13 @@ FCortexLayoutResult FCortexGraphLayoutOps::CalculateLayout(
 	Placed.Reserve(Nodes.Num());
 	TArray<const FCortexLayoutNode*> Movable;
 	Movable.Reserve(Nodes.Num());
+	const bool bExplicitTargets = Config.Mode == ECortexLayoutMode::Incremental && Config.MovableNodeIds.Num() > 0;
 	for (const FCortexLayoutNode& Node : Nodes)
 	{
 		const FIntPoint* Existing = ExistingPositions.Find(Node.Id);
-		if (Config.Mode == ECortexLayoutMode::Incremental && Existing && *Existing != FIntPoint::ZeroValue)
+		const bool bEstablished = Config.Mode == ECortexLayoutMode::Incremental && Existing
+			&& (bExplicitTargets ? !Config.MovableNodeIds.Contains(Node.Id) : *Existing != FIntPoint::ZeroValue);
+		if (bEstablished)
 		{
 			Placed.Add({ *Existing, Node.Width, Node.Height });
 		}
@@ -171,48 +175,117 @@ FCortexLayoutResult FCortexGraphLayoutOps::CalculateLayout(
 		}
 		return A.Id < B.Id;
 	});
+	auto HasClearance = [&Placed, &Config](const FIntPoint& Position, const FCortexLayoutNode& Node)
+	{
+		for (const FPlacedBody& Body : Placed)
+		{
+			if (Position.X >= Body.Position.X + Body.Width + Config.HorizontalSpacing ||
+				Body.Position.X >= Position.X + Node.Width + Config.HorizontalSpacing ||
+				Position.Y >= Body.Position.Y + Body.Height + Config.VerticalSpacing ||
+				Body.Position.Y >= Position.Y + Node.Height + Config.VerticalSpacing)
+			{
+				continue;
+			}
+			return false;
+		}
+		return true;
+	};
 	for (const FCortexLayoutNode* Node : Movable)
 	{
 		FIntPoint& Position = FinalResult.Positions[Node->Id];
+		const FIntPoint* Preferred = PreferredPositions.Find(Node->Id);
+		if (Preferred)
+		{
+			Position = *Preferred;
+		}
 		if (Position == FIntPoint::ZeroValue)
 		{
 			Position.Y = CortexGraphLayout::GridSnapSize;
 		}
-		bool bMoved;
-		do
+		if (Preferred)
 		{
-			bMoved = false;
-			for (const FPlacedBody& Body : Placed)
+			// Anchor-derived positions keep the local neighbourhood readable: separate from a
+			// reserved body by searching around the anchor, not only by pushing downward.
+			if (!HasClearance(Position, *Node))
 			{
-				if (Position.X >= Body.Position.X + Body.Width + Config.HorizontalSpacing ||
-					Body.Position.X >= Position.X + Node->Width + Config.HorizontalSpacing ||
-					Position.Y >= Body.Position.Y + Body.Height + Config.VerticalSpacing ||
-					Body.Position.Y >= Position.Y + Node->Height + Config.VerticalSpacing)
+				const int32 StepX = FMath::Max(1, Node->Width + Config.HorizontalSpacing);
+				const int32 StepY = FMath::Max(1, Node->Height + Config.VerticalSpacing);
+				bool bPlaced = false;
+				for (int32 Ring = 1; Ring <= 16 && !bPlaced; ++Ring)
 				{
-					continue;
+					const FIntPoint Candidates[] = {
+						FIntPoint(Position.X, Position.Y + Ring * StepY),
+						FIntPoint(Position.X, Position.Y - Ring * StepY),
+						FIntPoint(Position.X + Ring * StepX, Position.Y),
+						FIntPoint(Position.X - Ring * StepX, Position.Y)
+					};
+					for (const FIntPoint& Candidate : Candidates)
+					{
+						if (HasClearance(Candidate, *Node))
+						{
+							Position = Candidate;
+							bPlaced = true;
+							break;
+						}
+					}
 				}
-				const int32 MinimumY = Body.Position.Y + Body.Height + Config.VerticalSpacing;
-				Position.Y = FMath::CeilToInt(MinimumY / static_cast<double>(CortexGraphLayout::GridSnapSize))
-					* CortexGraphLayout::GridSnapSize;
-				if (Position == FIntPoint::ZeroValue)
+				if (!bPlaced)
 				{
-					Position.Y = CortexGraphLayout::GridSnapSize;
+					int32 MaxRight = Position.X;
+					for (const FPlacedBody& Body : Placed)
+					{
+						MaxRight = FMath::Max(MaxRight, Body.Position.X + Body.Width);
+					}
+					Position.X = MaxRight + Config.HorizontalSpacing;
+					if (Position == FIntPoint::ZeroValue)
+					{
+						Position.Y = CortexGraphLayout::GridSnapSize;
+					}
 				}
-				bMoved = true;
 			}
 		}
-		while (bMoved);
+		else
+		{
+			bool bMoved;
+			do
+			{
+				bMoved = false;
+				for (const FPlacedBody& Body : Placed)
+				{
+					if (Position.X >= Body.Position.X + Body.Width + Config.HorizontalSpacing ||
+						Body.Position.X >= Position.X + Node->Width + Config.HorizontalSpacing ||
+						Position.Y >= Body.Position.Y + Body.Height + Config.VerticalSpacing ||
+						Body.Position.Y >= Position.Y + Node->Height + Config.VerticalSpacing)
+					{
+						continue;
+					}
+					const int32 MinimumY = Body.Position.Y + Body.Height + Config.VerticalSpacing;
+					Position.Y = FMath::CeilToInt(MinimumY / static_cast<double>(CortexGraphLayout::GridSnapSize))
+						* CortexGraphLayout::GridSnapSize;
+					if (Position == FIntPoint::ZeroValue)
+					{
+						Position.Y = CortexGraphLayout::GridSnapSize;
+					}
+					bMoved = true;
+				}
+			}
+			while (bMoved);
+		}
 		Placed.Add({ Position, Node->Width, Node->Height });
 	}
 
-	// Incremental mode: only keep positions for nodes that had default (0,0) position
+	// Incremental mode: only movable nodes are published. With an explicit target set exactly those
+	// ids move; without one, the historical `(0,0)` sentinel marks an unplaced node.
 	if (Config.Mode == ECortexLayoutMode::Incremental)
 	{
 		FCortexLayoutResult FilteredResult;
 		for (const auto& Pair : FinalResult.Positions)
 		{
 			const FIntPoint* Existing = ExistingPositions.Find(Pair.Key);
-			if (!Existing || (Existing->X == 0 && Existing->Y == 0))
+			const bool bMovable = bExplicitTargets
+				? Config.MovableNodeIds.Contains(Pair.Key)
+				: (!Existing || (Existing->X == 0 && Existing->Y == 0));
+			if (bMovable)
 			{
 				FilteredResult.Positions.Add(Pair.Key, Pair.Value);
 				if (const int32* Layer = FinalResult.LayerAssignment.Find(Pair.Key))

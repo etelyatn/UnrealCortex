@@ -13,7 +13,7 @@ enum class ECortexLayoutDirection : uint8
 enum class ECortexLayoutMode : uint8
 {
 	Full,          // Reposition all nodes
-	Incremental    // Only position new nodes (NodePosX==0 && NodePosY==0)
+	Incremental    // Only position new nodes (by default NodePosX==0 && NodePosY==0)
 };
 
 /** Abstract node for layout calculation — domain-agnostic */
@@ -35,6 +35,11 @@ struct FCortexLayoutConfig
 	int32 VerticalSpacing = 40;
 	ECortexLayoutDirection Direction = ECortexLayoutDirection::LeftToRight;
 	ECortexLayoutMode Mode = ECortexLayoutMode::Full;
+	/**
+	 * Incremental explicit target set. When non-empty, exactly these ids are movable and every other
+	 * node is a reserved body, including a legitimate node sitting at (0,0).
+	 */
+	TSet<FString> MovableNodeIds;
 };
 
 /** Result: node ID -> position */
@@ -60,12 +65,15 @@ public:
 	 * @param Nodes - Abstract node representations with connectivity
 	 * @param Config - Layout configuration (spacing, direction, mode)
 	 * @param ExistingPositions - Current positions (used by Incremental mode to skip placed nodes)
+	 * @param PreferredPositions - Incremental anchor-derived positions; a movable node starts there and
+	 *        is separated from reserved bodies by a bounded search around that point.
 	 * @return Map of NodeId -> (X, Y) positions
 	 */
 	static FCortexLayoutResult CalculateLayout(
 		const TArray<FCortexLayoutNode>& Nodes,
 		const FCortexLayoutConfig& Config,
-		const TMap<FString, FIntPoint>& ExistingPositions = TMap<FString, FIntPoint>()
+		const TMap<FString, FIntPoint>& ExistingPositions = TMap<FString, FIntPoint>(),
+		const TMap<FString, FIntPoint>& PreferredPositions = TMap<FString, FIntPoint>()
 	);
 
 private:
