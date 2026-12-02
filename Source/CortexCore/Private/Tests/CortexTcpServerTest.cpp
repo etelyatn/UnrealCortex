@@ -1235,6 +1235,7 @@ bool FCortexTcpServerClientHelloRecordsClientInfoTest::RunTest(const FString& Pa
 	Server.ProcessClientData();
 	const TArray<FCortexClientInfo> After = Server.GetClientInfos();
 	TestEqual(TEXT("Disconnected client is dropped"), After.Num(), 1);
+	TestEqual(TEXT("Its info entry is removed, so a reused socket address cannot inherit it"), Server.ClientInfos.Num(), 0);
 	if (After.Num() == 1)
 	{
 		TestTrue(TEXT("Its info does not leak to the remaining client"), After[0].Client.IsEmpty());

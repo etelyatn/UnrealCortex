@@ -257,10 +257,12 @@ _HARNESS_ENV = (("CLAUDECODE", "Claude Code"), ("OPENCODE", "OpenCode"))
 
 def _client_hello_params() -> dict:
     """Identity sent to the editor on connect, shown in the editor's Cortex status widget."""
+    # The editor compares paths by spelling only, so send the resolved path (junctions, subst drives).
+    project_path = _get_expected_project_path()
     return {
         "client": "cortex_mcp",
         "harness": next((name for var, name in _HARNESS_ENV if os.environ.get(var)), ""),
-        "project_path": _get_expected_project_path(),
+        "project_path": os.path.realpath(project_path) if project_path else "",
         "pid": os.getpid(),
     }
 
@@ -971,7 +973,7 @@ class UEConnection:
         answer to a later request, and a silent editor fails the connect instead of skipping
         the check. Raises _ProjectMismatchError to prevent operating on the wrong editor.
         """
-        if self._socket is None or not self._expected_project:
+        if self._socket is None or not (self._expected_project or self._expected_project_path):
             return
 
         response = self._send_and_receive("get_status", {})
@@ -988,7 +990,7 @@ class UEConnection:
                 f"'{self._expected_project_path}' (port {self.port}). Same project name, different "
                 f"workspace instance: check for port files copied from another instance."
             )
-        if actual_project and actual_project != self._expected_project:
+        if actual_project and self._expected_project and actual_project != self._expected_project:
             self.disconnect()
             raise _ProjectMismatchError(
                 f"Connected to editor for '{actual_project}' but expected "

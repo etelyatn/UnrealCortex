@@ -682,6 +682,32 @@ class TestProjectValidation:
         conn._validate_project()
         assert conn._socket is not None
 
+    def test_validate_project_checks_path_even_without_project_name(self):
+        """A port file without a project name must not switch off the instance check."""
+        conn = UEConnection(port=99999)
+        conn._expected_project = ""
+        conn._expected_project_path = "C:/Root/CortexSandbox/CortexSandbox.uproject"
+        conn._socket = MagicMock()
+        conn._socket.recv.return_value = (
+            b'{"success":true,"data":{"project_name":"CortexSandbox",'
+            b'"project_path":"C:/Root/CortexSandboxMirror/CortexSandbox.uproject"}}\n'
+        )
+
+        with pytest.raises(ConnectionError, match="CortexSandboxMirror"):
+            conn._validate_project()
+
+    def test_client_hello_reports_resolved_path(self, tmp_path):
+        """The editor compares spellings only, so send the resolved path (junctions, subst drives)."""
+        from cortex_mcp.tcp_client import _client_hello_params
+
+        (tmp_path / "CortexSandbox.uproject").write_text("{}", encoding="utf-8")
+        with patch.dict(os.environ, {"CORTEX_PROJECT_DIR": str(tmp_path)}), patch(
+            "cortex_mcp.tcp_client.os.path.realpath", side_effect=lambda p: p + ".resolved"
+        ):
+            params = _client_hello_params()
+
+        assert params["project_path"].endswith("CortexSandbox.uproject.resolved")
+
     def test_client_hello_params_identify_this_server(self):
         from cortex_mcp.tcp_client import _client_hello_params
 

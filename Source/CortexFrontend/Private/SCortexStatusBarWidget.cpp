@@ -268,11 +268,14 @@ void SCortexStatusBarWidget::CopyConnectionInfo() const
 	}
 
 	// Server binds to FIPv4Address::InternalLoopback (127.0.0.1) — safe to hardcode here.
+	// Forward slashes only: a backslash in the hand-built JSON would be an invalid escape.
+	FString ProjectPath = FPaths::ConvertRelativePathToFull(FPaths::GetProjectFilePath());
+	FPaths::NormalizeFilename(ProjectPath);
 	const FString Json = FString::Printf(
 		TEXT("{\"host\": \"127.0.0.1\", \"port\": %d, \"pid\": %d, \"project_path\": \"%s\"}"),
 		Core->GetServerPort(),
 		static_cast<int32>(FPlatformProcess::GetCurrentProcessId()),
-		*FPaths::ConvertRelativePathToFull(FPaths::GetProjectFilePath()));
+		*ProjectPath);
 
 	FPlatformApplicationMisc::ClipboardCopy(*Json);
 }

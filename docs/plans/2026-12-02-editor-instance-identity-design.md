@@ -21,7 +21,10 @@ copied together with a copied clone).
 ## Not done (deliberately)
 - Harness name comes from env (`CLAUDECODE`, `OPENCODE`); taking it from the MCP `initialize` `clientInfo` is
   better and harness-neutral, but needs FastMCP session plumbing.
-- A pinned port (`CORTEX_PORT`, `switch_editor`) still skips validation and does not follow an editor restart.
+- A pinned `CORTEX_PORT` still skips validation. `switch_editor` keeps validation (and only offers this instance's editors), but both pin the connection and do not follow an editor restart.
+- The editor's `CortexProjectPathsMatch` compares spelling only (slashes, case, `..`, trailing slash); it cannot
+  follow junctions or subst drives like Python's `samefile`. The MCP server therefore sends the resolved path
+  (`os.path.realpath`) in `client_hello`, so a client reaching the workspace through a junction is not flagged.
 - Fixed per-instance port ranges: rejected, tracked config is shared by clones and goes stale.
 
 ## Tests

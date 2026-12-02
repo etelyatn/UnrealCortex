@@ -28,10 +28,10 @@ private:
 	/** True when a connected client reports a .uproject other than this editor's (wrong workspace instance). */
 	bool HasMismatchedClient() const;
 
-	/** Dot color: green (running + clients), yellow (running, no clients or a client on another instance), red (down). */
+	/** Dot color: green (running + clients), yellow (running, no clients), orange (a client reports another workspace folder), red (down). */
 	FSlateColor GetDotColor() const;
 
-	/** Label: "Cortex :8742" or "Cortex" when down. */
+	/** Label: "Cortex <instance folder> :8742" or "Cortex" when down. */
 	FText GetLabelText() const;
 
 	/** Tooltip with full status description. */
