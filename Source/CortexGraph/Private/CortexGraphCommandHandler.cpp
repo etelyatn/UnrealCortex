@@ -51,6 +51,23 @@ TSharedPtr<FJsonObject> MakeNodeMappingJson(const TMap<FString, FGuid>& NodeGuid
 	return Mappings;
 }
 
+/** Deterministic client id -> planned/live position mapping, ordered so two equal runs serialize equally. */
+TSharedPtr<FJsonObject> MakeNodePositionJson(const TMap<FString, FIntPoint>& NodePositions)
+{
+	TSharedPtr<FJsonObject> Positions = MakeShared<FJsonObject>();
+	TArray<FString> ClientIds;
+	NodePositions.GetKeys(ClientIds);
+	ClientIds.Sort();
+	for (const FString& ClientId : ClientIds)
+	{
+		TSharedPtr<FJsonObject> Position = MakeShared<FJsonObject>();
+		Position->SetNumberField(TEXT("x"), NodePositions[ClientId].X);
+		Position->SetNumberField(TEXT("y"), NodePositions[ClientId].Y);
+		Positions->SetObjectField(ClientId, Position);
+	}
+	return Positions;
+}
+
 /** Durable locators of a preview or an applied patch; an unresolved identity stays absent. */
 TSharedPtr<FJsonObject> MakeLocatorsJson(
 	const FGuid& GraphGuid,
@@ -151,6 +168,11 @@ TSharedPtr<FJsonObject> MakePatchResultJson(
 {
 	TSharedPtr<FJsonObject> Data = MakePatchPhaseJson(PatchId, bChanged, bDryRun, Outcome, true);
 	Data->SetObjectField(TEXT("node_mappings"), MakeNodeMappingJson(NodeGuidByClientId));
+	Data->SetObjectField(TEXT("node_positions"), MakeNodePositionJson(Outcome.NodePositions));
+	if (Outcome.LayoutInventory.IsValid())
+	{
+		Data->SetObjectField(TEXT("layout"), Outcome.LayoutInventory);
+	}
 	Data->SetObjectField(TEXT("locators"), MakeLocatorsJson(GraphGuid, SubgraphPath, EntryNodeGuid, bHasEntryNode));
 	// A transfer publishes its bounded inventory (crossing edges, boundary mappings, dependencies and
 	// the removal set) with the compact result, so no caller has to read the durable plan.
@@ -348,6 +370,10 @@ FCortexCommandResult HandleApplyPatch(const TSharedPtr<FJsonObject>& Params)
 		Preview.bDirtyBefore = Blueprint->GetOutermost()->IsDirty();
 		Preview.bDirtyAfter = Preview.bDirtyBefore;
 		Preview.ReusedClientIds = Prepared.ReusedClientIds;
+		Preview.NodePositions = Prepared.PlannedPositions;
+		Preview.LayoutInventory = Prepared.LayoutInventory;
+		Preview.Diagnostics.Append(Prepared.PlannedDiagnostics);
+		FCortexGraphPatchOps::TrimDiagnostics(Preview.Diagnostics);
 		// A caller must learn at preview time that the locator they named is not present, so the
 		// preview carries the same provenance flag and diagnostic the apply reports.
 		Preview.bReplayedWithAbsentSource = Prepared.bReplayedWithAbsentSource;
@@ -609,7 +635,7 @@ TArray<FCortexCommandInfo> FCortexGraphCommandHandler::GetSupportedCommands() co
 			.Optional(TEXT("subgraph_path"), TEXT("string"), TEXT("Dot-separated composite subgraph path (e.g. 'BeginPlay.Inner')"))
 			.Optional(TEXT("graph_guid"), TEXT("string"), TEXT("Never accepted: addressing is graph_name/subgraph_path. A graph_guid is refused (INVALID_OPERATION for a nested read-only graph, INVALID_FIELD otherwise, GRAPH_NOT_FOUND when unknown) instead of silently targeting the default graph"))
 			.Optional(TEXT("position"), TEXT("object"), TEXT("Optional node placement coordinates {x, y}; exclusive with placement"))
-			.Optional(TEXT("placement"), TEXT("object"), TEXT("Optional placement relative to an anchor node: {relative_to: node_id or node_guid of the anchor, side: left|right|above|below, gap?: pixels (default 80)}. The node is placed beside the anchor's body (estimated size, as auto_layout measures it), aligned with its top edge (left/right) or left edge (above/below). Exclusive with position; an unknown anchor fails with NODE_NOT_FOUND and adds nothing"))
+			.Optional(TEXT("placement"), TEXT("object"), TEXT("Optional placement relative to an anchor node: {relative_to: node_id or node_guid of the anchor, side: left|right|above|below, gap?: pixels (default 80), offset?: {x,y} pixels applied after the side placement}. The node is placed beside the anchor's body (estimated size, as auto_layout measures it), aligned with its top edge (left/right) or left edge (above/below). Exclusive with position; an unknown anchor fails with NODE_NOT_FOUND and adds nothing"))
 			.Optional(TEXT("params"), TEXT("object"), TEXT("Node-specific creation parameters")).RollbackSafe(),
 		FCortexCommandInfo{ TEXT("describe_node"), TEXT("Return the typed construction contract for a supported node class") }
 			.Required(TEXT("node_class"), TEXT("string"), TEXT("Node class to describe"))
@@ -690,7 +716,8 @@ TArray<FCortexCommandInfo> FCortexGraphCommandHandler::GetSupportedCommands() co
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Full asset path to the Blueprint asset"))
 			.Optional(TEXT("graph_name"), TEXT("string"), TEXT("Specific graph to layout"))
 			.Optional(TEXT("subgraph_path"), TEXT("string"), TEXT("Dot-separated composite child path; requires graph_name"))
-			.Optional(TEXT("mode"), TEXT("string"), TEXT("full (default) repositions all nodes; incremental positions only nodes at (0,0), reserving established bodies without moving them"))
+			.Optional(TEXT("mode"), TEXT("string"), TEXT("full (default) repositions all nodes; incremental positions only nodes at (0,0), or exactly node_ids when that target set is given, reserving established bodies without moving them"))
+			.Optional(TEXT("node_ids"), TEXT("array"), TEXT("Incremental only: non-empty explicit target set of node ids or node_guids. Exactly these nodes are movable; every other node is a reserved body, including a legitimate node at (0,0). Targets with established neighbours are anchored to them instead of a fresh full-graph layout. Unknown or ambiguous ids are refused"))
 			.Optional(TEXT("horizontal_spacing"), TEXT("number"), TEXT("Horizontal body clearance in graph pixels (default: 80)"))
 			.Optional(TEXT("vertical_spacing"), TEXT("number"), TEXT("Vertical body clearance in graph pixels (default: 40)")),
 		FCortexCommandInfo{ TEXT("apply_patch"), TEXT("Preview or apply one typed graph patch as a single verified transaction: reversible mutation, one target compile, authoritative readback and optional explicit persistence. Two mutually exclusive shells share the envelope: the authoring shell (nodes/connections/pin_updates) and the migration shell, which publishes replace_entry (replaces a stale inherited implementation entry while preserving the downstream body), copy_subgraph / move_subgraph (bounded same-asset transfer of a selected node set between two graphs with explicit boundary mappings and both-graph recovery), prune_island (removes only the uniquely owned execution island of one entry, preserving every shared node and every retained-consumer link, with a published partition) and retire_entries (retires a reviewed set of obsolete event entries: an inherited unbound override event; a Widget lifecycle override (Construct/PreConstruct/Destruct/OnInitialized) whose Blueprint parent is a native widget class that owns the lifecycle hook; a component-bound delegate event whose component property, delegate property and generated binding function all resolve with no ambiguous duplicate binding and no in-asset reference; or an unreferenced custom event with no in-asset caller and call_in_editor=false. A component-bound or custom-event plan publishes requires_compile=true because its generated component delegate binding and generated function are cleared only by a successful compile, and an admitted additional node the compiler consumes (a macro instance, a latent call or a delegate node) does the same) and replace_call_output (reconnects the reviewed consumer edges of an in-use orphaned call output to the call's current output of the same canonical type: the preview publishes the exact consumer inventory, the apply requires the caller's exact echo of it, breaks only the reviewed old links, demands a direct schema make for each replacement edge, removes the now-unlinked orphan pin and never reconstructs the call node; it is repair-eligible on a compile-invalid Blueprint) and replace_interface (moves a Blueprint from an old interface to a new one: the graphs of the mapped function-style functions are adopted by a new description of the new interface so every body node keeps its GUID, each stale entry/terminator is replaced through the replace_entry path, and the old description and its unimplemented stubs are removed; one transaction, one compile, journaled recovery; it refuses a missing function_map entry, an incomplete pin_map, an in-asset caller of the old interface and a derived Blueprint override of a mapped function) and retarget_calls (re-points every message, typed call and cast to an old owner's function in one asset at a new owner's function: the preview publishes the per-site pin and link inventory with a validation_hash, the apply requires the caller's exact echo of it and refuses a missing, extra or re-linked site before anything mutates, never uses BREAK_OTHERS, verifies the exact node set and links natively and restores every touched node on failure). Standalone command: it cannot run inside a rollback-enabled batch because an outer batch cannot undo its compile or save boundary. Limits: max_nodes=64, max_edges=256, max_client_id_length=32, max_request_size_bytes=65536, max_scanned_nodes=2048.") }
@@ -698,7 +725,8 @@ TArray<FCortexCommandInfo> FCortexGraphCommandHandler::GetSupportedCommands() co
 			.Optional(TEXT("target"), TEXT("object"), TEXT("Target locator: graph_ref with a canonical graph_guid (plus optional subgraph_path) or implementation with owner_class and function_name. Required by an authoring request and by replace_entry; copy_subgraph / move_subgraph, prune_island, retire_entries, replace_call_output, replace_interface and retarget_calls address their graphs through migration and must not carry target."))
 			.Required(TEXT("patch_id"), TEXT("string"), TEXT("Caller-generated UUID that deterministically derives the identity of every new node"))
 			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Stale-write guard copied from graph.get_authoring_context: graph_authoring_version 1 plus graph_authoring_hash, package_saved_hash, is_dirty, dirty_epoch and not_ready"))
-			.Optional(TEXT("nodes"), TEXT("array"), TEXT("Authoring shell only: nodes to create or select, each with client_id, node_class, optional params, tagged defaults and position. node_class accepts a canonical class path or a family identifier. Supported families: CallFunction, VariableGet, VariableSet, Self, DynamicCast, ConstructObject, Event, PropertyAccess. A CallFunction with call_kind interface_message, like the K2Node_Message (Message) family with function_name and optional owner_class, creates a message node for an interface function. Required for an authoring request (migration absent) and absent or empty for a migration request."))
+			.Optional(TEXT("nodes"), TEXT("array"), TEXT("Authoring shell only: nodes to create or select, each with client_id, node_class, optional params, tagged defaults, position, or placement {relative_to, side, gap?, offset?}. placement.relative_to accepts a client_id of this patch (including a later one), an existing node_id/node_guid, or the reserved entry/result/parent_call locator; placements resolve in dependency order and a cycle is refused. A node with neither position nor placement is placed from its planned links: an exec insertion between its neighbours, a pure source left of its consumer, otherwise beside its single neighbour. position and placement are mutually exclusive. node_class accepts a canonical class path or a family identifier. Supported families: CallFunction, VariableGet, VariableSet, Self, DynamicCast, ConstructObject, Event, PropertyAccess. A CallFunction with call_kind interface_message, like the K2Node_Message (Message) family with function_name and optional owner_class, creates a message node for an interface function. Required for an authoring request (migration absent) and absent or empty for a migration request. The result publishes node_positions for every planned identity and UNPLACED_NODE diagnostics for created nodes that could not be anchored."))
+			.Optional(TEXT("layout"), TEXT("object"), TEXT("Authoring shell only: {make_room?: boolean}. With make_room=true, an auto-placed exec insertion that does not fit shifts the established downstream exec closure of its successor (and any established body that would overlap a shifted body) right by the needed width; the preview and apply results list the shifted nodes under layout.shifted_nodes. Default false: established nodes never move"))
 			.Optional(TEXT("connections"), TEXT("array"), TEXT("Authoring shell only: edges between planned client ids or existing node GUIDs: from and to each carry client_id, node_guid, entry, result or parent_call, plus pin. entry is the implementation entry node; result is the single function result node and parent_call the single parent-call node (the engine inserts one between entry and result for a BlueprintCallable override) of a function implementation target; both are planned exactly as the apply builds the graph, are refused when the graph has none or several (address those by node_guid) and are reserved as client_id for such targets. Required for an authoring request and absent or empty for a migration request."))
 			.Optional(TEXT("disconnect"), TEXT("array"), TEXT("Authoring shell only: links to remove before any connection runs, each {from, to} with the same endpoint forms as connections (client_id, node_guid, entry, result or parent_call, plus pin); from is the output pin, to the input pin. Removing the default entry -> result link (or entry -> parent_call link of a BlueprintCallable override) of a new function implementation and connecting the entry to the first node can happen in one apply. A link that does not exist is refused at preview, except in an idempotent replay. Absent or empty for a migration request."))
 			.Optional(TEXT("pin_updates"), TEXT("array"), TEXT("Authoring shell only: existing input pin defaults to rewrite, each with node_guid, pin and a tagged default. Absent or empty for a migration request."))

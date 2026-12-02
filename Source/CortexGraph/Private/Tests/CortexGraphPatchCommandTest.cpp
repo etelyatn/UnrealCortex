@@ -1025,7 +1025,7 @@ bool FCortexGraphPatchCommandSchemaTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("required envelope fields"), FString::Join(ParamNames(*ApplyPatch, true), TEXT(",")),
 		FString(TEXT("asset_path,patch_id,expected_fingerprint")));
 	TestEqual(TEXT("optional envelope fields"), FString::Join(ParamNames(*ApplyPatch, false), TEXT(",")),
-		FString(TEXT("target,nodes,connections,disconnect,pin_updates,migration,dry_run,compile,save,allow_noop,expected_validation_hash")));
+		FString(TEXT("target,nodes,layout,connections,disconnect,pin_updates,migration,dry_run,compile,save,allow_noop,expected_validation_hash")));
 	TestFalse(TEXT("apply_patch never opts into the rollback-safe contract"),
 		ApplyPatch->bRollbackSafe);
 	TestTrue(TEXT("the published description declares the batch restriction"),

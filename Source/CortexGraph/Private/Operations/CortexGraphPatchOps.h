@@ -50,6 +50,12 @@ struct FCortexGraphPreparedPatch
 	bool bFullyReused = false;
 	TArray<FString> PlannedNodeIds;
 	TArray<FString> PlannedConnectionKeys;
+	/** Planned final position of every authoring identity (created and reused), before any mutation. */
+	TMap<FString, FIntPoint> PlannedPositions;
+	/** Bounded `layout` inventory published with the preview and apply result. */
+	TSharedPtr<FJsonObject> LayoutInventory;
+	/** Authoring diagnostics planned before mutation (for example UNPLACED_NODE). */
+	TArray<FString> PlannedDiagnostics;
 	/**
 	 * Durable `replace_entry` plan when the request selected the migration shell. It carries only
 	 * names, GUIDs and canonical descriptors, so apply, readback and recovery rebuild every pointer.
@@ -186,6 +192,10 @@ struct FCortexGraphPatchOutcome
 	 */
 	TSharedPtr<FJsonObject> RetargetInventory;
 	TArray<FString> Diagnostics;
+	/** Final position of every planned authoring identity: the resolved plan at preview, live positions after apply. */
+	TMap<FString, FIntPoint> NodePositions;
+	/** Bounded `layout` inventory: make_room, shifted_nodes and unplaced_nodes. */
+	TSharedPtr<FJsonObject> LayoutInventory;
 	FCortexGraphPatchLocators Locators;
 };
 
