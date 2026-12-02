@@ -50,6 +50,8 @@ public:
 	 * Serialize pin to JSON.
 	 * bDetailed: if true, includes is_connected and default_value fields.
 	 * bCompact: if true (and bDetailed is true), omits false is_connected and empty default_value/default_text_value.
+	 * Detailed output adds effective_default for an unconnected input whose default_value is empty but whose
+	 * compiled value is a known literal (for example "0.0" for a promotable operator's real operand).
 	 *   Default is false to preserve existing call sites (e.g. AddNode, pin text tests).
 	 *   MCP commands (GetNode) pass bCompact explicitly based on the user-supplied compact param (default true).
 	 */

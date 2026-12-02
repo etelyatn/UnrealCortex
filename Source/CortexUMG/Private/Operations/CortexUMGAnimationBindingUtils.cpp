@@ -38,8 +38,6 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Widget.h"
 #include "Components/PanelSlot.h"
-#include "K2Node_CustomEvent.h"
-#include "K2Node_Event.h"
 
 namespace
 {
@@ -473,24 +471,7 @@ namespace CortexUMGAnimationBindingUtils
                     for (int32 k = 0; k < KeyNum; ++k)
                     {
                         int32 Frame = Times[k].Value;
-                        FString FuncName;
-#if WITH_EDITORONLY_DATA
-                        if (Values[k].WeakEndpoint.IsValid())
-                        {
-                            if (UK2Node_CustomEvent* CustomEv = Cast<UK2Node_CustomEvent>(Values[k].WeakEndpoint.Get()))
-                            {
-                                FuncName = CustomEv->CustomFunctionName.ToString();
-                            }
-                            else if (UK2Node_Event* EvNode = Cast<UK2Node_Event>(Values[k].WeakEndpoint.Get()))
-                            {
-                                FuncName = EvNode->EventReference.GetMemberName().ToString();
-                            }
-                        }
-#endif
-                        if (FuncName.IsEmpty() && Values[k].Ptrs.Function)
-                        {
-                            FuncName = Values[k].Ptrs.Function->GetName();
-                        }
+                        FString FuncName = CortexUMGAnimationTrackUtils::DescribeEventEndpoint(Values[k]);
                         FString PropPath = Values[k].Ptrs.BoundObjectProperty.ToString();
                         Ar << Frame;
                         Ar << FuncName;
