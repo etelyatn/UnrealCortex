@@ -593,6 +593,9 @@ bool FCortexUMGTreeBoundsOversizedCombinedReadTest::RunTest(const FString& Param
 			Oversized.Data->TryGetBoolField(TEXT("reader_complete"), bReaderComplete));
 	TestFalse(TEXT("oversized refusal is incomplete"), bReaderComplete);
 	TestTrue(TEXT("oversized refusal retains asset_path"), Oversized.Data->HasField(TEXT("asset_path")));
+	FString Hint;
+	TestTrue(TEXT("oversized refusal names out_path"),
+		Oversized.Data->TryGetStringField(TEXT("hint"), Hint) && Hint.Contains(TEXT("out_path")));
 	TestFalse(TEXT("oversized refusal never claims a complete tree"),
 			  Oversized.Data->HasField(TEXT("tree_complete")) && Oversized.Data->GetBoolField(TEXT("tree_complete")));
 	return true;
