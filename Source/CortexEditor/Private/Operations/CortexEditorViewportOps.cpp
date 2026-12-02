@@ -54,21 +54,117 @@ TSharedPtr<IAssetViewport> GetActiveAssetViewport()
 	return LevelEditorModule->GetFirstActiveViewport();
 }
 
-/** output_path when given, otherwise a timestamped PNG under Saved/CortexScreenshots. */
-FString ResolveCaptureOutputPath(const TSharedPtr<FJsonObject>& Params, const TCHAR* DefaultPrefix)
+bool IsDriveRelativeOutputPath(const FString& Path)
 {
-	FString OutputPath;
-	if (Params.IsValid())
+	return Path.Len() >= 2
+		&& FChar::IsAlpha(Path[0])
+		&& Path[1] == TEXT(':')
+		&& (Path.Len() == 2 || (Path[2] != TEXT('/') && Path[2] != TEXT('\\')));
+}
+
+/**
+ * Resolves output_path when provided (relative paths against FPaths::ProjectDir(), arbitrary absolute paths allowed),
+ * otherwise produces a timestamped PNG under ProjectSavedDir()/CortexScreenshots.
+ */
+bool ResolveCaptureOutputPath(
+	const TSharedPtr<FJsonObject>& Params,
+	const TCHAR* DefaultPrefix,
+	FString& OutPath,
+	FCortexCommandResult& OutError)
+{
+	if (Params.IsValid() && Params->HasField(TEXT("output_path")))
 	{
-		Params->TryGetStringField(TEXT("output_path"), OutputPath);
+		const TSharedPtr<FJsonValue> OutputPathValue = Params->TryGetField(TEXT("output_path"));
+		if (!OutputPathValue.IsValid() || OutputPathValue->Type != EJson::String)
+		{
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				TEXT("output_path must be a string"));
+			return false;
+		}
+
+		const FString RequestedPath = OutputPathValue->AsString();
+		if (!RequestedPath.IsEmpty())
+		{
+			FString Trimmed = RequestedPath;
+			Trimmed.TrimStartAndEndInline();
+			if (Trimmed.IsEmpty())
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					TEXT("output_path must not be whitespace-only"));
+				return false;
+			}
+			if (Trimmed.EndsWith(TEXT("/")) || Trimmed.EndsWith(TEXT("\\")))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("output_path must include a file name: %s"), *RequestedPath));
+				return false;
+			}
+
+			FString Normalized = Trimmed;
+			FPaths::NormalizeFilename(Normalized);
+			if (IsDriveRelativeOutputPath(Normalized))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("Drive-relative output_path is not allowed: %s"), *RequestedPath));
+				return false;
+			}
+			const FString LeafName = FPaths::GetCleanFilename(Normalized);
+			if (LeafName.IsEmpty() || LeafName == TEXT(".") || LeafName == TEXT(".."))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("output_path must include a file name: %s"), *RequestedPath));
+				return false;
+			}
+
+			FString ProjectDirPrefix = FPaths::ProjectDir();
+			FPaths::NormalizeFilename(ProjectDirPrefix);
+			if (!ProjectDirPrefix.IsEmpty() && !ProjectDirPrefix.EndsWith(TEXT("/")))
+			{
+				ProjectDirPrefix += TEXT("/");
+			}
+			// Engine helpers such as FPaths::ProjectSavedDir() already prepend FPaths::ProjectDir(), which can itself be BaseDir-relative.
+			const bool bAlreadyProjectPrefixed =
+				!ProjectDirPrefix.IsEmpty()
+				&& FPaths::IsRelative(ProjectDirPrefix)
+				&& Normalized.StartsWith(ProjectDirPrefix, ESearchCase::CaseSensitive);
+
+			FString Resolved = (FPaths::IsRelative(Normalized) && !bAlreadyProjectPrefixed)
+				? FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), Normalized))
+				: FPaths::ConvertRelativePathToFull(Normalized);
+			FPaths::NormalizeFilename(Resolved);
+			if (!FPaths::CollapseRelativeDirectories(Resolved))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("output_path could not be normalized: %s"), *RequestedPath));
+				return false;
+			}
+			FPaths::RemoveDuplicateSlashes(Resolved);
+
+			if (FPaths::GetCleanFilename(Resolved).IsEmpty() || IFileManager::Get().DirectoryExists(*Resolved))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("output_path must be a file path, not a directory: %s"), *RequestedPath));
+				return false;
+			}
+
+			OutPath = Resolved;
+			return true;
+		}
 	}
-	if (OutputPath.IsEmpty())
-	{
-		const FString Dir = FPaths::ProjectSavedDir() / TEXT("CortexScreenshots");
-		IFileManager::Get().MakeDirectory(*Dir, true);
-		OutputPath = Dir / FString::Printf(TEXT("%s_%s.png"), DefaultPrefix, *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
-	}
-	return OutputPath;
+
+	const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("CortexScreenshots"));
+	OutPath = Dir / FString::Printf(TEXT("%s_%s.png"), DefaultPrefix, *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+	FPaths::NormalizeFilename(OutPath);
+	FPaths::CollapseRelativeDirectories(OutPath);
+	FPaths::RemoveDuplicateSlashes(OutPath);
+	return true;
 }
 
 /**
@@ -89,6 +185,12 @@ bool WriteOpaquePng(TArray<FColor>& Pixels, const FIntPoint Size, const FString&
 	{
 		OutError = TEXT("Failed to encode PNG");
 		return false;
+	}
+
+	const FString ParentDir = FPaths::GetPath(OutputPath);
+	if (!ParentDir.IsEmpty())
+	{
+		IFileManager::Get().MakeDirectory(*ParentDir, true);
 	}
 
 	const TArray64<uint8>& Compressed = PngWrapper->GetCompressed();
@@ -272,7 +374,7 @@ bool ParseScreenshotSource(const FString& Name, ECortexScreenshotSource& OutSour
  * Captures the PIE viewport (selected-viewport and new-window PIE alike: GetPIEViewport covers both) through Slate,
  * so UMG is part of the image. The PIE game camera's pose is not known here, so it is reported as unavailable.
  */
-FCortexCommandResult CapturePIEViewport(const TSharedPtr<FJsonObject>& Params)
+FCortexCommandResult CapturePIEViewport(const FString& OutputPath)
 {
 	if (!FSlateApplication::IsInitialized() || !FApp::CanEverRender())
 	{
@@ -306,7 +408,6 @@ FCortexCommandResult CapturePIEViewport(const TSharedPtr<FJsonObject>& Params)
 
 	const FIntPoint Size(CapturedSize.X, CapturedSize.Y);
 	Pixels.SetNum(Size.X * Size.Y);
-	const FString OutputPath = ResolveCaptureOutputPath(Params, TEXT("cortex"));
 	FString WriteError;
 	if (!WriteOpaquePng(Pixels, Size, OutputPath, WriteError))
 	{
@@ -314,7 +415,7 @@ FCortexCommandResult CapturePIEViewport(const TSharedPtr<FJsonObject>& Params)
 	}
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-	Data->SetStringField(TEXT("path"), FPaths::ConvertRelativePathToFull(OutputPath));
+	Data->SetStringField(TEXT("path"), OutputPath);
 	Data->SetNumberField(TEXT("width"), Size.X);
 	Data->SetNumberField(TEXT("height"), Size.Y);
 	Data->SetNumberField(TEXT("file_size_bytes"), static_cast<double>(IFileManager::Get().FileSize(*OutputPath)));
@@ -422,13 +523,21 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPt
 			CortexErrorCodes::PIENotActive,
 			TEXT("source=pie requires a running PIE session (not Simulate-In-Editor). Call start_pie first."));
 	}
+
+	FString OutputPath;
+	FCortexCommandResult PathError;
+	if (!ResolveCaptureOutputPath(Params, TEXT("cortex"), OutputPath, PathError))
+	{
+		return PathError;
+	}
+
 	// auto: the PIE viewport (UI included) while PIE plays. When the Slate capture is unavailable (a process that cannot
 	// render Slate windows, a minimized or hidden window, a background tab, a modal dialog) the previous scene-only viewport
 	// readback below is kept; the response reports which source was read and whether UI is in the image. An explicit
 	// source=pie keeps its refusal.
 	if (bPIERunning && (Source == ECortexScreenshotSource::PIE || Source == ECortexScreenshotSource::Auto))
 	{
-		FCortexCommandResult PIEResult = CapturePIEViewport(Params);
+		FCortexCommandResult PIEResult = CapturePIEViewport(OutputPath);
 		if (PIEResult.bSuccess || Source == ECortexScreenshotSource::PIE)
 		{
 			return PIEResult;
@@ -444,8 +553,6 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPt
 			CortexErrorCodes::ViewportNotFound,
 			TEXT("No active editor viewport found"));
 	}
-
-	const FString OutputPath = ResolveCaptureOutputPath(Params, TEXT("cortex"));
 
 	FViewport* ActiveViewport = Viewport->GetActiveViewport();
 	const FIntPoint Size = ActiveViewport->GetSizeXY();
@@ -496,7 +603,7 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPt
 	const bool bActiveGameViewport = ActiveViewport->IsPlayInEditorViewport();
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-	Data->SetStringField(TEXT("path"), FPaths::ConvertRelativePathToFull(OutputPath));
+	Data->SetStringField(TEXT("path"), OutputPath);
 	Data->SetNumberField(TEXT("width"), Size.X);
 	Data->SetNumberField(TEXT("height"), Size.Y);
 	Data->SetNumberField(TEXT("file_size_bytes"), static_cast<double>(IFileManager::Get().FileSize(*OutputPath)));
@@ -964,6 +1071,14 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureEditorPanel(const TSharedP
 	{
 		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("panel 'editor' requires asset_path"));
 	}
+
+	FString OutputPath;
+	FCortexCommandResult PathError;
+	if (!ResolveCaptureOutputPath(Params, TEXT("cortex_panel"), OutputPath, PathError))
+	{
+		return PathError;
+	}
+
 	if (!FSlateApplication::IsInitialized() || !FApp::CanEverRender())
 	{
 		return FCortexCommandRouter::Error(CortexErrorCodes::EditorNotAvailable,
@@ -1089,7 +1204,6 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureEditorPanel(const TSharedP
 	{
 		return ReadbackError;
 	}
-	const FString OutputPath = ResolveCaptureOutputPath(Params, TEXT("cortex_panel"));
 
 	const FIntPoint Size(CapturedSize.X, CapturedSize.Y);
 	Pixels.SetNum(Size.X * Size.Y);
@@ -1100,7 +1214,7 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureEditorPanel(const TSharedP
 	}
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-	Data->SetStringField(TEXT("path"), FPaths::ConvertRelativePathToFull(OutputPath));
+	Data->SetStringField(TEXT("path"), OutputPath);
 	Data->SetNumberField(TEXT("width"), Size.X);
 	Data->SetNumberField(TEXT("height"), Size.Y);
 	Data->SetNumberField(TEXT("file_size_bytes"), static_cast<double>(IFileManager::Get().FileSize(*OutputPath)));

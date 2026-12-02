@@ -202,12 +202,12 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 		FCortexCommandInfo{ TEXT("inject_input_sequence"), TEXT("Execute timed input sequence") }
 			.Required(TEXT("steps"), TEXT("array"), TEXT("Timed input steps to execute")),
 		FCortexCommandInfo{ TEXT("capture_screenshot"), TEXT("Capture a viewport to PNG with explicit camera provenance. PIE source reads the PIE viewport through Slate, so UMG is included (includes_ui true); editor source redraws the active level viewport, scene only (includes_ui false)") }
-			.Optional(TEXT("output_path"), TEXT("string"), TEXT("Optional screenshot output path"))
+			.Optional(TEXT("output_path"), TEXT("string"), TEXT("PNG path; relative paths resolve against the project directory (default Saved/CortexScreenshots/cortex_<timestamp>.png)"))
 			.Optional(TEXT("source"), TEXT("string"), TEXT("auto (default; the PIE viewport while PIE plays, else the active level viewport; falls back to the scene-only readback, source editor, when the Slate capture is unavailable), editor (active level viewport, scene only), or pie (PIE viewport, UI included; PIE_NOT_ACTIVE without PIE or during Simulate-In-Editor; no fallback). The response reports source and includes_ui")),
 		FCortexCommandInfo{ TEXT("capture_editor_panel"), TEXT("Render an Editor panel to PNG through Slate (no OS screen-capture permission): an asset editor, its Details panel or graph, or a top-level window") }
 			.Optional(TEXT("asset_path"), TEXT("string"), TEXT("Asset whose editor is opened or focused and captured; maps are refused. Without it the active top-level window (main frame when the editor is in the background) is the root"))
 			.Optional(TEXT("panel"), TEXT("string"), TEXT("editor (default with asset_path; asset editor tab content), window (default without; whole top-level window), details (largest visible Details panel), graph (largest visible graph editor)"))
-			.Optional(TEXT("output_path"), TEXT("string"), TEXT("PNG path; default Saved/CortexScreenshots/cortex_panel_<timestamp>.png"))
+			.Optional(TEXT("output_path"), TEXT("string"), TEXT("PNG path; relative paths resolve against the project directory (default Saved/CortexScreenshots/cortex_panel_<timestamp>.png)"))
 			.StrictParams(),
 		FCortexCommandInfo{ TEXT("get_viewport_info"), TEXT("Get viewport state") },
 		FCortexCommandInfo{ TEXT("set_viewport_camera"), TEXT("Position editor viewport camera; possessed PIE requires explicit transient override") }
