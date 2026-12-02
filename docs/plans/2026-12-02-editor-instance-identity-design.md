@@ -20,7 +20,10 @@ copied together with a copied clone).
 
 ## Not done (deliberately)
 - Harness name comes from env (`CLAUDECODE`, `OPENCODE`); taking it from the MCP `initialize` `clientInfo` is
-  better and harness-neutral, but needs FastMCP session plumbing.
+  better and harness-neutral, but needs FastMCP session plumbing. Checked 2026-12-02: a real MCP server
+  launched by Claude Code (`claude.exe` -> `uv` -> `cortex-mcp.exe` -> `python.exe`) has `CLAUDECODE=1` at every
+  step. Not checked: whether OpenCode sets `OPENCODE` for its MCP subprocesses; if it does not, that client
+  shows no harness name (client and folder still show).
 - A pinned `CORTEX_PORT` still skips validation. `switch_editor` keeps validation (and only offers this instance's editors), but both pin the connection and do not follow an editor restart.
 - The editor's `CortexProjectPathsMatch` compares spelling only (slashes, case, `..`, trailing slash); it cannot
   follow junctions or subst drives like Python's `samefile`. The MCP server therefore sends the resolved path
