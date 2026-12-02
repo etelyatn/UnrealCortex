@@ -2,6 +2,7 @@
 
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
+#include "Operations/CortexGraphPatchPlacement.h"
 #include "Operations/CortexGraphPatchState.h"
 #include "CortexGraphTestContentRoot.h"
 #include "EdGraph/EdGraph.h"
@@ -359,6 +360,30 @@ namespace CortexGraphIssue315Test
 		return false;
 	}
 
+	inline UEdGraph* Issue315MakePlanningGraph(UBlueprint* Outer)
+	{
+		UEdGraph* Graph = NewObject<UEdGraph>(Outer, NAME_None, RF_Transient);
+		Graph->Schema = UEdGraphSchema_K2::StaticClass();
+		return Graph;
+	}
+
+	inline UK2Node_IfThenElse* Issue315AddPlannedBranch(UEdGraph* Graph)
+	{
+		UK2Node_IfThenElse* Node = NewObject<UK2Node_IfThenElse>(Graph);
+		Node->CreateNewGuid();
+		Node->AllocateDefaultPins();
+		Graph->AddNode(Node, false, false);
+		return Node;
+	}
+
+	inline TSharedPtr<FJsonObject> Issue315EntryEndpoint(const TCHAR* Pin)
+	{
+		TSharedPtr<FJsonObject> Endpoint = MakeShared<FJsonObject>();
+		Endpoint->SetBoolField(TEXT("entry"), true);
+		Endpoint->SetStringField(TEXT("pin"), Pin);
+		return Endpoint;
+	}
+
 	/** Branch + pure getter inserted between an established event and an established print call. */
 	inline TSharedPtr<FJsonObject> Issue315InsertionRequest(
 		UBlueprint* Blueprint, UEdGraph* Graph, const FString& PatchId,
@@ -690,6 +715,15 @@ bool FCortexGraphIssue315MakeRoomTest::RunTest(const FString& Parameters)
 			TestFalse(TEXT("the control branch still avoids the established successor"),
 				Issue315Overlaps(Issue315Position(ControlBranch), Issue315MeasureBody(ControlBranch),
 					Issue315Position(ControlPrint), Issue315MeasureBody(ControlPrint)));
+			UEdGraphNode* ControlGetter = Issue315MappedNode(ControlFixture.Blueprint, ControlApplied, TEXT("condition"));
+			if (TestNotNull(TEXT("the control getter exists"), ControlGetter))
+			{
+				TestTrue(TEXT("the getter stays left of the branch's final position"),
+					ControlGetter->NodePosX + Issue315MeasureBody(ControlGetter).X <= ControlBranch->NodePosX);
+				TestTrue(TEXT("the getter follows the branch after its collision move"),
+					FMath::Abs(ControlGetter->NodePosY - ControlBranch->NodePosY)
+						<= Issue315MeasureBody(ControlGetter).Y + 80);
+			}
 		}
 	}
 
@@ -925,6 +959,189 @@ bool FCortexGraphIssue315UnplacedDiagnosticTest::RunTest(const FString& Paramete
 	{
 		TestEqual(TEXT("the unplaced node keeps x"), Live->NodePosX, 0);
 		TestEqual(TEXT("the unplaced node keeps y"), Live->NodePosY, 0);
+	}
+
+	Issue315Cleanup(Fixture);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphIssue315ReservedLocatorMakeRoomTest,
+	"Cortex.Graph.Issue315.Placement.MakeRoomReservedLocators",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphIssue315ReservedLocatorMakeRoomTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphIssue315Test;
+
+	FIssue315Fixture Fixture;
+	if (!Issue315CreateFixture(*this, TEXT("BP_Issue315ReservedShift"), Fixture)) { Issue315Cleanup(Fixture); return false; }
+	UK2Node_CallFunction* LiveEntry = Issue315AddPrint(Fixture.Graph, 0, 6900);
+	UK2Node_CallFunction* LiveResult = Issue315AddPrint(Fixture.Graph, 350, 6900);
+	Issue315Link(LiveEntry, TEXT("then"), LiveResult, TEXT("execute"));
+
+	UEdGraph* Planning = Issue315MakePlanningGraph(Fixture.Blueprint);
+	UK2Node_IfThenElse* Branch = Issue315AddPlannedBranch(Planning);
+	auto MakeClone = [Planning](UK2Node_CallFunction* Live)
+	{
+		UK2Node_CallFunction* Clone = NewObject<UK2Node_CallFunction>(Planning);
+		Clone->FunctionReference = Live->FunctionReference;
+		Clone->CreateNewGuid();
+		Clone->NodeGuid = Live->NodeGuid;
+		Clone->NodePosX = Live->NodePosX;
+		Clone->NodePosY = Live->NodePosY;
+		Clone->AllocateDefaultPins();
+		Planning->AddNode(Clone, false, false);
+		return Clone;
+	};
+	UK2Node_CallFunction* EntryClone = MakeClone(LiveEntry);
+	UK2Node_CallFunction* ResultClone = MakeClone(LiveResult);
+	TMap<FString, UEdGraphNode*> Reserved;
+	Reserved.Add(TEXT("entry"), EntryClone);
+	Reserved.Add(TEXT("result"), ResultClone);
+
+	FCortexPatchPlacementNode Node;
+	Node.ClientId = TEXT("branch");
+	Node.PlannedNode = Branch;
+	Node.bCreated = true;
+	const TArray<FCortexPatchPlacementNode> Nodes = { Node };
+	const TArray<FCortexPatchPlacementEdge> Connections = {
+		{ TEXT("entry"), TEXT("then"), TEXT("branch"), TEXT("execute"), true },
+		{ TEXT("branch"), TEXT("then"), TEXT("result"), TEXT("execute"), true }
+	};
+	const TArray<FCortexPatchPlacementEdge> Disconnects = {
+		{ TEXT("entry"), TEXT("then"), TEXT("result"), TEXT("execute"), true }
+	};
+	FCortexPatchLayoutPlan Plan;
+	FCortexCommandResult Error;
+	if (!TestTrue(TEXT("the reserved-locator plan succeeds"), FCortexGraphPatchPlacement::Plan(
+		Fixture.Graph, Reserved, Nodes, Connections, Disconnects, true, Plan, Error)))
+	{
+		Issue315Cleanup(Fixture);
+		return false;
+	}
+	TestEqual(TEXT("one established node is shifted exactly once"), Plan.Shifts.Num(), 1);
+	if (Plan.Shifts.Num() == 1)
+	{
+		TestTrue(TEXT("the shifted node is the live successor"), Plan.Shifts[0].NodeGuid == LiveResult->NodeGuid);
+		TestEqual(TEXT("the shift starts at the live position"), Plan.Shifts[0].From.X, 350);
+		TestTrue(TEXT("the shift moves the successor right"), Plan.Shifts[0].To.X > 350);
+	}
+	const FIntPoint* BranchPosition = Plan.Positions.Find(TEXT("branch"));
+	if (TestNotNull(TEXT("the branch is positioned"), BranchPosition))
+	{
+		TestEqual(TEXT("the branch sits after the live entry"),
+			BranchPosition->X, LiveEntry->NodePosX + Issue315MeasureBody(LiveEntry).X + 80);
+		TestEqual(TEXT("the branch keeps the entry row"), BranchPosition->Y, 6900);
+	}
+
+	Issue315Cleanup(Fixture);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphIssue315ExecOrderIndependenceTest,
+	"Cortex.Graph.Issue315.Placement.ExecOrderIndependence",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphIssue315ExecOrderIndependenceTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphIssue315Test;
+
+	FIssue315Fixture Fixture;
+	if (!Issue315CreateFixture(*this, TEXT("BP_Issue315ExecOrder"), Fixture)) { Issue315Cleanup(Fixture); return false; }
+	UK2Node_CallFunction* LiveA = Issue315AddPrint(Fixture.Graph, 0, 6900);
+	UK2Node_CallFunction* LiveC = Issue315AddPrint(Fixture.Graph, 3000, 6900);
+
+	UEdGraph* Planning = Issue315MakePlanningGraph(Fixture.Blueprint);
+	UK2Node_IfThenElse* First = Issue315AddPlannedBranch(Planning);
+	UK2Node_IfThenElse* Second = Issue315AddPlannedBranch(Planning);
+
+	FCortexPatchPlacementNode SecondRequest;
+	SecondRequest.ClientId = TEXT("second");
+	SecondRequest.PlannedNode = Second;
+	SecondRequest.bCreated = true;
+	FCortexPatchPlacementNode FirstRequest;
+	FirstRequest.ClientId = TEXT("first");
+	FirstRequest.PlannedNode = First;
+	FirstRequest.bCreated = true;
+	// The dependent exec node is listed before its created predecessor on purpose.
+	const TArray<FCortexPatchPlacementNode> Nodes = { SecondRequest, FirstRequest };
+	const TArray<FCortexPatchPlacementEdge> Connections = {
+		{ LiveA->NodeGuid.ToString(), TEXT("then"), TEXT("first"), TEXT("execute"), true },
+		{ TEXT("first"), TEXT("then"), TEXT("second"), TEXT("execute"), true },
+		// A data-like outgoing link must not pull the exec node left while its exec predecessor is unresolved.
+		{ TEXT("second"), TEXT("then"), LiveC->NodeGuid.ToString(), TEXT("self"), false }
+	};
+	FCortexPatchLayoutPlan Plan;
+	FCortexCommandResult Error;
+	if (!TestTrue(TEXT("the order-independence plan succeeds"), FCortexGraphPatchPlacement::Plan(
+		Fixture.Graph, TMap<FString, UEdGraphNode*>(), Nodes, Connections,
+		TArray<FCortexPatchPlacementEdge>(), false, Plan, Error)))
+	{
+		Issue315Cleanup(Fixture);
+		return false;
+	}
+	const FIntPoint* FirstPosition = Plan.Positions.Find(TEXT("first"));
+	const FIntPoint* SecondPosition = Plan.Positions.Find(TEXT("second"));
+	if (TestNotNull(TEXT("the first node is positioned"), FirstPosition)
+		&& TestNotNull(TEXT("the second node is positioned"), SecondPosition))
+	{
+		TestEqual(TEXT("the second node sits after the first, not left of the data consumer"),
+			SecondPosition->X, FirstPosition->X + Issue315MeasureBody(First).X + 80);
+		TestEqual(TEXT("the second node keeps the exec row"), SecondPosition->Y, FirstPosition->Y);
+	}
+
+	Issue315Cleanup(Fixture);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphIssue315NewEventImplementationTest,
+	"Cortex.Graph.Issue315.Placement.NewEventImplementation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphIssue315NewEventImplementationTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphIssue315Test;
+
+	FIssue315Fixture Fixture;
+	if (!Issue315CreateFixture(*this, TEXT("BP_Issue315NewEvent"), Fixture)) { Issue315Cleanup(Fixture); return false; }
+	UK2Node_CallFunction* Established = Issue315AddPrint(Fixture.Graph, 400, 0);
+
+	FCortexCommandRouter Router = Issue315MakeRouter();
+	TSharedPtr<FJsonObject> Request = Issue315Request(Fixture.Blueprint, Fixture.Graph, FGuid::NewGuid().ToString());
+	TSharedPtr<FJsonObject> Target = MakeShared<FJsonObject>();
+	TSharedPtr<FJsonObject> Implementation = MakeShared<FJsonObject>();
+	Implementation->SetStringField(TEXT("owner_class"), TEXT("/Script/Engine.Actor"));
+	Implementation->SetStringField(TEXT("function_name"), TEXT("ReceiveDestroyed"));
+	Target->SetObjectField(TEXT("implementation"), Implementation);
+	Request->SetObjectField(TEXT("target"), Target);
+	TSharedPtr<FJsonObject> Note = Issue315Node(TEXT("note"), TEXT("CallFunction"));
+	TSharedPtr<FJsonObject> NoteParams = MakeShared<FJsonObject>();
+	NoteParams->SetStringField(TEXT("function_name"), TEXT("KismetSystemLibrary.PrintString"));
+	Note->SetObjectField(TEXT("params"), NoteParams);
+	Issue315SetNodes(Request, { Note });
+	Issue315SetEdges(TEXT("connections"), Request, {
+		Issue315Edge(Issue315EntryEndpoint(TEXT("then")), Issue315Endpoint(TEXT("note"), TEXT("execute")))
+	});
+
+	const TSharedPtr<FJsonObject> Preview = Issue315Preview(*this, Router, Request);
+	if (!Preview.IsValid()) { Issue315Cleanup(Fixture); return false; }
+	const TSharedPtr<FJsonObject> Applied = Issue315ApplyPreviewed(*this, Router, Request, Preview);
+	if (!Applied.IsValid()) { Issue315Cleanup(Fixture); return false; }
+	UEdGraphNode* LiveNote = Issue315MappedNode(Fixture.Blueprint, Applied, TEXT("note"));
+	if (!TestNotNull(TEXT("the new event node exists"), LiveNote)) { Issue315Cleanup(Fixture); return false; }
+	const FIntPoint NotePosition = Issue315Position(LiveNote);
+	const FIntPoint NoteSize = Issue315MeasureBody(LiveNote);
+	for (UEdGraphNode* Other : Fixture.Graph->Nodes)
+	{
+		if (!Other || Other == LiveNote) continue;
+		TestFalse(FString::Printf(TEXT("the new event node does not overlap %s"), *Other->GetName()),
+			Issue315Overlaps(NotePosition, NoteSize, Issue315Position(Other), Issue315MeasureBody(Other)));
 	}
 
 	Issue315Cleanup(Fixture);

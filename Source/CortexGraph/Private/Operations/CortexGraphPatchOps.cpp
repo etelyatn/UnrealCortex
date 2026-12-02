@@ -2824,7 +2824,15 @@ bool FCortexGraphPatchOps::Preflight(
 			}
 		}
 		FCortexPatchLayoutPlan LayoutPlan;
-		if (!FCortexGraphPatchPlacement::Plan(TargetGraph, ReservedNodes, PlacementNodes,
+		UEdGraph* PlacementGraph = TargetGraph;
+		if (!PlacementGraph && bImplementationTarget && bImplementationWouldCreate && bImplementationIsEvent
+			&& Blueprint->UbergraphPages.Num() > 0)
+		{
+			// A new event implementation lands in the shared ubergraph page, so its default events
+			// are established bodies the new nodes must avoid.
+			PlacementGraph = Blueprint->UbergraphPages[0];
+		}
+		if (!FCortexGraphPatchPlacement::Plan(PlacementGraph, ReservedNodes, PlacementNodes,
 			PlacementConnections, PlacementDisconnects, bMakeRoom, LayoutPlan, OutError))
 		{
 			return false;
@@ -5228,6 +5236,9 @@ bool HandleApplyFailure(
 		// path too (apply fault, compile failure, readback mismatch, blocked unverified recovery),
 		// so the residual mapping of a failed patch stays inspectable.
 		OutOutcome->Locators = Journal.Locators;
+		// A rolled-back patch created no final positions; publishing the planned plan as
+		// `node_positions` would claim state the asset no longer holds.
+		OutOutcome->NodePositions.Reset();
 	}
 	if (Journal.Transaction)
 	{

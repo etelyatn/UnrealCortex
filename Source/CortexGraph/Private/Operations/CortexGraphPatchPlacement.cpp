@@ -112,14 +112,12 @@ bool FCortexGraphPatchPlacement::Plan(
 
 	TMap<FString, const FCortexPatchPlacementNode*> RequestByClientId;
 	TMap<UEdGraphNode*, const FCortexPatchPlacementNode*> RequestByNode;
-	TMap<FString, UEdGraphNode*> IdentityToNode = ReservedNodes;
 	for (const FCortexPatchPlacementNode& Request : Nodes)
 	{
 		RequestByClientId.Add(Request.ClientId, &Request);
 		if (Request.PlannedNode)
 		{
 			RequestByNode.Add(Request.PlannedNode, &Request);
-			IdentityToNode.Add(Request.ClientId, Request.PlannedNode);
 		}
 	}
 
@@ -137,6 +135,30 @@ bool FCortexGraphPatchPlacement::Plan(
 				LiveByGuid.Add(Node->NodeGuid, Node);
 			}
 			LiveByName.Add(Node->GetName(), Node);
+		}
+	}
+
+	// Reserved locators (`entry`, `result`, `parent_call`) name planning copies when the target
+	// already exists. Resolve them to the live node so shifts and obstacles never double-count an
+	// identity or shift a copy while the real body stays put.
+	TMap<FString, UEdGraphNode*> IdentityToNode;
+	for (const auto& Pair : ReservedNodes)
+	{
+		UEdGraphNode* Reserved = Pair.Value;
+		if (Reserved && Reserved->NodeGuid.IsValid())
+		{
+			if (UEdGraphNode* const* Live = LiveByGuid.Find(Reserved->NodeGuid))
+			{
+				Reserved = *Live;
+			}
+		}
+		IdentityToNode.Add(Pair.Key, Reserved);
+	}
+	for (const auto& Pair : RequestByClientId)
+	{
+		if (Pair.Value->PlannedNode)
+		{
+			IdentityToNode.Add(Pair.Key, Pair.Value->PlannedNode);
 		}
 	}
 
@@ -417,6 +439,7 @@ bool FCortexGraphPatchPlacement::Plan(
 	}
 
 	TMap<FString, FIntPoint> Resolved;
+	TSet<FString> PlacedClientIds;
 	auto TryGetNodePosition = [&](UEdGraphNode* Node, FIntPoint& OutPosition) -> bool
 	{
 		if (!Node) return false;
@@ -424,6 +447,7 @@ bool FCortexGraphPatchPlacement::Plan(
 		{
 			if ((*Request)->bCreated)
 			{
+				if (!PlacedClientIds.Contains((*Request)->ClientId)) return false;
 				if (const FIntPoint* Found = Resolved.Find((*Request)->ClientId))
 				{
 					OutPosition = *Found;
@@ -445,163 +469,9 @@ bool FCortexGraphPatchPlacement::Plan(
 		return OutNode && TryGetNodePosition(OutNode, OutPosition);
 	};
 
-	// Validate every explicit placement anchor before resolution, so an unknown anchor is always
-	// NODE_NOT_FOUND and never masked by a dependency-cycle refusal.
-	for (const FCortexPatchPlacementNode& Request : Nodes)
-	{
-		if (!Request.bCreated || !Request.bHasPlacement) continue;
-		if (!ResolveIdentity(Request.Placement.AnchorId))
-		{
-			OutError = FCortexCommandRouter::Error(CortexErrorCodes::NodeNotFound,
-				FString::Printf(TEXT("placement.relative_to node not found in the resolved graph: %s"), *Request.Placement.AnchorId));
-			return false;
-		}
-	}
-
-	TSet<FString> Pending;
-	for (const FCortexPatchPlacementNode& Request : Nodes)
-	{
-		if (!Request.bCreated) continue;
-		if (Request.bHasExplicitPosition)
-		{
-			Resolved.Add(Request.ClientId, Request.ExplicitPosition);
-			if (Request.PlannedNode)
-			{
-				Request.PlannedNode->NodePosX = Request.ExplicitPosition.X;
-				Request.PlannedNode->NodePosY = Request.ExplicitPosition.Y;
-			}
-		}
-		else
-		{
-			Pending.Add(Request.ClientId);
-		}
-	}
-
-	auto TryAutoPlacement = [&](const FCortexPatchPlacementNode& Request, FIntPoint& OutPosition) -> bool
-	{
-		UEdGraphNode* Planned = Request.PlannedNode;
-		if (!Planned)
-		{
-			return false;
-		}
-		// Exec insertion (or generally an exec successor): right of its producer, on the producer's row.
-		for (const FResolvedEdge& Edge : ResolvedConnections)
-		{
-			FIntPoint ProducerPosition;
-			if (Edge.To == Planned && Edge.bExec && TryGetNodePosition(Edge.From, ProducerPosition))
-			{
-				OutPosition = FIntPoint(ProducerPosition.X + SizeOf(Edge.From).X + PlacementHorizontalSpacing, ProducerPosition.Y);
-				return true;
-			}
-		}
-		// Pure source feeding a consumer input: left of the consumer, offset toward the consumed pin.
-		for (const FResolvedEdge& Edge : ResolvedConnections)
-		{
-			FIntPoint ConsumerPosition;
-			if (Edge.From == Planned && !Edge.bExec && TryGetNodePosition(Edge.To, ConsumerPosition))
-			{
-				OutPosition = FIntPoint(
-					ConsumerPosition.X - SizeOf(Planned).X - PlacementHorizontalSpacing,
-					ConsumerPosition.Y + PlacementPinRowOffset(Edge.To, Edge.ToPin));
-				return true;
-			}
-		}
-		// Any remaining incoming link: right of its producer.
-		for (const FResolvedEdge& Edge : ResolvedConnections)
-		{
-			FIntPoint ProducerPosition;
-			if (Edge.To == Planned && TryGetNodePosition(Edge.From, ProducerPosition))
-			{
-				OutPosition = FIntPoint(ProducerPosition.X + SizeOf(Edge.From).X + PlacementHorizontalSpacing, ProducerPosition.Y);
-				return true;
-			}
-		}
-		// Any remaining outgoing link: left of its consumer.
-		for (const FResolvedEdge& Edge : ResolvedConnections)
-		{
-			FIntPoint ConsumerPosition;
-			if (Edge.From == Planned && TryGetNodePosition(Edge.To, ConsumerPosition))
-			{
-				OutPosition = FIntPoint(
-					ConsumerPosition.X - SizeOf(Planned).X - PlacementHorizontalSpacing,
-					ConsumerPosition.Y + PlacementPinRowOffset(Edge.To, Edge.ToPin));
-				return true;
-			}
-		}
-		return false;
-	};
-
-	for (int32 Pass = 0; Pass < PlacementMaxPasses && Pending.Num() > 0; ++Pass)
-	{
-		bool bProgress = false;
-		for (auto It = Pending.CreateIterator(); It; ++It)
-		{
-			const FString ClientId = *It;
-			const FCortexPatchPlacementNode* const* RequestPtr = RequestByClientId.Find(ClientId);
-			if (!RequestPtr) { It.RemoveCurrent(); continue; }
-			const FCortexPatchPlacementNode& Request = **RequestPtr;
-			FIntPoint Position;
-			if (Request.bHasPlacement)
-			{
-				FIntPoint AnchorPosition;
-				UEdGraphNode* Anchor = nullptr;
-				if (!TryGetIdentityPosition(Request.Placement.AnchorId, AnchorPosition, Anchor))
-				{
-					continue;
-				}
-				if (!ComputeBeside(AnchorPosition, SizeOf(Anchor), SizeOf(Request.PlannedNode), Request.Placement, Position))
-				{
-					OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-						TEXT("placement puts the node outside the supported coordinate range; use a smaller gap"));
-					return false;
-				}
-			}
-			else if (!TryAutoPlacement(Request, Position))
-			{
-				continue;
-			}
-			Resolved.Add(ClientId, Position);
-			if (Request.PlannedNode)
-			{
-				Request.PlannedNode->NodePosX = Position.X;
-				Request.PlannedNode->NodePosY = Position.Y;
-			}
-			It.RemoveCurrent();
-			bProgress = true;
-		}
-		if (!bProgress)
-		{
-			break;
-		}
-	}
-
-	// What remains cannot be anchored: explicit placements that still wait on another unresolved
-	// placement are a dependency cycle (authoring error); link-derived nodes with no resolved
-	// neighbour are reported as unplaced and stay at the origin.
-	for (const FString& ClientId : Pending)
-	{
-		const FCortexPatchPlacementNode* const* RequestPtr = RequestByClientId.Find(ClientId);
-		if (!RequestPtr) continue;
-		const FCortexPatchPlacementNode& Request = **RequestPtr;
-		if (Request.bHasPlacement)
-		{
-			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
-				FString::Printf(TEXT("placement for client_id '%s' could not resolve its anchor: dependency cycle or unplaced anchor"),
-					*ClientId));
-			return false;
-		}
-		Resolved.Add(ClientId, FIntPoint::ZeroValue);
-		OutPlan.UnplacedClientIds.Add(ClientId);
-		if (Request.PlannedNode)
-		{
-			Request.PlannedNode->NodePosX = 0;
-			Request.PlannedNode->NodePosY = 0;
-		}
-	}
-	OutPlan.UnplacedClientIds.Sort();
-
-	// Position every created body: explicit positions stay exact, auto/placement bodies keep their
-	// planned spot when it has clearance and otherwise move to the nearest free body around it.
+	// Established bodies are immovable obstacles for every created node. Each resolved created body
+	// is placed and added before a dependent placement reads its anchor, so a collision search can
+	// never move an anchor after another node was positioned against the old spot.
 	TArray<FPlacementBody> Obstacles;
 	Obstacles.Reserve(LiveNodes.Num() + Nodes.Num());
 	for (UEdGraphNode* Live : LiveNodes)
@@ -619,16 +489,10 @@ bool FCortexGraphPatchPlacement::Plan(
 		}
 		return true;
 	};
-
-	for (const FCortexPatchPlacementNode& Request : Nodes)
+	auto PlaceResolved = [&](const FCortexPatchPlacementNode& Request, FIntPoint Position, const bool bSearch)
 	{
-		if (!Request.bCreated) continue;
-		const FIntPoint* Found = Resolved.Find(Request.ClientId);
-		if (!Found) continue;
 		const FIntPoint Size = SizeOf(Request.PlannedNode);
-		FIntPoint Position = *Found;
-		const bool bUnplaced = OutPlan.UnplacedClientIds.Contains(Request.ClientId);
-		if (!Request.bHasExplicitPosition && !bUnplaced)
+		if (bSearch)
 		{
 			FPlacementBody Candidate{ Position, Size };
 			if (!Fits(Candidate))
@@ -665,15 +529,179 @@ bool FCortexGraphPatchPlacement::Plan(
 					Position.X = MaxRight + PlacementHorizontalSpacing;
 				}
 			}
-			Resolved[Request.ClientId] = Position;
-			if (Request.PlannedNode)
-			{
-				Request.PlannedNode->NodePosX = Position.X;
-				Request.PlannedNode->NodePosY = Position.Y;
-			}
+		}
+		Resolved.Add(Request.ClientId, Position);
+		PlacedClientIds.Add(Request.ClientId);
+		if (Request.PlannedNode)
+		{
+			Request.PlannedNode->NodePosX = Position.X;
+			Request.PlannedNode->NodePosY = Position.Y;
 		}
 		Obstacles.Add({ Position, Size });
+	};
+
+	// Validate every explicit placement anchor before resolution, so an unknown anchor is always
+	// NODE_NOT_FOUND and never masked by a dependency-cycle refusal.
+	for (const FCortexPatchPlacementNode& Request : Nodes)
+	{
+		if (!Request.bCreated || !Request.bHasPlacement) continue;
+		if (!ResolveIdentity(Request.Placement.AnchorId))
+		{
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::NodeNotFound,
+				FString::Printf(TEXT("placement.relative_to node not found in the resolved graph: %s"), *Request.Placement.AnchorId));
+			return false;
+		}
 	}
+
+	TSet<FString> Pending;
+	for (const FCortexPatchPlacementNode& Request : Nodes)
+	{
+		if (!Request.bCreated) continue;
+		if (Request.bHasExplicitPosition)
+		{
+			PlaceResolved(Request, Request.ExplicitPosition, false);
+		}
+		else
+		{
+			Pending.Add(Request.ClientId);
+		}
+	}
+
+	auto HasExecPins = [](UEdGraphNode* Node)
+	{
+		if (!Node) return false;
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			if (Pin && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec) return true;
+		}
+		return false;
+	};
+	auto HasIncomingEdge = [&ResolvedConnections](UEdGraphNode* Node)
+	{
+		for (const FResolvedEdge& Edge : ResolvedConnections)
+		{
+			if (Edge.To == Node) return true;
+		}
+		return false;
+	};
+	auto TryAutoPlacement = [&](const FCortexPatchPlacementNode& Request, FIntPoint& OutPosition) -> bool
+	{
+		UEdGraphNode* Planned = Request.PlannedNode;
+		if (!Planned)
+		{
+			return false;
+		}
+		// Exec insertion (or generally an exec successor): right of its producer, on the producer's row.
+		for (const FResolvedEdge& Edge : ResolvedConnections)
+		{
+			FIntPoint ProducerPosition;
+			if (Edge.To == Planned && Edge.bExec && TryGetNodePosition(Edge.From, ProducerPosition))
+			{
+				OutPosition = FIntPoint(ProducerPosition.X + SizeOf(Edge.From).X + PlacementHorizontalSpacing, ProducerPosition.Y);
+				return true;
+			}
+		}
+		// Pure source feeding a consumer input: left of the consumer, offset toward the consumed pin.
+		if (!HasExecPins(Planned))
+		{
+			for (const FResolvedEdge& Edge : ResolvedConnections)
+			{
+				FIntPoint ConsumerPosition;
+				if (Edge.From == Planned && !Edge.bExec && TryGetNodePosition(Edge.To, ConsumerPosition))
+				{
+					OutPosition = FIntPoint(
+						ConsumerPosition.X - SizeOf(Planned).X - PlacementHorizontalSpacing,
+						ConsumerPosition.Y + PlacementPinRowOffset(Edge.To, Edge.ToPin));
+					return true;
+				}
+			}
+		}
+		// Any remaining incoming link: right of its producer.
+		for (const FResolvedEdge& Edge : ResolvedConnections)
+		{
+			FIntPoint ProducerPosition;
+			if (Edge.To == Planned && TryGetNodePosition(Edge.From, ProducerPosition))
+			{
+				OutPosition = FIntPoint(ProducerPosition.X + SizeOf(Edge.From).X + PlacementHorizontalSpacing, ProducerPosition.Y);
+				return true;
+			}
+		}
+		// A node with only outgoing links: left of its first consumer.
+		if (!HasIncomingEdge(Planned))
+		{
+			for (const FResolvedEdge& Edge : ResolvedConnections)
+			{
+				FIntPoint ConsumerPosition;
+				if (Edge.From == Planned && TryGetNodePosition(Edge.To, ConsumerPosition))
+				{
+					OutPosition = FIntPoint(
+						ConsumerPosition.X - SizeOf(Planned).X - PlacementHorizontalSpacing,
+						ConsumerPosition.Y + PlacementPinRowOffset(Edge.To, Edge.ToPin));
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+
+	for (int32 Pass = 0; Pass < PlacementMaxPasses && Pending.Num() > 0; ++Pass)
+	{
+		bool bProgress = false;
+		for (auto It = Pending.CreateIterator(); It; ++It)
+		{
+			const FString ClientId = *It;
+			const FCortexPatchPlacementNode* const* RequestPtr = RequestByClientId.Find(ClientId);
+			if (!RequestPtr) { It.RemoveCurrent(); continue; }
+			const FCortexPatchPlacementNode& Request = **RequestPtr;
+			FIntPoint Position;
+			if (Request.bHasPlacement)
+			{
+				FIntPoint AnchorPosition;
+				UEdGraphNode* Anchor = nullptr;
+				if (!TryGetIdentityPosition(Request.Placement.AnchorId, AnchorPosition, Anchor))
+				{
+					continue;
+				}
+				if (!ComputeBeside(AnchorPosition, SizeOf(Anchor), SizeOf(Request.PlannedNode), Request.Placement, Position))
+				{
+					OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+						TEXT("placement puts the node outside the supported coordinate range; use a smaller gap"));
+					return false;
+				}
+			}
+			else if (!TryAutoPlacement(Request, Position))
+			{
+				continue;
+			}
+			PlaceResolved(Request, Position, true);
+			It.RemoveCurrent();
+			bProgress = true;
+		}
+		if (!bProgress)
+		{
+			break;
+		}
+	}
+
+	// What remains cannot be anchored: explicit placements that still wait on another unresolved
+	// placement are a dependency cycle (authoring error); link-derived nodes with no resolved
+	// neighbour are reported as unplaced and stay at the origin.
+	for (const FString& ClientId : Pending)
+	{
+		const FCortexPatchPlacementNode* const* RequestPtr = RequestByClientId.Find(ClientId);
+		if (!RequestPtr) continue;
+		const FCortexPatchPlacementNode& Request = **RequestPtr;
+		if (Request.bHasPlacement)
+		{
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+				FString::Printf(TEXT("placement for client_id '%s' could not resolve its anchor: dependency cycle or unplaced anchor"),
+					*ClientId));
+			return false;
+		}
+		OutPlan.UnplacedClientIds.Add(ClientId);
+		PlaceResolved(Request, FIntPoint::ZeroValue, false);
+	}
+	OutPlan.UnplacedClientIds.Sort();
 
 	for (const FCortexPatchPlacementNode& Request : Nodes)
 	{
