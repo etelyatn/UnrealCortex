@@ -596,7 +596,7 @@ bool FCortexGraphPatchPlacement::Plan(
 		}
 		return false;
 	};
-	auto TryAutoPlacement = [&](const FCortexPatchPlacementNode& Request, FIntPoint& OutPosition) -> bool
+	auto TryAutoPlacement = [&](const FCortexPatchPlacementNode& Request, FIntPoint& OutPosition, const bool bRelaxed) -> bool
 	{
 		UEdGraphNode* Planned = Request.PlannedNode;
 		if (!Planned)
@@ -604,23 +604,28 @@ bool FCortexGraphPatchPlacement::Plan(
 			return false;
 		}
 		FIntPoint PendingPosition;
-		// A pending higher-priority anchor keeps the node in the fixed point: an exec successor must
-		// wait for its exec predecessor, and a pure source must wait for its consumer, instead of
-		// falling through to a lower-priority neighbour that depends only on request order.
-		for (const FResolvedEdge& Edge : ResolvedConnections)
-		{
-			if (Edge.To == Planned && Edge.bExec && !TryGetNodePosition(Edge.From, PendingPosition))
-			{
-				return false;
-			}
-		}
-		if (!HasExecPins(Planned))
+		// A pending higher-priority anchor keeps the node in the strict fixed point: an exec successor
+		// must wait for its exec predecessor, and a pure source must wait for its consumer, instead
+		// of falling through to a lower-priority neighbour that depends only on request order. A
+		// relaxed pass (only after a strict pass made no progress) breaks chains that are waiting on
+		// each other with no placed anchor upstream.
+		if (!bRelaxed)
 		{
 			for (const FResolvedEdge& Edge : ResolvedConnections)
 			{
-				if (Edge.From == Planned && !Edge.bExec && !TryGetNodePosition(Edge.To, PendingPosition))
+				if (Edge.To == Planned && Edge.bExec && !TryGetNodePosition(Edge.From, PendingPosition))
 				{
 					return false;
+				}
+			}
+			if (!HasExecPins(Planned))
+			{
+				for (const FResolvedEdge& Edge : ResolvedConnections)
+				{
+					if (Edge.From == Planned && !Edge.bExec && !TryGetNodePosition(Edge.To, PendingPosition))
+					{
+						return false;
+					}
 				}
 			}
 		}
@@ -659,8 +664,9 @@ bool FCortexGraphPatchPlacement::Plan(
 				return true;
 			}
 		}
-		// A node with only outgoing links: left of its first consumer.
-		if (!HasIncomingEdge(Planned))
+		// A node with only outgoing links (or, in a relaxed pass, any node whose only placed
+		// neighbour is downstream): left of its first consumer.
+		if (bRelaxed || !HasIncomingEdge(Planned))
 		{
 			for (const FResolvedEdge& Edge : ResolvedConnections)
 			{
@@ -677,6 +683,7 @@ bool FCortexGraphPatchPlacement::Plan(
 		return false;
 	};
 
+	bool bRelaxed = false;
 	for (int32 Pass = 0; Pass < PlacementMaxPasses && Pending.Num() > 0; ++Pass)
 	{
 		bool bProgress = false;
@@ -702,7 +709,7 @@ bool FCortexGraphPatchPlacement::Plan(
 					return false;
 				}
 			}
-			else if (!TryAutoPlacement(Request, Position))
+			else if (!TryAutoPlacement(Request, Position, bRelaxed))
 			{
 				continue;
 			}
@@ -712,7 +719,15 @@ bool FCortexGraphPatchPlacement::Plan(
 		}
 		if (!bProgress)
 		{
-			break;
+			if (bRelaxed)
+			{
+				break;
+			}
+			bRelaxed = true;
+		}
+		else
+		{
+			bRelaxed = false;
 		}
 	}
 

@@ -378,6 +378,16 @@ namespace CortexGraphIssue315Test
 		return Node;
 	}
 
+	inline UK2Node_CustomEvent* Issue315AddPlannedEvent(UEdGraph* Graph)
+	{
+		UK2Node_CustomEvent* Node = NewObject<UK2Node_CustomEvent>(Graph);
+		Node->CustomFunctionName = TEXT("OnPlanned");
+		Node->CreateNewGuid();
+		Node->AllocateDefaultPins();
+		Graph->AddNode(Node, false, false);
+		return Node;
+	}
+
 	inline TSharedPtr<FJsonObject> Issue315EntryEndpoint(const TCHAR* Pin)
 	{
 		TSharedPtr<FJsonObject> Endpoint = MakeShared<FJsonObject>();
@@ -1225,6 +1235,62 @@ bool FCortexGraphIssue315NewFunctionImplementationTest::RunTest(const FString& P
 		if (!Other || Other == LiveNote) continue;
 		TestFalse(FString::Printf(TEXT("the new function node does not overlap %s"), *Other->GetName()),
 			Issue315Overlaps(NotePosition, NoteSize, Issue315Position(Other), Issue315MeasureBody(Other)));
+	}
+
+	Issue315Cleanup(Fixture);
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphIssue315CreatedChainTest,
+	"Cortex.Graph.Issue315.Placement.CreatedChainTerminatesAtEstablished",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphIssue315CreatedChainTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphIssue315Test;
+
+	FIssue315Fixture Fixture;
+	if (!Issue315CreateFixture(*this, TEXT("BP_Issue315CreatedChain"), Fixture)) { Issue315Cleanup(Fixture); return false; }
+	UK2Node_CallFunction* Established = Issue315AddPrint(Fixture.Graph, 3000, 6900);
+
+	UEdGraph* Planning = Issue315MakePlanningGraph(Fixture.Blueprint);
+	UK2Node_CustomEvent* Event = Issue315AddPlannedEvent(Planning);
+	UK2Node_IfThenElse* Print = Issue315AddPlannedBranch(Planning);
+	FCortexPatchPlacementNode EventRequest;
+	EventRequest.ClientId = TEXT("evt");
+	EventRequest.PlannedNode = Event;
+	EventRequest.bCreated = true;
+	FCortexPatchPlacementNode PrintRequest;
+	PrintRequest.ClientId = TEXT("print");
+	PrintRequest.PlannedNode = Print;
+	PrintRequest.bCreated = true;
+	const TArray<FCortexPatchPlacementNode> Nodes = { EventRequest, PrintRequest };
+	const TArray<FCortexPatchPlacementEdge> Connections = {
+		{ TEXT("evt"), TEXT("then"), TEXT("print"), TEXT("execute"), true },
+		{ TEXT("print"), TEXT("then"), Established->NodeGuid.ToString(), TEXT("self"), false }
+	};
+	FCortexPatchLayoutPlan Plan;
+	FCortexCommandResult Error;
+	if (!TestTrue(TEXT("the created chain plan succeeds"), FCortexGraphPatchPlacement::Plan(
+		Fixture.Graph, TMap<FString, UEdGraphNode*>(), Nodes, Connections,
+		TArray<FCortexPatchPlacementEdge>(), false, Plan, Error)))
+	{
+		Issue315Cleanup(Fixture);
+		return false;
+	}
+	const FIntPoint* EventPosition = Plan.Positions.Find(TEXT("evt"));
+	const FIntPoint* PrintPosition = Plan.Positions.Find(TEXT("print"));
+	if (TestNotNull(TEXT("the created event is positioned"), EventPosition)
+		&& TestNotNull(TEXT("the created print is positioned"), PrintPosition))
+	{
+		TestEqual(TEXT("the created event is not reported unplaced"), Plan.UnplacedClientIds.Num(), 0);
+		TestTrue(TEXT("the created print lands left of the established successor"),
+			PrintPosition->X + Issue315MeasureBody(Print).X + 80 <= Established->NodePosX);
+		TestTrue(TEXT("the created event lands left of the created print"),
+			EventPosition->X + Issue315MeasureBody(Event).X + 80 <= PrintPosition->X);
 	}
 
 	Issue315Cleanup(Fixture);
