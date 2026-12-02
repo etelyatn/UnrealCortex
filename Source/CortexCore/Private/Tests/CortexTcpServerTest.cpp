@@ -95,6 +95,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 )
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexTcpServerClientHelloRecordsClientInfoTest,
+	"Cortex.Core.TcpServer.ClientHelloRecordsClientInfo",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexProjectPathsMatchTest,
+	"Cortex.Core.TcpServer.ProjectPathsMatch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexTcpServerStaleDeferredCallbackIgnoredTest,
 	"Cortex.Core.TcpServer.StaleDeferredCallbackAfterRestartIsIgnored",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
@@ -1175,5 +1187,73 @@ bool FCortexTcpServerStaleDeferredCallbackIgnoredTest::RunTest(const FString& Pa
 
 	Server.Stop();
 #endif
+	return true;
+}
+
+bool FCortexTcpServerClientHelloRecordsClientInfoTest::RunTest(const FString& Parameters)
+{
+#if WITH_DEV_AUTOMATION_TESTS
+	FCortexTcpServer Server;
+	TArray<FString> ProcessedCommands;
+	Server.CommandDispatcher =
+		[&ProcessedCommands](
+			const FString& Command,
+			const TSharedPtr<FJsonObject>& /*Params*/,
+			FDeferredResponseCallback /*DeferredCallback*/)
+		{
+			ProcessedCommands.Add(Command);
+			return FCortexCommandRouter::Success(MakeShared<FJsonObject>());
+		};
+
+	FCortexPartialSendSocket* Hello = new FCortexPartialSendSocket(FCortexTcpServer::MaxMessageSize * 2);
+	FCortexPartialSendSocket* Anonymous = new FCortexPartialSendSocket(FCortexTcpServer::MaxMessageSize * 2);
+	Server.ClientSockets.Add(Hello);
+	Server.ClientSockets.Add(Anonymous);
+
+	const FTCHARToUTF8 HelloLine(TEXT(
+		"{\"command\":\"client_hello\",\"id\":\"h1\",\"params\":{\"client\":\"cortex_mcp\","
+		"\"harness\":\"Claude Code\",\"project_path\":\"C:/Root/CortexSandboxMirror/CortexSandbox.uproject\",\"pid\":4242}}\n"));
+	Server.ReceiveBuffers.Add(
+		Hello, TArray<uint8>(reinterpret_cast<const uint8*>(HelloLine.Get()), HelloLine.Length()));
+	Server.ProcessClientData();
+
+	TestEqual(TEXT("client_hello is handled by the server, not routed to a domain"), ProcessedCommands.Num(), 0);
+	TestTrue(TEXT("client_hello gets a response"), Hello->SentBytes.Num() > 0);
+
+	const TArray<FCortexClientInfo> Infos = Server.GetClientInfos();
+	TestEqual(TEXT("One entry per connected client"), Infos.Num(), 2);
+	if (Infos.Num() == 2)
+	{
+		TestEqual(TEXT("Client name"), Infos[0].Client, FString(TEXT("cortex_mcp")));
+		TestEqual(TEXT("Harness"), Infos[0].Harness, FString(TEXT("Claude Code")));
+		TestEqual(TEXT("Project path"), Infos[0].ProjectPath, FString(TEXT("C:/Root/CortexSandboxMirror/CortexSandbox.uproject")));
+		TestEqual(TEXT("Pid"), Infos[0].Pid, 4242);
+		TestTrue(TEXT("A client that never said hello has empty info"), Infos[1].Client.IsEmpty());
+	}
+
+	Server.PendingClientDisconnects.Add(Hello);
+	Server.ProcessClientData();
+	const TArray<FCortexClientInfo> After = Server.GetClientInfos();
+	TestEqual(TEXT("Disconnected client is dropped"), After.Num(), 1);
+	if (After.Num() == 1)
+	{
+		TestTrue(TEXT("Its info does not leak to the remaining client"), After[0].Client.IsEmpty());
+	}
+	Server.ClientSockets.Empty();
+	delete Anonymous;
+#endif
+	return true;
+}
+
+bool FCortexProjectPathsMatchTest::RunTest(const FString& Parameters)
+{
+	const FString Uproject = TEXT("C:/Root/CortexSandbox/CortexSandbox.uproject");
+	TestTrue(TEXT("Identical paths match"), CortexProjectPathsMatch(Uproject, Uproject));
+	TestTrue(TEXT("Trailing slash is ignored"), CortexProjectPathsMatch(TEXT("C:/Root/CortexSandbox/"), TEXT("C:/Root/CortexSandbox")));
+	TestTrue(TEXT("Backslashes match forward slashes"), CortexProjectPathsMatch(TEXT("C:\\Root\\CortexSandbox\\CortexSandbox.uproject"), Uproject));
+	TestTrue(TEXT("Case is ignored"), CortexProjectPathsMatch(TEXT("c:/root/cortexsandbox/CORTEXSANDBOX.UPROJECT"), Uproject));
+	TestTrue(TEXT("Dot-dot segments collapse"), CortexProjectPathsMatch(TEXT("C:/Root/Other/../CortexSandbox/CortexSandbox.uproject"), Uproject));
+	TestFalse(TEXT("A sibling instance does not match"), CortexProjectPathsMatch(TEXT("C:/Root/CortexSandboxMirror/CortexSandbox.uproject"), Uproject));
+	TestFalse(TEXT("Empty never matches"), CortexProjectPathsMatch(FString(), FString()));
 	return true;
 }

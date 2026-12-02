@@ -258,6 +258,7 @@ void FCortexTcpServer::Stop()
 	ClientSockets.Empty();
 	PendingClientDisconnects.Empty();
 	ReceiveBuffers.Empty();
+	ClientInfos.Empty();
 	PendingResponses.Empty();
 	PendingDeferred.Empty();
 	UE_LOG(LogCortex, Log, TEXT("TCP server stopped"));
@@ -276,6 +277,63 @@ int32 FCortexTcpServer::GetBoundPort() const
 int32 FCortexTcpServer::GetClientCount() const
 {
 	return ClientSockets.Num();
+}
+
+bool CortexProjectPathsMatch(const FString& A, const FString& B)
+{
+	const auto Normalize = [](const FString& In)
+	{
+		FString Out = FPaths::ConvertRelativePathToFull(In);
+		FPaths::NormalizeFilename(Out);
+		FPaths::RemoveDuplicateSlashes(Out);
+		while (Out.EndsWith(TEXT("/")))
+		{
+			Out.LeftChopInline(1);
+		}
+		return Out;
+	};
+	return !A.IsEmpty() && !B.IsEmpty() && Normalize(A).Equals(Normalize(B), ESearchCase::IgnoreCase);
+}
+
+TArray<FCortexClientInfo> FCortexTcpServer::GetClientInfos() const
+{
+	TArray<FCortexClientInfo> Infos;
+	Infos.Reserve(ClientSockets.Num());
+	for (FSocket* Socket : ClientSockets)
+	{
+		const FCortexClientInfo* Info = ClientInfos.Find(Socket);
+		Infos.Add(Info != nullptr ? *Info : FCortexClientInfo());
+	}
+	return Infos;
+}
+
+FCortexCommandResult FCortexTcpServer::HandleClientHello(FSocket* InClientSocket, const TSharedPtr<FJsonObject>& Params)
+{
+	FCortexClientInfo Info;
+	if (Params.IsValid())
+	{
+		// Display-only strings: bound them so a misbehaving client cannot flood the editor UI.
+		constexpr int32 MaxFieldLength = 260;
+		const auto ReadField = [&Params](const TCHAR* Name, FString& Out)
+		{
+			if (Params->TryGetStringField(Name, Out))
+			{
+				Out.LeftInline(MaxFieldLength);
+			}
+		};
+		ReadField(TEXT("client"), Info.Client);
+		ReadField(TEXT("harness"), Info.Harness);
+		ReadField(TEXT("project_path"), Info.ProjectPath);
+		int32 Pid = 0;
+		if (Params->TryGetNumberField(TEXT("pid"), Pid))
+		{
+			Info.Pid = Pid;
+		}
+	}
+	UE_LOG(LogCortex, Log, TEXT("Client hello: %s (%s) pid=%d project_path=%s"),
+		*Info.Client, *Info.Harness, Info.Pid, *Info.ProjectPath);
+	ClientInfos.Add(InClientSocket, MoveTemp(Info));
+	return FCortexCommandRouter::Success(MakeShared<FJsonObject>());
 }
 
 bool FCortexTcpServer::IsRunning() const
@@ -492,17 +550,20 @@ bool FCortexTcpServer::ProcessSingleClient(FSocket* InClientSocket)
 		// Execute command with timing
 		const double StartTime = FPlatformTime::Seconds();
 		const int32 DeferredId = NextDeferredId++;
-		FCortexCommandResult Result = CommandDispatcher(
-			Command,
-			Params,
-			[this, WeakAliveToken = TWeakPtr<bool>(AliveToken), DeferredId](FCortexCommandResult DeferredResult)
-			{
-				// Handlers keep this callback in tickers, timers and PIE state that outlive Stop().
-				if (WeakAliveToken.IsValid())
+		// client_hello is per-connection state, so it is handled here instead of by the router.
+		FCortexCommandResult Result = Command == TEXT("client_hello")
+			? HandleClientHello(InClientSocket, Params)
+			: CommandDispatcher(
+				Command,
+				Params,
+				[this, WeakAliveToken = TWeakPtr<bool>(AliveToken), DeferredId](FCortexCommandResult DeferredResult)
 				{
-					SendDeferredResponse(DeferredId, DeferredResult);
-				}
-			});
+					// Handlers keep this callback in tickers, timers and PIE state that outlive Stop().
+					if (WeakAliveToken.IsValid())
+					{
+						SendDeferredResponse(DeferredId, DeferredResult);
+					}
+				});
 		const double EndTime = FPlatformTime::Seconds();
 		const double TimingMs = (EndTime - StartTime) * 1000.0;
 		const double TimingSeconds = EndTime - StartTime;
@@ -727,6 +788,7 @@ void FCortexTcpServer::DestroyClientSocket(FSocket* InClientSocket)
 
 	PendingClientDisconnects.Remove(InClientSocket);
 	ReceiveBuffers.Remove(InClientSocket);
+	ClientInfos.Remove(InClientSocket);
 	PendingResponses.Remove(InClientSocket);
 
 	TArray<int32> DeferredIdsToRemove;

@@ -52,6 +52,9 @@ public:
 	/** Returns the number of connected TCP clients, or 0 if server is not running. */
 	int32 GetClientCount() const;
 
+	/** Returns who each connected client says it is (client_hello); empty when the server is not running. */
+	TArray<FCortexClientInfo> GetClientInfos() const;
+
 	/** Returns the number of registered command domains. */
 	int32 GetDomainCount() const;
 
