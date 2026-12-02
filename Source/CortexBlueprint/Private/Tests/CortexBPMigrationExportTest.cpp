@@ -726,6 +726,36 @@ bool FCortexBPMigrationExportInlineTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("fast-fail carries no assets"), FastFail.Data->HasField(TEXT("assets")));
 	}
 
+	// A prefix of rows that each fit under 40000 but overflow together must stop mid-prefix, not
+	// analyze everything and refuse only at the end. 40 variables per row keeps a row below the
+	// ceiling; 20 rows make the accumulated document far exceed it.
+	for (int32 Index = 0; Index < 20; ++Index)
+	{
+		if (!TestNotNull(*FString::Printf(TEXT("medium fixture %d"), Index),
+			MakeWide(TEXT("/Medium"), *FString::Printf(TEXT("BP_Medium%02d"), Index), 40)))
+		{
+			Fixture.Cleanup();
+			return false;
+		}
+	}
+	TSharedPtr<FJsonObject> MediumParams = MakeShared<FJsonObject>();
+	MediumParams->SetStringField(TEXT("path_prefix"), Fixture.Dir + TEXT("/Medium"));
+	const FCortexCommandResult Medium = Run(TEXT("export_migration_analysis"), MediumParams);
+	if (TestTrue(TEXT("medium inline returns an envelope"), Medium.bSuccess && Medium.Data.IsValid()))
+	{
+		FString Error;
+		TestEqual(TEXT("medium reports RESPONSE_TOO_LARGE"),
+			Medium.Data->TryGetStringField(TEXT("_error"), Error) ? Error : FString(), FString(TEXT("RESPONSE_TOO_LARGE")));
+		double Number = 0.0;
+		TestTrue(TEXT("medium enumerated"), Medium.Data->TryGetNumberField(TEXT("enumerated"), Number));
+		TestEqual(TEXT("medium enumerated value"), static_cast<int32>(Number), 20);
+		TestTrue(TEXT("medium analyzed"), Medium.Data->TryGetNumberField(TEXT("analyzed"), Number));
+		const int32 Analyzed = static_cast<int32>(Number);
+		TestTrue(TEXT("medium analysis processed more than one row"), Analyzed > 1);
+		TestTrue(TEXT("medium analysis stopped before the prefix ended"), Analyzed < 20);
+		TestFalse(TEXT("medium carries no assets"), Medium.Data->HasField(TEXT("assets")));
+	}
+
 	Fixture.Cleanup();
 	return true;
 }

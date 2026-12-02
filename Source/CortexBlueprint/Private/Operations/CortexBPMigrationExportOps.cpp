@@ -385,10 +385,11 @@ FCortexCommandResult FCortexBPMigrationExportOps::ExportMigrationAnalysis(const 
 			JsonlChars += Row.Line.Len() + 1;
 		}
 		Jsonl.Reserve(JsonlChars);
-		for (const FRow& Row : Rows)
+		for (FRow& Row : Rows)
 		{
 			Jsonl.Append(Row.Line);
 			Jsonl.AppendChar(TEXT('\n'));
+			Row.Line.Empty();
 		}
 	}
 

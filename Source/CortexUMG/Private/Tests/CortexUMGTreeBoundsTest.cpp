@@ -28,6 +28,9 @@
 #include "Components/TextBlock.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "HAL/FileManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "Misc/Guid.h"
@@ -598,6 +601,36 @@ bool FCortexUMGTreeBoundsOversizedCombinedReadTest::RunTest(const FString& Param
 		Oversized.Data->TryGetStringField(TEXT("hint"), Hint) && Hint.Contains(TEXT("out_path")));
 	TestFalse(TEXT("oversized refusal never claims a complete tree"),
 			  Oversized.Data->HasField(TEXT("tree_complete")) && Oversized.Data->GetBoolField(TEXT("tree_complete")));
+
+	// out_path is the route for exactly this combined read: the complete document, including the
+	// binding inventory, is written instead of being refused inline.
+	const FString OutPath = FPaths::ConvertRelativePathToFull(FPaths::Combine(
+		FPaths::ProjectSavedDir(), TEXT("Cortex287"),
+		FString::Printf(TEXT("oversized_bindings_%s.json"), *FGuid::NewGuid().ToString(EGuidFormats::Digits))));
+	TSharedPtr<FJsonObject> FileParams = Fixture.ReadParams(true);
+	FileParams->SetStringField(TEXT("out_path"), OutPath);
+	const FCortexCommandResult ToFile = Fixture.Router.Execute(TEXT("umg.get_tree"), FileParams);
+	if (TestTrue(*FString::Printf(TEXT("oversized tree succeeds with out_path (%s: %s)"),
+		*ToFile.ErrorCode, *ToFile.ErrorMessage), ToFile.bSuccess && ToFile.Data.IsValid()))
+	{
+		double Bytes = 0.0;
+		TestTrue(TEXT("oversized file summary has bytes"), ToFile.Data->TryGetNumberField(TEXT("bytes"), Bytes));
+		TestTrue(TEXT("oversized file summary bytes is positive"), Bytes > 0.0);
+		TestFalse(TEXT("oversized file summary carries no tree"), ToFile.Data->HasField(TEXT("root")));
+	}
+	FString FileText;
+	if (TestTrue(TEXT("oversized file written"), FFileHelper::LoadFileToString(FileText, *OutPath)))
+	{
+		TSharedPtr<FJsonObject> FileJson;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(FileText);
+		if (TestTrue(TEXT("oversized file parses"), FJsonSerializer::Deserialize(Reader, FileJson) && FileJson.IsValid()))
+		{
+			TestTrue(TEXT("oversized file carries the binding inventory"),
+				FileJson->HasField(TEXT("property_binding_state")));
+			TestTrue(TEXT("oversized file carries the tree"), FileJson->HasField(TEXT("root")));
+		}
+	}
+	IFileManager::Get().Delete(*OutPath);
 	return true;
 }
 
