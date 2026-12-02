@@ -121,6 +121,7 @@ class EditorConnection:
     started_at: str
     port_file: pathlib.Path
     project: str = ""
+    project_path: str = ""
 
 
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -195,6 +196,7 @@ def _parse_port_file(
                 started_at=started_at,
                 port_file=port_file,
                 project=data.get("project", ""),
+                project_path=data.get("project_path", ""),
             )
 
         # Legacy plain integer format
@@ -271,6 +273,23 @@ def _discover_all_editors() -> list[EditorConnection]:
         )
 
     return editors
+
+
+def connected_editor_info(
+    editors: list[EditorConnection], port: int, fallback_pid: int | None
+) -> dict:
+    """Describe the editor a connection targets for get_status.
+
+    ``project_path`` is included when the port file recorded it, so agents can
+    tell apart editors of different workspace instances that share a project name.
+    """
+    connected = next((editor for editor in editors if editor.port == port), None)
+    if connected is None:
+        return {"pid": fallback_pid, "port": port}
+    info: dict = {"pid": connected.pid, "port": connected.port}
+    if connected.project_path:
+        info["project_path"] = connected.project_path
+    return info
 
 
 def _read_project_path(editor: EditorConnection) -> str | None:

@@ -543,6 +543,14 @@ class TestProjectValidation:
         result = _parse_port_file(port_file)
         assert result is not None
         assert result.project == "CortexSandbox"
+        assert result.project_path == "C:/test.uproject"
+
+    def test_parse_port_file_without_project_path_defaults_empty(self, tmp_path):
+        port_file = tmp_path / "CortexPort-1234.txt"
+        port_file.write_text('{"port":8742,"pid":1234,"started_at":""}')
+        result = _parse_port_file(port_file)
+        assert result is not None
+        assert result.project_path == ""
 
     def test_discover_port_populates_expected_project(self, tmp_path):
         """_discover_port should return project name from port file."""

@@ -102,17 +102,15 @@ def _register_explicit_tools(mcp_server, connection) -> None:
 
 def get_status() -> str:
     """Compatibility helper for tests; not MCP-registered."""
-    from cortex_mcp.tcp_client import _discover_all_editors
+    from cortex_mcp.tcp_client import _discover_all_editors, connected_editor_info
 
     try:
         response = _connection.send_command("get_status")
         data = _decode_data(response)
         editors = _discover_all_editors()
-        connected = next((editor for editor in editors if editor.port == _connection.port), None)
-        if connected is not None:
-            data["connected_editor"] = {"pid": connected.pid, "port": connected.port}
-        else:
-            data["connected_editor"] = {"pid": _connection._pid, "port": _connection.port}
+        data["connected_editor"] = connected_editor_info(
+            editors, _connection.port, _connection._pid
+        )
         data["available_editors"] = [
             {"pid": editor.pid, "port": editor.port, "started_at": editor.started_at}
             for editor in editors

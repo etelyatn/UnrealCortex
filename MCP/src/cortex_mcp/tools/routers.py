@@ -27,7 +27,12 @@ from cortex_mcp.schema_generator import (
     read_meta_from_file,
     read_schema_metadata,
 )
-from cortex_mcp.tcp_client import CACHED_READ_COMMANDS, _discover_all_editors, _is_editor_alive
+from cortex_mcp.tcp_client import (
+    CACHED_READ_COMMANDS,
+    _discover_all_editors,
+    _is_editor_alive,
+    connected_editor_info,
+)
 from cortex_mcp.tcp_client import CALL_TIMEOUT, UECommandError
 from cortex_mcp.tool_output import CONNECTION_ERROR_CODE, canonical_failure, strip_schema_titles
 
@@ -1174,11 +1179,7 @@ def _get_status(connection) -> str:
     data = _decode_data(response)
 
     editors = _discover_all_editors()
-    connected = next((editor for editor in editors if editor.port == connection.port), None)
-    if connected is not None:
-        data["connected_editor"] = {"pid": connected.pid, "port": connected.port}
-    else:
-        data["connected_editor"] = {"pid": connection._pid, "port": connection.port}
+    data["connected_editor"] = connected_editor_info(editors, connection.port, connection._pid)
     data["available_editors"] = [
         {"pid": editor.pid, "port": editor.port, "started_at": editor.started_at}
         for editor in editors
