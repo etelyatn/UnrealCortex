@@ -62,6 +62,26 @@ bool IsDriveRelativeOutputPath(const FString& Path)
 		&& (Path.Len() == 2 || (Path[2] != TEXT('/') && Path[2] != TEXT('\\')));
 }
 
+/** Windows "/x.png": rooted at the process's current drive, as ambiguous as "C:x.png". Expects a normalized path. */
+bool IsRootRelativeOutputPath(const FString& Path)
+{
+#if PLATFORM_WINDOWS
+	return Path.StartsWith(TEXT("/")) && !Path.StartsWith(TEXT("//"));
+#else
+	return false;
+#endif
+}
+
+/** Windows UNC path ("\\server\share\x.png", normalized to "//server/share/x.png"). Expects a normalized path. */
+bool IsUNCOutputPath(const FString& Path)
+{
+#if PLATFORM_WINDOWS
+	return Path.StartsWith(TEXT("//"));
+#else
+	return false;
+#endif
+}
+
 /**
  * Resolves output_path when provided (relative paths against FPaths::ProjectDir(), arbitrary absolute paths allowed),
  * otherwise produces a timestamped PNG under ProjectSavedDir()/CortexScreenshots.
@@ -112,6 +132,13 @@ bool ResolveCaptureOutputPath(
 					FString::Printf(TEXT("Drive-relative output_path is not allowed: %s"), *RequestedPath));
 				return false;
 			}
+			if (IsRootRelativeOutputPath(Normalized))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("Root-relative output_path is not allowed; use a drive-qualified or UNC path: %s"), *RequestedPath));
+				return false;
+			}
 			const FString LeafName = FPaths::GetCleanFilename(Normalized);
 			if (LeafName.IsEmpty() || LeafName == TEXT(".") || LeafName == TEXT(".."))
 			{
@@ -145,6 +172,11 @@ bool ResolveCaptureOutputPath(
 				return false;
 			}
 			FPaths::RemoveDuplicateSlashes(Resolved);
+			if (IsUNCOutputPath(Normalized))
+			{
+				// RemoveDuplicateSlashes also collapses the leading "//" that marks a UNC path.
+				Resolved.InsertAt(0, TEXT('/'));
+			}
 
 			if (FPaths::GetCleanFilename(Resolved).IsEmpty() || IFileManager::Get().DirectoryExists(*Resolved))
 			{
@@ -187,12 +219,7 @@ bool WriteOpaquePng(TArray<FColor>& Pixels, const FIntPoint Size, const FString&
 		return false;
 	}
 
-	const FString ParentDir = FPaths::GetPath(OutputPath);
-	if (!ParentDir.IsEmpty())
-	{
-		IFileManager::Get().MakeDirectory(*ParentDir, true);
-	}
-
+	// SaveArrayToFile creates missing parent directories.
 	const TArray64<uint8>& Compressed = PngWrapper->GetCompressed();
 	if (!FFileHelper::SaveArrayToFile(Compressed, *OutputPath))
 	{

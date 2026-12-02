@@ -6,10 +6,13 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "CortexCommandRouter.h"
 #include "CortexEditorCommandHandler.h"
 #include "CortexTypes.h"
+#include "Curves/CurveFloat.h"
 #include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
 #include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/FileManager.h"
@@ -18,7 +21,9 @@
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "Tests/AutomationCommon.h"
+#include "UObject/Package.h"
 
 namespace
 {
@@ -356,6 +361,66 @@ bool FCortexEditorCaptureScreenshotRelativeOutputPathTest::RunTest(const FString
 		const FCortexCommandResult DotResult = Router.Execute(TEXT("editor.capture_screenshot"), DotSegment);
 		TestFalse(TEXT("dot-segment directory output_path is refused"), DotResult.bSuccess);
 		TestEqual(TEXT("dot-segment refusal code"), DotResult.ErrorCode, CortexErrorCodes::InvalidField);
+
+		const TSharedPtr<FJsonObject> DotDotLeaf = MakeShared<FJsonObject>();
+		DotDotLeaf->SetStringField(TEXT("source"), TEXT("editor"));
+		DotDotLeaf->SetStringField(TEXT("output_path"), TEXT("Saved/CortexTests/.."));
+		const FCortexCommandResult DotDotResult = Router.Execute(TEXT("editor.capture_screenshot"), DotDotLeaf);
+		TestFalse(TEXT("'..' leaf output_path is refused"), DotDotResult.bSuccess);
+		TestEqual(TEXT("'..' leaf refusal code"), DotDotResult.ErrorCode, CortexErrorCodes::InvalidField);
+
+		const TSharedPtr<FJsonObject> DriveRelative = MakeShared<FJsonObject>();
+		DriveRelative->SetStringField(TEXT("source"), TEXT("editor"));
+		DriveRelative->SetStringField(TEXT("output_path"), FString::Printf(TEXT("C:issue292_drive_%s.png"), *Suffix));
+		const FCortexCommandResult DriveRelativeResult = Router.Execute(TEXT("editor.capture_screenshot"), DriveRelative);
+		TestFalse(TEXT("drive-relative output_path is refused"), DriveRelativeResult.bSuccess);
+		TestEqual(TEXT("drive-relative refusal code"), DriveRelativeResult.ErrorCode, CortexErrorCodes::InvalidField);
+
+		const TSharedPtr<FJsonObject> NullValue = MakeShared<FJsonObject>();
+		NullValue->SetStringField(TEXT("source"), TEXT("editor"));
+		NullValue->SetField(TEXT("output_path"), MakeShared<FJsonValueNull>());
+		const FCortexCommandResult NullResult = Router.Execute(TEXT("editor.capture_screenshot"), NullValue);
+		TestFalse(TEXT("null output_path is refused"), NullResult.bSuccess);
+		TestEqual(TEXT("null refusal code"), NullResult.ErrorCode, CortexErrorCodes::InvalidField);
+
+		const TSharedPtr<FJsonObject> BoolValue = MakeShared<FJsonObject>();
+		BoolValue->SetStringField(TEXT("source"), TEXT("editor"));
+		BoolValue->SetBoolField(TEXT("output_path"), true);
+		const FCortexCommandResult BoolResult = Router.Execute(TEXT("editor.capture_screenshot"), BoolValue);
+		TestFalse(TEXT("bool output_path is refused"), BoolResult.bSuccess);
+		TestEqual(TEXT("bool refusal code"), BoolResult.ErrorCode, CortexErrorCodes::InvalidField);
+
+#if PLATFORM_WINDOWS
+		{
+			// "/x.png" is rooted at the process's current drive on Windows: ambiguous like "C:x.png".
+			const FString RootRelative = FString::Printf(TEXT("/cortex_issue292_rootrel_%s.png"), *Suffix);
+			const FString BaseDirFull = FPaths::ConvertRelativePathToFull(FPlatformProcess::BaseDir());
+			const FString RootRelativeTarget = FString::Printf(TEXT("%c:%s"), BaseDirFull[0], *RootRelative);
+			ON_SCOPE_EXIT
+			{
+				CortexIssue292DeleteIfExists(RootRelativeTarget);
+			};
+
+			const TSharedPtr<FJsonObject> RootRelativeParams = MakeShared<FJsonObject>();
+			RootRelativeParams->SetStringField(TEXT("source"), TEXT("editor"));
+			RootRelativeParams->SetStringField(TEXT("output_path"), RootRelative);
+			const FCortexCommandResult RootRelativeResult = Router.Execute(TEXT("editor.capture_screenshot"), RootRelativeParams);
+			TestFalse(TEXT("root-relative output_path is refused on Windows"), RootRelativeResult.bSuccess);
+			TestEqual(TEXT("root-relative refusal code"), RootRelativeResult.ErrorCode, CortexErrorCodes::InvalidField);
+			TestFalse(TEXT("root-relative PNG was not written"), IFileManager::Get().FileExists(*RootRelativeTarget));
+		}
+#endif
+	}
+
+	// 4. source=pie without PIE keeps PIE_NOT_ACTIVE precedence over output_path validation
+	if (GEditor != nullptr && GEditor->PlayWorld == nullptr)
+	{
+		const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("source"), TEXT("pie"));
+		Params->SetNumberField(TEXT("output_path"), 42);
+		const FCortexCommandResult Result = Router.Execute(TEXT("editor.capture_screenshot"), Params);
+		TestFalse(TEXT("source=pie without PIE is refused"), Result.bSuccess);
+		TestEqual(TEXT("source=pie without PIE refusal code"), Result.ErrorCode, CortexErrorCodes::PIENotActive);
 	}
 
 	return true;
@@ -439,6 +504,133 @@ bool FCortexEditorCaptureEditorPanelRelativeOutputPathTest::RunTest(const FStrin
 	}
 
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorCaptureEditorPanelInvalidOutputPathTest,
+	"Cortex.Editor.CaptureEditorPanel.InvalidOutputPathBeforeOpen",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorCaptureEditorPanelInvalidOutputPathTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	if (!TestNotNull(TEXT("Editor is available"), GEditor))
+	{
+		return false;
+	}
+	UAssetEditorSubsystem* AssetEditors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
+	if (!TestNotNull(TEXT("Asset editor subsystem is available"), AssetEditors))
+	{
+		return false;
+	}
+
+	// A resident curve asset (registered, never saved) that no editor has open yet.
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	const FString AssetName = FString::Printf(TEXT("Curve_Issue292_%s"), *Suffix);
+	UPackage* Package = CreatePackage(*FString::Printf(TEXT("/Game/Temp/CortexIssue292/%s"), *AssetName));
+	UCurveFloat* Curve = NewObject<UCurveFloat>(Package, *AssetName, RF_Public | RF_Standalone | RF_Transactional);
+	FAssetRegistryModule::AssetCreated(Curve);
+	Package->SetDirtyFlag(false);
+
+	ON_SCOPE_EXIT
+	{
+		AssetEditors->CloseAllEditorsForAsset(Curve);
+		Curve->ClearFlags(RF_Public | RF_Standalone);
+		Curve->MarkAsGarbage();
+		Package->MarkAsGarbage();
+	};
+
+	FCortexCommandRouter Router;
+	CortexIssue292RegisterEditor(Router);
+
+	const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), Curve->GetPathName());
+	Params->SetNumberField(TEXT("output_path"), 42);
+	const FCortexCommandResult Result = Router.Execute(TEXT("editor.capture_editor_panel"), Params);
+
+	TestFalse(TEXT("invalid output_path is refused"), Result.bSuccess);
+	TestEqual(TEXT("invalid output_path refusal code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
+	TestNull(TEXT("no asset editor was opened before the refusal"), AssetEditors->FindEditorForAsset(Curve, false));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorCaptureScreenshotUNCOutputPathTest,
+	"Cortex.Editor.CaptureScreenshot.UNCOutputPath",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorCaptureScreenshotUNCOutputPathTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+#if !PLATFORM_WINDOWS
+	AddInfo(TEXT("UNC paths are Windows-only; skipping CaptureScreenshot.UNCOutputPath"));
+	return true;
+#else
+	if (!FSlateApplication::IsInitialized() || !FApp::CanEverRender())
+	{
+		AddInfo(TEXT("Slate rendering unavailable; skipping CaptureScreenshot.UNCOutputPath"));
+		return true;
+	}
+
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	const FString LocalPath = CortexIssue292NormalizeFullPath(
+		FPaths::ConvertRelativePathToFull(
+			FPaths::Combine(FPlatformProcess::UserTempDir(), FString::Printf(TEXT("cortex_issue292_unc_%s.png"), *Suffix))));
+	if (LocalPath.Len() < 4 || !FChar::IsAlpha(LocalPath[0]) || LocalPath[1] != TEXT(':') || LocalPath[2] != TEXT('/'))
+	{
+		AddInfo(FString::Printf(TEXT("User temp dir is not on a drive letter (%s); skipping CaptureScreenshot.UNCOutputPath"), *LocalPath));
+		return true;
+	}
+	const FString ShareRoot = FString::Printf(TEXT("//localhost/%c$"), LocalPath[0]);
+	if (!IFileManager::Get().DirectoryExists(*ShareRoot))
+	{
+		AddInfo(FString::Printf(TEXT("Admin share %s unavailable; skipping CaptureScreenshot.UNCOutputPath"), *ShareRoot));
+		return true;
+	}
+
+	// //localhost/C$/Users/.../x.png, requested in native \\localhost\C$\... form.
+	const FString UNCPath = ShareRoot + LocalPath.Mid(2);
+	const FString RequestPath = UNCPath.Replace(TEXT("/"), TEXT("\\"));
+
+	// Where a collapsed leading "//" would land: the root of the process's current drive (BaseDir).
+	const FString BaseDirFull = FPaths::ConvertRelativePathToFull(FPlatformProcess::BaseDir());
+	const FString CollapsedRoot = FString::Printf(TEXT("%c:/localhost"), BaseDirFull[0]);
+	const FString CollapsedPath = FString::Printf(TEXT("%c:"), BaseDirFull[0]) + UNCPath.Mid(1);
+	const bool bCollapsedRootExisted = IFileManager::Get().DirectoryExists(*CollapsedRoot);
+
+	ON_SCOPE_EXIT
+	{
+		CortexIssue292DeleteIfExists(LocalPath);
+		CortexIssue292DeleteIfExists(CollapsedPath);
+		if (!bCollapsedRootExisted)
+		{
+			IFileManager::Get().DeleteDirectory(*CollapsedRoot, false, true);
+		}
+	};
+
+	FCortexCommandRouter Router;
+	CortexIssue292RegisterEditor(Router);
+
+	const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("source"), TEXT("editor"));
+	Params->SetStringField(TEXT("output_path"), RequestPath);
+	const FCortexCommandResult Result = Router.Execute(TEXT("editor.capture_screenshot"), Params);
+
+	TestTrue(
+		*FString::Printf(TEXT("editor capture with UNC output_path succeeds (%s: %s)"), *Result.ErrorCode, *Result.ErrorMessage),
+		Result.bSuccess);
+	if (Result.bSuccess && Result.Data.IsValid())
+	{
+		TestEqual(TEXT("UNC capture reports the UNC path"), Result.Data->GetStringField(TEXT("path")), UNCPath);
+		TestTrue(TEXT("UNC PNG exists at the share target"), IFileManager::Get().FileExists(*LocalPath));
+		TestFalse(TEXT("UNC PNG was not written under the current drive root"), IFileManager::Get().FileExists(*CollapsedPath));
+	}
+
+	return true;
+#endif
 }
 
 #endif
