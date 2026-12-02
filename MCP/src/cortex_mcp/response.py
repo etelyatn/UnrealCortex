@@ -67,8 +67,10 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
     "material.get_material": _MATERIAL_INPUT_STATE_SELECTOR,
     "material.list_connections": _MATERIAL_CONNECTIONS_SELECTOR,
     "umg.get_tree": (
-        "Bound the traversal with 'depth' or 'max_nodes', use names_only=true for a lean "
-        "hierarchy, or inspect one widget with umg.get_widget."
+        "Pass 'out_path' to write the complete tree to a file and get a summary (out_path, "
+        "total_widgets, returned_widgets, tree_complete, bytes), bound the traversal with 'depth' or "
+        "'max_nodes', use names_only=true for a lean hierarchy, or inspect one widget with "
+        "umg.get_widget."
     ),
     "graph.get_subgraph": (
         "Pass 'out_path' to write the complete response to a file and get a summary (out_path, "
@@ -78,6 +80,10 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
     "blueprint.get_class_defaults": _PROPERTIES_DISCOVERY_SELECTOR,
     "blueprint.list_settable_defaults": _PROPERTIES_DISCOVERY_SELECTOR,
     "blueprint.list_inherited_properties": _PROPERTIES_DISCOVERY_SELECTOR,
+    "blueprint.export_migration_analysis": (
+        "Pass 'out_path' to write the JSONL export and its index to files and get a compact summary; "
+        "without it the inline assets and index are refused when they exceed the response budget."
+    ),
     "blueprint.analyze_for_migration": (
         "Request only the needed 'sections' (e.g. variables, functions, graphs, complexity_metrics) "
         "instead of the whole migration analysis."
@@ -536,7 +542,7 @@ def format_response(
             if key in state
         }
         bounded_state["reader_complete"] = False
-        return compact_json({
+        refusal = {
             "success": False,
             "_error": "RESPONSE_TOO_LARGE",
             "_message": (
@@ -545,7 +551,12 @@ def format_response(
                 "oversized orphan records cannot be retrieved through widget-scoped inspection."
             ),
             "property_binding_state": bounded_state,
-        })
+        }
+        if qualified_command == "umg.get_tree":
+            refusal["_suggestion"] = (
+                "Pass 'out_path' to write the complete tree, including the binding inventory, to a file."
+            )
+        return compact_json(refusal)
 
     fingerprint = data.get("fingerprint")
     signature = fingerprint.get("domain_signature") if isinstance(fingerprint, dict) else None

@@ -487,9 +487,32 @@ class TestCompleteOrRefuseReadPolicies:
         assert payload.get("root") is None
         assert "_truncated" not in payload
         suggestion = payload["_suggestion"].lower()
+        assert "out_path" in suggestion
         assert "depth" in suggestion or "max_nodes" in suggestion or "names_only" in suggestion
         assert "get_widget" in suggestion or "names_only" in suggestion
         assert "limit" not in suggestion
+        assert len(compact_json(payload)) <= MAX_RESPONSE_CHARS
+
+    def test_export_migration_analysis_oversize_refusal_names_out_path(self):
+        # The bulk export owns an out_path file route; an oversized inline response must name it instead
+        # of falling through to the generic array truncator.
+        data = {
+            "assets": [
+                {"asset_path": f"/Game/BP_{index}", "analysis": _huge_fields("Field_")}
+                for index in range(20)
+            ],
+            "index": {"assets": [{"asset_path": f"/Game/BP_{index}"} for index in range(20)]},
+            "totals": {"total": 20},
+        }
+        router, _ = _router("blueprint", data)
+
+        payload = json.loads(router("export_migration_analysis", {"path_prefix": "/Game"}))
+
+        assert payload["_error"] == "RESPONSE_TOO_LARGE"
+        assert payload["reader_complete"] is False
+        assert payload.get("assets") is None
+        assert "_truncated" not in payload
+        assert "out_path" in payload["_suggestion"]
         assert len(compact_json(payload)) <= MAX_RESPONSE_CHARS
 
     def test_graph_subgraph_explicit_node_read_is_never_silently_truncated(self):
