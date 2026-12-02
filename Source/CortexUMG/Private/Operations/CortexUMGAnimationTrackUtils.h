@@ -14,6 +14,8 @@
 #include "Templates/SharedPointer.h"
 
 class UMovieSceneTrack;
+class UMovieSceneEventTrack;
+struct FMovieSceneEvent;
 
 /**
  * Authoring-side helpers for ordinary float / FLinearColor / FSlateColor property tracks.
@@ -130,4 +132,20 @@ namespace CortexUMGAnimationTrackUtils
         int64& RemainingChars,
         TSharedPtr<FJsonObject>& OutTrack,
         TArray<FString>& Diagnostics);
+
+    /**
+     * Name of the endpoint an event key calls: the bound custom event or event node in editor builds,
+     * else the resolved function's name. Empty when the key is not bound to an endpoint.
+     */
+    FString DescribeEventEndpoint(const FMovieSceneEvent& Event);
+
+    /**
+     * Detailed readback of one event track: firing mode, sections, and each key's time and endpoint.
+     * Returns false when the remaining response budget would be exceeded, like DescribeTrack.
+     */
+    bool DescribeEventTrack(
+        const UMovieSceneEventTrack* Track,
+        const FFrameRate& TickResolution,
+        int64& RemainingChars,
+        TSharedPtr<FJsonObject>& OutTrack);
 }

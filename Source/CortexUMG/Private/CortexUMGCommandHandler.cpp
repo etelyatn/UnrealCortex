@@ -361,12 +361,12 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
         FCortexCommandInfo{ TEXT("remove_animation"), TEXT("Remove an animation") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Required(TEXT("animation_name"), TEXT("string"), TEXT("Animation to remove")),
-        FCortexCommandInfo{ TEXT("list_animation_bindings"), TEXT("List canonical UMG animation bindings and correlated MovieScene data for one animation, or a compact index of every animation when animation_name is omitted") }
+        FCortexCommandInfo{ TEXT("list_animation_bindings"), TEXT("List canonical UMG animation bindings and correlated MovieScene data for one animation, plus its master (unbound) tracks such as event tracks in master_tracks, or a compact index of every animation when animation_name is omitted") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Optional(TEXT("animation_name"), TEXT("string"), TEXT("Animation name; omit for the all-animations index (animation_count, animations with binding counts and widget names, pagination)"))
             .Optional(TEXT("offset"), TEXT("number"), TEXT("0-based pagination offset"))
             .Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum bindings to return (1-200, default: 50)"))
-            .Optional(TEXT("include_track_content"), TEXT("boolean"), TEXT("Include detailed per-track property/section/channel content (default: false)"))
+            .Optional(TEXT("include_track_content"), TEXT("boolean"), TEXT("Include detailed per-track property/section/channel content, and for master event tracks each key's time and bound endpoint (default: false)"))
             .Optional(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Optional content guard fingerprint")),
         FCortexCommandInfo{ TEXT("remove_animation_binding"), TEXT("Remove a single UMG animation binding record with optimistic locking and preview") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
