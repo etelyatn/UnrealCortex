@@ -827,7 +827,7 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         Args:
             name: Instance name.
             path: Directory path.
-            parent: Parent material asset path.
+            parent: Parent material or material instance asset path (UMaterial or UMaterialInstanceConstant).
             parameters: Optional array of parameter overrides with {name,type,value}.
 
         Returns:

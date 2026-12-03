@@ -1216,6 +1216,64 @@ class TestCreateMaterialInstanceTool:
         assert result["_error"]
         assert "Batch command rejected" in result["_message"]
 
+    def test_material_instance_parent_success(self):
+        """create_material_instance forwards a MaterialInstanceConstant parent path and verifies own overrides."""
+        mock_conn = MagicMock()
+        mock_conn.send_command.side_effect = [
+            {
+                "success": True,
+                "data": {
+                    "results": [
+                        {
+                            "index": 0,
+                            "success": True,
+                            "data": {
+                                "asset_path": "/Game/UI/Materials/MI_Child",
+                                "name": "MI_Child",
+                                "parent_material": "/Game/UI/Materials/MI_Example",
+                            },
+                            "timing_ms": 4,
+                        },
+                        {
+                            "index": 1,
+                            "success": True,
+                            "data": {"success_count": 1, "total_count": 1},
+                            "timing_ms": 2,
+                        },
+                    ],
+                    "total_timing_ms": 6,
+                },
+            },
+            {
+                "data": {
+                    "name": "MI_Child",
+                    "asset_path": "/Game/UI/Materials/MI_Child",
+                    "parent_material": "/Game/UI/Materials/MI_Example.MI_Example",
+                    "overrides": {
+                        "scalar": [{"name": "Roughness", "value": 0.25}],
+                        "vector": [],
+                        "texture": [],
+                    },
+                },
+            },
+        ]
+
+        tools = _extract_tools(mock_conn)
+        result = json.loads(tools["create_material_instance"](
+            name="MI_Child",
+            path="/Game/UI/Materials/",
+            parent="/Game/UI/Materials/MI_Example",
+            parameters=[{"name": "Roughness", "type": "scalar", "value": 0.25}],
+        ))
+
+        assert result["success"] is True
+        assert result["parent_material"] == "/Game/UI/Materials/MI_Example"
+        assert result["verification"]["verified"] is True
+        batch_commands = mock_conn.send_command.call_args_list[0].args[1]["commands"]
+        assert batch_commands[0]["command"] == "material.create_instance"
+        assert batch_commands[0]["params"]["parent_material"] == "/Game/UI/Materials/MI_Example"
+        assert "umaterialinstanceconstant" in (tools["create_material_instance"].__doc__ or "").lower()
+
 
 class TestCreateMaterialGraphWithInstances:
     """Tests for create_material_graph with instances parameter."""

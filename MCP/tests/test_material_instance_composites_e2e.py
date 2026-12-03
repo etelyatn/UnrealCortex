@@ -160,3 +160,75 @@ class TestMaterialInstanceCompositeE2E:
                 conn.send_command("material.delete_material", {"asset_path": parent_path})
             except Exception:
                 pass
+
+    def test_create_instance_from_material_instance_parent(self):
+        """Create a child instance whose parent is itself a MaterialInstanceConstant."""
+        conn = _get_connection()
+        base_name = _uniq("M_E2E_Base")
+        base_path = _create_test_parent(conn, base_name)
+        parent_inst_name = _uniq("MI_E2E_Parent")
+        child_inst_name = _uniq("MI_E2E_Child")
+
+        parent_cmds = _build_instance_batch_commands(
+            name=parent_inst_name,
+            path="/Game/Temp/CortexMCPTest/",
+            parent=base_path,
+            parameters=[{"name": "Roughness", "type": "scalar", "value": 0.4}],
+        )
+
+        parent_inst_path = None
+        child_inst_path = None
+        try:
+            parent_res = conn.send_command("batch", {
+                "stop_on_error": True,
+                "commands": parent_cmds,
+            }, timeout=60)
+            assert parent_res.get("success") is True
+            parent_inst_path = parent_res["data"]["results"][0]["data"]["asset_path"]
+
+            child_cmds = _build_instance_batch_commands(
+                name=child_inst_name,
+                path="/Game/Temp/CortexMCPTest/",
+                parent=parent_inst_path,
+                parameters=[{"name": "Color", "type": "vector", "value": {"R": 1, "G": 0, "B": 0, "A": 1}}],
+            )
+            child_res = conn.send_command("batch", {
+                "stop_on_error": True,
+                "commands": child_cmds,
+            }, timeout=60)
+            assert child_res.get("success") is True
+            for entry in child_res["data"]["results"]:
+                assert entry.get("success") is True, (
+                    f"Step {entry.get('index')} failed: {entry.get('error_message')}"
+                )
+            child_inst_path = child_res["data"]["results"][0]["data"]["asset_path"]
+
+            info = conn.send_command("material.get_instance", {"asset_path": child_inst_path})
+            assert info.get("success") is True
+            data = info.get("data", {})
+            assert data.get("parent_material", "").startswith(parent_inst_path)
+            overrides = data.get("overrides", {})
+            assert [p["name"] for p in overrides.get("vector", [])] == ["Color"]
+            assert overrides.get("scalar", []) == []
+
+            rough = conn.send_command("material.get_parameter", {
+                "asset_path": child_inst_path,
+                "parameter_name": "Roughness",
+            })
+            assert rough.get("success") is True
+            assert rough.get("data", {}).get("value") == pytest.approx(0.4)
+        finally:
+            if child_inst_path:
+                try:
+                    conn.send_command("material.delete_instance", {"asset_path": child_inst_path})
+                except Exception:
+                    pass
+            if parent_inst_path:
+                try:
+                    conn.send_command("material.delete_instance", {"asset_path": parent_inst_path})
+                except Exception:
+                    pass
+            try:
+                conn.send_command("material.delete_material", {"asset_path": base_path})
+            except Exception:
+                pass

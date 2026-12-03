@@ -138,7 +138,7 @@ TArray<FCortexCommandInfo> FCortexMaterialCommandHandler::GetSupportedCommands()
 		FCortexCommandInfo{ TEXT("create_instance"), TEXT("Create a UMaterialInstanceConstant") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Destination content path"))
 			.Required(TEXT("name"), TEXT("string"), TEXT("Material instance asset name"))
-			.Required(TEXT("parent_material"), TEXT("string"), TEXT("Parent material asset path (alias: parent)"))
+			.Required(TEXT("parent_material"), TEXT("string"), TEXT("Parent material or material instance asset path (alias: parent)"))
 			.Optional(TEXT("parent"), TEXT("string"), TEXT("Alias for parent_material")),
 		FCortexCommandInfo{ TEXT("delete_instance"), TEXT("Delete a material instance") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material instance asset path")),
