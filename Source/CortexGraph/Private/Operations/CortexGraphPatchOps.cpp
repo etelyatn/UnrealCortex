@@ -2239,6 +2239,25 @@ bool FCortexGraphPatchOps::Preflight(
 			}
 		}
 	}
+	if (!bNeedsExistingModel && TargetGraph != nullptr)
+	{
+		for (const TSharedPtr<FJsonValue>& Value : *Nodes)
+		{
+			const TSharedPtr<FJsonObject> NodeObj = Value.IsValid() ? Value->AsObject() : nullptr;
+			FString NodeClassName;
+			FName Family;
+			UClass* ResolvedClass = nullptr;
+			if (NodeObj.IsValid()
+				&& NodeObj->TryGetStringField(TEXT("node_class"), NodeClassName)
+				&& FCortexGraphNodeContract::ResolveFamily(NodeClassName, Family, ResolvedClass)
+				&& ResolvedClass
+				&& ResolvedClass->IsChildOf<UK2Node_FunctionResult>())
+			{
+				bNeedsExistingModel = true;
+				break;
+			}
+		}
+	}
 	if (bNeedsExistingModel)
 	{
 		CloneExistingGraphIntoPlanningGraph(TargetGraph, PlanningGraph, PlannedNodes);
@@ -2417,6 +2436,10 @@ bool FCortexGraphPatchOps::Preflight(
 			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
 				FString::Printf(TEXT("Node class '%s' is incompatible with the selected graph"), *NodeClass));
 			return false;
+		}
+		if (UK2Node_FunctionResult* ResultNode = Cast<UK2Node_FunctionResult>(PlannedNode))
+		{
+			ResultNode->PostPlacedNewNode();
 		}
 		AddPlannedPinSignature(PlannedNode, NormalizedNode);
 
@@ -6603,6 +6626,10 @@ bool ApplyPrepared(
 			{
 				CompositeNode->AllocateDefaultPins();
 			}
+		}
+		else if (UK2Node_FunctionResult* ResultNode = Cast<UK2Node_FunctionResult>(Node))
+		{
+			ResultNode->PostPlacedNewNode();
 		}
 		const TSharedPtr<FJsonObject>* PositionPtr = nullptr;
 		if ((!NodeJson->TryGetObjectField(TEXT("position"), PositionPtr) || !PositionPtr || !PositionPtr->IsValid())

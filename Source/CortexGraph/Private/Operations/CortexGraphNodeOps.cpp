@@ -1307,6 +1307,13 @@ FCortexCommandResult FCortexGraphNodeOps::AddNode(const TSharedPtr<FJsonObject>&
 	{
 		return ContractError;
 	}
+	if (NodeClass->IsChildOf<UK2Node_FunctionResult>()
+		&& !NodeClass->GetDefaultObject<UEdGraphNode>()->IsCompatibleWithGraph(Graph))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			FString::Printf(TEXT("Node class '%s' is only compatible with Blueprint function graphs"), *NodeClassName));
+	}
 
 	FScopedTransaction Transaction(FText::FromString(
 		FString::Printf(TEXT("Cortex: Add node %s"), *NodeClassName)
@@ -1337,12 +1344,17 @@ FCortexCommandResult FCortexGraphNodeOps::AddNode(const TSharedPtr<FJsonObject>&
 	// Special setup for composite nodes: PostPlacedNewNode creates the BoundGraph
 	// and its tunnel entry/exit nodes. Without this call BoundGraph remains null and
 	// ResolveSubgraph cannot traverse into the composite.
-	UK2Node_Composite* CompositeNewNode = Cast<UK2Node_Composite>(NewNode);
-	if (CompositeNewNode)
+	if (UK2Node_Composite* CompositeNewNode = Cast<UK2Node_Composite>(NewNode))
 	{
 		CompositeNewNode->PostPlacedNewNode();
 		// Re-allocate pins after PostPlacedNewNode so the entry/exit tunnel pins are present
 		CompositeNewNode->AllocateDefaultPins();
+	}
+	else if (UK2Node_FunctionResult* ResultNewNode = Cast<UK2Node_FunctionResult>(NewNode))
+	{
+		// PostPlacedNewNode runs SyncWithEntryNode and SyncWithPrimaryResultNode so the
+		// added result node inherits the function signature and user-defined output pins.
+		ResultNewNode->PostPlacedNewNode();
 	}
 
 	if (Placement.bRequested)
@@ -2429,6 +2441,16 @@ FCortexCommandResult FCortexGraphNodeOps::RemoveNodes(const TSharedPtr<FJsonObje
 			FString::Printf(TEXT("Node(s) not found in the resolved graph: %s"), *FString::Join(Missing, TEXT(", "))));
 	}
 
+	bool bHasKeptResultNode = false;
+	for (const UEdGraphNode* Node : Graph->Nodes)
+	{
+		if (Node != nullptr && Node->IsA<UK2Node_FunctionResult>() && Selected.Contains(Node) != bHasNodeIds)
+		{
+			bHasKeptResultNode = true;
+			break;
+		}
+	}
+
 	TArray<UEdGraphNode*> ToRemove;
 	TArray<TSharedPtr<FJsonValue>> KeptJson;
 	for (UEdGraphNode* Node : Graph->Nodes)
@@ -2437,8 +2459,8 @@ FCortexCommandResult FCortexGraphNodeOps::RemoveNodes(const TSharedPtr<FJsonObje
 		{
 			continue;
 		}
-		// Terminators own the graph's signature and are never removed; the same goes for any node the editor
-		// itself refuses to delete.
+		// Terminators own the graph's signature; extra function result nodes may be removed when at least
+		// one remains, and nodes the editor itself refuses to delete are never removed.
 		FString KeptReason;
 		if (Node->IsA<UK2Node_FunctionEntry>())
 		{
@@ -2446,7 +2468,15 @@ FCortexCommandResult FCortexGraphNodeOps::RemoveNodes(const TSharedPtr<FJsonObje
 		}
 		else if (Node->IsA<UK2Node_FunctionResult>())
 		{
-			KeptReason = TEXT("function result node");
+			if (!bHasKeptResultNode)
+			{
+				bHasKeptResultNode = true;
+				KeptReason = TEXT("last function result node");
+			}
+			else if (!Node->CanUserDeleteNode())
+			{
+				KeptReason = TEXT("node cannot be deleted");
+			}
 		}
 		else if (!Node->CanUserDeleteNode())
 		{
