@@ -6,6 +6,7 @@
 #include "MaterialDomain.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialInstanceConstant.h"
+#include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "AssetRegistry/AssetData.h"
@@ -338,6 +339,44 @@ UMaterialInstanceConstant* FCortexMaterialAssetOps::LoadInstance(const FString& 
 		);
 	}
 	return Instance;
+}
+
+UMaterialInterface* FCortexMaterialAssetOps::LoadMaterialInterface(const FString& AssetPath, FCortexCommandResult& OutError)
+{
+	const FString PkgName = FPackageName::ObjectPathToPackageName(AssetPath);
+	if (!FindPackage(nullptr, *PkgName) && !FPackageName::DoesPackageExist(PkgName))
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::MaterialNotFound,
+			FString::Printf(TEXT("Material or material instance not found: %s"), *AssetPath)
+		);
+		return nullptr;
+	}
+
+	// Load as UObject first to avoid LogUObjectGlobals warnings when an existing asset has another class.
+	UObject* LoadedObject = LoadObject<UObject>(nullptr, *AssetPath);
+	if (LoadedObject == nullptr)
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::MaterialNotFound,
+			FString::Printf(TEXT("Material or material instance not found: %s"), *AssetPath)
+		);
+		return nullptr;
+	}
+
+	UMaterialInterface* MaterialInterface = Cast<UMaterialInterface>(LoadedObject);
+	if (MaterialInterface == nullptr)
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			FString::Printf(
+				TEXT("Asset is not a material or material instance: %s (found %s)"),
+				*AssetPath, *LoadedObject->GetClass()->GetName())
+		);
+		return nullptr;
+	}
+
+	return MaterialInterface;
 }
 
 bool FCortexMaterialAssetOps::SaveNewAsset(UObject* Asset, const FString& PackageFilename, FCortexCommandResult& OutError)
@@ -853,12 +892,22 @@ FCortexCommandResult FCortexMaterialAssetOps::CreateInstance(const TSharedPtr<FJ
 		AssetPath = AssetPath.Left(AssetPath.Len() - 1);
 	}
 
-	// Validate parent exists
+	// Validate parent exists and is a supported UMaterialInterface (UMaterial or UMaterialInstanceConstant)
 	FCortexCommandResult LoadError;
-	UMaterial* ParentMaterial = LoadMaterial(ParentMaterialPath, LoadError);
+	UMaterialInterface* ParentMaterial = LoadMaterialInterface(ParentMaterialPath, LoadError);
 	if (ParentMaterial == nullptr)
 	{
 		return LoadError;
+	}
+
+	if (!ParentMaterial->IsA<UMaterial>() && !ParentMaterial->IsA<UMaterialInstanceConstant>())
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			FString::Printf(
+				TEXT("Unsupported parent material type '%s' for %s; expected UMaterial or UMaterialInstanceConstant"),
+				*ParentMaterial->GetClass()->GetName(), *ParentMaterialPath)
+		);
 	}
 
 	// The package name is validated as given, so a '.' in name is refused rather than split into package and object.
@@ -888,7 +937,7 @@ FCortexCommandResult FCortexMaterialAssetOps::CreateInstance(const TSharedPtr<FJ
 	UMaterialInstanceConstant* Instance = NewObject<UMaterialInstanceConstant>(
 		Package, FName(*Name), RF_Public | RF_Standalone);
 
-	Instance->Parent = ParentMaterial;
+	Instance->SetParentEditorOnly(ParentMaterial);
 	Instance->MarkPackageDirty();
 
 	// Save to disk

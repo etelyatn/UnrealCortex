@@ -102,9 +102,11 @@ class RestartHarness:
             data["pid"] = self.status_pid
         return data
 
-    def _retarget(self, port, pid, project):
+    def _retarget(self, port, pid, project, *, pin=True):
         self.conn.port = port
         self.conn._pid = pid
+        if pin:
+            self.conn._explicit_port = True
 
     def _open_probe(self, host, port):
         self.probe_ports.append(port)
@@ -244,7 +246,7 @@ class TestRestartEditor:
         harness.probes[0].send_command.assert_called_once_with("get_status")
         harness.probes[0].disconnect.assert_called_once()
         assert harness.probe_ports == [8743]
-        harness.conn.retarget.assert_called_once_with(8743, NEW_PID, "Test")
+        harness.conn.retarget.assert_called_once_with(8743, NEW_PID, "Test", pin=False)
         assert harness.conn._project_path == PROJECT_PATH
         harness.conn.disconnect.assert_called_once()
         assert not (harness.saved_dir / f"CortexPort-{OLD_PID}.txt").exists()
