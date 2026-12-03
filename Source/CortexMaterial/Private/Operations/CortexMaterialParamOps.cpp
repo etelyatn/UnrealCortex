@@ -16,26 +16,11 @@ FCortexCommandResult FCortexMaterialParamOps::ListParameters(const TSharedPtr<FJ
 			CortexErrorCodes::InvalidField, TEXT("Missing required param: asset_path"));
 	}
 
-	// Try loading as material first, then as instance
-	UMaterialInterface* MaterialInterface = nullptr;
 	FCortexCommandResult LoadError;
-
-	UMaterial* Material = FCortexMaterialAssetOps::LoadMaterial(AssetPath, LoadError);
-	if (Material)
+	UMaterialInterface* MaterialInterface = FCortexMaterialAssetOps::LoadMaterialInterface(AssetPath, LoadError);
+	if (MaterialInterface == nullptr)
 	{
-		MaterialInterface = Material;
-	}
-	else
-	{
-		UMaterialInstanceConstant* Instance = FCortexMaterialAssetOps::LoadInstance(AssetPath, LoadError);
-		if (Instance)
-		{
-			MaterialInterface = Instance;
-		}
-		else
-		{
-			return LoadError;
-		}
+		return LoadError;
 	}
 
 	// Get all parameter info
@@ -220,26 +205,11 @@ FCortexCommandResult FCortexMaterialParamOps::GetParameter(const TSharedPtr<FJso
 			TEXT("Missing required params: asset_path and parameter_name"));
 	}
 
-	// Try loading as material first, then as instance
-	UMaterialInterface* MaterialInterface = nullptr;
 	FCortexCommandResult LoadError;
-
-	UMaterial* Material = FCortexMaterialAssetOps::LoadMaterial(AssetPath, LoadError);
-	if (Material)
+	UMaterialInterface* MaterialInterface = FCortexMaterialAssetOps::LoadMaterialInterface(AssetPath, LoadError);
+	if (MaterialInterface == nullptr)
 	{
-		MaterialInterface = Material;
-	}
-	else
-	{
-		UMaterialInstanceConstant* Instance = FCortexMaterialAssetOps::LoadInstance(AssetPath, LoadError);
-		if (Instance)
-		{
-			MaterialInterface = Instance;
-		}
-		else
-		{
-			return LoadError;
-		}
+		return LoadError;
 	}
 
 	FName ParamName(*ParameterName);
