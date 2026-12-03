@@ -400,7 +400,7 @@ def do_restart_editor(
                 {**verify_details, "reported_pid": reported_pid},
             )
 
-        connection.retarget(new_port, new_pid, expected_project)
+        connection.retarget(new_port, new_pid, expected_project, pin=False)
         connection._project_path = project_path
 
         elapsed = time.monotonic() - start_time
