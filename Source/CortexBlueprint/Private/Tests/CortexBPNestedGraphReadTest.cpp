@@ -320,6 +320,9 @@ bool FCortexBPNestedGraphReadPlainOutputTest::RunTest(const FString& Parameters)
 				Entry->SetStringField(TEXT("node_id"), NodeId);
 				Entry->SetBoolField(TEXT("live"), bLive);
 				Entry->SetNumberField(TEXT("functional_nodes"), 0);
+				Entry->SetNumberField(TEXT("direct_functional_nodes"), 0);
+				Entry->SetNumberField(TEXT("macro_instances"), 0);
+				Entry->SetNumberField(TEXT("macro_expansion_nodes"), 0);
 				Entry->SetNumberField(TEXT("conditionals"), 0);
 				Entry->SetNumberField(TEXT("variable_gets"), 0);
 				Entry->SetNumberField(TEXT("max_getter_fanout"), 0);
@@ -346,6 +349,9 @@ bool FCortexBPNestedGraphReadPlainOutputTest::RunTest(const FString& Parameters)
 
 			TSharedPtr<FJsonObject> Totals = MakeShared<FJsonObject>();
 			Totals->SetNumberField(TEXT("functional_nodes"), 0);
+			Totals->SetNumberField(TEXT("direct_functional_nodes"), 0);
+			Totals->SetNumberField(TEXT("macro_instances"), 0);
+			Totals->SetNumberField(TEXT("macro_expansion_nodes"), 0);
 			Totals->SetNumberField(TEXT("unreachable_nodes"), 1);
 			Totals->SetNumberField(TEXT("disabled_nodes"), 3);
 			Totals->SetNumberField(TEXT("ghost_entries"), 3);

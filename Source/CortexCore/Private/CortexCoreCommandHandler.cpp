@@ -213,6 +213,7 @@ FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSha
 	Data->SetStringField(TEXT("plugin_build_id"), BuildPluginBuildId());
 	Data->SetStringField(TEXT("domain"), Domain);
 	Data->SetStringField(TEXT("command"), Command);
+	Data->SetStringField(TEXT("description"), CommandInfo->Description);
 	Data->SetStringField(TEXT("router"), Domain + TEXT("_cmd"));
 
 	TArray<TSharedPtr<FJsonValue>> ParamArray;

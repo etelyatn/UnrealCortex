@@ -321,6 +321,121 @@ bool FCortexBPGraphMetricsEmptyFunctionLiveTest::RunTest(const FString& Paramete
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPGraphMetricsCountingUnitsTest,
+	"Cortex.Blueprint.GraphMetrics.CountingUnits",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * #317: functional_nodes counts the expanded unit while all_nodes counts the authored unit. direct_functional_nodes,
+ * macro_instances and macro_expansion_nodes make both units checkable per entry and in totals: a standard macro instance
+ * replaces its one authored node with the macro graph's functional nodes.
+ */
+bool FCortexBPGraphMetricsCountingUnitsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FGraphMetricsBlueprintScope Scope(TEXT("BP_MetricsUnits"));
+	UBlueprint* Blueprint = Scope.Blueprint;
+	if (!TestNotNull(TEXT("Blueprint created"), Blueprint)) { return false; }
+
+	UEdGraph* EventGraph = FBlueprintEditorUtils::FindEventGraph(Blueprint);
+	UEdGraphNode* BeginPlay = EventGraph ? FindEntryNode(EventGraph, TEXT("ReceiveBeginPlay")) : nullptr;
+	if (!TestNotNull(TEXT("BeginPlay node"), BeginPlay)) { return false; }
+
+	UK2Node_CallFunction* Print = AddPrintString(EventGraph);
+	if (!TestTrue(TEXT("PrintString wired"), LinkExec(BeginPlay, UEdGraphSchema_K2::PN_Then, Print))) { return false; }
+
+	UBlueprint* StandardMacros = LoadObject<UBlueprint>(nullptr, TEXT("/Engine/EditorBlueprintResources/StandardMacros.StandardMacros"));
+	UEdGraph* MacroGraph = nullptr;
+	if (StandardMacros)
+	{
+		for (UEdGraph* Candidate : StandardMacros->MacroGraphs)
+		{
+			if (Candidate && Candidate->GetFName() == TEXT("IsValid"))
+			{
+				MacroGraph = Candidate;
+				break;
+			}
+		}
+	}
+	if (!TestNotNull(TEXT("IsValid standard macro graph"), MacroGraph)) { return false; }
+
+	int32 ExpectedMacroNodes = 0;
+	for (const UEdGraphNode* MacroNode : MacroGraph->Nodes)
+	{
+		if (MacroNode && !MacroNode->IsA<UK2Node_Tunnel>() && !MacroNode->IsA<UEdGraphNode_Comment>()
+			&& !MacroNode->IsA<UK2Node_Knot>() && !MacroNode->IsA<UK2Node_FunctionResult>()
+			&& !MacroNode->IsA<UK2Node_MacroInstance>() && !MacroNode->IsA<UK2Node_Composite>())
+		{
+			++ExpectedMacroNodes;
+		}
+	}
+	if (!TestTrue(TEXT("macro has logic nodes"), ExpectedMacroNodes > 0)) { return false; }
+
+	UK2Node_MacroInstance* MacroInstance = NewObject<UK2Node_MacroInstance>(EventGraph);
+	MacroInstance->SetMacroGraph(MacroGraph);
+	MacroInstance->CreateNewGuid();
+	EventGraph->AddNode(MacroInstance, false, false);
+	MacroInstance->AllocateDefaultPins();
+	UEdGraphPin* MacroExecIn = nullptr;
+	for (UEdGraphPin* Pin : MacroInstance->Pins)
+	{
+		if (Pin && Pin->Direction == EGPD_Input && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec)
+		{
+			MacroExecIn = Pin;
+			break;
+		}
+	}
+	UEdGraphPin* PrintThen = Print->FindPin(UEdGraphSchema_K2::PN_Then, EGPD_Output);
+	if (!TestTrue(TEXT("Macro wired"), MacroExecIn && PrintThen
+		&& GetDefault<UEdGraphSchema_K2>()->TryCreateConnection(PrintThen, MacroExecIn))) { return false; }
+
+	const FCortexCommandResult Result = RunGraphMetrics(Blueprint);
+	if (!TestTrue(TEXT("graph_metrics succeeded"), Result.bSuccess) || !Result.Data.IsValid()) { return false; }
+
+	const TSharedPtr<FJsonObject> Entry = FindEntry(Result.Data, TEXT("ReceiveBeginPlay"));
+	if (!TestTrue(TEXT("BeginPlay entry"), Entry.IsValid())) { return false; }
+	for (const TCHAR* Field : { TEXT("direct_functional_nodes"), TEXT("macro_instances"), TEXT("macro_expansion_nodes") })
+	{
+		TestTrue(FString::Printf(TEXT("entries[].%s is published"), Field), Entry->HasTypedField<EJson::Number>(Field));
+	}
+	TestEqual(TEXT("the direct print is the entry's authored functional node"),
+		(int32)Entry->GetNumberField(TEXT("direct_functional_nodes")), 1);
+	TestEqual(TEXT("the macro instance is weighted, not counted as one node"),
+		(int32)Entry->GetNumberField(TEXT("macro_instances")), 1);
+	TestEqual(TEXT("the macro body is the entry's expansion"),
+		(int32)Entry->GetNumberField(TEXT("macro_expansion_nodes")), ExpectedMacroNodes);
+	TestEqual(TEXT("entry functional_nodes = direct + expansion"),
+		(int32)Entry->GetNumberField(TEXT("functional_nodes")),
+		(int32)Entry->GetNumberField(TEXT("direct_functional_nodes")) + (int32)Entry->GetNumberField(TEXT("macro_expansion_nodes")));
+
+	const TSharedPtr<FJsonObject>* Totals = nullptr;
+	if (!TestTrue(TEXT("totals present"), Result.Data->TryGetObjectField(TEXT("totals"), Totals))) { return false; }
+	for (const TCHAR* Field : { TEXT("direct_functional_nodes"), TEXT("macro_instances"), TEXT("macro_expansion_nodes") })
+	{
+		TestTrue(FString::Printf(TEXT("totals.%s is published"), Field), (*Totals)->HasTypedField<EJson::Number>(Field));
+	}
+	TestEqual(TEXT("totals.direct_functional_nodes"), (int32)(*Totals)->GetNumberField(TEXT("direct_functional_nodes")), 1);
+	TestEqual(TEXT("totals.macro_instances"), (int32)(*Totals)->GetNumberField(TEXT("macro_instances")), 1);
+	TestEqual(TEXT("totals.macro_expansion_nodes"), (int32)(*Totals)->GetNumberField(TEXT("macro_expansion_nodes")), ExpectedMacroNodes);
+	TestEqual(TEXT("totals.functional_nodes = direct + expansion"),
+		(int32)(*Totals)->GetNumberField(TEXT("functional_nodes")),
+		(int32)(*Totals)->GetNumberField(TEXT("direct_functional_nodes")) + (int32)(*Totals)->GetNumberField(TEXT("macro_expansion_nodes")));
+
+	// Authored unit: every all_nodes entry is one of the reported buckets plus at most body nodes that are not
+	// functional in the direct context. This fixture has no collapsed body or local macro graph, so nothing is unaccounted.
+	const int32 BucketedAuthored =
+		(int32)(*Totals)->GetNumberField(TEXT("direct_functional_nodes"))
+		+ (int32)(*Totals)->GetNumberField(TEXT("entry_nodes"))
+		+ (int32)(*Totals)->GetNumberField(TEXT("result_nodes"))
+		+ (int32)(*Totals)->GetNumberField(TEXT("unreachable_nodes"))
+		+ (int32)(*Totals)->GetNumberField(TEXT("disabled_nodes"))
+		+ (int32)(*Totals)->GetNumberField(TEXT("macro_instances"));
+	TestEqual(TEXT("all_nodes reconciles with the authored buckets (macro instance replaces its body)"),
+		(int32)(*Totals)->GetNumberField(TEXT("all_nodes")), BucketedAuthored);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPGraphMetricsMacroAndCompositeExpandedTest,
 	"Cortex.Blueprint.GraphMetrics.MacroAndCompositeExpanded",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -435,6 +550,32 @@ bool FCortexBPGraphMetricsMacroAndCompositeExpandedTest::RunTest(const FString& 
 	if (!TestTrue(TEXT("BeginPlay entry"), Entry.IsValid())) { return false; }
 	TestEqual(TEXT("composites + macro instance replaced by inner functional counts"),
 		(int32)Entry->GetNumberField(TEXT("functional_nodes")), 3 + ExpectedMacroNodes);
+
+	// #317: the outer, nested, recursive and standard macro instances are all weighted instances. The entry graph has no
+	// direct functional node: every functional node comes from an expanded body.
+	for (const TCHAR* Field : { TEXT("direct_functional_nodes"), TEXT("macro_instances"), TEXT("macro_expansion_nodes") })
+	{
+		TestTrue(FString::Printf(TEXT("entries[].%s is published"), Field), Entry->HasTypedField<EJson::Number>(Field));
+	}
+	TestEqual(TEXT("direct functional nodes"), (int32)Entry->GetNumberField(TEXT("direct_functional_nodes")), 0);
+	TestEqual(TEXT("macro instances (outer, nested, recursive, standard macro)"),
+		(int32)Entry->GetNumberField(TEXT("macro_instances")), 4);
+	TestEqual(TEXT("macro expansion nodes (three composite prints and the macro body)"),
+		(int32)Entry->GetNumberField(TEXT("macro_expansion_nodes")), 3 + ExpectedMacroNodes);
+	TestEqual(TEXT("entry functional_nodes = direct + expansion"),
+		(int32)Entry->GetNumberField(TEXT("functional_nodes")),
+		(int32)Entry->GetNumberField(TEXT("direct_functional_nodes")) + (int32)Entry->GetNumberField(TEXT("macro_expansion_nodes")));
+
+	const TSharedPtr<FJsonObject>* Totals = nullptr;
+	if (TestTrue(TEXT("totals present"), Result.Data->TryGetObjectField(TEXT("totals"), Totals)))
+	{
+		TestEqual(TEXT("totals.macro_instances"), (int32)(*Totals)->GetNumberField(TEXT("macro_instances")), 4);
+		TestEqual(TEXT("totals.macro_expansion_nodes"),
+			(int32)(*Totals)->GetNumberField(TEXT("macro_expansion_nodes")), 3 + ExpectedMacroNodes);
+		TestEqual(TEXT("totals.functional_nodes = direct + expansion"),
+			(int32)(*Totals)->GetNumberField(TEXT("functional_nodes")),
+			(int32)(*Totals)->GetNumberField(TEXT("direct_functional_nodes")) + (int32)(*Totals)->GetNumberField(TEXT("macro_expansion_nodes")));
+	}
 	return true;
 }
 
@@ -1260,6 +1401,19 @@ bool FCortexBPGraphMetricsTunnelPinRoutingTest::RunTest(const FString& Parameter
 		TestEqual(TEXT("Tick counts route B plus Done"),
 			static_cast<int32>(TickEntry->GetNumberField(TEXT("functional_nodes"))), 12);
 		TestEqual(TEXT("totals are the distinct union over both entries"), TotalField(Result.Data, TEXT("functional_nodes")), 14);
+		// #317: per-entry weighting is not summed into totals; the shared collapsed instance counts once.
+		TestEqual(TEXT("BeginPlay weights the collapsed instance once"), static_cast<int32>(BeginPlayEntry->GetNumberField(TEXT("macro_instances"))), 1);
+		TestEqual(TEXT("BeginPlay direct functional nodes"), static_cast<int32>(BeginPlayEntry->GetNumberField(TEXT("direct_functional_nodes"))), 1);
+		TestEqual(TEXT("BeginPlay expansion nodes"), static_cast<int32>(BeginPlayEntry->GetNumberField(TEXT("macro_expansion_nodes"))), 1);
+		TestEqual(TEXT("Tick weights the same collapsed instance once"), static_cast<int32>(TickEntry->GetNumberField(TEXT("macro_instances"))), 1);
+		TestEqual(TEXT("Tick direct functional nodes"), static_cast<int32>(TickEntry->GetNumberField(TEXT("direct_functional_nodes"))), 1);
+		TestEqual(TEXT("Tick expansion nodes"), static_cast<int32>(TickEntry->GetNumberField(TEXT("macro_expansion_nodes"))), 11);
+		TestEqual(TEXT("totals count the shared instance once"), TotalField(Result.Data, TEXT("macro_instances")), 1);
+		TestEqual(TEXT("totals count direct functional nodes distinctly"), TotalField(Result.Data, TEXT("direct_functional_nodes")), 2);
+		TestEqual(TEXT("totals count expansion nodes distinctly"), TotalField(Result.Data, TEXT("macro_expansion_nodes")), 12);
+		TestEqual(TEXT("totals functional_nodes = direct + expansion"),
+			TotalField(Result.Data, TEXT("functional_nodes")),
+			TotalField(Result.Data, TEXT("direct_functional_nodes")) + TotalField(Result.Data, TEXT("macro_expansion_nodes")));
 		TestEqual(TEXT("nothing is unreachable once both inputs are used"), TotalField(Result.Data, TEXT("unreachable_nodes")), 0);
 	}
 	return true;

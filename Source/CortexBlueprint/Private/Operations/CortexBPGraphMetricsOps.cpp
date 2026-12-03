@@ -37,6 +37,10 @@ namespace
 	{
 		int32 Functional = 0;
 		int32 Conditionals = 0;
+		/** Reached macro/collapsed instances whose bodies the functional count represents (a recursive instance contributes no body). */
+		int32 MacroInstances = 0;
+		/** Functional nodes counted inside those bodies; the expansion part of Functional. */
+		int32 ExpansionNodes = 0;
 	};
 
 	enum class EEntryKind : uint8
@@ -121,6 +125,7 @@ namespace
 	/**
 	 * Functional/conditional count of what a context reached. A macro or composite instance is replaced by the nodes its own
 	 * context reached; an unresolved instance counts as the node itself, a recursive one adds nothing (its ancestor counts it).
+	 * MacroInstances/ExpansionNodes make that weighting explicit: Functional = direct nodes + ExpansionNodes.
 	 */
 	void CountContext(const FReachContext& Context, FLogicCounts& InOutCounts)
 	{
@@ -136,11 +141,20 @@ namespace
 			{
 				if (const FReachContext* Child = Context.FindChild(Node))
 				{
-					CountContext(*Child, InOutCounts);
+					FLogicCounts ChildCounts;
+					CountContext(*Child, ChildCounts);
+					++InOutCounts.MacroInstances;
+					InOutCounts.MacroInstances += ChildCounts.MacroInstances;
+					InOutCounts.Functional += ChildCounts.Functional;
+					InOutCounts.Conditionals += ChildCounts.Conditionals;
+					// The child's whole functional count is expansion; nested expansion is already part of it.
+					InOutCounts.ExpansionNodes += ChildCounts.Functional;
 					continue;
 				}
 				if (GetInnerGraph(Node))
 				{
+					// Recursive: the node is replaced by nothing in the expanded unit, so it still counts as an instance.
+					++InOutCounts.MacroInstances;
 					continue;
 				}
 			}
@@ -771,11 +785,17 @@ TSharedPtr<FJsonObject> FCortexBPGraphMetricsOps::BuildGraphMetrics(
 
 	bool bHasTick = false;
 	int32 TotalFunctional = 0;
+	int32 TotalDirectFunctional = 0;
+	int32 TotalMacroInstances = 0;
+	int32 TotalExpansionNodes = 0;
 	for (const TPair<const UEdGraph*, TUniquePtr<FReachContext>>& Pair : LiveRoots)
 	{
 		FLogicCounts Distinct;
 		CountContext(*Pair.Value, Distinct);
 		TotalFunctional += Distinct.Functional;
+		TotalDirectFunctional += Distinct.Functional - Distinct.ExpansionNodes;
+		TotalMacroInstances += Distinct.MacroInstances;
+		TotalExpansionNodes += Distinct.ExpansionNodes;
 	}
 	int32 GhostCount = 0;
 	TArray<TSharedPtr<FJsonValue>> EntryArray;
@@ -795,6 +815,10 @@ TSharedPtr<FJsonObject> FCortexBPGraphMetricsOps::BuildGraphMetrics(
 		EntryObject->SetStringField(TEXT("node_id"), Metrics.Node->GetName());
 		EntryObject->SetBoolField(TEXT("live"), Metrics.bLive);
 		EntryObject->SetNumberField(TEXT("functional_nodes"), Metrics.Counts.Functional);
+		// #317: the expanded unit is split so the authored unit (all_nodes) can be reconciled with it.
+		EntryObject->SetNumberField(TEXT("direct_functional_nodes"), Metrics.Counts.Functional - Metrics.Counts.ExpansionNodes);
+		EntryObject->SetNumberField(TEXT("macro_instances"), Metrics.Counts.MacroInstances);
+		EntryObject->SetNumberField(TEXT("macro_expansion_nodes"), Metrics.Counts.ExpansionNodes);
 		EntryObject->SetNumberField(TEXT("conditionals"), Metrics.Counts.Conditionals);
 		EntryObject->SetNumberField(TEXT("variable_gets"), Metrics.VariableGets);
 		EntryObject->SetNumberField(TEXT("max_getter_fanout"), Metrics.MaxGetterFanout);
@@ -847,6 +871,10 @@ TSharedPtr<FJsonObject> FCortexBPGraphMetricsOps::BuildGraphMetrics(
 
 	TSharedPtr<FJsonObject> Totals = MakeShared<FJsonObject>();
 	Totals->SetNumberField(TEXT("functional_nodes"), TotalFunctional);
+	// Same weighting contract as the entries: functional_nodes = direct_functional_nodes + macro_expansion_nodes.
+	Totals->SetNumberField(TEXT("direct_functional_nodes"), TotalDirectFunctional);
+	Totals->SetNumberField(TEXT("macro_instances"), TotalMacroInstances);
+	Totals->SetNumberField(TEXT("macro_expansion_nodes"), TotalExpansionNodes);
 	Totals->SetNumberField(TEXT("unreachable_nodes"), TotalUnreachable);
 	Totals->SetNumberField(TEXT("disabled_nodes"), TotalDisabled);
 	Totals->SetNumberField(TEXT("ghost_entries"), GhostCount);

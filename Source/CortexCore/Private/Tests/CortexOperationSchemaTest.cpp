@@ -65,6 +65,8 @@ bool FCortexOperationSchemaTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("domain echoes"), Result.Data->GetStringField(TEXT("domain")), FString(TEXT("graph")));
 		TestEqual(TEXT("command echoes"), Result.Data->GetStringField(TEXT("command")), FString(TEXT("add_node")));
 		TestEqual(TEXT("router is graph_cmd"), Result.Data->GetStringField(TEXT("router")), FString(TEXT("graph_cmd")));
+		TestEqual(TEXT("command description is published for schema consumers"),
+			Result.Data->GetStringField(TEXT("description")), FString(TEXT("Add a node to a graph")));
 		TestTrue(TEXT("editor_instance_id is non-empty"), !Result.Data->GetStringField(TEXT("editor_instance_id")).IsEmpty());
 		const FString PluginBuildId = Result.Data->GetStringField(TEXT("plugin_build_id"));
 		TestTrue(TEXT("plugin_build_id uses the descriptor release version"),
