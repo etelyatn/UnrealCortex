@@ -21,7 +21,8 @@ namespace CortexBPAssetEnumerationPrivate
 }
 
 bool FCortexBPAssetEnumeration::ParseRequest(
-	const TSharedPtr<FJsonObject>& Params, FCortexBPEnumerationRequest& OutRequest, FCortexCommandResult& OutError)
+	const TSharedPtr<FJsonObject>& Params, FCortexBPEnumerationRequest& OutRequest, FCortexCommandResult& OutError,
+	const bool bRequireOutPath)
 {
 	using namespace CortexBPAssetEnumerationPrivate;
 
@@ -112,17 +113,25 @@ bool FCortexBPAssetEnumeration::ParseRequest(
 	}
 
 	FString OutPath;
-	if (!Params->TryGetStringField(TEXT("out_path"), OutPath) || OutPath.IsEmpty())
+	if (Params->TryGetStringField(TEXT("out_path"), OutPath))
+	{
+		if (OutPath.IsEmpty())
+		{
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("out_path must be a non-empty file path"));
+			return false;
+		}
+		// An unusable out_path is refused before any Blueprint is touched.
+		FString PathErrorCode;
+		FString PathErrorMessage;
+		if (!FCortexSafeFileContract::ResolveWritePath(OutPath, OutRequest.OutPath, PathErrorCode, PathErrorMessage))
+		{
+			OutError = FCortexCommandRouter::Error(PathErrorCode, PathErrorMessage);
+			return false;
+		}
+	}
+	else if (bRequireOutPath)
 	{
 		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: out_path"));
-		return false;
-	}
-	// An unusable out_path is refused before any Blueprint is touched.
-	FString PathErrorCode;
-	FString PathErrorMessage;
-	if (!FCortexSafeFileContract::ResolveWritePath(OutPath, OutRequest.OutPath, PathErrorCode, PathErrorMessage))
-	{
-		OutError = FCortexCommandRouter::Error(PathErrorCode, PathErrorMessage);
 		return false;
 	}
 	return true;

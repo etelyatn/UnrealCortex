@@ -88,6 +88,27 @@ def test_oversized_tree_cannot_hide_small_complete_binding_state():
     assert len(text) <= MAX_RESPONSE_CHARS and data == original
 
 
+def test_oversized_tree_binding_read_names_out_path():
+    fingerprint = {"domain_signature": {"scope": "umg.property_binding", "digest": "a" * 64}}
+    data = {"root": None, "total_widgets": 0, "property_binding_state": {
+        "reader_complete": True, "scope": "asset", "total": 1, "fingerprint": fingerprint,
+        "bindings": [{"widget_name": "DeletedWidget", "source_path": ["x" * MAX_RESPONSE_CHARS]}],
+        "diagnostics": [],
+    }}
+    connection = MagicMock()
+    connection.send_command.return_value = {"success": True, "data": data}
+    router = make_router("umg", connection, "UMG")
+
+    payload = json.loads(router("get_tree", {
+        "asset_path": "/Game/UI/W",
+        "include_property_bindings": True,
+    }))
+
+    assert payload["_error"] == "RESPONSE_TOO_LARGE"
+    assert "out_path" in payload.get("_suggestion", "")
+    assert len(compact_json(payload)) <= MAX_RESPONSE_CHARS
+
+
 def test_oversized_binding_set_preserves_actual_mutation_outcome_not_generic_error():
     fingerprint = {"domain_signature": {"scope": "umg.property_binding", "digest": "a" * 64}}
     data = {"asset_path": "/Game/UI/W", "widget_name": "ProgressDisplay", "property_name": "Percent",

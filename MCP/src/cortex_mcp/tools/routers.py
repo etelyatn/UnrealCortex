@@ -840,7 +840,12 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                         "Pagination fields are unsupported for property binding operations.",
                     ))
                 response = connection.send_command(qualified, route_params)
-                return format_response(_response_data(response), f"{domain}_cmd")
+                return format_response(
+                    _response_data(response),
+                    f"{domain}_cmd",
+                    qualified_command=qualified,
+                    request_params=route_params,
+                )
 
             # Animation authoring writes dispatch directly: any supplied cursor/limit/offset
             # field refuses before generic cached pagination, and native failures are

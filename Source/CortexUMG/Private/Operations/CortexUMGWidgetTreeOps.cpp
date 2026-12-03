@@ -6,6 +6,7 @@
 #include "CortexBatchMutation.h"
 #include "CortexAssetFingerprint.h"
 #include "CortexAssetMutationGuard.h"
+#include "CortexSafeFileContract.h"
 #include "CortexUMGUtils.h"
 #include "CortexSerializer.h"
 #include "WidgetBlueprint.h"
@@ -815,6 +816,20 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::GetTree(const TSharedPtr<FJsonObje
         return ParamError;
     }
 
+    // An unusable out_path is refused before any asset work.
+    FString OutPath;
+    FCortexResolvedFilePath ResolvedOutPath;
+    const bool bFileOutput = Params->TryGetStringField(TEXT("out_path"), OutPath);
+    if (bFileOutput)
+    {
+        FString PathErrorCode;
+        FString PathErrorMessage;
+        if (!FCortexSafeFileContract::ResolveWritePath(OutPath, ResolvedOutPath, PathErrorCode, PathErrorMessage))
+        {
+            return FCortexCommandRouter::Error(PathErrorCode, PathErrorMessage);
+        }
+    }
+
     FCortexCommandResult LoadError;
     UWidgetBlueprint* WBP = CortexUMGUtils::LoadWidgetBlueprint(AssetPath, LoadError);
     if (!WBP)
@@ -863,10 +878,34 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::GetTree(const TSharedPtr<FJsonObje
             TEXT("max_nodes limit %d reached; remaining widgets omitted"), MaxNodes)));
     }
 
+    const bool bTreeComplete = !Budget.bDepthCut && !Budget.bNodeCut;
     Data->SetNumberField(TEXT("total_widgets"), TotalWidgets);
     Data->SetNumberField(TEXT("returned_widgets"), Budget.ReturnedWidgets);
-    Data->SetBoolField(TEXT("tree_complete"), !Budget.bDepthCut && !Budget.bNodeCut);
+    Data->SetBoolField(TEXT("tree_complete"), bTreeComplete);
     Data->SetArrayField(TEXT("reasons"), Reasons);
+    Data->SetObjectField(TEXT("fingerprint"), MakeWidgetBlueprintFingerprint(WBP).ToJson());
+
+    // The complete document, including the asset-wide binding inventory, goes to out_path with a
+    // compact summary; the file route is never shortened by the inline ceiling.
+    if (bFileOutput)
+    {
+        const FCortexJsonFileWriteResult WriteResult =
+            FCortexSafeFileContract::WriteJsonReportAtomic(ResolvedOutPath, Data.ToSharedRef());
+        if (!WriteResult.bWritten)
+        {
+            return FCortexCommandRouter::Error(
+                WriteResult.ErrorCode.IsEmpty() ? CortexErrorCodes::SaveFailed : WriteResult.ErrorCode,
+                WriteResult.ErrorMessage);
+        }
+        TSharedPtr<FJsonObject> Summary = MakeShared<FJsonObject>();
+        Summary->SetStringField(TEXT("asset_path"), AssetPath);
+        Summary->SetStringField(TEXT("out_path"), ResolvedOutPath.AbsolutePath);
+        Summary->SetNumberField(TEXT("total_widgets"), TotalWidgets);
+        Summary->SetNumberField(TEXT("returned_widgets"), Budget.ReturnedWidgets);
+        Summary->SetBoolField(TEXT("tree_complete"), bTreeComplete);
+        Summary->SetNumberField(TEXT("bytes"), static_cast<double>(WriteResult.BytesWritten));
+        return FCortexCommandRouter::Success(Summary);
+    }
 
     // The asset-owned binding inventory is appended by its own owner and is never shortened by the
     // tree budget, so a combined read whose complete response exceeds the module's established
@@ -889,11 +928,12 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::GetTree(const TSharedPtr<FJsonObje
             Bounded->SetNumberField(TEXT("returned_widgets"), Budget.ReturnedWidgets);
             Bounded->SetNumberField(TEXT("max_response_chars"),
                 CortexUMGAnimationTrackUtils::MaxDetailedResponseChars);
+            Bounded->SetStringField(TEXT("hint"),
+                TEXT("Pass out_path to write the complete tree, including the binding inventory, to a file."));
             return FCortexCommandRouter::Success(Bounded);
         }
     }
 
-    Data->SetObjectField(TEXT("fingerprint"), MakeWidgetBlueprintFingerprint(WBP).ToJson());
     return FCortexCommandRouter::Success(Data);
 }
 

@@ -295,7 +295,10 @@ bool FCortexBPRenameMemberSaveGameTest::RunTest(const FString& Parameters)
 		const FCortexCommandResult Refused = FCortexBPRenameMemberOps::Execute(RenameParams(Owner, TEXT("variable"), TEXT("Gate"), TEXT("Door")));
 		if (ExpectRefusal(*this, Refused, CortexErrorCodes::NameCollision, TEXT("unloaded child declares the new name")))
 		{
-			TestTrue(TEXT("The child is named in the dependents"), HasPathInDependents(Refused.ErrorDetails, ChildPath));
+			TestFalse(TEXT("A child without member references is not a dependents checklist entry"),
+				HasPathInDependents(Refused.ErrorDetails, ChildPath));
+			TestTrue(TEXT("The child collision names the child in the blocker"),
+				HasPathInBlockerItems(Refused.ErrorDetails, ChildPath));
 		}
 		Before.Check(*this, Owner, TEXT("unloaded child collision"));
 	}
@@ -367,6 +370,8 @@ bool FCortexBPRenameMemberRefusalsTest::RunTest(const FString& Parameters)
 		{
 			TestFalse(TEXT("can_apply false"), Result.Data->GetBoolField(TEXT("can_apply")));
 			TestEqual(TEXT("one blocker"), Result.Data->GetArrayField(TEXT("blocking")).Num(), 1);
+			TestFalse(TEXT("A child without member references is not a dependents checklist entry"),
+				HasPathInDependents(Result.Data, LoadedChild->GetPathName()));
 		}
 		Before->Check(*this, Owner, TEXT("blocked dry_run"));
 	}
@@ -397,13 +402,27 @@ bool FCortexBPRenameMemberRefusalsTest::RunTest(const FString& Parameters)
 		FBlueprintEditorUtils::AddMemberVariable(Referencer, TEXT("Holder"), HolderType);
 		AddGet(FBlueprintEditorUtils::FindEventGraph(Referencer), TEXT("bTarget"), Owner->GeneratedClass);
 	}
+	UBlueprint* ReferencingChild = MakeBlueprint(TEXT("BP_RefuseReferencingChild"), Owner->GeneratedClass, TEXT("RefuseReferencingChild"));
+	if (!TestNotNull(TEXT("Referencing child"), ReferencingChild))
+	{
+		RetireBlueprint(LoadedChild);
+		RetireBlueprint(Owner);
+		return false;
+	}
+	AddGet(FBlueprintEditorUtils::FindEventGraph(ReferencingChild), TEXT("bTarget"), Owner->GeneratedClass);
+	FKismetEditorUtilities::CompileBlueprint(ReferencingChild);
+	Fixtures.Track(ReferencingChild);
 	const FString SavedPath = Saved->GetPathName();
 	const FString HotPath = Hot->GetPathName();
+	const FString ReferencingChildPath = ReferencingChild->GetPathName();
 
-	// The loaded-but-unsaved referencer is the only dependent so far.
+	// The loaded-but-unsaved referencers are the only dependents so far; the referencing child stays a
+	// checklist entry while a child without references is filtered out.
 	{
 		const FCortexCommandResult Result = Refuse(RenameParams(Owner, TEXT("variable"), TEXT("bTarget"), TEXT("bFresh")), CortexErrorCodes::InvalidOperation, TEXT("loaded unsaved dependent"));
 		TestTrue(TEXT("The unsaved referencer is listed"), HasPathInDependents(Result.ErrorDetails, HotPath));
+		TestTrue(TEXT("A child that references the member stays listed"),
+			HasPathInDependents(Result.ErrorDetails, ReferencingChildPath));
 	}
 
 	// Everything saved, then the registry-only dependent unloaded.
