@@ -836,6 +836,8 @@ void CloneExistingGraphIntoPlanningGraph(
 		if (!ExistingNode) continue;
 		UEdGraphNode* Clone = Cast<UEdGraphNode>(StaticDuplicateObject(ExistingNode, PlanningGraph, NAME_None, RF_Transient));
 		if (!Clone) continue;
+		Clone->ClearFlags(RF_Transactional);
+		Clone->SetFlags(RF_Transient);
 		PlanningGraph->AddNode(Clone, false, false);
 		InOutPlannedNodes.Add(ExistingNode->NodeGuid.ToString(), Clone);
 		for (int32 PinIndex = 0; PinIndex < ExistingNode->Pins.Num() && PinIndex < Clone->Pins.Num(); ++PinIndex)
@@ -1051,7 +1053,7 @@ bool ValidateConstructionParamShape(const FString& NodeClass, const TSharedPtr<F
 	return true;
 }
 
-bool ValidateTaggedDefaults(const TSharedPtr<FJsonObject>& Defaults, UEdGraphNode* Node, TSet<FString>& OutDefaultPins, FCortexCommandResult& OutError)
+bool ApplyPlannedTaggedDefaults(const TSharedPtr<FJsonObject>& Defaults, UEdGraphNode* Node, TSet<FString>& OutDefaultPins, FCortexCommandResult& OutError)
 {
 	if (!Defaults.IsValid()) return true;
 	for (const auto& Pair : Defaults->Values)
@@ -1076,7 +1078,7 @@ bool ValidateTaggedDefaults(const TSharedPtr<FJsonObject>& Defaults, UEdGraphNod
 			return false;
 		}
 		OutDefaultPins.Add(CanonicalPinName);
-		if (!FCortexGraphPinDefaults::Validate(Pin, Literal, OutError)) return false;
+		if (!FCortexGraphPinDefaults::ApplyDefault(Pin, Literal, OutError)) return false;
 	}
 	return true;
 }
@@ -2195,6 +2197,8 @@ bool FCortexGraphPatchOps::Preflight(
 	// requests) runs exactly as on apply, against this transient owner instead of the real asset.
 	UBlueprint* PlanningBlueprint = NewObject<UBlueprint>(GetTransientPackage(),
 		Blueprint->IsA<UAnimBlueprint>() ? UAnimBlueprint::StaticClass() : UBlueprint::StaticClass(), NAME_None, RF_Transient);
+	// Guard against MarkBlueprintAsModified on this transient owner touching the real asset's GeneratedClass.
+	PlanningBlueprint->Status = BS_BeingCreated;
 	PlanningBlueprint->ParentClass = Blueprint->ParentClass;
 	PlanningBlueprint->GeneratedClass = Blueprint->GeneratedClass;
 	PlanningBlueprint->SkeletonGeneratedClass = Blueprint->SkeletonGeneratedClass;
@@ -2441,7 +2445,6 @@ bool FCortexGraphPatchOps::Preflight(
 		{
 			ResultNode->PostPlacedNewNode();
 		}
-		AddPlannedPinSignature(PlannedNode, NormalizedNode);
 
 		// Deterministic identity reconciliation: an identity that already exists in the target graph
 		// is reused when its native state matches the canonical planned intent and refused when any
@@ -2464,6 +2467,35 @@ bool FCortexGraphPatchOps::Preflight(
 					*ClientId, *DerivedGuid.ToString(), OwningGraphs[0] ? *OwningGraphs[0]->GetName() : TEXT("<unknown>")));
 			return false;
 		}
+		if (!ExistingNode && !PlannedNode->CanPasteHere(CompatibilityGraph))
+		{
+			if (const UK2Node_Event* EventNode = Cast<UK2Node_Event>(PlannedNode);
+				EventNode != nullptr && !EventNode->IsA<UK2Node_CustomEvent>() && !EventNode->EventReference.GetMemberName().IsNone())
+			{
+				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+					FString::Printf(
+						TEXT("Event '%s' cannot be placed in graph '%s' (it may already be overridden, hidden by the parent class, or declared by an unrelated class)"),
+						*EventNode->EventReference.GetMemberName().ToString(),
+						*CompatibilityGraph->GetName()));
+				return false;
+			}
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+				FString::Printf(TEXT("Node class '%s' is incompatible with the selected graph"), *NodeClass));
+			return false;
+		}
+
+		// Register the planned node and apply its defaults on the planning graph before capturing
+		// resolved_pins and reconciling reuse, so DeterminesOutputType / class-driven pin types
+		// reflect their final types for same-patch link validation, readback, and replay.
+		PlanningGraph->AddNode(PlannedNode, false, false);
+		TSet<FString> Pins;
+		const TSharedPtr<FJsonObject>* DefaultsPtr = nullptr;
+		if (NormalizedNode->TryGetObjectField(TEXT("defaults"), DefaultsPtr) && DefaultsPtr && DefaultsPtr->IsValid())
+		{
+			if (!ApplyPlannedTaggedDefaults(*DefaultsPtr, PlannedNode, Pins, OutError)) return false;
+		}
+		AddPlannedPinSignature(PlannedNode, NormalizedNode);
+
 		if (ExistingNode)
 		{
 			FReadbackFaultState ReuseFaults;
@@ -2479,31 +2511,7 @@ bool FCortexGraphPatchOps::Preflight(
 		}
 		else
 		{
-			if (!PlannedNode->CanPasteHere(CompatibilityGraph))
-			{
-				if (const UK2Node_Event* EventNode = Cast<UK2Node_Event>(PlannedNode);
-					EventNode != nullptr && !EventNode->IsA<UK2Node_CustomEvent>() && !EventNode->EventReference.GetMemberName().IsNone())
-				{
-					OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
-						FString::Printf(
-							TEXT("Event '%s' cannot be placed in graph '%s' (it may already be overridden, hidden by the parent class, or declared by an unrelated class)"),
-							*EventNode->EventReference.GetMemberName().ToString(),
-							*CompatibilityGraph->GetName()));
-					return false;
-				}
-				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
-					FString::Printf(TEXT("Node class '%s' is incompatible with the selected graph"), *NodeClass));
-				return false;
-			}
 			CreatedClientIds.Add(ClientId);
-		}
-
-		PlanningGraph->AddNode(PlannedNode, false, false);
-		TSet<FString> Pins;
-		const TSharedPtr<FJsonObject>* DefaultsPtr = nullptr;
-		if (NormalizedNode->TryGetObjectField(TEXT("defaults"), DefaultsPtr) && DefaultsPtr && DefaultsPtr->IsValid())
-		{
-			if (!ValidateTaggedDefaults(*DefaultsPtr, PlannedNode, Pins, OutError)) return false;
 		}
 		DefaultPins.Add(ClientId, MoveTemp(Pins));
 		PlannedNodes.Add(ClientId, PlannedNode);
@@ -2610,12 +2618,16 @@ bool FCortexGraphPatchOps::Preflight(
 				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Duplicate pin_update target"));
 				return false;
 			}
+			const FString CanonicalPinName = Pin->PinName.ToString();
+			if (!FCortexGraphPinDefaults::ApplyDefault(Pin, *LiteralPtr, OutError)) return false;
+			UEdGraphPin* UpdatedPin = FindPlannedPin(PlannedNodes, NodeGuid.ToString(), CanonicalPinName, nullptr, OutError);
+			if (!UpdatedPin) return false;
 			ExistingDefaultInputs.Add(InputKey);
 			TSharedPtr<FJsonObject> NormalizedUpdate = MakeShared<FJsonObject>();
 			NormalizedUpdate->SetStringField(TEXT("node_guid"), Update->GetStringField(TEXT("node_guid")));
-			NormalizedUpdate->SetStringField(TEXT("pin"), Pin->PinName.ToString());
+			NormalizedUpdate->SetStringField(TEXT("pin"), CanonicalPinName);
 			NormalizedUpdate->SetObjectField(bDefault ? TEXT("default") : TEXT("value"), *LiteralPtr);
-			NormalizedUpdate->SetObjectField(TEXT("resolved_pin"), MakePinSignatureDescriptor(*Pin));
+			NormalizedUpdate->SetObjectField(TEXT("resolved_pin"), MakePinSignatureDescriptor(*UpdatedPin));
 			NormalizedPinUpdates.Add(MakeShared<FJsonValueObject>(NormalizedUpdate));
 		}
 	}

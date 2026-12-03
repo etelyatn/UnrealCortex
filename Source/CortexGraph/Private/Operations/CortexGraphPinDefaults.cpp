@@ -146,6 +146,42 @@ bool ApplyNullReference(
 	}
 	return true;
 }
+
+/**
+ * Notifies the owning node that a pin's default changed, matching the Graph Editor lifecycle
+ * (including `DeterminesOutputType` retyping on `UK2Node_CallFunction` and class-pin
+ * reconstruction on `UK2Node_GenericCreateObject`).
+ *
+ * When `bAlreadyNotified` is true (e.g. `ApplyNullReference` already ran `TrySetDefaultObject`),
+ * `PinDefaultValueChanged` is not called a second time; for `UK2Node_GenericCreateObject`'s class
+ * pin, `ReconstructNode` still runs with orphan-pin saving suppressed.
+ */
+void NotifyPinDefaultChanged(UEdGraphNode* Node, UEdGraphPin* Pin, const bool bAlreadyNotified = false)
+{
+	if (!Node || !Pin)
+	{
+		return;
+	}
+	if (UK2Node_GenericCreateObject* CreateNode = Cast<UK2Node_GenericCreateObject>(Node))
+	{
+		if (Pin == CreateNode->GetClassPin())
+		{
+			const bool bPreviousDisableOrphanSaving = CreateNode->bDisableOrphanPinSaving;
+			CreateNode->bDisableOrphanPinSaving = true;
+			if (!bAlreadyNotified)
+			{
+				CreateNode->PinDefaultValueChanged(Pin);
+			}
+			CreateNode->ReconstructNode();
+			CreateNode->bDisableOrphanPinSaving = bPreviousDisableOrphanSaving;
+			return;
+		}
+	}
+	if (!bAlreadyNotified)
+	{
+		Node->PinDefaultValueChanged(Pin);
+	}
+}
 }
 
 const TCHAR* FCortexGraphPinDefaults::ReferenceLiteralKind(const UEdGraphPin& Pin)
@@ -724,6 +760,7 @@ bool FCortexGraphPinDefaults::ApplyDefault(
 	}
 
 	const FString Kind = Literal->GetStringField(TEXT("kind"));
+	bool bNotifiedBySchemaSetter = false;
 
 	if (Kind == TEXT("class") || Kind == TEXT("soft_class"))
 	{
@@ -731,6 +768,7 @@ bool FCortexGraphPinDefaults::ApplyDefault(
 		if (Path.IsEmpty() || Path.Equals(TEXT("None"), ESearchCase::IgnoreCase))
 		{
 			if (!ApplyNullReference(Pin, OutError)) return false;
+			bNotifiedBySchemaSetter = true;
 		}
 		else if (IsSoftReferenceMode(RequestedReferenceMode(Kind)))
 		{
@@ -746,21 +784,6 @@ bool FCortexGraphPinDefaults::ApplyDefault(
 			Pin->DefaultObject = ResolvedClass;
 			Pin->DefaultValue.Empty();
 		}
-
-		// G1 lifecycle for UK2Node_GenericCreateObject. Orphan pin saving is
-		// suppressed so exposed-on-spawn pins from the previous class are dropped
-		// instead of lingering as non-connectable orphan pins.
-		if (UK2Node_GenericCreateObject* CreateNode = Cast<UK2Node_GenericCreateObject>(Node))
-		{
-			if (Pin == CreateNode->GetClassPin())
-			{
-				const bool bPreviousDisableOrphanSaving = CreateNode->bDisableOrphanPinSaving;
-				CreateNode->bDisableOrphanPinSaving = true;
-				CreateNode->PinDefaultValueChanged(Pin);
-				CreateNode->ReconstructNode();
-				CreateNode->bDisableOrphanPinSaving = bPreviousDisableOrphanSaving;
-			}
-		}
 	}
 	else if (Kind == TEXT("object") || Kind == TEXT("soft_object"))
 	{
@@ -768,6 +791,7 @@ bool FCortexGraphPinDefaults::ApplyDefault(
 		if (Path.IsEmpty() || Path.Equals(TEXT("None"), ESearchCase::IgnoreCase))
 		{
 			if (!ApplyNullReference(Pin, OutError)) return false;
+			bNotifiedBySchemaSetter = true;
 		}
 		else if (IsSoftReferenceMode(RequestedReferenceMode(Kind)))
 		{
@@ -838,7 +862,10 @@ bool FCortexGraphPinDefaults::ApplyDefault(
 	else if (Kind == TEXT("null"))
 	{
 		if (!ApplyNullReference(Pin, OutError)) return false;
+		bNotifiedBySchemaSetter = true;
 	}
+
+	NotifyPinDefaultChanged(Node, Pin, bNotifiedBySchemaSetter);
 
 	if (Graph != nullptr)
 	{
