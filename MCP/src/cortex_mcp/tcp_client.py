@@ -7,6 +7,7 @@ import functools
 import os
 import pathlib
 import platform
+import select
 import socket
 import json
 import logging
@@ -25,6 +26,9 @@ logger = logging.getLogger(__name__)
 _CONNECT_TIMEOUT = 5.0
 _RECV_TIMEOUT = 60.0
 _RECONNECT_DELAY = 0.5
+_DROP_WATCH_INTERVAL = 0.25
+# Capture the OS socket class at import time so wrappers/mocks lacking fileno/MSG_PEEK are skipped.
+_REAL_SOCKET_TYPE = socket.socket
 
 # Reads whose responses the router caches for minutes. Invalidation is owned here rather than by
 # each caller so composite tools and batch steps, which dispatch outside the router, cannot leave
@@ -380,6 +384,28 @@ def _discover_port() -> tuple[int, int | None, str | None, str] | None:
     return selected.port, selected.pid, _read_project_path(selected), selected.project
 
 
+def _is_socket_closed(sock: object) -> bool:
+    """Return True when a real idle socket has received peer EOF (CLOSE_WAIT) or errored."""
+    if not isinstance(sock, _REAL_SOCKET_TYPE):
+        return False
+    try:
+        if sock.fileno() < 0:
+            return True
+        readable, _, exceptional = select.select([sock], [], [sock], 0)
+    except (OSError, ValueError):
+        return True
+    if sock in exceptional:
+        return True
+    if sock in readable:
+        try:
+            return sock.recv(1, socket.MSG_PEEK) == b""
+        except (BlockingIOError, InterruptedError):
+            return False
+        except OSError:
+            return True
+    return False
+
+
 class UEConnection:
     """Manages TCP connection to the UnrealCortex plugin."""
 
@@ -409,6 +435,8 @@ class UEConnection:
         self._cache = ResponseCache()
         self._recv_buffer = b""
         self._socket_lock = threading.Lock()
+        self._watcher_stop: threading.Event | None = None
+        self._needs_rediscovery = port is None and self.port == 0
         # Bumped by every deliberate retarget; a retry never crosses it.
         self._target_generation = 0
         self._loaded_file_cache = False
@@ -433,10 +461,77 @@ class UEConnection:
     def connected(self) -> bool:
         return self._socket is not None
 
+    def _refresh_discovered_target(self) -> bool:
+        """Update port/pid/project from port-file discovery when not explicitly pinned.
+
+        Returns True when discovery produced a live target; leaves the current target
+        unchanged when discovery returns None (e.g. stale CORTEX_EDITOR_PID).
+        """
+        if self._explicit_port:
+            return False
+        result = _discover_port()
+        if result is None:
+            return False
+        new_port, new_pid, new_project_path, new_project = result
+        if new_port != self.port:
+            logger.info("Port changed %d → %d, updating", self.port, new_port)
+            self.port = new_port
+        self._pid = new_pid
+        self._project_path = new_project_path
+        if new_project:
+            self._expected_project = new_project
+        return True
+
+    def _start_drop_watcher(self) -> None:
+        """Monitor a real idle socket so peer EOF closes it promptly instead of lingering in CLOSE_WAIT."""
+        sock = self._socket
+        if not isinstance(sock, _REAL_SOCKET_TYPE):
+            return
+        if self._watcher_stop is not None:
+            self._watcher_stop.set()
+        stop_event = threading.Event()
+        self._watcher_stop = stop_event
+        thread = threading.Thread(
+            target=self._watch_idle_socket,
+            args=(stop_event, sock),
+            name="cortex-tcp-drop-watcher",
+            daemon=True,
+        )
+        thread.start()
+
+    def _watch_idle_socket(self, stop_event: threading.Event, watched_sock: socket.socket) -> None:
+        while not stop_event.wait(_DROP_WATCH_INTERVAL):
+            if not self._socket_lock.acquire(blocking=False):
+                continue
+            try:
+                if self._socket is not watched_sock:
+                    return
+                if _is_socket_closed(watched_sock):
+                    logger.info(
+                        "Unreal Editor closed connection on %s:%d; closing idle socket",
+                        self.host,
+                        self.port,
+                    )
+                    self._needs_rediscovery = True
+                    self.disconnect()
+                    self._cache.invalidate(None)
+                    return
+            finally:
+                self._socket_lock.release()
+
     def connect(self) -> None:
         """Connect to the UE plugin TCP server. Raises ConnectionError if unavailable."""
         if self._socket is not None:
-            return
+            if _is_socket_closed(self._socket):
+                logger.info("Closing dropped socket to %s:%d before connecting", self.host, self.port)
+                self._needs_rediscovery = True
+                self.disconnect()
+                self._cache.invalidate(None)
+            else:
+                return
+
+        if not self._explicit_port and (self.port == 0 or self._needs_rediscovery):
+            self._needs_rediscovery = not self._refresh_discovered_target()
 
         if self.port == 0:
             saved_dir = _find_saved_dir()
@@ -480,6 +575,7 @@ class UEConnection:
             if not self._loaded_file_cache:
                 self.load_file_caches()
                 self._loaded_file_cache = True
+            self._start_drop_watcher()
             logger.info("Connected to Unreal Editor at %s:%d", self.host, self.port)
         except ConnectionRefusedError as e:
             self._socket = None
@@ -504,6 +600,9 @@ class UEConnection:
 
     def disconnect(self) -> None:
         """Close the TCP connection."""
+        if self._watcher_stop is not None:
+            self._watcher_stop.set()
+            self._watcher_stop = None
         if self._socket:
             try:
                 self._socket.close()
@@ -512,8 +611,8 @@ class UEConnection:
             self._socket = None
         self._recv_buffer = b""
 
-    def retarget(self, port: int, pid: int, project: str) -> None:
-        """Pin the connection to another editor once any round trip in flight has finished.
+    def retarget(self, port: int, pid: int, project: str, *, pin: bool = True) -> None:
+        """Pin or retarget the connection to another editor once any round trip in flight has finished.
 
         Closing the socket under a request that is still being read would make it retry, and
         the retry would run the command again on the new editor.
@@ -528,8 +627,10 @@ class UEConnection:
             # the guard.
             if project:
                 self._expected_project = project
-            # A deliberate switch is a pin: reconnects must not rediscover another editor.
-            self._explicit_port = True
+            # A deliberate switch_editor pins the target; editor_restart keeps existing discovery mode.
+            if pin:
+                self._explicit_port = True
+            self._needs_rediscovery = False
             self._target_generation += 1
 
     def _invalidate_cached_reads(self) -> None:
@@ -601,19 +702,8 @@ class UEConnection:
                                 "Cleared %d cache entries on reconnect", cleared
                             )
                         # Re-discover port in case editor restarted on a different port.
-                        # An explicit port (CORTEX_PORT) names one editor; rediscovery
-                        # would silently retarget the most recently started one.
-                        result = None if self._explicit_port else _discover_port()
-                        if result is not None:
-                            new_port, new_pid, new_project_path, new_project = result
-                            if new_port != self.port:
-                                logger.info(
-                                    "Port changed %d → %d, updating", self.port, new_port
-                                )
-                                self.port = new_port
-                            self._pid = new_pid
-                            self._project_path = new_project_path
-                            self._expected_project = new_project
+                        # An explicit port (CORTEX_PORT or switch_editor) skips rediscovery.
+                        self._needs_rediscovery = not self._refresh_discovered_target()
                 time.sleep(_RECONNECT_DELAY)
 
             raise last_error
@@ -641,6 +731,7 @@ class UEConnection:
                 try:
                     return self._send_and_receive(command, params, timeout=_effective_timeout(timeout))
                 except ConnectionError:
+                    self._needs_rediscovery = True
                     self.disconnect()
                     raise
         finally:

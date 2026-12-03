@@ -2,6 +2,7 @@
 
 import json
 import socket
+import threading
 import time
 from unittest.mock import MagicMock, patch, PropertyMock
 from pathlib import Path
@@ -932,3 +933,330 @@ def test_cached_read_racing_a_write_is_not_cached(monkeypatch):
     conn.send_command_cached("blueprint.list_scs_components", params)
 
     assert calls == ["blueprint.list_scs_components", "blueprint.list_scs_components"]
+
+
+class _LoopbackEditorStub:
+    """Minimal loopback TCP server speaking Cortex get_status/client_hello/ping."""
+
+    def __init__(self, project_name: str = "Game"):
+        self.project_name = project_name
+        self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._srv.bind(("127.0.0.1", 0))
+        self._srv.listen(4)
+        self._srv.settimeout(0.2)
+        self.port = self._srv.getsockname()[1]
+        self._stop = threading.Event()
+        self._accepted: list[socket.socket] = []
+        self.commands_received: list[str] = []
+        self._lock = threading.Lock()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                client, _ = self._srv.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with self._lock:
+                self._accepted.append(client)
+            threading.Thread(target=self._handle_client, args=(client,), daemon=True).start()
+
+    def _handle_client(self, client: socket.socket) -> None:
+        buf = b""
+        client.settimeout(0.2)
+        try:
+            while not self._stop.is_set():
+                try:
+                    chunk = client.recv(4096)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    req = json.loads(line.decode("utf-8"))
+                    cmd = req.get("command", "")
+                    with self._lock:
+                        self.commands_received.append(cmd)
+                    data = (
+                        {"project_name": self.project_name, "plugin_version": "0.4.47"}
+                        if cmd == "get_status"
+                        else {"ok": True}
+                    )
+                    resp = json.dumps({"id": req.get("id", ""), "success": True, "data": data}) + "\n"
+                    client.sendall(resp.encode("utf-8"))
+        finally:
+            try:
+                client.close()
+            except OSError:
+                pass
+
+    def close_accepted(self) -> None:
+        with self._lock:
+            clients = list(self._accepted)
+            self._accepted.clear()
+        for client in clients:
+            try:
+                client.close()
+            except OSError:
+                pass
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.close_accepted()
+        try:
+            self._srv.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=2.0)
+
+
+def test_idle_socket_closed_promptly_when_peer_drops(monkeypatch):
+    """When the editor closes its socket while MCP is idle, the client closes its end promptly (no lingering CLOSE_WAIT)."""
+    server = _LoopbackEditorStub("Game")
+    conn = None
+    try:
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project_path", lambda: "")
+        monkeypatch.setattr(
+            "cortex_mcp.tcp_client._discover_port",
+            lambda: (server.port, 100, "", "Game"),
+        )
+        conn = UEConnection()
+        conn.connect()
+        assert conn.connected is True
+        conn._cache.set("data.list_datatables:{}", {"success": True, "data": {}}, ttl=60)
+
+        server.close_accepted()
+
+        deadline = time.monotonic() + 2.0
+        while conn.connected and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+        assert conn.connected is False
+        assert conn._socket is None
+        assert conn._cache.get("data.list_datatables:{}") is None
+    finally:
+        if conn is not None:
+            conn.disconnect()
+        server.stop()
+
+
+def test_send_command_once_follows_newest_port_when_idle_socket_in_close_wait(monkeypatch):
+    """If the old editor closed its socket and a new editor bound a fallback port, send_command_once follows it."""
+    old_server = _LoopbackEditorStub("Game")
+    new_server = _LoopbackEditorStub("Game")
+    conn = None
+    try:
+        current = [(old_server.port, 100, "", "Game")]
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project_path", lambda: "")
+        monkeypatch.setattr("cortex_mcp.tcp_client._discover_port", lambda: current[0])
+
+        conn = UEConnection()
+        # Simulate command arriving before background watcher runs.
+        monkeypatch.setattr(conn, "_start_drop_watcher", lambda: None)
+        conn.connect()
+        assert conn.port == old_server.port
+
+        # Old editor exits (socket enters CLOSE_WAIT on client) and new editor starts on fallback port.
+        old_server.stop()
+        current[0] = (new_server.port, 200, "", "Game")
+        from cortex_mcp.tcp_client import _is_socket_closed
+
+        deadline = time.monotonic() + 2.0
+        while not _is_socket_closed(conn._socket) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert _is_socket_closed(conn._socket)
+
+        res = conn.send_command_once("graph.apply_patch", {"dry_run": True})
+        assert res["success"] is True
+        assert conn.port == new_server.port
+        assert "graph.apply_patch" in new_server.commands_received
+    finally:
+        if conn is not None:
+            conn.disconnect()
+        old_server.stop()
+        new_server.stop()
+
+
+def test_retarget_unpinned_keeps_port_when_discovery_returns_none(monkeypatch):
+    """If discovery returns None (e.g. stale CORTEX_EDITOR_PID), unpinned retarget keeps its target."""
+    server = _LoopbackEditorStub("Game")
+    conn = None
+    try:
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project_path", lambda: "")
+        monkeypatch.setattr(
+            "cortex_mcp.tcp_client._discover_port",
+            lambda: (server.port, 100, "", "Game"),
+        )
+        conn = UEConnection()
+        monkeypatch.setattr("cortex_mcp.tcp_client._discover_port", lambda: None)
+
+        conn.retarget(server.port, 200, "Game", pin=False)
+        res = conn.send_command("ping", {})
+        assert res["success"] is True
+        assert conn.port == server.port
+        assert "ping" in server.commands_received
+    finally:
+        if conn is not None:
+            conn.disconnect()
+        server.stop()
+
+
+def test_retarget_unpinned_connects_to_verified_target_without_rediscovery(monkeypatch):
+    """After retarget(..., pin=False), connect() reaches the verified target rather than overwriting it."""
+    verified_server = _LoopbackEditorStub("Game")
+    rival_server = _LoopbackEditorStub("Game")
+    conn = None
+    try:
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project_path", lambda: "")
+        monkeypatch.setattr(
+            "cortex_mcp.tcp_client._discover_port",
+            lambda: (rival_server.port, 100, "", "Game"),
+        )
+        conn = UEConnection()
+        conn.retarget(verified_server.port, 200, "Game", pin=False)
+
+        res = conn.send_command("ping", {})
+        assert res["success"] is True
+        assert conn.port == verified_server.port
+        assert "ping" in verified_server.commands_received
+        assert "ping" not in rival_server.commands_received
+    finally:
+        if conn is not None:
+            conn.disconnect()
+        verified_server.stop()
+        rival_server.stop()
+
+
+def test_send_command_once_recovers_when_new_editor_appears_later(monkeypatch):
+    """If a drop happens before the new editor writes its port file, a failed send_command_once keeps rediscovery armed."""
+    old_server = _LoopbackEditorStub("Game")
+    new_server = _LoopbackEditorStub("Game")
+    conn = None
+    try:
+        current = [(old_server.port, 100, "", "Game")]
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project_path", lambda: "")
+        monkeypatch.setattr("cortex_mcp.tcp_client._discover_port", lambda: current[0])
+
+        conn = UEConnection()
+        monkeypatch.setattr(conn, "_start_drop_watcher", lambda: None)
+        conn.connect()
+
+        old_server.stop()
+        current[0] = None
+        from cortex_mcp.tcp_client import UECommandNotDispatchedError, _is_socket_closed
+
+        deadline = time.monotonic() + 2.0
+        while not _is_socket_closed(conn._socket) and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+        with pytest.raises(UECommandNotDispatchedError):
+            conn.send_command_once("graph.apply_patch", {"dry_run": True})
+        assert conn._needs_rediscovery is True
+
+        current[0] = (new_server.port, 200, "", "Game")
+        res = conn.send_command_once("graph.apply_patch", {"dry_run": True})
+        assert res["success"] is True
+        assert conn.port == new_server.port
+        assert "graph.apply_patch" in new_server.commands_received
+    finally:
+        if conn is not None:
+            conn.disconnect()
+        old_server.stop()
+        new_server.stop()
+
+
+def test_timeout_disconnect_does_not_hop_to_another_editor(monkeypatch):
+    """A response timeout disconnects without hopping to a rival editor on the next call."""
+    server1 = _LoopbackEditorStub("Game")
+    rival_server = _LoopbackEditorStub("Game")
+    conn = None
+    try:
+        current = [(server1.port, 100, "", "Game")]
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project_path", lambda: "")
+        monkeypatch.setattr("cortex_mcp.tcp_client._discover_port", lambda: current[0])
+        conn = UEConnection()
+        conn.connect()
+
+        # Simulate a response timeout on server1 while a rival editor advertises a different port.
+        current[0] = (rival_server.port, 200, "", "Game")
+        with patch.object(
+            conn, "_send_and_receive", side_effect=UECommandTimeoutError("timed out")
+        ):
+            with pytest.raises(UECommandTimeoutError):
+                conn.send_command("level.spawn_actor", {}, timeout=0.01)
+
+        assert conn._needs_rediscovery is False
+        res = conn.send_command("ping", {})
+        assert res["success"] is True
+        assert conn.port == server1.port
+        assert "ping" in server1.commands_received
+        assert "ping" not in rival_server.commands_received
+    finally:
+        if conn is not None:
+            conn.disconnect()
+        server1.stop()
+        rival_server.stop()
+
+
+def test_retarget_unpinned_preserves_auto_discovery_on_later_restart(monkeypatch):
+    """retarget(..., pin=False) updates target without disabling port rediscovery on later drops."""
+    monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+    monkeypatch.setattr(
+        "cortex_mcp.tcp_client._discover_port",
+        lambda: (8742, 100, "/Projects/Game", "Game"),
+    )
+    conn = UEConnection()
+    assert conn._explicit_port is False
+
+    conn.retarget(8743, 200, "Game", pin=False)
+    assert conn.port == 8743
+    assert conn._pid == 200
+    assert conn._explicit_port is False
+
+    monkeypatch.setattr(
+        "cortex_mcp.tcp_client._discover_port",
+        lambda: (8744, 300, "/Projects/Game", "Game"),
+    )
+    attempts = _fail_first_attempt(conn, monkeypatch)
+    conn.send_command("data.list_datatables", {})
+    assert attempts == [8743, 8744]
+
+
+def test_explicit_port_stays_pinned_when_connect_rediscovers(monkeypatch):
+    """An explicit UEConnection(port=...) stays pinned even when disconnected and _discover_port returns another port."""
+    server1 = _LoopbackEditorStub("Game")
+    server2 = _LoopbackEditorStub("Game")
+    conn = None
+    try:
+        monkeypatch.setattr(
+            "cortex_mcp.tcp_client._discover_port",
+            lambda: (server2.port, 200, "", "Game"),
+        )
+        conn = UEConnection(port=server1.port)
+        conn.connect()
+        assert conn.port == server1.port
+        conn.disconnect()
+
+        res = conn.send_command("ping", {})
+        assert res["success"] is True
+        assert conn.port == server1.port
+        assert "ping" in server1.commands_received
+        assert "ping" not in server2.commands_received
+    finally:
+        if conn is not None:
+            conn.disconnect()
+        server1.stop()
+        server2.stop()
