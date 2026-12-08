@@ -3,6 +3,21 @@
 #include "CoreMinimal.h"
 #include "CortexTypes.h"
 
+struct FCortexPIEWindowDiagnostics
+{
+	bool bScreenLocked = false;
+	bool bHasPIEWindow = false;
+	bool bPIEWindowVisible = false;
+	bool bPIEWindowFrontmost = false;
+};
+
+struct FCortexPIEHoverDiagnostics
+{
+	FCortexPIEWindowDiagnostics Window;
+	bool bHoverPossible = false;
+	FString Reason;
+};
+
 /**
  * editor.set_pie_cursor: places the real OS cursor, and the PIE viewport's cached cursor position,
  * at a viewport pixel so APlayerController::GetMousePosition keeps reporting it.
@@ -23,6 +38,23 @@ public:
 	 * capture would warp the cursor back. Uses the same per-PIE restore session as SetPIECursor.
 	 */
 	static bool TryPlaceCursorAtScreenPosition(const FVector2D& ScreenPosition, FVector2D& OutPlacedPosition);
+
+	/** Inspects OS screen lock and PIE window visibility/frontmost state on the Game Thread. */
+	static FCortexPIEWindowDiagnostics InspectPIEWindowState();
+
+	/** Evaluates whether Slate can route pointer hover to the PIE viewport at ScreenPosition. */
+	static FCortexPIEHoverDiagnostics EvaluatePIEHoverAtScreenPosition(const FVector2D& ScreenPosition);
+
+	/** Writes screen_locked, pie_window_visible, and pie_window_frontmost onto Data. */
+	static void WritePIEWindowDiagnostics(const TSharedPtr<FJsonObject>& Data, const FCortexPIEWindowDiagnostics& Diagnostics);
+
+	/** Writes hover_possible and (when false) reason onto Data. */
+	static void WritePIEHoverDiagnostics(const TSharedPtr<FJsonObject>& Data, const FCortexPIEHoverDiagnostics& Diagnostics);
+
+#if WITH_DEV_AUTOMATION_TESTS
+	static void SetScreenLockedOverrideForTests(bool bLocked);
+	static void ClearScreenLockedOverrideForTests();
+#endif
 
 	/**
 	 * Drops the EndPIE subscription and any pending restore without restoring. Idempotent. Call from

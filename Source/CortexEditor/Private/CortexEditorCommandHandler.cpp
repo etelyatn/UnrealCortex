@@ -174,20 +174,20 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 		FCortexCommandInfo{ TEXT("stop_pie"), TEXT("Stop PIE session") },
 		FCortexCommandInfo{ TEXT("pause_pie"), TEXT("Pause PIE") },
 		FCortexCommandInfo{ TEXT("resume_pie"), TEXT("Resume PIE") },
-		FCortexCommandInfo{ TEXT("get_pie_state"), TEXT("Get PIE state") },
+		FCortexCommandInfo{ TEXT("get_pie_state"), TEXT("Get PIE state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics") },
 		FCortexCommandInfo{ TEXT("restart_pie"), TEXT("Restart PIE session") }
 			.Optional(TEXT("mode"), TEXT("string"), TEXT("PIE launch mode: selected_viewport (default) or new_window (separate floating window). Any other value is refused with INVALID_FIELD before PIE is stopped")),
 		FCortexCommandInfo{ TEXT("inject_key"), TEXT("Inject keyboard input into PIE") }
 			.Required(TEXT("key"), TEXT("string"), TEXT("Key to inject"))
 			.Optional(TEXT("action"), TEXT("string"), TEXT("tap, press, or release"))
 			.Optional(TEXT("duration_ms"), TEXT("number"), TEXT("Press duration in milliseconds")),
-		FCortexCommandInfo{ TEXT("inject_mouse"), TEXT("Inject Slate mouse input into PIE. action move places the real OS cursor and the PIE viewport's cached cursor position at the requested screen point when it lies inside the PIE viewport, then dispatches the move, so hover persists across the engine's real-cursor re-sample; the first placement per PIE session records the OS cursor and restores it after PIE if untouched. Outside the viewport, without a PIE player viewport or platform cursor, or under hidden-cursor mouse capture, the Slate move is still dispatched and cursor_moved is false. click and scroll remain Slate events; use set_pie_cursor for cursor-driven gameplay") }
+		FCortexCommandInfo{ TEXT("inject_mouse"), TEXT("Inject Slate mouse input into PIE. action move places the real OS cursor and the PIE viewport's cached cursor position at the requested screen point when it lies inside the PIE viewport, then dispatches the move, so hover persists across the engine's real-cursor re-sample; the first placement per PIE session records the OS cursor and restores it after PIE if untouched. Outside the viewport, without a PIE player viewport or platform cursor, or under hidden-cursor mouse capture, the Slate move is still dispatched and cursor_moved is false. Reports hover_possible (bool) and, when false, reason (screen_locked, no_pie_window, pie_window_not_visible, modal_dialog_open, mouse_captured, pie_window_not_under_cursor). click and scroll remain Slate events; use set_pie_cursor for cursor-driven gameplay") }
 			.Required(TEXT("action"), TEXT("string"), TEXT("click, move, or scroll"))
 			.Optional(TEXT("button"), TEXT("string"), TEXT("left (default), right, or middle; used for click"))
 			.Optional(TEXT("x"), TEXT("number"), TEXT("Screen-space X coordinate; defaults to current cursor X"))
 			.Optional(TEXT("y"), TEXT("number"), TEXT("Screen-space Y coordinate; defaults to current cursor Y"))
 			.Optional(TEXT("delta"), TEXT("number"), TEXT("Scroll delta; required for scroll")),
-		FCortexCommandInfo{ TEXT("set_pie_cursor"), TEXT("Place the real OS cursor, and the PIE viewport's cached cursor position, at a PIE viewport pixel so APlayerController::GetMousePosition (and deprojection from it) keeps reporting it; inject_mouse move also places the real cursor there. The override lasts until the real mouse moves. The first call of a PIE session records the OS cursor and it is restored one tick after PIE ends, only if it is still where this command put it. Replies x, y (applied pixels), viewport_size and player_mouse_position (the player controller's GetMousePosition readback, null when unavailable). PIE_NOT_ACTIVE without a PIE player viewport; INVALID_FIELD for a position outside the viewport; INVALID_OPERATION while the viewport holds hidden-cursor mouse capture; NOT_AVAILABLE without a platform cursor") }
+		FCortexCommandInfo{ TEXT("set_pie_cursor"), TEXT("Place the real OS cursor, and the PIE viewport's cached cursor position, at a PIE viewport pixel so APlayerController::GetMousePosition (and deprojection from it) keeps reporting it; inject_mouse move also places the real cursor there. The override lasts until the real mouse moves. The first call of a PIE session records the OS cursor and it is restored one tick after PIE ends, only if it is still where this command put it. Replies x, y (applied pixels), viewport_size, player_mouse_position (the player controller's GetMousePosition readback, null when unavailable), hover_possible (bool), and reason when hover_possible is false (screen_locked, no_pie_window, pie_window_not_visible, modal_dialog_open, mouse_captured, pie_window_not_under_cursor). PIE_NOT_ACTIVE without a PIE player viewport; INVALID_FIELD for a position outside the viewport; INVALID_OPERATION while the viewport holds hidden-cursor mouse capture; NOT_AVAILABLE without a platform cursor") }
 			.Required(TEXT("x"), TEXT("number"), TEXT("PIE viewport pixel X, 0 <= x < viewport width; not DPI-scaled"))
 			.Required(TEXT("y"), TEXT("number"), TEXT("PIE viewport pixel Y, 0 <= y < viewport height; not DPI-scaled"))
 			.StrictParams(),
@@ -209,7 +209,7 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 			.Optional(TEXT("panel"), TEXT("string"), TEXT("editor (default with asset_path; asset editor tab content), window (default without; whole top-level window), details (largest visible Details panel), graph (largest visible graph editor)"))
 			.Optional(TEXT("output_path"), TEXT("string"), TEXT("PNG path; relative paths resolve against the project directory (default Saved/CortexScreenshots/cortex_panel_<timestamp>.png)"))
 			.StrictParams(),
-		FCortexCommandInfo{ TEXT("get_viewport_info"), TEXT("Get viewport state") },
+		FCortexCommandInfo{ TEXT("get_viewport_info"), TEXT("Get viewport state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics") },
 		FCortexCommandInfo{ TEXT("set_viewport_camera"), TEXT("Position editor viewport camera; possessed PIE requires explicit transient override") }
 			.Required(TEXT("location"), TEXT("object"), TEXT("Camera location with numeric x/y/z"))
 			.Optional(TEXT("rotation"), TEXT("object"), TEXT("Camera rotation with numeric pitch/yaw/roll"))

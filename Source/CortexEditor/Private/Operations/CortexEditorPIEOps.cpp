@@ -1,4 +1,5 @@
 #include "Operations/CortexEditorPIEOps.h"
+#include "Operations/CortexEditorCursorOps.h"
 #include "CortexEditorPIEState.h"
 #include "CortexEditorModule.h"
 #include "CortexCommandRouter.h"
@@ -66,6 +67,7 @@ FCortexCommandResult FCortexEditorPIEOps::GetPIEState(const FCortexEditorPIEStat
 	Data->SetStringField(TEXT("state"), FCortexEditorPIEState::StateToString(PIEState.GetState()));
 	Data->SetBoolField(TEXT("is_active"), PIEState.IsActive());
 	Data->SetBoolField(TEXT("is_transition"), PIEState.IsInTransition());
+	FCortexEditorCursorOps::WritePIEWindowDiagnostics(Data, FCortexEditorCursorOps::InspectPIEWindowState());
 	return FCortexCommandRouter::Success(Data);
 }
 

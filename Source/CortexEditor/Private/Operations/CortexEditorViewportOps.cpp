@@ -1,4 +1,5 @@
 #include "Operations/CortexEditorViewportOps.h"
+#include "Operations/CortexEditorCursorOps.h"
 #include "CortexEditorModule.h"
 #include "Misc/EngineVersionComparison.h"
 #include "CortexCommandRouter.h"
@@ -480,6 +481,8 @@ FCortexCommandResult FCortexEditorViewportOps::GetViewportInfo()
 	CameraRotation->SetNumberField(TEXT("yaw"), 0.0);
 	CameraRotation->SetNumberField(TEXT("roll"), 0.0);
 	Data->SetObjectField(TEXT("camera_rotation"), CameraRotation);
+
+	FCortexEditorCursorOps::WritePIEWindowDiagnostics(Data, FCortexEditorCursorOps::InspectPIEWindowState());
 
 	const TSharedPtr<IAssetViewport> Viewport = GetActiveAssetViewport();
 	if (!Viewport.IsValid())
