@@ -2835,6 +2835,29 @@ FCortexCommandResult FCortexGraphNodeOps::SetPinValue(const TSharedPtr<FJsonObje
 	return FCortexCommandRouter::Success(Data);
 }
 
+namespace
+{
+	/**
+	 * A caller that supplied a plain literal asked for no localization identity. If the engine assigns
+	 * namespace/key when the package is saved, the readback still verifies; a caller-supplied pair stays strict.
+	 */
+	TSharedPtr<FJsonObject> RelaxUnspecifiedTextIdentity(
+		const TSharedPtr<FJsonObject>& Expected, const TSharedPtr<FJsonObject>& Actual)
+	{
+		if (Expected.IsValid() && Actual.IsValid()
+			&& !Expected->HasField(TEXT("namespace")) && Actual->HasField(TEXT("namespace"))
+			&& Actual->HasField(TEXT("key")))
+		{
+			TSharedPtr<FJsonObject> Relaxed = MakeShared<FJsonObject>();
+			Relaxed->Values = Expected->Values;
+			Relaxed->SetStringField(TEXT("namespace"), Actual->GetStringField(TEXT("namespace")));
+			Relaxed->SetStringField(TEXT("key"), Actual->GetStringField(TEXT("key")));
+			return Relaxed;
+		}
+		return Expected;
+	}
+}
+
 TSharedPtr<FJsonObject> FCortexGraphNodeOps::BuildPinLocator(
 	const FString& AssetPath,
 	UEdGraph* Graph,

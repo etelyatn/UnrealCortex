@@ -4,6 +4,7 @@
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "CortexBlueprintModule.h"
+#include "CortexEditorUtils.h"
 #include "CortexGraphTree.h"
 #include "CortexGraphNodeVariation.h"
 #include "CortexTypes.h"
@@ -48,7 +49,10 @@ namespace
 		{
 			return FString();
 		}
-		const FString ObjectPath = FPackageName::ExportTextPathToObjectPath(AssetPath);
+		// Match LoadBlueprint's mounted-path normalization so a project-relative request still reports its redirector.
+		const FString NormalizedPath = FCortexEditorUtils::NormalizeMountedContentPath(AssetPath);
+		const FString ObjectPath = FPackageName::ExportTextPathToObjectPath(
+			NormalizedPath.IsEmpty() ? AssetPath : NormalizedPath);
 		const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
 		const FString ObjectName = FPackageName::ObjectPathToObjectName(ObjectPath);
 		if (PackageName.IsEmpty() || ObjectName.IsEmpty())

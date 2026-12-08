@@ -196,6 +196,10 @@ bool FCortexBPGraphMetricsRedirectorTest::RunTest(const FString& Parameters)
 	UObjectRedirector* Redirector = MakeSavedRedirector(Dir, TEXT("BP_Issue335RedirectStub"), Target, RedirectorFilename);
 	if (!TestNotNull(TEXT("redirector created and saved"), Redirector))
 	{
+		RetireAsset(Target);
+		IFileManager::Get().Delete(*TargetFilename, false, true, true);
+		IFileManager::Get().DeleteDirectory(*FPaths::GetPath(TargetFilename), false, false);
+		IAssetRegistry::GetChecked().ScanModifiedAssetFiles({TargetFilename});
 		return false;
 	}
 	const FString RedirectorObjectPath = Redirector->GetPathName();
@@ -309,7 +313,7 @@ bool FCortexBPTextIdentityReadbackTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	const FString SecondKey = TEXT("TextKeyTwo");
+	const FString SecondKey = TEXT("TEXTKEYONE");
 	TextProperty->SetPropertyValue_InContainer(
 		CDO, FText::ChangeKey(Namespace, SecondKey, FText::FromString(TEXT("Localized Value"))));
 	const FCortexCommandResult AfterExport = Export(Blueprint->GetPathName(), AfterPath, &Sections);

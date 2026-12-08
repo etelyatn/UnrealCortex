@@ -258,13 +258,20 @@ FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSha
 					TEXT("'operations' entries must be objects with domain and command"));
 			}
 
-			FString EntryDomain;
-			FString EntryCommand;
-			if (!(*Operation)->TryGetStringField(TEXT("domain"), EntryDomain) || EntryDomain.IsEmpty()
-				|| !(*Operation)->TryGetStringField(TEXT("command"), EntryCommand) || EntryCommand.IsEmpty())
+			const TSharedPtr<FJsonValue> DomainValue = (*Operation)->TryGetField(TEXT("domain"));
+			const TSharedPtr<FJsonValue> CommandValue = (*Operation)->TryGetField(TEXT("command"));
+			if (!DomainValue.IsValid() || DomainValue->Type != EJson::String
+				|| !CommandValue.IsValid() || CommandValue->Type != EJson::String)
 			{
 				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-					TEXT("'operations' entries must have non-empty string domain and command"));
+					TEXT("'operations' entries must have string domain and command"));
+			}
+			const FString EntryDomain = DomainValue->AsString();
+			const FString EntryCommand = CommandValue->AsString();
+			if (EntryDomain.IsEmpty() || EntryCommand.IsEmpty())
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+					TEXT("'operations' entries must have non-empty domain and command"));
 			}
 
 			const FCortexCommandResult EntryResult = BuildOperationSchema(EntryDomain, EntryCommand);

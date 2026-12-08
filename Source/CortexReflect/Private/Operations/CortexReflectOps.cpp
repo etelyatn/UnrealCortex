@@ -805,6 +805,13 @@ void FCortexReflectOps::BuildHierarchyTree(
 
 		for (UClass* Child : DirectChildren)
 		{
+			// Skeleton and reinstanced classes are transient compiler products, never user-facing nodes.
+			const FString ChildClassName = Child != nullptr ? Child->GetName() : FString();
+			if (ChildClassName.StartsWith(TEXT("SKEL_")) || ChildClassName.StartsWith(TEXT("REINST_")))
+			{
+				continue;
+			}
+
 			if (OutTotalCount >= MaxResults)
 			{
 				// Candidate children remain but the node budget is spent: the walk is bounded.
@@ -923,6 +930,11 @@ FCortexCommandResult FCortexReflectOps::ClassHierarchy(const TSharedPtr<FJsonObj
 		GetDerivedClasses(RootClass, AllDescendants, true);
 		for (UClass* Desc : AllDescendants)
 		{
+			const FString DescName = Desc != nullptr ? Desc->GetName() : FString();
+			if (DescName.StartsWith(TEXT("SKEL_")) || DescName.StartsWith(TEXT("REINST_")))
+			{
+				continue;
+			}
 			if (!IsProjectClass(Desc))
 			{
 				continue;
@@ -2040,12 +2052,14 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 						if (VarNode->IsA<UK2Node_VariableGet>())
 						{
 							RefObj->SetStringField(TEXT("type"), TEXT("read"));
+							RefObj->SetStringField(TEXT("kind"), TEXT("member"));
 							RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_VariableGet"));
 							ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 						}
 						else if (VarNode->IsA<UK2Node_VariableSet>())
 						{
 							RefObj->SetStringField(TEXT("type"), TEXT("write"));
+							RefObj->SetStringField(TEXT("kind"), TEXT("member"));
 							RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_VariableSet"));
 							ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 						}

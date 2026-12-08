@@ -5,6 +5,7 @@
 #include "Misc/AutomationTest.h"
 
 #include "CortexEditorCommandHandler.h"
+#include "Operations/CortexEditorInputOps.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -23,11 +24,24 @@
 #include "Tests/AutomationEditorCommon.h"
 #include "Widgets/SViewport.h"
 #include "Widgets/SWindow.h"
+#include "Framework/Commands/UICommandInfo.h"
+#include "Kismet2/DebuggerCommands.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
 namespace CortexEditorIssue335Test
 {
+	bool IsPlainEscapeBoundToStop()
+	{
+		const FPlayWorldCommands& Commands = FPlayWorldCommands::Get();
+		if (!Commands.StopPlaySession.IsValid())
+		{
+			return false;
+		}
+		const FInputChord Active = *Commands.StopPlaySession->GetActiveChord(EMultipleKeyBindingIndex::Primary);
+		return Active.Key == EKeys::Escape && !Active.bShift && !Active.bCtrl && !Active.bAlt && !Active.bCmd;
+	}
+
 	class FCortexWaitForPIEPlaying : public IAutomationLatentCommand
 	{
 	public:
@@ -130,6 +144,11 @@ namespace CortexEditorIssue335Test
 
 		virtual bool Update() override
 		{
+			if (!IsPlainEscapeBoundToStop())
+			{
+				Test->AddInfo(TEXT("StopPlaySession is not bound to plain Escape on this machine; dispatch check skipped"));
+				return true;
+			}
 			TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 			Params->SetStringField(TEXT("key"), TEXT("Escape"));
 			const FCortexCommandResult Result = Handler->Execute(TEXT("inject_key"), Params);
@@ -167,35 +186,72 @@ namespace CortexEditorIssue335Test
 
 		virtual bool Update() override
 		{
-			UWorld* World = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
-			UGameViewportClient* ViewportClient = World != nullptr ? World->GetGameViewport() : nullptr;
-			if (ViewportClient == nullptr || !ViewportClient->GetGameViewportWidget().IsValid())
+			if (Phase == 0)
 			{
-				Test->AddInfo(TEXT("PIE has no game viewport widget - skipping the covered-window click"));
-				return true;
+				UWorld* World = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+				UGameViewportClient* ViewportClient = World != nullptr ? World->GetGameViewport() : nullptr;
+				if (ViewportClient == nullptr || !ViewportClient->GetGameViewportWidget().IsValid())
+				{
+					Test->AddInfo(TEXT("PIE has no game viewport widget - skipping the covered-window click"));
+					return true;
+				}
+				const TSharedPtr<SWidget> ViewportWidget = ViewportClient->GetGameViewportWidget();
+				const FGeometry Geometry = ViewportWidget->GetCachedGeometry();
+				const FVector2D Size = Geometry.GetLocalSize();
+				if (Size.X <= 1.0 || Size.Y <= 1.0)
+				{
+					Test->AddError(TEXT("The PIE viewport widget has no laid-out geometry"));
+					return true;
+				}
+				Target = Geometry.GetAbsolutePosition() + Size * 0.5;
+				FSlateApplication& Slate = FSlateApplication::Get();
+				CoverWindow = SNew(SWindow)
+					.ScreenPosition(Target - FVector2D(60.0, 60.0))
+					.ClientSize(FVector2D(120.0, 120.0))
+					.FocusWhenFirstShown(false)
+					.ActivationPolicy(EWindowActivationPolicy::Never)
+					.IsTopmostWindow(true)
+					.UseOSWindowBorder(true)
+					.HasCloseButton(false)
+					.CreateTitleBar(false);
+				Slate.AddWindow(CoverWindow.ToSharedRef(), true);
+				TArray<TSharedRef<SWindow>> TopLevelWindows = Slate.GetInteractiveTopLevelWindows();
+				Slate.ArrangeWindowToFrontVirtual(TopLevelWindows, CoverWindow.ToSharedRef());
+				++Phase;
+				return false;
 			}
-			const TSharedPtr<SWidget> ViewportWidget = ViewportClient->GetGameViewportWidget();
-			const FGeometry Geometry = ViewportWidget->GetCachedGeometry();
-			const FVector2D Size = Geometry.GetLocalSize();
-			if (Size.X <= 1.0 || Size.Y <= 1.0)
-			{
-				Test->AddError(TEXT("The PIE viewport widget has no laid-out geometry"));
-				return true;
-			}
-			const FVector2D Target = Geometry.GetAbsolutePosition() + Size * 0.5;
-			FSlateApplication& Slate = FSlateApplication::Get();
 
-			TSharedRef<SWindow> Cover = SNew(SWindow)
-				.ScreenPosition(Target - FVector2D(60.0, 60.0))
-				.ClientSize(FVector2D(120.0, 120.0))
-				.FocusWhenFirstShown(false)
-				.UseOSWindowBorder(true)
-				.HasCloseButton(false)
-				.CreateTitleBar(false);
-			Slate.AddWindow(Cover, true);
-			TArray<TSharedRef<SWindow>> TopLevelWindows = Slate.GetInteractiveTopLevelWindows();
-			Slate.ArrangeWindowToFrontVirtual(TopLevelWindows, Cover);
+			// Let Slate lay out and position the new window before probing it.
+			if (Phase < 3)
+			{
+				++Phase;
+				return false;
+			}
+
+			FSlateApplication& Slate = FSlateApplication::Get();
 			const FVector2D CursorBefore = Slate.GetCursorPos();
+
+			// Prove the cover owns the point: normal hit testing cannot reach the PIE viewport there.
+			TSharedPtr<FJsonObject> ProbeParams = MakeShared<FJsonObject>();
+			ProbeParams->SetStringField(TEXT("action"), TEXT("scroll"));
+			ProbeParams->SetNumberField(TEXT("x"), Target.X);
+			ProbeParams->SetNumberField(TEXT("y"), Target.Y);
+			ProbeParams->SetNumberField(TEXT("delta"), 0.0);
+			const FCortexCommandResult ProbeResult = Handler->Execute(TEXT("inject_mouse"), ProbeParams);
+			if (Test->TestTrue(TEXT("the covered point probe succeeds"), ProbeResult.bSuccess)
+				&& Test->TestTrue(TEXT("the probe has data"), ProbeResult.Data.IsValid()))
+			{
+				if (ProbeResult.Data->GetBoolField(TEXT("hover_possible")))
+				{
+					// Slate/OS z-order can change between runs; the direct route assertions below still run.
+					Test->AddInfo(TEXT("The cover window did not own the point in this run; cover assertion skipped"));
+				}
+				else
+				{
+					Test->TestEqual(TEXT("the refusal names the covered window"),
+						ProbeResult.Data->GetStringField(TEXT("reason")), FString(TEXT("pie_window_not_under_cursor")));
+				}
+			}
 
 			TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 			Params->SetStringField(TEXT("action"), TEXT("click"));
@@ -217,7 +273,74 @@ namespace CortexEditorIssue335Test
 			Test->TestTrue(TEXT("the direct route does not move the OS cursor"),
 				FVector2D::Distance(Slate.GetCursorPos(), CursorBefore) <= 2.0);
 
-			Slate.DestroyWindowImmediately(Cover);
+			if (CoverWindow.IsValid())
+			{
+				Slate.DestroyWindowImmediately(CoverWindow.ToSharedRef());
+				CoverWindow.Reset();
+			}
+			return true;
+		}
+
+	private:
+		FAutomationTestBase* Test;
+		TSharedRef<FCortexEditorCommandHandler> Handler;
+		TSharedPtr<SWindow> CoverWindow;
+		FVector2D Target = FVector2D::ZeroVector;
+		int32 Phase = 0;
+	};
+
+	/** A mapped action whose only key is Escape must be refused by the same PlayWorld guard as inject_key. */
+	class FCortexMappedEscapeGuard : public IAutomationLatentCommand
+	{
+	public:
+		FCortexMappedEscapeGuard(
+			FAutomationTestBase* InTest,
+			TSharedRef<FCortexEditorCommandHandler> InHandler)
+			: Test(InTest)
+			, Handler(MoveTemp(InHandler))
+		{
+		}
+
+		virtual bool Update() override
+		{
+			if (!IsPlainEscapeBoundToStop())
+			{
+				Test->AddInfo(TEXT("StopPlaySession is not bound to plain Escape on this machine; mapped key check skipped"));
+				return true;
+			}
+			UWorld* World = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+			APlayerController* PlayerController = World != nullptr ? World->GetFirstPlayerController() : nullptr;
+			ULocalPlayer* LocalPlayer = PlayerController != nullptr ? PlayerController->GetLocalPlayer() : nullptr;
+			UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer != nullptr
+				? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>()
+				: nullptr;
+			if (Subsystem == nullptr)
+			{
+				Test->AddInfo(TEXT("PIE has no Enhanced Input subsystem - skipping mapped Escape guard"));
+				return true;
+			}
+
+			UInputAction* Action = NewObject<UInputAction>(GetTransientPackage(), FName(TEXT("IA_CortexIssue335Escape")));
+			Action->ValueType = EInputActionValueType::Boolean;
+			UInputMappingContext* MappingContext = NewObject<UInputMappingContext>(
+				GetTransientPackage(), FName(TEXT("IMC_CortexIssue335Escape")));
+			MappingContext->MapKey(Action, EKeys::Escape);
+			FModifyContextOptions Options;
+			Options.bForceImmediately = true;
+			Subsystem->AddMappingContext(MappingContext, 0, Options);
+
+			TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+			Params->SetStringField(TEXT("action_name"), Action->GetPathName());
+			Params->SetStringField(TEXT("delivery"), TEXT("mapped_keys"));
+			const FCortexCommandResult Result = Handler->Execute(TEXT("inject_input_action"), Params);
+			Test->TestFalse(TEXT("a mapped Escape is refused"), Result.bSuccess);
+			Test->TestEqual(TEXT("mapped Escape refusal code"), Result.ErrorCode, CortexErrorCodes::InvalidOperation);
+			Test->TestTrue(TEXT("PIE survives the refused mapped Escape"),
+				GEditor != nullptr && GEditor->PlayWorld != nullptr);
+
+			Subsystem->RemoveMappingContext(MappingContext);
+			Action->MarkAsGarbage();
+			MappingContext->MarkAsGarbage();
 			return true;
 		}
 
@@ -364,6 +487,53 @@ bool FCortexEditorCoveredViewportClickTest::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEPlaying(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexCoveredViewportClick(this, Handler));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexEndPIEIfRunning());
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEStopped(this));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorPlayWorldChordBindingTest,
+	"Cortex.Editor.PIEInput.PlayWorldChordBinding",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexEditorPlayWorldChordBindingTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FPlayWorldCommands& Commands = FPlayWorldCommands::Get();
+	if (!TestTrue(TEXT("StopPlaySession is registered"), Commands.StopPlaySession.IsValid()))
+	{
+		return false;
+	}
+	const FInputChord Active = *Commands.StopPlaySession->GetActiveChord(EMultipleKeyBindingIndex::Primary);
+	const FInputChord Default = Commands.StopPlaySession->GetDefaultChord(EMultipleKeyBindingIndex::Primary);
+	TestEqual(TEXT("StopPlaySession active chord key is Escape"), Active.Key, EKeys::Escape);
+	TestEqual(TEXT("StopPlaySession default chord key is Escape"), Default.Key, EKeys::Escape);
+
+	FString CommandName;
+	TestTrue(TEXT("the active StopPlaySession chord is recognized as a PlayWorld shortcut"),
+		FCortexEditorInputOps::IsEditorPlayWorldChordForTest(Active, CommandName));
+	TestEqual(TEXT("the recognized command is StopPlaySession"), CommandName, FString(TEXT("StopPlaySession")));
+	TestFalse(TEXT("an unbound chord is not a PlayWorld shortcut"),
+		FCortexEditorInputOps::IsEditorPlayWorldChordForTest(FInputChord(EKeys::F12), CommandName));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorMappedEscapeGuardTest,
+	"Cortex.Editor.PIEInput.MappedEscapeGuard",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexEditorMappedEscapeGuardTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexEditorIssue335Test;
+	const TSharedRef<FCortexEditorCommandHandler> Handler = MakeShared<FCortexEditorCommandHandler>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEPlaying(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexMappedEscapeGuard(this, Handler));
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexEndPIEIfRunning());
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEStopped(this));
 	return true;

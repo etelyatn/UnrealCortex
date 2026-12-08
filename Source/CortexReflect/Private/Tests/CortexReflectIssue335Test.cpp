@@ -12,6 +12,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "GameFramework/Actor.h"
+#include "K2Node_VariableGet.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -67,6 +68,32 @@ namespace CortexReflectIssue335Test
 			}
 		}
 		return nullptr;
+	}
+
+	bool HasForbiddenClassName(const TSharedPtr<FJsonObject>& Node)
+	{
+		FString Name;
+		if (!Node.IsValid() || !Node->TryGetStringField(TEXT("name"), Name))
+		{
+			return false;
+		}
+		if (Name.StartsWith(TEXT("SKEL_")) || Name.Contains(TEXT("SKEL_"))
+			|| Name.StartsWith(TEXT("REINST_")) || Name.Contains(TEXT("REINST_")))
+		{
+			return true;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Children = nullptr;
+		if (Node->TryGetArrayField(TEXT("children"), Children) && Children != nullptr)
+		{
+			for (const TSharedPtr<FJsonValue>& Child : *Children)
+			{
+				if (HasForbiddenClassName(Child->AsObject()))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	TSharedPtr<FJsonObject> FindChildByAssetPath(
@@ -160,6 +187,12 @@ bool FCortexReflectFindUsagesTypeReferenceKindTest::RunTest(const FString& Param
 		FFixture::AddTypedCall(CallerGraph, TEXT("SetActorHiddenInGame"), AActor::StaticClass()));
 	TestNotNull(TEXT("caster node added"), FFixture::AddCast(CasterGraph, AActor::StaticClass()));
 
+	UK2Node_VariableGet* HiddenGet = NewObject<UK2Node_VariableGet>(CallerGraph);
+	HiddenGet->VariableReference.SetSelfMember(FName(TEXT("bHidden")));
+	HiddenGet->CreateNewGuid();
+	HiddenGet->AllocateDefaultPins();
+	CallerGraph->AddNode(HiddenGet, true, false);
+
 	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 	Params->SetStringField(TEXT("symbol"), TEXT("SetActorHiddenInGame"));
 	Params->SetStringField(TEXT("class_name"), TEXT("AActor"));
@@ -188,13 +221,36 @@ bool FCortexReflectFindUsagesTypeReferenceKindTest::RunTest(const FString& Param
 
 	// A cast to the owning class is a type reference, not a usage of the searched function.
 	const TSharedPtr<FJsonObject> CasterUsage = FindUsageRecord(Result.Data, TEXT("BP_Issue335Caster"));
-	if (CasterUsage.IsValid())
+	if (TestNotNull(TEXT("the cast-only Blueprint is present"), CasterUsage.Get()))
 	{
 		const TSharedPtr<FJsonObject> CastReference = FindReferenceOfType(CasterUsage, TEXT("cast"));
 		if (TestNotNull(TEXT("the cast-only Blueprint's cast reference is present"), CastReference.Get()))
 		{
 			TestEqual(TEXT("a cast reference is marked kind=type"),
 				CastReference->GetStringField(TEXT("kind")), FString(TEXT("type")));
+		}
+	}
+
+	TSharedPtr<FJsonObject> PropertyParams = MakeShared<FJsonObject>();
+	PropertyParams->SetStringField(TEXT("symbol"), TEXT("bHidden"));
+	PropertyParams->SetStringField(TEXT("class_name"), TEXT("AActor"));
+	PropertyParams->SetStringField(TEXT("scope"), TEXT("derived"));
+	PropertyParams->SetStringField(TEXT("path_filter"), Fixture.Dir);
+	PropertyParams->SetBoolField(TEXT("deep_scan"), false);
+	PropertyParams->SetNumberField(TEXT("max_blueprints"), 50);
+	const FCortexCommandResult PropertyResult = Run(TEXT("find_usages"), PropertyParams);
+	if (TestTrue(*FString::Printf(TEXT("property find_usages succeeds (%s: %s)"),
+			*PropertyResult.ErrorCode, *PropertyResult.ErrorMessage), PropertyResult.bSuccess))
+	{
+		const TSharedPtr<FJsonObject> PropertyUsage = FindUsageRecord(PropertyResult.Data, TEXT("BP_Issue335Caller"));
+		if (TestNotNull(TEXT("the property read is a usage"), PropertyUsage.Get()))
+		{
+			const TSharedPtr<FJsonObject> ReadReference = FindReferenceOfType(PropertyUsage, TEXT("read"));
+			if (TestNotNull(TEXT("the property read reference is present"), ReadReference.Get()))
+			{
+				TestEqual(TEXT("a property reference is marked kind=member"),
+					ReadReference->GetStringField(TEXT("kind")), FString(TEXT("member")));
+			}
 		}
 	}
 	return true;
@@ -258,19 +314,25 @@ bool FCortexReflectHierarchyUnloadedBlueprintsTest::RunTest(const FString& Param
 		Node->TryGetBoolField(TEXT("loaded"), bLoaded));
 	TestFalse(TEXT("the unloaded Blueprint child reports loaded=false"), bLoaded);
 
-	const TArray<TSharedPtr<FJsonValue>>* Children = nullptr;
-	if (TestTrue(TEXT("the root lists children"), Result.Data->TryGetArrayField(TEXT("children"), Children)))
+	TestFalse(TEXT("the unloaded tree filters skeleton/reinstanced classes"), HasForbiddenClassName(Result.Data));
+
+	// Keep the same Blueprint resident (compiling it creates a skeleton class) and query again.
+	UBlueprint* Resident = LoadObject<UBlueprint>(nullptr, *ExpectedAssetPath);
+	if (TestNotNull(TEXT("the Blueprint reloads resident"), Resident))
 	{
-		for (const TSharedPtr<FJsonValue>& Value : *Children)
+		const FCortexCommandResult ResidentResult = Run(TEXT("class_hierarchy"), Params);
+		if (TestTrue(TEXT("class_hierarchy succeeds with the Blueprint resident"), ResidentResult.bSuccess))
 		{
-			const TSharedPtr<FJsonObject> Child = Value->AsObject();
-			FString Name;
-			if (Child.IsValid() && Child->TryGetStringField(TEXT("name"), Name))
+			TestFalse(TEXT("the resident tree filters skeleton/reinstanced classes"),
+				HasForbiddenClassName(ResidentResult.Data));
+			const TSharedPtr<FJsonObject> ResidentNode = FindChildByAssetPath(
+				ResidentResult.Data, ExpectedAssetPath);
+			if (TestNotNull(TEXT("the resident Blueprint child is listed"), ResidentNode.Get()))
 			{
-				TestFalse(*FString::Printf(TEXT("skeleton class %s is filtered"), *Name),
-					Name.StartsWith(TEXT("SKEL_")) || Name.Contains(TEXT("SKEL_")));
-				TestFalse(*FString::Printf(TEXT("reinstanced class %s is filtered"), *Name),
-					Name.StartsWith(TEXT("REINST_")) || Name.Contains(TEXT("REINST_")));
+				bool bResidentLoaded = false;
+				TestTrue(TEXT("the resident Blueprint child reports loaded"),
+					ResidentNode->TryGetBoolField(TEXT("loaded"), bResidentLoaded));
+				TestTrue(TEXT("the resident Blueprint child reports loaded=true"), bResidentLoaded);
 			}
 		}
 	}

@@ -27,7 +27,9 @@
 | Graph override report | `CortexGraphOverrideEvents.cpp`: `IsRedirectorOnlyPackage`, referencer collection. |
 | Text identity | `CortexSerializer.cpp`: `TextToJson`, `NormalizeTextDescriptor`, `TextDescriptorsEqual`, `PropertyToJsonDeep`. |
 | PIE input | `CortexEditorInputOps.cpp`: `IsPlayWorldShortcut`, `TryLocatePIEViewportPath`, direct pointer dispatchers, `InjectKey`, `InjectMouse`, `InjectInputAction`; `CortexEditorCursorOps.cpp` `ResolvePIEViewportTarget`; `CortexEditorCommandHandler.cpp` schemas. |
-| Core schema batch | `CortexCoreCommandHandler.cpp/.h`: `BuildOperationSchema`, `HandleOperationSchema`. |
+| Core schema batch | `CortexCoreCommandHandler.cpp/.h`: `BuildOperationSchema`, `HandleOperationSchema` (strict string entries). |
+| Text pin readback | `CortexGraphNodeOps.cpp`: `RelaxUnspecifiedTextIdentity` for a caller that supplied no identity. |
+| Snapshot text identity | `CortexBPSnapshotOps.cpp`: `SnapshotJsonValuesEqual` routes FText descriptors through `TextDescriptorsEqual`. |
 
 ## Tests
 
@@ -39,7 +41,7 @@ New automation files (one per owning module):
 | `CortexBlueprint/Private/Tests/CortexBPIssue335Test.cpp` | `Cortex.Blueprint.GraphMetricsRedirector`, `.TextIdentityReadback` |
 | `CortexGraph/Private/Tests/CortexGraphIssue335Test.cpp` | `Cortex.Graph.RemoveNodesRedirectorReferencer` |
 | `CortexCore/Private/Tests/CortexCoreIssue335Test.cpp` | `Cortex.Core.Serializer.TextIdentity`, `.OperationSchemaBatch` |
-| `CortexEditor/Private/Tests/CortexEditorIssue335Test.cpp` | `Cortex.Editor.PIEInput.EscapeEditorShortcut`, `.CoveredViewportClick`, `.ActionMappedKeys` |
+| `CortexEditor/Private/Tests/CortexEditorIssue335Test.cpp` | `Cortex.Editor.PIEInput.EscapeEditorShortcut`, `.CoveredViewportClick`, `.ActionMappedKeys`, `.MappedEscapeGuard`, `.PlayWorldChordBinding` |
 
 The fixtures save and unload real packages where the Asset Registry must observe on-disk identity
 (`CortexReflectIssue122TestSupport.h`, `CortexGraphTestContentRoot.h`), and use a transient `/Temp` Blueprint
@@ -57,4 +59,7 @@ See [docs/verification/2026-12-09-issue335.md](../verification/2026-12-09-issue3
   engine branches.
 - `delivery:mapped_keys` drives CommonUI's mechanism (keys mapped to the action) rather than a specific
   `UCommonButtonBase` instance; it uses the same `QueryKeysMappedToAction` query CommonUI uses.
-- `inject_mouse target:pie_window` is Slate-internal; it does not attach the OS pointer or change OS focus.
+- `inject_mouse target:pie_window` is Slate-internal; the cursor guard restores the OS pointer after a reply,
+  but widget focus/capture requests still take effect inside Slate (the OS window is not activated).
+- The Escape dispatch tests skip their runtime dispatch assertion when the machine's active `StopPlaySession`
+  chord is not plain Escape; `PlayWorldChordBinding` proves the chord matcher against the active chord.

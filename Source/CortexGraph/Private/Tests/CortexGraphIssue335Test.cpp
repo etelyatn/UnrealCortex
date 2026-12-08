@@ -18,6 +18,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/PackageName.h"
+#include "PackageTools.h"
 #include "Misc/Paths.h"
 #include "UObject/ObjectRedirector.h"
 #include "UObject/Package.h"
@@ -131,10 +132,27 @@ bool FCortexGraphRemoveNodesRedirectorReferencerTest::RunTest(const FString& Par
 	if (!TestNotNull(TEXT("redirector saved"), Redirector))
 	{
 		Cleanup(TargetPackage, Target);
+		IFileManager::Get().Delete(*TargetFilename, false, true, true);
 		return false;
 	}
 	const FString RedirectorPackage = Redirector->GetOutermost()->GetName();
+	const FString RedirectorObjectPath = Redirector->GetPathName();
 	IAssetRegistry::GetChecked().ScanFilesSynchronous({TargetFilename, RedirectorFilename}, true);
+
+	// The registry must see the redirector as a hard referencer, otherwise this test would pass trivially.
+	TArray<FName> Referencers;
+	IAssetRegistry::GetChecked().GetReferencers(
+		Target->GetOutermost()->GetFName(), Referencers, UE::AssetRegistry::EDependencyCategory::Package);
+	TestTrue(TEXT("the registry lists the redirector package as a target referencer"),
+		Referencers.Contains(FName(*RedirectorPackage)));
+
+	// An unloaded redirector package is exactly the case that used to appear in unloaded_referencers.
+	Redirector->GetOutermost()->ClearDirtyFlag();
+	TArray<UPackage*> RedirectorPackages = { Redirector->GetOutermost() };
+	FText UnloadError;
+	TestTrue(TEXT("the redirector package unloads"), UPackageTools::UnloadPackages(RedirectorPackages, UnloadError, true));
+	TestNull(TEXT("the redirector is no longer resident"),
+		FindObject<UObjectRedirector>(nullptr, *RedirectorObjectPath));
 
 	FCortexCommandRouter Router;
 	RegisterIssue277GraphDomain(Router);
@@ -167,10 +185,6 @@ bool FCortexGraphRemoveNodesRedirectorReferencerTest::RunTest(const FString& Par
 	if (GEditor != nullptr && GEditor->Trans != nullptr)
 	{
 		GEditor->Trans->Reset(FText::FromString(TEXT("Issue335GraphFixtureCleanup")));
-	}
-	if (Redirector != nullptr)
-	{
-		Redirector->GetOutermost()->MarkAsGarbage();
 	}
 	Cleanup(TargetPackage, Target);
 	IFileManager::Get().Delete(*RedirectorFilename, false, true, true);

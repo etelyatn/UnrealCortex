@@ -95,7 +95,9 @@ bool FCortexCoreTextIdentityTest::RunTest(const FString& Parameters)
 		FTextInspector::GetKey(RoundTripped).Get(FString()), Key);
 
 	const FString OtherKey = TEXT("OtherKey");
+	const FString CaseOnlyKey = TEXT("IDENTITYKEY");
 	const TSharedPtr<FJsonObject> DifferentKey = MakeTextDescriptor(TEXT("Identity Value"), &Namespace, &OtherKey);
+	const TSharedPtr<FJsonObject> CaseOnlyDifferent = MakeTextDescriptor(TEXT("Identity Value"), &Namespace, &CaseOnlyKey);
 	const TSharedPtr<FJsonObject> SameKey = MakeTextDescriptor(TEXT("Identity Value"), &Namespace, &Key);
 	const TSharedPtr<FJsonObject> NoIdentity = MakeTextDescriptor(TEXT("Identity Value"), nullptr, nullptr);
 
@@ -106,9 +108,51 @@ bool FCortexCoreTextIdentityTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("a key-only difference is not equal"),
 		FCortexSerializer::TextDescriptorsEqual(
 			MakeShared<FJsonValueObject>(WithIdentity), MakeShared<FJsonValueObject>(DifferentKey), CompareErrors));
+	TestFalse(TEXT("a case-only key difference is not equal"),
+		FCortexSerializer::TextDescriptorsEqual(
+			MakeShared<FJsonValueObject>(WithIdentity), MakeShared<FJsonValueObject>(CaseOnlyDifferent), CompareErrors));
 	TestFalse(TEXT("a present identity differs from a missing one"),
 		FCortexSerializer::TextDescriptorsEqual(
 			MakeShared<FJsonValueObject>(WithIdentity), MakeShared<FJsonValueObject>(NoIdentity), CompareErrors));
+
+	// An empty namespace with a non-empty key is a valid identity.
+	const FString EmptyNamespace;
+	const FString EmptyNsKey = TEXT("EmptyNamespaceKey");
+	const FText EmptyNamespaceText = FText::ChangeKey(EmptyNamespace, EmptyNsKey, FText::FromString(TEXT("Empty NS")));
+	const TSharedPtr<FJsonObject> EmptyNsJson = FCortexSerializer::TextToJson(EmptyNamespaceText);
+	TestEqual(TEXT("empty namespace is reported as present"), EmptyNsJson->GetStringField(TEXT("namespace")), FString());
+	TestEqual(TEXT("empty namespace keeps its key"), EmptyNsJson->GetStringField(TEXT("key")), EmptyNsKey);
+	const TSharedPtr<FJsonObject> EmptyNsDescriptor = MakeTextDescriptor(TEXT("Empty NS"), &EmptyNamespace, &EmptyNsKey);
+	TSharedPtr<FJsonObject> EmptyNsNormalized;
+	FText EmptyNsRoundTrip;
+	Errors.Reset();
+	TestTrue(TEXT("an empty namespace descriptor normalizes"),
+		FCortexSerializer::NormalizeTextDescriptor(
+			MakeShared<FJsonValueObject>(EmptyNsDescriptor), EmptyNsNormalized, &EmptyNsRoundTrip, Errors));
+	TestEqual(TEXT("no errors for an empty namespace"), Errors.Num(), 0);
+	TestEqual(TEXT("the empty namespace survives normalization"),
+		FTextInspector::GetNamespace(EmptyNsRoundTrip).Get(FString(TEXT("unexpected"))), FString());
+
+	// Malformed identity fields are refused instead of silently ignored.
+	TSharedPtr<FJsonObject> KeyOnly = MakeShared<FJsonObject>();
+	KeyOnly->SetStringField(TEXT("type"), TEXT("FText"));
+	KeyOnly->SetStringField(TEXT("value"), TEXT("Key only"));
+	KeyOnly->SetStringField(TEXT("key"), TEXT("NoNamespace"));
+	TSharedPtr<FJsonObject> Rejected;
+	FText RejectedText;
+	Errors.Reset();
+	TestFalse(TEXT("a key without a namespace field is refused"),
+		FCortexSerializer::NormalizeTextDescriptor(
+			MakeShared<FJsonValueObject>(KeyOnly), Rejected, &RejectedText, Errors));
+	TSharedPtr<FJsonObject> NumericNamespace = MakeShared<FJsonObject>();
+	NumericNamespace->SetStringField(TEXT("type"), TEXT("FText"));
+	NumericNamespace->SetStringField(TEXT("value"), TEXT("Numeric"));
+	NumericNamespace->SetNumberField(TEXT("namespace"), 7);
+	NumericNamespace->SetStringField(TEXT("key"), TEXT("Key"));
+	Errors.Reset();
+	TestFalse(TEXT("a non-string namespace is refused"),
+		FCortexSerializer::NormalizeTextDescriptor(
+			MakeShared<FJsonValueObject>(NumericNamespace), Rejected, &RejectedText, Errors));
 
 	UCortexSerializerDeepReadObject* Object = NewObject<UCortexSerializerDeepReadObject>();
 	Object->Root.Title = IdentifiedText;
@@ -189,6 +233,16 @@ bool FCortexCoreOperationSchemaBatchTest::RunTest(const FString& Parameters)
 				(*Error)->GetStringField(TEXT("code")), CortexErrorCodes::CapabilityCommandNotFound);
 		}
 	}
+
+	// A numeric domain is malformed input, not a per-entry lookup failure.
+	TSharedPtr<FJsonObject> NumericEntry = MakeShared<FJsonObject>();
+	NumericEntry->SetNumberField(TEXT("domain"), 7);
+	NumericEntry->SetStringField(TEXT("command"), TEXT("add_node"));
+	TSharedPtr<FJsonObject> NumericParams = MakeShared<FJsonObject>();
+	NumericParams->SetArrayField(TEXT("operations"), { MakeShared<FJsonValueObject>(NumericEntry) });
+	const FCortexCommandResult NumericResult = Router.Execute(TEXT("core.get_operation_schema"), NumericParams);
+	TestFalse(TEXT("a numeric batch domain is refused"), NumericResult.bSuccess);
+	TestEqual(TEXT("numeric batch entry code"), NumericResult.ErrorCode, CortexErrorCodes::InvalidField);
 
 	// The single-command form keeps working and still refuses a missing domain.
 	TSharedPtr<FJsonObject> Single = MakeShared<FJsonObject>();

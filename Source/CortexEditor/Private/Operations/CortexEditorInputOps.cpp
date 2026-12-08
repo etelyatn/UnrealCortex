@@ -215,7 +215,46 @@ bool DispatchMouseScroll(const FVector2D& ScreenPos, float Delta)
 	return FSlateApplication::Get().ProcessMouseWheelOrGestureEvent(WheelEvent, nullptr);
 }
 
-/** The PlayWorld editor command bound to the key chord, or none when the chord is not an editor PIE shortcut. */
+/** The PlayWorld editor command bound to an explicit chord, or none when the chord is not an editor PIE shortcut. */
+bool IsPlayWorldShortcutChord(const FInputChord& Chord, FString& OutCommandName)
+{
+	// Query the commands directly rather than the binding-manager context: the manager also applies
+	// command filters, which can hide the very PIE chord that SGlobalPlayWorldActions will execute.
+	const FPlayWorldCommands& Commands = FPlayWorldCommands::Get();
+	const auto ChordMatches = [&Chord](const FInputChord& Active)
+	{
+		return Active.Key == Chord.Key && Active.bShift == Chord.bShift
+			&& Active.bCtrl == Chord.bCtrl && Active.bAlt == Chord.bAlt && Active.bCmd == Chord.bCmd;
+	};
+	const TPair<const TSharedPtr<FUICommandInfo>*, const TCHAR*> Candidates[] = {
+		{ &Commands.StopPlaySession, TEXT("StopPlaySession") },
+		{ &Commands.ResumePlaySession, TEXT("ResumePlaySession") },
+		{ &Commands.PausePlaySession, TEXT("PausePlaySession") },
+		{ &Commands.TogglePlayPauseOfPlaySession, TEXT("TogglePlayPauseOfPlaySession") },
+		{ &Commands.SingleFrameAdvance, TEXT("SingleFrameAdvance") },
+		{ &Commands.PossessEjectPlayer, TEXT("PossessEjectPlayer") },
+		{ &Commands.GetMouseControl, TEXT("GetMouseControl") },
+		{ &Commands.LateJoinSession, TEXT("LateJoinSession") },
+		{ &Commands.AbortExecution, TEXT("AbortExecution") },
+		{ &Commands.ContinueExecution, TEXT("ContinueExecution") },
+		{ &Commands.StepInto, TEXT("StepInto") },
+		{ &Commands.StepOver, TEXT("StepOver") },
+		{ &Commands.StepOut, TEXT("StepOut") },
+	};
+	for (const TPair<const TSharedPtr<FUICommandInfo>*, const TCHAR*>& Candidate : Candidates)
+	{
+		if (Candidate.Key->IsValid()
+			&& (ChordMatches(*(*Candidate.Key)->GetActiveChord(EMultipleKeyBindingIndex::Primary))
+				|| ChordMatches(*(*Candidate.Key)->GetActiveChord(EMultipleKeyBindingIndex::Secondary))))
+		{
+			OutCommandName = Candidate.Value;
+			return true;
+		}
+	}
+	return false;
+}
+
+/** The PlayWorld editor command bound to the live key chord. */
 bool IsPlayWorldShortcut(const FKey& Key, FString& OutCommandName)
 {
 	if (!FSlateApplication::IsInitialized())
@@ -226,35 +265,7 @@ bool IsPlayWorldShortcut(const FKey& Key, FString& OutCommandName)
 	const EModifierKey::Type Modifiers = EModifierKey::FromBools(
 		ModifierKeys.IsControlDown(), ModifierKeys.IsAltDown(),
 		ModifierKeys.IsShiftDown(), ModifierKeys.IsCommandDown());
-	const FInputChord Chord(Key, Modifiers);
-
-	// Query the commands directly rather than the binding-manager context: the manager also applies
-	// command filters, which can hide the very PIE chord that SGlobalPlayWorldActions will execute.
-	const FPlayWorldCommands& Commands = FPlayWorldCommands::Get();
-	const TPair<const TSharedPtr<FUICommandInfo>*, const TCHAR*> Candidates[] = {
-		{ &Commands.StopPlaySession, TEXT("StopPlaySession") },
-		{ &Commands.ResumePlaySession, TEXT("ResumePlaySession") },
-		{ &Commands.PausePlaySession, TEXT("PausePlaySession") },
-		{ &Commands.TogglePlayPauseOfPlaySession, TEXT("TogglePlayPauseOfPlaySession") },
-		{ &Commands.SingleFrameAdvance, TEXT("SingleFrameAdvance") },
-		{ &Commands.PossessEjectPlayer, TEXT("PossessEjectPlayer") },
-		{ &Commands.GetMouseControl, TEXT("GetMouseControl") },
-		{ &Commands.AbortExecution, TEXT("AbortExecution") },
-		{ &Commands.ContinueExecution, TEXT("ContinueExecution") },
-		{ &Commands.StepInto, TEXT("StepInto") },
-		{ &Commands.StepOver, TEXT("StepOver") },
-		{ &Commands.StepOut, TEXT("StepOut") },
-	};
-	for (const TPair<const TSharedPtr<FUICommandInfo>*, const TCHAR*>& Candidate : Candidates)
-	{
-		if (Candidate.Key->IsValid()
-			&& ((*Candidate.Key)->HasActiveChord(Chord) || (*Candidate.Key)->HasDefaultChord(Chord)))
-		{
-			OutCommandName = Candidate.Value;
-			return true;
-		}
-	}
-	return false;
+	return IsPlayWorldShortcutChord(FInputChord(Key, Modifiers), OutCommandName);
 }
 
 /** The Slate widget path inside the PIE window only; never consults the OS window under the point. */
@@ -277,8 +288,29 @@ bool TryLocatePIEViewportPath(const FVector2D& ScreenPos, FWidgetPath& OutPath)
 	return OutPath.IsValid() && OutPath.ContainsWidget(Target.ViewportWidget.Get());
 }
 
+/** The direct route promises not to move the real pointer; a widget reply that repositions it is undone. */
+struct FCortexDirectPointerCursorGuard
+{
+	FCortexDirectPointerCursorGuard()
+		: Before(FSlateApplication::Get().GetCursorPos())
+	{
+	}
+
+	~FCortexDirectPointerCursorGuard()
+	{
+		FSlateApplication& Slate = FSlateApplication::Get();
+		if (FVector2D::Distance(Slate.GetCursorPos(), Before) > 2.0)
+		{
+			Slate.SetCursorPos(Before);
+		}
+	}
+
+	FVector2D Before;
+};
+
 bool DispatchDirectMouseButton(const FVector2D& ScreenPos, const FKey& Button, const EInputEvent EventType)
 {
+	FCortexDirectPointerCursorGuard CursorGuard;
 	FWidgetPath Path;
 	if (!TryLocatePIEViewportPath(ScreenPos, Path))
 	{
@@ -312,6 +344,7 @@ bool DispatchDirectMouseButton(const FVector2D& ScreenPos, const FKey& Button, c
 
 bool DispatchDirectMouseMove(const FVector2D& ScreenPos)
 {
+	FCortexDirectPointerCursorGuard CursorGuard;
 	FWidgetPath Path;
 	if (!TryLocatePIEViewportPath(ScreenPos, Path))
 	{
@@ -332,6 +365,7 @@ bool DispatchDirectMouseMove(const FVector2D& ScreenPos)
 
 bool DispatchDirectMouseScroll(const FVector2D& ScreenPos, const float Delta)
 {
+	FCortexDirectPointerCursorGuard CursorGuard;
 	FWidgetPath Path;
 	if (!TryLocatePIEViewportPath(ScreenPos, Path))
 	{
@@ -629,6 +663,13 @@ UInputAction* FCortexEditorInputOps::ResolveInputActionObject(const FString& Act
 	return nullptr;
 }
 
+#if WITH_DEV_AUTOMATION_TESTS
+bool FCortexEditorInputOps::IsEditorPlayWorldChordForTest(const FInputChord& Chord, FString& OutCommandName)
+{
+	return IsPlayWorldShortcutChord(Chord, OutCommandName);
+}
+#endif
+
 FCortexCommandResult FCortexEditorInputOps::InjectKey(
 	TSharedPtr<FCortexEditorPIEState> PIEState,
 	const TSharedPtr<FJsonObject>& Params)
@@ -676,7 +717,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 	bool bAllowEditorShortcut = false;
 	Params->TryGetBoolField(TEXT("allow_editor_shortcut"), bAllowEditorShortcut);
 	FString EditorShortcut;
-	if (!bAllowEditorShortcut && IsPlayWorldShortcut(Key, EditorShortcut))
+	if (!bAllowEditorShortcut && Action != TEXT("release") && IsPlayWorldShortcut(Key, EditorShortcut))
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidOperation,
@@ -958,6 +999,24 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputAction(
 		{
 			return Left.ToString() < Right.ToString();
 		});
+
+		bool bAllowEditorShortcut = false;
+		Params->TryGetBoolField(TEXT("allow_editor_shortcut"), bAllowEditorShortcut);
+		if (!bAllowEditorShortcut)
+		{
+			FString EditorShortcut;
+			for (const FKey& Key : MappedKeys)
+			{
+				if (IsPlayWorldShortcut(Key, EditorShortcut))
+				{
+					return FCortexCommandRouter::Error(
+						CortexErrorCodes::InvalidOperation,
+						FString::Printf(
+							TEXT("Action %s is mapped to key %s, which is bound to the editor's PlayWorld.%s shortcut and would alter the PIE session; pass allow_editor_shortcut=true to dispatch it anyway"),
+							*ActionName, *Key.ToString(), *EditorShortcut));
+				}
+			}
+		}
 
 		double DurationMs = 100.0;
 		Params->TryGetNumberField(TEXT("duration_ms"), DurationMs);
@@ -1402,12 +1461,14 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 				StepObj,
 				StepKind,
 				CompletedSteps,
+				bCompleted,
+				CallbackId,
 				CompleteIfDone,
 				CancelToken
 			](float DeltaTime) -> bool
 			{
 				(void)DeltaTime;
-				if (*CancelToken)
+				if (*CancelToken || *bCompleted)
 				{
 					return false;
 				}
@@ -1420,17 +1481,26 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 
 				if (FSlateApplication::IsInitialized() && ActivePIEState->IsActive())
 				{
+					FCortexCommandResult StepResult;
 					if (StepKind == TEXT("key"))
 					{
-						FCortexEditorInputOps::InjectKey(ActivePIEState, StepObj);
+						StepResult = FCortexEditorInputOps::InjectKey(ActivePIEState, StepObj);
 					}
 					else if (StepKind == TEXT("mouse"))
 					{
-						FCortexEditorInputOps::InjectMouse(*ActivePIEState, StepObj);
+						StepResult = FCortexEditorInputOps::InjectMouse(*ActivePIEState, StepObj);
 					}
 					else
 					{
-						FCortexEditorInputOps::InjectInputAction(ActivePIEState, StepObj);
+						StepResult = FCortexEditorInputOps::InjectInputAction(ActivePIEState, StepObj);
+					}
+
+					// A refused step is the sequence's outcome; later steps never run behind it.
+					if (!StepResult.bSuccess)
+					{
+						*bCompleted = true;
+						ActivePIEState->CompletePendingInputCallback(CallbackId, StepResult);
+						return false;
 					}
 				}
 

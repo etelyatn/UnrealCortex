@@ -625,6 +625,27 @@ namespace CortexBPSnapshotPrivate
 		return true;
 	}
 
+	/** FText descriptors compare through their identity (case-sensitive); everything else uses JSON equality. */
+	bool SnapshotJsonValuesEqual(const TSharedPtr<FJsonValue>& Left, const TSharedPtr<FJsonValue>& Right)
+	{
+		if (Left.IsValid() && Right.IsValid() && Left->Type == EJson::Object && Right->Type == EJson::Object)
+		{
+			const TSharedPtr<FJsonObject> LeftObject = Left->AsObject();
+			const TSharedPtr<FJsonObject> RightObject = Right->AsObject();
+			FString LeftType;
+			FString RightType;
+			if (LeftObject.IsValid() && RightObject.IsValid()
+				&& LeftObject->TryGetStringField(TEXT("type"), LeftType)
+				&& RightObject->TryGetStringField(TEXT("type"), RightType)
+				&& LeftType == TEXT("FText") && RightType == TEXT("FText"))
+			{
+				TArray<FString> Errors;
+				return FCortexSerializer::TextDescriptorsEqual(Left, Right, Errors);
+			}
+		}
+		return FJsonValue::CompareEqual(*Left, *Right);
+	}
+
 	/** Equal on every field except those ignored; the `value` field of a float/double pair compares at float precision. */
 	bool FieldsEqual(const TSharedPtr<FJsonObject>& A, const TSharedPtr<FJsonObject>& B,
 		const TSet<FString>& Ignored = TSet<FString>(), const bool bFloatPrecisionValue = false)
@@ -654,7 +675,7 @@ namespace CortexBPSnapshotPrivate
 				}
 				continue;
 			}
-			if (!FJsonValue::CompareEqual(*Left, *Right))
+			if (!SnapshotJsonValuesEqual(Left, Right))
 			{
 				return false;
 			}
@@ -672,7 +693,7 @@ namespace CortexBPSnapshotPrivate
 		{
 			const TSharedPtr<FJsonValue> Left = A->TryGetField(Name);
 			const TSharedPtr<FJsonValue> Right = B->TryGetField(Name);
-			if (!Left.IsValid() || !Right.IsValid() || !FJsonValue::CompareEqual(*Left, *Right))
+			if (!Left.IsValid() || !Right.IsValid() || !SnapshotJsonValuesEqual(Left, Right))
 			{
 				Changed.Add(Name);
 			}

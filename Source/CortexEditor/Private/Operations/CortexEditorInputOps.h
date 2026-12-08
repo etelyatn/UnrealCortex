@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "CortexTypes.h"
+#include "Framework/Commands/InputChord.h"
 
 class FCortexEditorPIEState;
 class UInputAction;
@@ -35,4 +36,9 @@ public:
 	 * fills OutError (listing the accepted forms) when nothing matches. Game thread only.
 	 */
 	static UInputAction* ResolveInputActionObject(const FString& ActionName, FString& OutError);
+
+#if WITH_DEV_AUTOMATION_TESTS
+	/** Test hook: resolves an explicit chord against the active FPlayWorldCommands control chords. */
+	static bool IsEditorPlayWorldChordForTest(const FInputChord& Chord, FString& OutCommandName);
+#endif
 };
