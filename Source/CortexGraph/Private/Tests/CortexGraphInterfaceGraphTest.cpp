@@ -95,7 +95,7 @@ namespace CortexGraphInterfaceGraphTestUtils
 		return Params;
 	}
 
-	void RegisterGraphDomain(FCortexCommandRouter& Router)
+	void RegisterInterfaceGraphDomain(FCortexCommandRouter& Router)
 	{
 		Router.RegisterDomain(
 			TEXT("graph"),
@@ -123,7 +123,7 @@ bool FCortexGraphInterfaceGraphListGraphsKindTest::RunTest(const FString& Parame
 	InjectInterfaceGraph(TestBP, UInterface::StaticClass(), TEXT("MyInterfaceFunc"));
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	RegisterInterfaceGraphDomain(Router);
 
 	FCortexCommandResult Result = Router.Execute(TEXT("graph.list_graphs"), MakeAssetParams(TestBP->GetPathName()));
 	TestTrue(TEXT("list_graphs succeeded"), Result.bSuccess);
@@ -288,7 +288,7 @@ bool FCortexGraphInterfaceGraphSearchNodesReachTest::RunTest(const FString& Para
 	AddKnotNode(InterfaceGraph);
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	RegisterInterfaceGraphDomain(Router);
 
 	TSharedPtr<FJsonObject> Params = MakeAssetParams(TestBP->GetPathName());
 	Params->SetStringField(TEXT("node_class"), TEXT("K2Node_Knot"));
@@ -322,7 +322,7 @@ bool FCortexGraphInterfaceGraphAddNodePolicyTest::RunTest(const FString& Paramet
 	InjectDelegateGraph(TestBP, TEXT("DelegateSignature"));
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	RegisterInterfaceGraphDomain(Router);
 
 	TSharedPtr<FJsonObject> InterfaceParams = MakeAssetParams(TestBP->GetPathName());
 	InterfaceParams->SetStringField(TEXT("graph_name"), TEXT("EditableInterface"));
@@ -355,7 +355,7 @@ bool FCortexGraphInterfaceGraphConnectPolicyTest::RunTest(const FString& Paramet
 	InjectDelegateGraph(TestBP, TEXT("DelegateSignature"));
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	RegisterInterfaceGraphDomain(Router);
 
 	TSharedPtr<FJsonObject> ConnectParams = MakeAssetParams(TestBP->GetPathName());
 	ConnectParams->SetStringField(TEXT("graph_name"), TEXT("DelegateSignature"));
@@ -394,7 +394,7 @@ bool FCortexGraphInterfaceGraphGetSubgraphReachTest::RunTest(const FString& Para
 	AddKnotNode(InterfaceGraph);
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	RegisterInterfaceGraphDomain(Router);
 
 	TSharedPtr<FJsonObject> Params = MakeAssetParams(TestBP->GetPathName());
 	Params->SetStringField(TEXT("graph_name"), TEXT("InterfaceGraph"));
@@ -428,7 +428,7 @@ bool FCortexGraphInterfaceGraphFindFunctionCallsReachTest::RunTest(const FString
 	AddPrintStringNode(InterfaceGraph);
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	RegisterInterfaceGraphDomain(Router);
 
 	TSharedPtr<FJsonObject> Params = MakeAssetParams(TestBP->GetPathName());
 	Params->SetStringField(TEXT("function_name"), TEXT("PrintString"));
@@ -462,7 +462,7 @@ bool FCortexGraphInterfaceGraphAutoLayoutReachTest::RunTest(const FString& Param
 	UK2Node_Knot* KnotNode = AddKnotNode(InterfaceGraph, 777, 555);
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	RegisterInterfaceGraphDomain(Router);
 
 	FCortexCommandResult Result = Router.Execute(TEXT("graph.auto_layout"), MakeAssetParams(TestBP->GetPathName()));
 	TestTrue(TEXT("auto_layout succeeded"), Result.bSuccess);

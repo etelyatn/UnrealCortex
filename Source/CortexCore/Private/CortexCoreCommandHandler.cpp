@@ -141,23 +141,9 @@ FCortexCommandResult FCortexCoreCommandHandler::Execute(
 	);
 }
 
-FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSharedPtr<FJsonObject>& Params)
+FCortexCommandResult FCortexCoreCommandHandler::BuildOperationSchema(
+	const FString& Domain, const FString& Command)
 {
-	if (!Params.IsValid())
-	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required params: domain, command"));
-	}
-	FString Domain;
-	FString Command;
-	if (!Params->TryGetStringField(TEXT("domain"), Domain) || Domain.IsEmpty())
-	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: domain"));
-	}
-	if (!Params->TryGetStringField(TEXT("command"), Command) || Command.IsEmpty())
-	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: command"));
-	}
-
 	const TArray<FCortexRegisteredDomain>& Registered = CommandRouter->GetRegisteredDomains();
 	const FCortexRegisteredDomain* DomainEntry = nullptr;
 	for (const FCortexRegisteredDomain& Entry : Registered)
@@ -230,6 +216,101 @@ FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSha
 	return FCortexCommandRouter::Success(Data);
 }
 
+FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSharedPtr<FJsonObject>& Params)
+{
+	if (!Params.IsValid())
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("Missing required params: domain and command, or operations"));
+	}
+
+	const bool bHasOperations = Params->HasField(TEXT("operations"));
+	if (bHasOperations && (Params->HasField(TEXT("domain")) || Params->HasField(TEXT("command"))))
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("'operations' is exclusive with domain/command"));
+	}
+
+	if (bHasOperations)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Operations = nullptr;
+		if (!Params->TryGetArrayField(TEXT("operations"), Operations) || Operations == nullptr || Operations->IsEmpty())
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("'operations' must be a non-empty array of {domain, command} objects"));
+		}
+		if (Operations->Num() > FCortexCommandRouter::MaxBatchSize)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::BatchLimitExceeded,
+				FString::Printf(TEXT("Batch size %d exceeds maximum of %d"),
+					Operations->Num(), FCortexCommandRouter::MaxBatchSize));
+		}
+
+		TArray<TSharedPtr<FJsonValue>> Entries;
+		Entries.Reserve(Operations->Num());
+		for (const TSharedPtr<FJsonValue>& OperationValue : *Operations)
+		{
+			const TSharedPtr<FJsonObject>* Operation = nullptr;
+			if (!OperationValue.IsValid() || !OperationValue->TryGetObject(Operation)
+				|| Operation == nullptr || !(*Operation).IsValid())
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+					TEXT("'operations' entries must be objects with domain and command"));
+			}
+
+			FString EntryDomain;
+			FString EntryCommand;
+			if (!(*Operation)->TryGetStringField(TEXT("domain"), EntryDomain) || EntryDomain.IsEmpty()
+				|| !(*Operation)->TryGetStringField(TEXT("command"), EntryCommand) || EntryCommand.IsEmpty())
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+					TEXT("'operations' entries must have non-empty string domain and command"));
+			}
+
+			const FCortexCommandResult EntryResult = BuildOperationSchema(EntryDomain, EntryCommand);
+			if (EntryResult.bSuccess && EntryResult.Data.IsValid())
+			{
+				Entries.Add(MakeShared<FJsonValueObject>(EntryResult.Data));
+				continue;
+			}
+
+			TSharedPtr<FJsonObject> ErrorObject = MakeShared<FJsonObject>();
+			ErrorObject->SetStringField(TEXT("code"), EntryResult.ErrorCode);
+			ErrorObject->SetStringField(TEXT("message"), EntryResult.ErrorMessage);
+			if (EntryResult.ErrorDetails.IsValid())
+			{
+				ErrorObject->SetObjectField(TEXT("details"), EntryResult.ErrorDetails);
+			}
+			TSharedPtr<FJsonObject> ErrorEntry = MakeShared<FJsonObject>();
+			ErrorEntry->SetStringField(TEXT("domain"), EntryDomain);
+			ErrorEntry->SetStringField(TEXT("command"), EntryCommand);
+			ErrorEntry->SetObjectField(TEXT("error"), ErrorObject);
+			Entries.Add(MakeShared<FJsonValueObject>(ErrorEntry));
+		}
+
+		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+		Data->SetStringField(TEXT("source"), TEXT("live_editor"));
+		Data->SetStringField(TEXT("editor_instance_id"),
+			FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore")).GetInstanceId());
+		Data->SetStringField(TEXT("plugin_build_id"), BuildPluginBuildId());
+		Data->SetNumberField(TEXT("count"), Entries.Num());
+		Data->SetArrayField(TEXT("operations"), Entries);
+		return FCortexCommandRouter::Success(Data);
+	}
+
+	FString Domain;
+	FString Command;
+	if (!Params->TryGetStringField(TEXT("domain"), Domain) || Domain.IsEmpty())
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: domain"));
+	}
+	if (!Params->TryGetStringField(TEXT("command"), Command) || Command.IsEmpty())
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: command"));
+	}
+	return BuildOperationSchema(Domain, Command);
+}
+
 bool FCortexCoreCommandHandler::CacheAdvertisesCommand(const FString& Domain, const FString& Command) const
 {
 	const FString CachePath = FPaths::ProjectSavedDir() / TEXT("Cortex/capabilities-cache.json");
@@ -277,9 +358,10 @@ bool FCortexCoreCommandHandler::CacheAdvertisesCommand(const FString& Domain, co
 TArray<FCortexCommandInfo> FCortexCoreCommandHandler::GetSupportedCommands() const
 {
 	return {
-		FCortexCommandInfo{ TEXT("get_operation_schema"), TEXT("Return the live editor's construction contract for one command") }
-			.Required(TEXT("domain"), TEXT("string"), TEXT("Domain namespace, e.g. graph"))
-			.Required(TEXT("command"), TEXT("string"), TEXT("Command name, e.g. add_node")),
+		FCortexCommandInfo{ TEXT("get_operation_schema"), TEXT("Return the live editor's construction contract for one command or a batch of {domain, command} lookups") }
+			.Optional(TEXT("domain"), TEXT("string"), TEXT("Domain namespace, e.g. graph (single lookup; with command)"))
+			.Optional(TEXT("command"), TEXT("string"), TEXT("Command name, e.g. add_node (single lookup; with domain)"))
+			.Optional(TEXT("operations"), TEXT("array"), TEXT("Batch form: [{domain, command}, ...] (max 200); exclusive with domain/command, per-entry errors returned inline")),
 		FCortexCommandInfo{ TEXT("save_asset"), TEXT("Save asset(s) to disk") }
 			.OptionalBatchItems(TEXT("Batch items with target, force, dry_run, expected_fingerprint"))
 			.OptionalExpectedFingerprint()

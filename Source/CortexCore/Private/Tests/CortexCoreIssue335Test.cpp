@@ -1,0 +1,207 @@
+// Issue 335 core gaps: FText descriptors must carry and compare the localization identity (namespace/key), and
+// core.get_operation_schema must accept a batch of command lookups instead of one command per call.
+
+#include "Misc/AutomationTest.h"
+
+#include "CortexCommandRouter.h"
+#include "CortexCoreCommandHandler.h"
+#include "CortexSerializer.h"
+#include "CortexSerializerDeepReadTestTypes.h"
+#include "CortexTypes.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "ICortexDomainHandler.h"
+
+#if WITH_EDITOR && WITH_AUTOMATION_TESTS
+
+namespace
+{
+	/** Test double for a domain handler advertising one graph-style command contract. */
+	class FCortexIssue335SchemaHandler : public ICortexDomainHandler
+	{
+	public:
+		virtual FCortexCommandResult Execute(
+			const FString& Command,
+			const TSharedPtr<FJsonObject>& Params,
+			FDeferredResponseCallback DeferredCallback = nullptr) override
+		{
+			(void)Command;
+			(void)Params;
+			(void)DeferredCallback;
+			return FCortexCommandRouter::Success(MakeShared<FJsonObject>());
+		}
+
+		virtual TArray<FCortexCommandInfo> GetSupportedCommands() const override
+		{
+			return {
+				FCortexCommandInfo{ TEXT("add_node"), TEXT("Add a node to a graph") }
+					.Required(TEXT("asset_path"), TEXT("string"), TEXT("Full asset path"))
+					.Optional(TEXT("params"), TEXT("object"), TEXT("Node construction params")),
+			};
+		}
+	};
+
+	TSharedPtr<FJsonObject> MakeTextDescriptor(const FString& Value, const FString* Namespace, const FString* Key)
+	{
+		TSharedPtr<FJsonObject> Descriptor = MakeShared<FJsonObject>();
+		Descriptor->SetStringField(TEXT("type"), TEXT("FText"));
+		Descriptor->SetStringField(TEXT("source_kind"), TEXT("literal"));
+		Descriptor->SetStringField(TEXT("value"), Value);
+		if (Namespace != nullptr)
+		{
+			Descriptor->SetStringField(TEXT("namespace"), *Namespace);
+		}
+		if (Key != nullptr)
+		{
+			Descriptor->SetStringField(TEXT("key"), *Key);
+		}
+		return Descriptor;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexCoreTextIdentityTest,
+	"Cortex.Core.Serializer.TextIdentity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexCoreTextIdentityTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	const FString Namespace = TEXT("CortexIssue335");
+	const FString Key = TEXT("IdentityKey");
+	const FText IdentifiedText = FText::ChangeKey(Namespace, Key, FText::FromString(TEXT("Identity Value")));
+
+	const TSharedPtr<FJsonObject> Json = FCortexSerializer::TextToJson(IdentifiedText);
+	if (!TestTrue(TEXT("identified text serializes"), Json.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("literal text reports its namespace"), Json->GetStringField(TEXT("namespace")), Namespace);
+	TestEqual(TEXT("literal text reports its key"), Json->GetStringField(TEXT("key")), Key);
+	TestEqual(TEXT("display value is unchanged"), Json->GetStringField(TEXT("value")), FString(TEXT("Identity Value")));
+
+	const TSharedPtr<FJsonObject> WithIdentity = MakeTextDescriptor(TEXT("Identity Value"), &Namespace, &Key);
+	TSharedPtr<FJsonObject> Normalized;
+	FText RoundTripped;
+	TArray<FString> Errors;
+	TestTrue(TEXT("an identity-bearing literal descriptor normalizes"),
+		FCortexSerializer::NormalizeTextDescriptor(
+			MakeShared<FJsonValueObject>(WithIdentity), Normalized, &RoundTripped, Errors));
+	TestEqual(TEXT("normalization reports no errors"), Errors.Num(), 0);
+	TestEqual(TEXT("the namespace survives normalization"),
+		FTextInspector::GetNamespace(RoundTripped).Get(FString()), Namespace);
+	TestEqual(TEXT("the key survives normalization"),
+		FTextInspector::GetKey(RoundTripped).Get(FString()), Key);
+
+	const FString OtherKey = TEXT("OtherKey");
+	const TSharedPtr<FJsonObject> DifferentKey = MakeTextDescriptor(TEXT("Identity Value"), &Namespace, &OtherKey);
+	const TSharedPtr<FJsonObject> SameKey = MakeTextDescriptor(TEXT("Identity Value"), &Namespace, &Key);
+	const TSharedPtr<FJsonObject> NoIdentity = MakeTextDescriptor(TEXT("Identity Value"), nullptr, nullptr);
+
+	TArray<FString> CompareErrors;
+	TestTrue(TEXT("equal identities compare equal"),
+		FCortexSerializer::TextDescriptorsEqual(
+			MakeShared<FJsonValueObject>(WithIdentity), MakeShared<FJsonValueObject>(SameKey), CompareErrors));
+	TestFalse(TEXT("a key-only difference is not equal"),
+		FCortexSerializer::TextDescriptorsEqual(
+			MakeShared<FJsonValueObject>(WithIdentity), MakeShared<FJsonValueObject>(DifferentKey), CompareErrors));
+	TestFalse(TEXT("a present identity differs from a missing one"),
+		FCortexSerializer::TextDescriptorsEqual(
+			MakeShared<FJsonValueObject>(WithIdentity), MakeShared<FJsonValueObject>(NoIdentity), CompareErrors));
+
+	UCortexSerializerDeepReadObject* Object = NewObject<UCortexSerializerDeepReadObject>();
+	Object->Root.Title = IdentifiedText;
+	FCortexSerializationPolicy Policy;
+	Policy.bIncludeTextMetadata = true;
+	const FCortexPropertySerializationResult Result = FCortexSerializer::ObjectToJsonDeep(Object, Policy);
+	bool bFoundTextIssue = false;
+	for (const FCortexSerializationIssue& Issue : Result.Issues)
+	{
+		bFoundTextIssue = bFoundTextIssue || Issue.Code == TEXT("PARTIAL_TEXT_METADATA");
+	}
+	TestFalse(TEXT("a complete text identity emits no metadata issue"), bFoundTextIssue);
+	Object->MarkAsGarbage();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexCoreOperationSchemaBatchTest,
+	"Cortex.Core.OperationSchemaBatch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexCoreOperationSchemaBatchTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FCortexCommandRouter Router;
+	Router.RegisterDomain(TEXT("graph"), TEXT("Cortex Graph"), TEXT("1.0.1"),
+		MakeShared<FCortexIssue335SchemaHandler>());
+	Router.RegisterDomain(TEXT("core"), TEXT("Cortex Core"), TEXT("1.0.1"),
+		MakeShared<FCortexCoreCommandHandler>(&Router));
+
+	TSharedPtr<FJsonObject> AddNode = MakeShared<FJsonObject>();
+	AddNode->SetStringField(TEXT("domain"), TEXT("graph"));
+	AddNode->SetStringField(TEXT("command"), TEXT("add_node"));
+	TSharedPtr<FJsonObject> Missing = MakeShared<FJsonObject>();
+	Missing->SetStringField(TEXT("domain"), TEXT("graph"));
+	Missing->SetStringField(TEXT("command"), TEXT("describe_node"));
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetArrayField(TEXT("operations"), {
+		MakeShared<FJsonValueObject>(AddNode),
+		MakeShared<FJsonValueObject>(Missing)});
+
+	const FCortexCommandResult Result = Router.Execute(TEXT("core.get_operation_schema"), Params);
+	if (!TestTrue(*FString::Printf(TEXT("batch operation schema succeeds (%s: %s)"),
+			*Result.ErrorCode, *Result.ErrorMessage), Result.bSuccess && Result.Data.IsValid()))
+	{
+		return false;
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* Operations = nullptr;
+	if (!TestTrue(TEXT("the response carries an operations array"),
+			Result.Data->TryGetArrayField(TEXT("operations"), Operations) && Operations != nullptr))
+	{
+		return false;
+	}
+	if (!TestEqual(TEXT("both lookups are answered"), Operations->Num(), 2))
+	{
+		return false;
+	}
+
+	const TSharedPtr<FJsonObject> Live = (*Operations)[0]->AsObject();
+	const TSharedPtr<FJsonObject> Absent = (*Operations)[1]->AsObject();
+	if (TestNotNull(TEXT("live lookup entry"), Live.Get()))
+	{
+		TestEqual(TEXT("live lookup echoes the domain"), Live->GetStringField(TEXT("domain")), FString(TEXT("graph")));
+		TestEqual(TEXT("live lookup echoes the command"), Live->GetStringField(TEXT("command")), FString(TEXT("add_node")));
+		TestTrue(TEXT("live lookup carries the contract"), Live->HasField(TEXT("params")));
+		TestFalse(TEXT("live lookup has no error"), Live->HasField(TEXT("error")));
+	}
+	if (TestNotNull(TEXT("absent lookup entry"), Absent.Get()))
+	{
+		const TSharedPtr<FJsonObject>* Error = nullptr;
+		if (TestTrue(TEXT("absent lookup reports a per-entry error"),
+				Absent->TryGetObjectField(TEXT("error"), Error) && Error != nullptr))
+		{
+			TestEqual(TEXT("per-entry error code"),
+				(*Error)->GetStringField(TEXT("code")), CortexErrorCodes::CapabilityCommandNotFound);
+		}
+	}
+
+	// The single-command form keeps working and still refuses a missing domain.
+	TSharedPtr<FJsonObject> Single = MakeShared<FJsonObject>();
+	Single->SetStringField(TEXT("domain"), TEXT("graph"));
+	Single->SetStringField(TEXT("command"), TEXT("add_node"));
+	const FCortexCommandResult SingleResult = Router.Execute(TEXT("core.get_operation_schema"), Single);
+	TestTrue(TEXT("single lookup still succeeds"), SingleResult.bSuccess && SingleResult.Data.IsValid());
+	if (SingleResult.bSuccess && SingleResult.Data.IsValid())
+	{
+		TestEqual(TEXT("single lookup has no operations array"),
+			SingleResult.Data->HasField(TEXT("operations")), false);
+	}
+	return true;
+}
+
+#endif // WITH_EDITOR && WITH_AUTOMATION_TESTS

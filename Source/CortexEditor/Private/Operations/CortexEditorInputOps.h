@@ -16,7 +16,7 @@ public:
 		const FCortexEditorPIEState& PIEState,
 		const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult InjectInputAction(
-		const FCortexEditorPIEState& PIEState,
+		TSharedPtr<FCortexEditorPIEState> PIEState,
 		const TSharedPtr<FJsonObject>& Params);
 	// Timed starts (duration_ms) reply immediately with injecting:true; the stop timer is owned by
 	// the PIE state and ends the run exactly as an explicit stop would.
