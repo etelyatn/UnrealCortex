@@ -654,6 +654,8 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		const bool bUp = DispatchMouseButtonEvent(Button, ScreenPos, IE_Released);
 		Data->SetStringField(TEXT("button"), ButtonString);
 		Data->SetBoolField(TEXT("dispatched"), bDown && bUp);
+		FCortexEditorCursorOps::WritePIEHoverDiagnostics(
+			Data, FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(ScreenPos));
 		return FCortexCommandRouter::Success(Data);
 	}
 
@@ -671,11 +673,15 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		}
 		Data->SetBoolField(TEXT("cursor_moved"), bCursorMoved);
 		Data->SetBoolField(TEXT("dispatched"), DispatchMouseMove(ScreenPos));
+		FCortexEditorCursorOps::WritePIEHoverDiagnostics(
+			Data, FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(ScreenPos));
 		return FCortexCommandRouter::Success(Data);
 	}
 
 	Data->SetNumberField(TEXT("delta"), ScrollDelta);
 	Data->SetBoolField(TEXT("dispatched"), DispatchMouseScroll(ScreenPos, ScrollDelta));
+	FCortexEditorCursorOps::WritePIEHoverDiagnostics(
+		Data, FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(ScreenPos));
 	return FCortexCommandRouter::Success(Data);
 }
 

@@ -9,15 +9,32 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
 #include "Input/CursorReply.h"
 #include "Input/Events.h"
 #include "GameFramework/PlayerController.h"
 #include "GenericPlatform/GenericApplication.h"
+#include "GenericPlatform/GenericWindow.h"
 #include "GenericPlatform/ICursor.h"
+#include "Layout/WidgetPath.h"
 #include "Slate/SceneViewport.h"
+#include "Widgets/SViewport.h"
+#include "Widgets/SWindow.h"
+
+#if PLATFORM_MAC
+#include <CoreGraphics/CoreGraphics.h>
+#elif PLATFORM_WINDOWS
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include "Windows/WindowsHWrapper.h"
+#include <wtsapi32.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+#endif
 
 namespace
 {
+#if WITH_DEV_AUTOMATION_TESTS
+TOptional<bool> GScreenLockedOverrideForTests;
+#endif
 /** Distance in pixels within which the OS cursor still counts as the position this command set. */
 constexpr double CortexCursorRestoreTolerance = 2.0;
 
@@ -161,6 +178,156 @@ void BeginCursorOverrideSession()
 		}
 	}
 }
+
+bool IsSessionScreenLocked()
+{
+#if WITH_DEV_AUTOMATION_TESTS
+	if (GScreenLockedOverrideForTests.IsSet())
+	{
+		return GScreenLockedOverrideForTests.GetValue();
+	}
+#endif
+#if PLATFORM_MAC
+	bool bLocked = false;
+	if (CFDictionaryRef SessionDict = CGSessionCopyCurrentDictionary())
+	{
+		const CFTypeRef LockedValue = CFDictionaryGetValue(SessionDict, CFSTR("CGSSessionScreenIsLocked"));
+		if (LockedValue != nullptr && CFGetTypeID(LockedValue) == CFBooleanGetTypeID())
+		{
+			bLocked = CFBooleanGetValue(static_cast<CFBooleanRef>(LockedValue)) != false;
+		}
+		else if (LockedValue != nullptr && CFGetTypeID(LockedValue) == CFNumberGetTypeID())
+		{
+			int32 NumericLocked = 0;
+			if (CFNumberGetValue(static_cast<CFNumberRef>(LockedValue), kCFNumberSInt32Type, &NumericLocked))
+			{
+				bLocked = NumericLocked != 0;
+			}
+		}
+		if (!bLocked)
+		{
+			const CFTypeRef OnConsoleValue = CFDictionaryGetValue(SessionDict, CFSTR("kCGSessionOnConsoleKey"));
+			if (OnConsoleValue != nullptr
+				&& CFGetTypeID(OnConsoleValue) == CFBooleanGetTypeID()
+				&& !CFBooleanGetValue(static_cast<CFBooleanRef>(OnConsoleValue)))
+			{
+				bLocked = true;
+			}
+		}
+		CFRelease(SessionDict);
+	}
+	return bLocked;
+#elif PLATFORM_WINDOWS
+	PWTSINFOEXW InfoEx = nullptr;
+	DWORD BytesReturned = 0;
+	if (::WTSQuerySessionInformationW(
+		WTS_CURRENT_SERVER_HANDLE,
+		WTS_CURRENT_SESSION,
+		WTSSessionInfoEx,
+		reinterpret_cast<LPWSTR*>(&InfoEx),
+		&BytesReturned) != 0 && InfoEx != nullptr)
+	{
+		const bool bWtsLocked = InfoEx->Level == 1
+			&& InfoEx->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
+		::WTSFreeMemory(InfoEx);
+		if (bWtsLocked)
+		{
+			return true;
+		}
+	}
+
+	HDESK InputDesktop = ::OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+	if (InputDesktop == nullptr)
+	{
+		// Winlogon (locked workstation) and UAC secure desktop deny user-process OpenInputDesktop access.
+		return ::GetLastError() == ERROR_ACCESS_DENIED;
+	}
+	wchar_t DesktopName[64] = {};
+	DWORD RequiredBytes = 0;
+	const bool bGotName = ::GetUserObjectInformationW(
+		InputDesktop, UOI_NAME, DesktopName, sizeof(DesktopName), &RequiredBytes) != 0;
+	::CloseDesktop(InputDesktop);
+	return bGotName && FCStringWide::Stricmp(DesktopName, L"Default") != 0;
+#else
+	return false;
+#endif
+}
+
+struct FCortexResolvedPIEWindowContext
+{
+	FCortexPIEWindowDiagnostics Window;
+	TSharedPtr<SWidget> ViewportWidget;
+	TSharedPtr<SWindow> PIEWindow;
+	bool bBlockedByModal = false;
+};
+
+FCortexResolvedPIEWindowContext ResolvePIEWindowContext()
+{
+	FCortexResolvedPIEWindowContext Context;
+	Context.Window.bScreenLocked = IsSessionScreenLocked();
+
+	UWorld* PIEWorld = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+	if (PIEWorld == nullptr || GEditor->bIsSimulatingInEditor || !FSlateApplication::IsInitialized())
+	{
+		return Context;
+	}
+
+	ULocalPlayer* LocalPlayer = PIEWorld->GetFirstLocalPlayerFromController();
+	UGameViewportClient* ViewportClient = LocalPlayer != nullptr ? LocalPlayer->ViewportClient.Get() : nullptr;
+	Context.ViewportWidget = ViewportClient != nullptr ? ViewportClient->GetGameViewportWidget() : nullptr;
+	if (!Context.ViewportWidget.IsValid())
+	{
+		const FSceneViewport* PIESceneViewport = static_cast<const FSceneViewport*>(GEditor->GetPIEViewport());
+		if (PIESceneViewport != nullptr)
+		{
+			Context.ViewportWidget = PIESceneViewport->GetViewportWidget().Pin();
+		}
+	}
+	if (!Context.ViewportWidget.IsValid())
+	{
+		return Context;
+	}
+
+	FSlateApplication& Slate = FSlateApplication::Get();
+	Context.PIEWindow = Slate.FindWidgetWindow(Context.ViewportWidget.ToSharedRef());
+	if (!Context.PIEWindow.IsValid())
+	{
+		return Context;
+	}
+
+	Context.Window.bHasPIEWindow = true;
+	const bool bWindowShown = Context.PIEWindow->IsVisible() && !Context.PIEWindow->IsWindowMinimized();
+	FWidgetPath VisiblePath;
+	Context.Window.bPIEWindowVisible = bWindowShown
+		&& Slate.GeneratePathToWidgetUnchecked(Context.ViewportWidget.ToSharedRef(), VisiblePath);
+
+	const TSharedPtr<SWindow> ModalWindow = Slate.GetActiveModalWindow();
+	Context.bBlockedByModal = ModalWindow.IsValid() && ModalWindow != Context.PIEWindow;
+
+	const TSharedPtr<const FGenericWindow> NativeWindow = Context.PIEWindow->GetNativeWindow();
+	Context.Window.bPIEWindowFrontmost = Context.Window.bPIEWindowVisible
+		&& !Context.bBlockedByModal
+		&& NativeWindow.IsValid()
+		&& NativeWindow->IsForegroundWindow();
+
+	return Context;
+}
+
+bool WidgetPathContainsWidget(const FWidgetPath& Path, const SWidget* Target)
+{
+	if (!Path.IsValid() || Target == nullptr)
+	{
+		return false;
+	}
+	for (int32 Index = 0; Index < Path.Widgets.Num(); ++Index)
+	{
+		if (&Path.Widgets[Index].Widget.Get() == Target)
+		{
+			return true;
+		}
+	}
+	return false;
+}
 }
 
 FCortexCommandResult FCortexEditorCursorOps::SetPIECursor(const TSharedPtr<FJsonObject>& Params)
@@ -272,6 +439,12 @@ FCortexCommandResult FCortexEditorCursorOps::SetPIECursor(const TSharedPtr<FJson
 	// The move is this command's own; its platform message must not read as human input to a replay guard.
 	CortexEditorSelfCursorMove::Expect(GCursorSession.PlacedPosition, FPlatformTime::Seconds());
 
+	const FGeometry ViewportGeom = Viewport->GetCachedGeometry();
+	const FVector2D ExpectedScreenPos = ViewportGeom.GetLocalSize().X > 0.0 && ViewportGeom.GetLocalSize().Y > 0.0
+		? ViewportGeom.LocalToAbsolute((FVector2D(PixelX, PixelY) / FVector2D(ViewportSize.X, ViewportSize.Y)) * ViewportGeom.GetLocalSize())
+		: GCursorSession.PlacedPosition;
+	const bool bCursorReachedTarget = FVector2D::Distance(GCursorSession.PlacedPosition, ExpectedScreenPos) <= CortexCursorRestoreTolerance;
+
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetNumberField(TEXT("x"), PixelX);
 	Data->SetNumberField(TEXT("y"), PixelY);
@@ -287,6 +460,14 @@ FCortexCommandResult FCortexEditorCursorOps::SetPIECursor(const TSharedPtr<FJson
 	{
 		Data->SetField(TEXT("player_mouse_position"), MakeShared<FJsonValueNull>());
 	}
+	FCortexPIEHoverDiagnostics HoverDiag = EvaluatePIEHoverAtScreenPosition(
+		bCursorReachedTarget ? GCursorSession.PlacedPosition : ExpectedScreenPos);
+	if (HoverDiag.bHoverPossible && !bCursorReachedTarget)
+	{
+		HoverDiag.bHoverPossible = false;
+		HoverDiag.Reason = TEXT("pie_window_not_under_cursor");
+	}
+	WritePIEHoverDiagnostics(Data, HoverDiag);
 	return FCortexCommandRouter::Success(Data);
 }
 
@@ -350,12 +531,142 @@ bool FCortexEditorCursorOps::TryPlaceCursorAtScreenPosition(const FVector2D& Scr
 
 	BeginCursorOverrideSession();
 	Viewport->SetMouse(PixelX, PixelY);
-	GCursorSession.PlacedPosition = Slate.GetCursorPos();
+	const FVector2D CursorAfter = Slate.GetCursorPos();
+	if (FVector2D::Distance(CursorAfter, ScreenPosition) > CortexCursorRestoreTolerance)
+	{
+		// The OS cursor could not move to the requested point (e.g. locked or non-interactive desktop).
+		return false;
+	}
+	GCursorSession.PlacedPosition = CursorAfter;
 	// The move is this command's own; its platform message must not read as human input to a replay guard.
 	CortexEditorSelfCursorMove::Expect(GCursorSession.PlacedPosition, FPlatformTime::Seconds());
 	OutPlacedPosition = GCursorSession.PlacedPosition;
 	return true;
 }
+
+FCortexPIEWindowDiagnostics FCortexEditorCursorOps::InspectPIEWindowState()
+{
+	return ResolvePIEWindowContext().Window;
+}
+
+FCortexPIEHoverDiagnostics FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(const FVector2D& ScreenPosition)
+{
+	const FCortexResolvedPIEWindowContext Context = ResolvePIEWindowContext();
+	FCortexPIEHoverDiagnostics Result;
+	Result.Window = Context.Window;
+
+	if (Context.Window.bScreenLocked)
+	{
+		Result.Reason = TEXT("screen_locked");
+		return Result;
+	}
+	if (!Context.Window.bHasPIEWindow || !FSlateApplication::IsInitialized() || !Context.ViewportWidget.IsValid())
+	{
+		Result.Reason = TEXT("no_pie_window");
+		return Result;
+	}
+	if (!Context.Window.bPIEWindowVisible)
+	{
+		Result.Reason = TEXT("pie_window_not_visible");
+		return Result;
+	}
+	if (Context.bBlockedByModal)
+	{
+		Result.Reason = TEXT("modal_dialog_open");
+		return Result;
+	}
+	if (!FMath::IsFinite(ScreenPosition.X) || !FMath::IsFinite(ScreenPosition.Y))
+	{
+		Result.Reason = TEXT("pie_window_not_under_cursor");
+		return Result;
+	}
+
+	FSlateApplication& Slate = FSlateApplication::Get();
+	if (const TSharedPtr<FSlateUser> MouseUser = Slate.GetUser(Slate.GetUserIndexForMouse()))
+	{
+		if (MouseUser->HasCapture(FSlateApplicationBase::CursorPointerIndex))
+		{
+			const FWidgetPath CaptorPath = MouseUser->GetCaptorPath(FSlateApplicationBase::CursorPointerIndex);
+			if (CaptorPath.IsValid() && !WidgetPathContainsWidget(CaptorPath, Context.ViewportWidget.Get()))
+			{
+				Result.Reason = TEXT("mouse_captured");
+				return Result;
+			}
+		}
+	}
+
+	const FWidgetPath HitPath = Slate.LocateWindowUnderMouse(
+		ScreenPosition,
+		Slate.GetInteractiveTopLevelWindows(),
+		/*bIgnoreEnabledStatus*/ false,
+		Slate.GetUserIndexForMouse());
+	if (!HitPath.IsValid()
+		|| HitPath.GetWindow() != Context.PIEWindow
+		|| !WidgetPathContainsWidget(HitPath, Context.ViewportWidget.Get()))
+	{
+		Result.Reason = TEXT("pie_window_not_under_cursor");
+		return Result;
+	}
+
+#if PLATFORM_WINDOWS
+	const TSharedPtr<const FGenericWindow> NativeWindow = Context.PIEWindow->GetNativeWindow();
+	const HWND PIEHwnd = NativeWindow.IsValid() ? static_cast<HWND>(NativeWindow->GetOSWindowHandle()) : nullptr;
+	if (PIEHwnd != nullptr)
+	{
+		const POINT TargetPt = { FMath::RoundToInt32(ScreenPosition.X), FMath::RoundToInt32(ScreenPosition.Y) };
+		const HWND WindowAtPoint = ::WindowFromPoint(TargetPt);
+		const HWND RootAtPoint = WindowAtPoint != nullptr ? ::GetAncestor(WindowAtPoint, GA_ROOT) : nullptr;
+		if (WindowAtPoint == nullptr || (WindowAtPoint != PIEHwnd && RootAtPoint != PIEHwnd))
+		{
+			Result.Reason = TEXT("pie_window_not_under_cursor");
+			return Result;
+		}
+	}
+#endif
+
+	Result.bHoverPossible = true;
+	return Result;
+}
+
+void FCortexEditorCursorOps::WritePIEWindowDiagnostics(
+	const TSharedPtr<FJsonObject>& Data, const FCortexPIEWindowDiagnostics& Diagnostics)
+{
+	if (!Data.IsValid())
+	{
+		return;
+	}
+	Data->SetBoolField(TEXT("screen_locked"), Diagnostics.bScreenLocked);
+	Data->SetBoolField(TEXT("pie_window_visible"), Diagnostics.bPIEWindowVisible);
+	Data->SetBoolField(TEXT("pie_window_frontmost"), Diagnostics.bPIEWindowFrontmost);
+}
+
+void FCortexEditorCursorOps::WritePIEHoverDiagnostics(
+	const TSharedPtr<FJsonObject>& Data, const FCortexPIEHoverDiagnostics& Diagnostics)
+{
+	if (!Data.IsValid())
+	{
+		return;
+	}
+	Data->SetBoolField(TEXT("hover_possible"), Diagnostics.bHoverPossible);
+	if (!Diagnostics.bHoverPossible)
+	{
+		Data->SetStringField(
+			TEXT("reason"),
+			Diagnostics.Reason.IsEmpty() ? TEXT("unknown") : Diagnostics.Reason);
+	}
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+void FCortexEditorCursorOps::SetScreenLockedOverrideForTests(const bool bLocked)
+{
+	GScreenLockedOverrideForTests = bLocked;
+}
+
+void FCortexEditorCursorOps::ClearScreenLockedOverrideForTests()
+{
+	GScreenLockedOverrideForTests.Reset();
+}
+#endif
 
 void FCortexEditorCursorOps::Shutdown()
 {
