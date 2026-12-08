@@ -27,6 +27,9 @@
 #include "Serialization/JsonWriter.h"
 #include "Slate/SceneViewport.h"
 #include "Widgets/SWidget.h"
+#include "Components/PanelWidget.h"
+#include "Components/TextBlock.h"
+#include "Blueprint/WidgetTree.h"
 
 namespace
 {
@@ -1121,5 +1124,344 @@ bool FCortexUMGLiveWidgetsDiffNoLiveInstancesNotIdenticalTest::RunTest(const FSt
 		Test.TestFalse(TEXT("a count mismatch is never identical"), Diff.Data->GetBoolField(TEXT("identical")));
 		Test.TestTrue(TEXT("removed entries count as differing"), Diff.Data->GetNumberField(TEXT("differing_entries")) > 0);
 	});
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveWidgetsRenderScaleAndOldDiffTest,
+	"Cortex.UMG.LiveWidgets.RenderScaleAndOldDiff",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveWidgetsRenderScaleAndOldDiffTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	TSharedRef<FLiveWidgetTestState> State = MakeShared<FLiveWidgetTestState>();
+	TSharedRef<TWeakObjectPtr<UCortexUMGLiveWidgetTestWidget>> WidgetPtr = MakeShared<TWeakObjectPtr<UCortexUMGLiveWidgetTestWidget>>();
+	TSharedRef<int32> WaitTicks = MakeShared<int32>(0);
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, WidgetPtr]()
+	{
+		UCortexUMGLiveWidgetTestWidget* Widget = Cast<UCortexUMGLiveWidgetTestWidget>(
+			SpawnLiveWidget(*this, *State, UCortexUMGLiveWidgetTestWidget::StaticClass(), true));
+		if (Widget == nullptr || Widget->TitleRef == nullptr)
+		{
+			AddError(TEXT("Fixture widget or its Title is missing"));
+			return true;
+		}
+		Widget->SetRenderScale(FVector2D(1.25f, 1.5f));
+		Widget->SetRenderTransformAngle(30.0f);
+		Widget->TitleRef->SetRenderScale(FVector2D(2.0f, 0.5f));
+		*WidgetPtr = Widget;
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([WaitTicks]()
+	{
+		return ++(*WaitTicks) >= 3;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, WidgetPtr, WaitTicks]()
+	{
+		if (!WidgetPtr->IsValid())
+		{
+			return true;
+		}
+		const FCortexCommandResult Read = RunUMG(TEXT("umg.get_live_widgets"), MakeClassParams(LiveBaseClassName));
+		if (ExpectSuccess(*this, TEXT("get_live_widgets with render scale"), Read))
+		{
+			TestFalse(TEXT("no CommonUI transition active"), Read.Data->GetBoolField(TEXT("transition_active")));
+			const TSharedPtr<FJsonObject> Instance = InstanceAt(Read, 0);
+			if (TestNotNull(TEXT("instance present"), Instance.Get()))
+			{
+				TestFalse(TEXT("instance transition_active is false"), Instance->GetBoolField(TEXT("transition_active")));
+				TestEqual(TEXT("active_transitions is empty"), ArrayCount(Instance, TEXT("active_transitions")), 0);
+
+				const TSharedPtr<FJsonObject> InstGeom = SubObject(Instance, TEXT("geometry"));
+				FVector2D InstScale = FVector2D::ZeroVector;
+				if (TestTrue(TEXT("instance geometry has render_scale"), ReadPoint(InstGeom, TEXT("render_scale"), InstScale)))
+				{
+					TestTrue(FString::Printf(TEXT("instance render_scale.x ~ 1.25 (got %.3f)"), InstScale.X),
+						FMath::IsNearlyEqual(InstScale.X, 1.25, 0.02));
+					TestTrue(FString::Printf(TEXT("instance render_scale.y ~ 1.5 (got %.3f)"), InstScale.Y),
+						FMath::IsNearlyEqual(InstScale.Y, 1.5, 0.02));
+				}
+
+				const TSharedPtr<FJsonObject> TitleGeom = SubObject(ChildWidget(Instance, TEXT("Title")), TEXT("geometry"));
+				FVector2D TitleScale = FVector2D::ZeroVector;
+				if (TestTrue(TEXT("Title geometry has render_scale"), ReadPoint(TitleGeom, TEXT("render_scale"), TitleScale)))
+				{
+					TestTrue(FString::Printf(TEXT("accumulated Title render_scale.x ~ 2.5 (got %.3f)"), TitleScale.X),
+						FMath::IsNearlyEqual(TitleScale.X, 2.5, 0.02));
+					TestTrue(FString::Printf(TEXT("accumulated Title render_scale.y ~ 0.75 (got %.3f)"), TitleScale.Y),
+						FMath::IsNearlyEqual(TitleScale.Y, 0.75, 0.02));
+				}
+			}
+		}
+
+		// Zero scale check
+		(*WidgetPtr)->TitleRef->SetRenderScale(FVector2D::ZeroVector);
+		*WaitTicks = 0;
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([WaitTicks]()
+	{
+		return ++(*WaitTicks) >= 3;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, WidgetPtr, WaitTicks]()
+	{
+		if (!WidgetPtr->IsValid())
+		{
+			return true;
+		}
+		const FCortexCommandResult ZeroRead = RunUMG(TEXT("umg.get_live_widgets"), MakeClassParams(LiveBaseClassName));
+		if (ExpectSuccess(*this, TEXT("get_live_widgets with zero scale"), ZeroRead))
+		{
+			FVector2D ZeroScale(-1.0, -1.0);
+			const TSharedPtr<FJsonObject> TitleGeom = SubObject(ChildWidget(InstanceAt(ZeroRead, 0), TEXT("Title")), TEXT("geometry"));
+			if (TestTrue(TEXT("zero scale reported"), ReadPoint(TitleGeom, TEXT("render_scale"), ZeroScale)))
+			{
+				TestTrue(TEXT("zero render_scale.x == 0"), FMath::IsNearlyZero(ZeroScale.X, 0.001));
+				TestTrue(TEXT("zero render_scale.y == 0"), FMath::IsNearlyZero(ZeroScale.Y, 0.001));
+			}
+		}
+
+		// Reset transforms for old-v2 snapshot diff test
+		(*WidgetPtr)->SetRenderScale(FVector2D(1.0f, 1.0f));
+		(*WidgetPtr)->SetRenderTransformAngle(0.0f);
+		(*WidgetPtr)->TitleRef->SetRenderScale(FVector2D(1.0f, 1.0f));
+		*WaitTicks = 0;
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([WaitTicks]()
+	{
+		return ++(*WaitTicks) >= 3;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, WidgetPtr]()
+	{
+		if (!WidgetPtr->IsValid())
+		{
+			return true;
+		}
+		const FString Label = NewLabel(TEXT("cortex_old_v2"));
+		State->Labels.Add(Label);
+		const FCortexCommandResult Snap = RunUMG(TEXT("umg.snapshot_live_widgets"), MakeSnapshotParams(Label, LiveBaseClassName));
+		if (ExpectSuccess(*this, TEXT("baseline snapshot"), Snap))
+		{
+			FString SnapText;
+			TSharedPtr<FJsonObject> SnapJson;
+			if (FFileHelper::LoadFileToString(SnapText, *SnapshotFilePath(Label))
+				&& FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(SnapText), SnapJson) && SnapJson.IsValid())
+			{
+				const TArray<TSharedPtr<FJsonValue>>* Insts = nullptr;
+				if (SnapJson->TryGetArrayField(TEXT("instances"), Insts) && Insts && Insts->Num() == 1)
+				{
+					TSharedPtr<FJsonObject> InstObj = (*Insts)[0]->AsObject();
+					InstObj->RemoveField(TEXT("transition_active"));
+					InstObj->RemoveField(TEXT("active_transitions"));
+					FString UpdatedText;
+					FJsonSerializer::Serialize(SnapJson.ToSharedRef(), TJsonWriterFactory<>::Create(&UpdatedText));
+					FFileHelper::SaveStringToFile(UpdatedText, *SnapshotFilePath(Label));
+				}
+			}
+
+			const FCortexCommandResult DiffOld = RunUMG(TEXT("umg.diff_live_widgets"), MakeLabelParams(Label));
+			if (ExpectSuccess(*this, TEXT("diff against old v2 snapshot without transition fields"), DiffOld))
+			{
+				TestTrue(TEXT("old v2 snapshot diffs identical without false transition diffs"),
+					DiffOld.Data->GetBoolField(TEXT("identical")));
+			}
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		CleanupLiveWidgetTest(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveWidgetsCommonUITransitionAndWaitTest,
+	"Cortex.UMG.LiveWidgets.CommonUITransitionAndWait",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveWidgetsCommonUITransitionAndWaitTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	UClass* SwitcherClass = FindObject<UClass>(nullptr, TEXT("/Script/CommonUI.CommonActivatableWidgetSwitcher"));
+	if (SwitcherClass == nullptr)
+	{
+		AddInfo(TEXT("CommonUI plugin is not loaded; skipping CommonUI transition test"));
+		return true;
+	}
+
+	TSharedRef<FLiveWidgetTestState> State = MakeShared<FLiveWidgetTestState>();
+	struct FTransitionState
+	{
+		TWeakObjectPtr<UCortexUMGLiveWidgetTestWidget> Host;
+		TWeakObjectPtr<UWidget> Switcher;
+		FCortexCommandResult WaitResult;
+		bool bWaitCompleted = false;
+		FCortexCommandResult TimeoutResult;
+		bool bTimeoutCompleted = false;
+	};
+	TSharedRef<FTransitionState> TState = MakeShared<FTransitionState>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, TState, SwitcherClass]()
+	{
+		UCortexUMGLiveWidgetTestWidget* Host = Cast<UCortexUMGLiveWidgetTestWidget>(
+			SpawnLiveWidget(*this, *State, UCortexUMGLiveWidgetTestWidget::StaticClass(), false));
+		if (Host == nullptr || Host->WidgetTree == nullptr)
+		{
+			AddError(TEXT("Failed to spawn host widget"));
+			return true;
+		}
+		UPanelWidget* RootPanel = Cast<UPanelWidget>(Host->WidgetTree->RootWidget);
+		UWidget* Switcher = Host->WidgetTree->ConstructWidget<UWidget>(SwitcherClass, TEXT("TestSwitcher"));
+		if (RootPanel == nullptr || Switcher == nullptr)
+		{
+			AddError(TEXT("Failed to create CommonActivatableWidgetSwitcher"));
+			return true;
+		}
+
+		// Configure Zoom transition (0.3s) so transition applies 1.25x scale while playing.
+		if (FNumericProperty* DurationProp = CastField<FNumericProperty>(SwitcherClass->FindPropertyByName(TEXT("TransitionDuration"))))
+		{
+			DurationProp->SetFloatingPointPropertyValue(DurationProp->ContainerPtrToValuePtr<void>(Switcher), 0.3f);
+		}
+		if (FByteProperty* TypeByteProp = CastField<FByteProperty>(SwitcherClass->FindPropertyByName(TEXT("TransitionType"))))
+		{
+			TypeByteProp->SetPropertyValue_InContainer(Switcher, 3); // Zoom
+		}
+		else if (FEnumProperty* TypeEnumProp = CastField<FEnumProperty>(SwitcherClass->FindPropertyByName(TEXT("TransitionType"))))
+		{
+			if (FNumericProperty* Underlying = TypeEnumProp->GetUnderlyingProperty())
+			{
+				Underlying->SetIntPropertyValue(TypeEnumProp->ContainerPtrToValuePtr<void>(Switcher), static_cast<int64>(3));
+			}
+		}
+
+		UTextBlock* PageA = Host->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("PageA"));
+		PageA->SetText(FText::FromString(TEXT("PageA")));
+		UTextBlock* PageB = Host->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("PageB"));
+		PageB->SetText(FText::FromString(TEXT("PageB")));
+		if (UPanelWidget* SwitcherPanel = Cast<UPanelWidget>(Switcher))
+		{
+			SwitcherPanel->AddChild(PageA);
+			SwitcherPanel->AddChild(PageB);
+		}
+		RootPanel->AddChild(Switcher);
+
+		Host->AddToViewport();
+		State->SlateHolds.Add(Host->TakeWidget());
+		TState->Host = Host;
+		TState->Switcher = Switcher;
+
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().Tick();
+		}
+
+		// Start transition to page index 1
+		if (UFunction* SetIdxFunc = SwitcherClass->FindFunctionByName(TEXT("SetActiveWidgetIndex")))
+		{
+			int32 TargetIndex = 1;
+			Switcher->ProcessEvent(SetIdxFunc, &TargetIndex);
+		}
+
+		// Immediate readback must flag transition_active = true
+		const FCortexCommandResult Mid = RunUMG(TEXT("umg.get_live_widgets"), MakeClassParams(LiveBaseClassName));
+		if (ExpectSuccess(*this, TEXT("mid-transition get_live_widgets"), Mid))
+		{
+			TestTrue(TEXT("top-level transition_active is true"), Mid.Data->GetBoolField(TEXT("transition_active")));
+			const TSharedPtr<FJsonObject> Inst = InstanceAt(Mid, 0);
+			if (TestNotNull(TEXT("instance present"), Inst.Get()))
+			{
+				TestTrue(TEXT("instance transition_active is true"), Inst->GetBoolField(TEXT("transition_active")));
+				TestEqual(TEXT("one active transition reported"), ArrayCount(Inst, TEXT("active_transitions")), 1);
+			}
+		}
+
+		// Deferred wait_for_transitions with tiny timeout must return CONDITION_TIMEOUT
+		FCortexCommandRouter Router;
+		Router.RegisterDomain(TEXT("umg"), TEXT("Cortex UMG"), TEXT("1.0.1"), MakeShared<FCortexUMGCommandHandler>());
+
+		TSharedPtr<FJsonObject> TimeoutParams = MakeClassParams(LiveBaseClassName);
+		TimeoutParams->SetBoolField(TEXT("wait_for_transitions"), true);
+		TimeoutParams->SetNumberField(TEXT("transition_timeout"), 0.02);
+		const FCortexCommandResult ImmediateTimeoutCheck = Router.Execute(
+			TEXT("umg.get_live_widgets"),
+			TimeoutParams,
+			[TState](FCortexCommandResult Deferred)
+			{
+				TState->TimeoutResult = MoveTemp(Deferred);
+				TState->bTimeoutCompleted = true;
+			});
+		if (!ImmediateTimeoutCheck.bIsDeferred)
+		{
+			TState->TimeoutResult = ImmediateTimeoutCheck;
+			TState->bTimeoutCompleted = true;
+		}
+
+		// Deferred wait_for_transitions with ample timeout must resolve once transition finishes
+		TSharedPtr<FJsonObject> WaitParams = MakeClassParams(LiveBaseClassName);
+		WaitParams->SetBoolField(TEXT("wait_for_transitions"), true);
+		WaitParams->SetNumberField(TEXT("transition_timeout"), 5.0);
+		const FCortexCommandResult ImmediateWaitCheck = Router.Execute(
+			TEXT("umg.get_live_widgets"),
+			WaitParams,
+			[TState](FCortexCommandResult Deferred)
+			{
+				TState->WaitResult = MoveTemp(Deferred);
+				TState->bWaitCompleted = true;
+			});
+		if (!ImmediateWaitCheck.bIsDeferred)
+		{
+			TState->WaitResult = ImmediateWaitCheck;
+			TState->bWaitCompleted = true;
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, TState]()
+	{
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().Tick();
+		}
+		if (!TState->bWaitCompleted || !TState->bTimeoutCompleted)
+		{
+			return false;
+		}
+
+		TestFalse(TEXT("tiny transition_timeout failed"), TState->TimeoutResult.bSuccess);
+		TestEqual(TEXT("timeout error code is CONDITION_TIMEOUT"),
+			TState->TimeoutResult.ErrorCode, CortexErrorCodes::ConditionTimeout);
+
+		if (ExpectSuccess(*this, TEXT("wait_for_transitions completed"), TState->WaitResult))
+		{
+			TestFalse(TEXT("after waiting, transition_active is false"),
+				TState->WaitResult.Data->GetBoolField(TEXT("transition_active")));
+			const TSharedPtr<FJsonObject> Inst = InstanceAt(TState->WaitResult, 0);
+			if (TestNotNull(TEXT("waited instance present"), Inst.Get()))
+			{
+				TestFalse(TEXT("waited instance transition_active is false"),
+					Inst->GetBoolField(TEXT("transition_active")));
+			}
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		CleanupLiveWidgetTest(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
 	return true;
 }

@@ -1569,3 +1569,17 @@ def test_cached_read_is_refetched_after_a_writable_batch_query():
     blueprint_cmd("list_scs_components", read_params)
 
     assert sent.count("blueprint.list_scs_components") == 2
+
+
+@pytest.mark.parametrize("command", ["umg.get_live_widgets", "umg.snapshot_live_widgets"])
+def test_dispatch_timeout_for_wait_for_transitions(command):
+    from cortex_mcp.tools.routers import _DEFERRED_TIMEOUT_MARGIN, _dispatch_timeout
+
+    assert _dispatch_timeout(command, {}) is None
+    assert _dispatch_timeout(command, {"wait_for_transitions": False}) is None
+    assert _dispatch_timeout(command, {"wait_for_transitions": "true"}) is None
+    assert _dispatch_timeout(command, {"wait_for_transitions": True}) == 5.0 + _DEFERRED_TIMEOUT_MARGIN
+    assert _dispatch_timeout(command, {"wait_for_transitions": True, "transition_timeout": 12.0}) == 12.0 + _DEFERRED_TIMEOUT_MARGIN
+    assert _dispatch_timeout(command, {"wait_for_transitions": True, "transition_timeout": "bad"}) == 5.0 + _DEFERRED_TIMEOUT_MARGIN
+    assert _dispatch_timeout(command, {"wait_for_transitions": True, "transition_timeout": -2}) == 5.0 + _DEFERRED_TIMEOUT_MARGIN
+    assert _dispatch_timeout("umg.diff_live_widgets", {"wait_for_transitions": True}) is None

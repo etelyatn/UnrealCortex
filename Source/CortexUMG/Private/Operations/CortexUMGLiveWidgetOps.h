@@ -43,8 +43,12 @@ using FCortexLiveWidgetPathMap = TMap<FString, TSharedPtr<FJsonValue>, FDefaultS
 class FCortexUMGLiveWidgetOps
 {
 public:
-    static FCortexCommandResult GetLiveWidgets(const TSharedPtr<FJsonObject>& Params);
-    static FCortexCommandResult SnapshotLiveWidgets(const TSharedPtr<FJsonObject>& Params);
+    static FCortexCommandResult GetLiveWidgets(
+        const TSharedPtr<FJsonObject>& Params,
+        FDeferredResponseCallback DeferredCallback = nullptr);
+    static FCortexCommandResult SnapshotLiveWidgets(
+        const TSharedPtr<FJsonObject>& Params,
+        FDeferredResponseCallback DeferredCallback = nullptr);
     static FCortexCommandResult DiffLiveWidgets(const TSharedPtr<FJsonObject>& Params);
 
     /**

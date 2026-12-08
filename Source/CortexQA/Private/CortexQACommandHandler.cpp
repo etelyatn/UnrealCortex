@@ -6,6 +6,7 @@
 #include "Operations/CortexQAAssertOps.h"
 #include "Operations/CortexQASetupOps.h"
 #include "Operations/CortexQAWorldOps.h"
+#include "Operations/CortexQAWidgetOps.h"
 
 FCortexQACommandHandler::FCortexQACommandHandler() = default;
 
@@ -64,6 +65,10 @@ FCortexCommandResult FCortexQACommandHandler::Execute(
     {
         return FCortexQAAssertOps::AssertState(Params);
     }
+    if (Command == TEXT("interact_widget"))
+    {
+        return FCortexQAWidgetOps::InteractWidget(Params);
+    }
 
     return FCortexCommandRouter::Error(
         CortexErrorCodes::UnknownCommand,
@@ -121,5 +126,15 @@ TArray<FCortexCommandInfo> FCortexQACommandHandler::GetSupportedCommands() const
             .Optional(TEXT("value"), TEXT("object"), TEXT("Observed value"))
             .Optional(TEXT("expected"), TEXT("object"), TEXT("Expected value"))
             .Optional(TEXT("message"), TEXT("string"), TEXT("Assertion failure context")),
+        FCortexCommandInfo{ TEXT("interact_widget"), TEXT("Send pointer press, release, click, hover, or scroll to a world-space UWidgetComponent in PIE using its own hit testing, targeted by widget-space x/y or child widget_name; reports which widget received the event") }
+            .Required(TEXT("actor"), TEXT("string"), TEXT("PIE actor identifier"))
+            .Required(TEXT("action"), TEXT("string"), TEXT("click, press, release, hover, or scroll"))
+            .Optional(TEXT("component"), TEXT("string"), TEXT("WidgetComponent name on the actor; optional when the actor has a single WidgetComponent"))
+            .Optional(TEXT("widget_name"), TEXT("string"), TEXT("Child UWidget name inside the component's UserWidget; mutually exclusive with x/y"))
+            .Optional(TEXT("x"), TEXT("number"), TEXT("Widget-space X coordinate"))
+            .Optional(TEXT("y"), TEXT("number"), TEXT("Widget-space Y coordinate"))
+            .Optional(TEXT("button"), TEXT("string"), TEXT("left (default), right, or middle; for click/press/release"))
+            .Optional(TEXT("scroll_delta"), TEXT("number"), TEXT("Finite non-zero scroll wheel delta; required for scroll"))
+            .StrictParams(),
     };
 }

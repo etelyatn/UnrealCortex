@@ -23,8 +23,10 @@ public class CortexQA : ModuleRules
             "AIModule",
             "GameplayTags",
             "InputCore",
+            "ApplicationCore",
             "Slate",
             "SlateCore",
+            "UMG",
             "CortexEditor",
         });
     }

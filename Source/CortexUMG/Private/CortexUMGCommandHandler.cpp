@@ -37,8 +37,6 @@ FCortexCommandResult FCortexUMGCommandHandler::Execute(
     const TSharedPtr<FJsonObject>& Params,
     FDeferredResponseCallback DeferredCallback)
 {
-    (void)DeferredCallback;
-
     // This setter validates native name bounds before resolving its own mutation guard.
     if (Command == TEXT("set_property_binding"))
     {
@@ -189,11 +187,11 @@ FCortexCommandResult FCortexUMGCommandHandler::Execute(
     }
     if (Command == TEXT("get_live_widgets"))
     {
-        return FCortexUMGLiveWidgetOps::GetLiveWidgets(Params);
+        return FCortexUMGLiveWidgetOps::GetLiveWidgets(Params, MoveTemp(DeferredCallback));
     }
     if (Command == TEXT("snapshot_live_widgets"))
     {
-        return FCortexUMGLiveWidgetOps::SnapshotLiveWidgets(Params);
+        return FCortexUMGLiveWidgetOps::SnapshotLiveWidgets(Params, MoveTemp(DeferredCallback));
     }
     if (Command == TEXT("diff_live_widgets"))
     {
@@ -240,7 +238,7 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
             .Required(TEXT("widget_name"), TEXT("string"), TEXT("Widget to move"))
             .Required(TEXT("new_parent"), TEXT("string"), TEXT("Destination parent widget"))
             .Optional(TEXT("slot_index"), TEXT("number"), TEXT("Insertion index within the new parent")),
-        FCortexCommandInfo{ TEXT("get_tree"), TEXT("Get widget hierarchy (bounded depth/max_nodes, names_only projection); pass out_path to write the complete tree to a file and get a summary instead of an inline response") }
+        FCortexCommandInfo{ TEXT("get_tree"), TEXT("Get widget hierarchy (bounded depth/max_nodes, names_only projection), including compact non_default_properties (such as SizeBox overrides and TextBlock wrapping) when non-empty; pass out_path to write the complete tree to a file and get a summary instead of an inline response") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Optional(TEXT("include_property_bindings"), TEXT("boolean"), TEXT("Read complete serialized Designer bindings including orphan targets and guard fingerprint"))
             .Optional(TEXT("depth"), TEXT("number"), TEXT("Deepest retained level; root is 0. Omitted keeps full depth"))
@@ -248,7 +246,7 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
             .Optional(TEXT("max_nodes"), TEXT("number"), TEXT("Maximum emitted widgets, root included; integer >= 1"))
             .Optional(TEXT("names_only"), TEXT("boolean"), TEXT("Keep hierarchy/name/child counts and drop class identity"))
             .Optional(TEXT("out_path"), TEXT("string"), TEXT("Write the complete tree JSON to this file (under Project Saved, Content or Config) and return only asset_path, out_path, total_widgets, returned_widgets, tree_complete and bytes; the inline response is refused at 40000 characters when it is not given")),
-        FCortexCommandInfo{ TEXT("get_widget"), TEXT("Get single widget details") }
+        FCortexCommandInfo{ TEXT("get_widget"), TEXT("Get single widget details including non_default_properties (such as SizeBox overrides and TextBlock wrapping)") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Required(TEXT("widget_name"), TEXT("string"), TEXT("Widget to inspect"))
             .Optional(TEXT("include_property_bindings"), TEXT("boolean"), TEXT("Read serialized Designer bindings for this widget with whole-asset guard fingerprint")),
@@ -404,18 +402,22 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
         FCortexCommandInfo{ TEXT("get_commonui_info"), TEXT("Read CommonUI activatable settings, implemented overrides, button/text/border styles and style_assets of a Widget Blueprint, or the style kind and referenced styles of a CommonUI style Blueprint; commonui_available is false when the CommonUI plugin is not loaded (read-only)") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint or CommonUI style Blueprint asset path"))
             .StrictParams(),
-        FCortexCommandInfo{ TEXT("get_live_widgets"), TEXT("Read live UserWidget instances of a class in the PIE world (including widgets not in the viewport), ordered by creation counter: per instance index, name, class, in_viewport, visibility, geometry, reflected properties declared below UserWidget (widget references and delegates excluded) and the named child widgets (geometry, class, visibility, is_enabled, render_opacity, text with text_source slate|property, bindings, style); requested names that do not exist are listed in missing. geometry: slate_built, absolute_position and absolute_size in Slate screen space (the inject_mouse x/y space), local_size in Slate units, and viewport_position in PIE viewport pixels (the set_pie_cursor x/y space; null without a PIE scene viewport). Requires PIE (read-only)") }
+        FCortexCommandInfo{ TEXT("get_live_widgets"), TEXT("Read live UserWidget instances of a class in the PIE world (including widgets not in the viewport), ordered by creation counter: per instance index, name, class, in_viewport, visibility, geometry, transition_active, active_transitions, reflected properties declared below UserWidget (widget references and delegates excluded) and the named child widgets (geometry, class, visibility, is_enabled, render_opacity, text with text_source slate|property, bindings, style); requested names that do not exist are listed in missing. geometry: slate_built, absolute_position and absolute_size in Slate screen space (the inject_mouse x/y space), local_size in Slate units, render_scale (accumulated render-transform scale), and viewport_position in PIE viewport pixels (the set_pie_cursor x/y space; null without a PIE scene viewport). Optional wait_for_transitions=true defers until CommonUI switcher/stack transitions finish. Requires PIE (read-only)") }
             .Required(TEXT("widget_class"), TEXT("string"), TEXT("Widget Blueprint asset path, generated class path or native class name"))
             .Optional(TEXT("widgets"), TEXT("array"), TEXT("Child widget names to read (non-empty); omitted reads every named widget in the instance tree"))
             .Optional(TEXT("include_properties"), TEXT("boolean"), TEXT("Include reflected instance properties (default: true)"))
             .Optional(TEXT("max_instances"), TEXT("number"), TEXT("Maximum instances returned, integer 1-100 (default: 10); truncated reports the cut"))
+            .Optional(TEXT("wait_for_transitions"), TEXT("boolean"), TEXT("Wait for active CommonUI switcher/stack transitions to complete before reading (default: false)"))
+            .Optional(TEXT("transition_timeout"), TEXT("number"), TEXT("Maximum seconds to wait when wait_for_transitions=true, (0, 30] (default: 5)"))
             .StrictParams(),
-        FCortexCommandInfo{ TEXT("snapshot_live_widgets"), TEXT("Write the get_live_widgets readback (geometry included) to Saved/Cortex/WidgetSnapshots/<label>.json (format_version 2, capture selectors, captured_at, truncated, instances); an existing label is overwritten. Requires PIE (read-only: no asset is modified)") }
+        FCortexCommandInfo{ TEXT("snapshot_live_widgets"), TEXT("Write the get_live_widgets readback (geometry, render_scale, and transition_active included) to Saved/Cortex/WidgetSnapshots/<label>.json (format_version 2, capture selectors, captured_at, truncated, transition_active, instances); an existing label is overwritten. Optional wait_for_transitions=true defers until CommonUI transitions finish. Requires PIE (read-only: no asset is modified)") }
             .Required(TEXT("label"), TEXT("string"), TEXT("Snapshot label, [A-Za-z0-9_.-]{1,64}"))
             .Required(TEXT("widget_class"), TEXT("string"), TEXT("Widget Blueprint asset path, generated class path or native class name"))
             .Optional(TEXT("widgets"), TEXT("array"), TEXT("Child widget names to read (non-empty); omitted reads every named widget in the instance tree"))
             .Optional(TEXT("include_properties"), TEXT("boolean"), TEXT("Include reflected instance properties (default: true)"))
             .Optional(TEXT("max_instances"), TEXT("number"), TEXT("Maximum instances captured, integer 1-100 (default: 10)"))
+            .Optional(TEXT("wait_for_transitions"), TEXT("boolean"), TEXT("Wait for active CommonUI switcher/stack transitions to complete before capturing (default: false)"))
+            .Optional(TEXT("transition_timeout"), TEXT("number"), TEXT("Maximum seconds to wait when wait_for_transitions=true, (0, 30] (default: 5)"))
             .StrictParams(),
         FCortexCommandInfo{ TEXT("diff_live_widgets"), TEXT("Compare the live PIE widgets with a stored snapshot, re-reading with the snapshot's own selectors. Instances pair by order; extra instances are reported in added_instances/removed_instances and count as differing; complete/identical are false when either readback was truncated; differences are capped at 200. Requires PIE (read-only)") }
             .Required(TEXT("label"), TEXT("string"), TEXT("Label of the stored snapshot"))

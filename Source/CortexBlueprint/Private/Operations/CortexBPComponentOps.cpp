@@ -28,6 +28,7 @@
 namespace CortexBPComponentOpsPrivate
 {
 	UObject* FindOwnedSCSComponentTemplate(UBlueprint* Blueprint, const FString& ComponentName);
+	FString BuildComponentNotFoundErrorMessage(UBlueprint* Blueprint, const FString& ComponentName);
 
 	TSharedPtr<FJsonObject> CopyJsonObject(const TSharedPtr<FJsonObject>& Source)
 	{
@@ -180,9 +181,7 @@ namespace CortexBPComponentOpsPrivate
 		{
 			return FCortexBatchPreflightResult::Error(
 				CortexErrorCodes::ComponentNotFound,
-				FString::Printf(
-					TEXT("Owned SCS component template not found: %s. set_component_defaults only mutates components owned by this Blueprint's SimpleConstructionScript."),
-					*ComponentName));
+				CortexBPComponentOpsPrivate::BuildComponentNotFoundErrorMessage(Blueprint, ComponentName));
 		}
 
 		const TSharedPtr<FJsonObject>* PropertiesObj = nullptr;
@@ -329,6 +328,118 @@ namespace CortexBPComponentOpsPrivate
 		}
 
 		return nullptr;
+	}
+
+	FString BuildComponentNotFoundErrorMessage(UBlueprint* Blueprint, const FString& ComponentName)
+	{
+		if (Blueprint != nullptr && !ComponentName.IsEmpty())
+		{
+			UClass* TargetClass = Blueprint->GeneratedClass ? Blueprint->GeneratedClass.Get() : Blueprint->ParentClass.Get();
+			UObject* CDO = TargetClass ? TargetClass->GetDefaultObject(false) : nullptr;
+			const FString ParentName = Blueprint->ParentClass ? Blueprint->ParentClass->GetName() : TEXT("ParentClass");
+
+			// 1. Exact FObjectProperty name match for a native component property on the class.
+			if (TargetClass != nullptr)
+			{
+				for (TFieldIterator<FObjectPropertyBase> It(TargetClass); It; ++It)
+				{
+					const FObjectPropertyBase* ObjProp = *It;
+					if (ObjProp == nullptr || !ObjProp->PropertyClass
+						|| !ObjProp->PropertyClass->IsChildOf(UActorComponent::StaticClass()))
+					{
+						continue;
+					}
+					if (ObjProp->GetName() == ComponentName)
+					{
+						if (CDO != nullptr && Cast<UActorComponent>(ObjProp->GetObjectPropertyValue_InContainer(CDO)) != nullptr)
+						{
+							return FString::Printf(
+								TEXT("Owned SCS component template not found: %s. '%s' is a native component property on parent class %s; set_component_defaults only mutates components owned by this Blueprint's SimpleConstructionScript. Use blueprint.set_class_defaults with properties {\"%s.<Field>\": ...} instead."),
+								*ComponentName, *ComponentName, *ParentName, *ObjProp->GetName());
+						}
+					}
+				}
+			}
+
+			// 2. Native CDO subobject name (e.g. StaticMeshComponent0) mapped back to its FObjectProperty (e.g. StaticMeshComponent).
+			if (TargetClass != nullptr && CDO != nullptr)
+			{
+				TArray<FString> MatchingPropNames;
+				for (TFieldIterator<FObjectPropertyBase> It(TargetClass); It; ++It)
+				{
+					const FObjectPropertyBase* ObjProp = *It;
+					if (ObjProp == nullptr || !ObjProp->PropertyClass
+						|| !ObjProp->PropertyClass->IsChildOf(UActorComponent::StaticClass()))
+					{
+						continue;
+					}
+					if (const UActorComponent* Comp = Cast<UActorComponent>(ObjProp->GetObjectPropertyValue_InContainer(CDO)))
+					{
+						if (Comp->GetName() == ComponentName)
+						{
+							MatchingPropNames.AddUnique(ObjProp->GetName());
+						}
+					}
+				}
+				if (!MatchingPropNames.IsEmpty())
+				{
+					MatchingPropNames.Sort();
+					return FString::Printf(
+						TEXT("Owned SCS component template not found: %s. '%s' is a native component (property '%s') on parent class %s; set_component_defaults only mutates components owned by this Blueprint's SimpleConstructionScript. Use blueprint.set_class_defaults with properties {\"%s.<Field>\": ...} instead."),
+						*ComponentName, *ComponentName, *MatchingPropNames[0], *ParentName, *MatchingPropNames[0]);
+				}
+			}
+
+			// 3. Native CDO component without an exposed FObjectProperty.
+			if (const AActor* ActorCDO = Cast<AActor>(CDO))
+			{
+				TInlineComponentArray<UActorComponent*> Components;
+				ActorCDO->GetComponents(Components);
+				for (const UActorComponent* Comp : Components)
+				{
+					if (Comp != nullptr && Comp->GetName() == ComponentName)
+					{
+						return FString::Printf(
+							TEXT("Owned SCS component template not found: %s. '%s' is a native component on parent class %s without an exposed component property; set_component_defaults only mutates components owned by this Blueprint's SimpleConstructionScript."),
+							*ComponentName, *ComponentName, *ParentName);
+					}
+				}
+			}
+
+			// 4. Inherited SCS component from a parent Blueprint in the class hierarchy.
+			for (UClass* ClassCursor = Blueprint->ParentClass.Get(); ClassCursor; ClassCursor = ClassCursor->GetSuperClass())
+			{
+				const UBlueprintGeneratedClass* ParentBPGC = Cast<UBlueprintGeneratedClass>(ClassCursor);
+				if (ParentBPGC == nullptr || ParentBPGC->SimpleConstructionScript == nullptr)
+				{
+					continue;
+				}
+				for (const USCS_Node* Node : ParentBPGC->SimpleConstructionScript->GetAllNodes())
+				{
+					if (Node == nullptr || Node->ComponentTemplate == nullptr)
+					{
+						continue;
+					}
+					if (Node->GetVariableName().ToString() == ComponentName
+						|| Node->ComponentTemplate->GetName() == ComponentName)
+					{
+						if (const UBlueprint* OwnerBP = Cast<UBlueprint>(ParentBPGC->ClassGeneratedBy))
+						{
+							return FString::Printf(
+								TEXT("Owned SCS component template not found: %s. '%s' is an inherited SCS component owned by parent Blueprint '%s'; set_component_defaults only mutates components owned by this Blueprint's SimpleConstructionScript. Mutate it on '%s' with blueprint.set_component_defaults."),
+								*ComponentName, *ComponentName, *OwnerBP->GetPathName(), *OwnerBP->GetPathName());
+						}
+						return FString::Printf(
+							TEXT("Owned SCS component template not found: %s. '%s' is an inherited SCS component owned by parent class %s; set_component_defaults only mutates components owned by this Blueprint's SimpleConstructionScript."),
+							*ComponentName, *ComponentName, *ClassCursor->GetName());
+					}
+				}
+			}
+		}
+
+		return FString::Printf(
+			TEXT("Owned SCS component template not found: %s. set_component_defaults only mutates components owned by this Blueprint's SimpleConstructionScript."),
+			*ComponentName);
 	}
 
 	bool IsEditableComponentTemplateProperty(const FProperty* Property)
@@ -844,9 +955,7 @@ FCortexCommandResult FCortexBPComponentOps::SetComponentDefaults(const TSharedPt
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::ComponentNotFound,
-			FString::Printf(
-				TEXT("Owned SCS component template not found: %s. set_component_defaults only mutates components owned by this Blueprint's SimpleConstructionScript."),
-				*ComponentName)
+			CortexBPComponentOpsPrivate::BuildComponentNotFoundErrorMessage(Blueprint, ComponentName)
 		);
 	}
 
