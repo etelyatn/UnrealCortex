@@ -15,6 +15,7 @@
 #include "Components/RichTextBlock.h"
 #include "Components/TextBlock.h"
 #include "Components/Widget.h"
+#include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/GameViewportClient.h"
@@ -48,7 +49,7 @@ constexpr double MaximumTransitionTimeoutSeconds = 30.0;
 struct FLiveWidgetRequest
 {
     FString WidgetClassPath;
-    UClass* WidgetClass = nullptr;
+    TWeakObjectPtr<UClass> WidgetClass;
     TArray<FString> Widgets;
     bool bHasWidgets = false;
     bool bIncludeProperties = true;
@@ -129,10 +130,12 @@ bool IsAnimatedSwitcherTransitioning(UWidget* Widget, const FCommonUITransitionR
 }
 
 /**
- * UE 5.8 UCommonActivatableWidgetContainerBase exposes no IsTransitionPlaying UFUNCTION, so detect
- * active transitions via its SOverlay root's input-guard SSpacer (slot 1, Visible while transitioning).
+ * UCommonActivatableWidgetContainerBase exposes no IsTransitionPlaying UFUNCTION, so its transition is read from
+ * the SOverlay input guard it wraps around SCommonAnimatedSwitcher (SSpacer at slot 1, Visible while transitioning).
+ * Only the container uses it: a bare UCommonAnimatedSwitcher reports through IsTransitionPlaying, whose lingering
+ * guard is not a valid idle signal (Slate never ticks the active timer that would collapse it while unpainted).
  */
-bool IsActivatableContainerTransitioning(const UWidget* Widget)
+bool IsOverlayInputGuardVisible(const UWidget* Widget)
 {
     const TSharedPtr<SWidget> Cached = Widget ? Widget->GetCachedWidget() : nullptr;
     if (!Cached.IsValid() || Cached->GetType() != FName(TEXT("SOverlay")))
@@ -191,6 +194,9 @@ void CollectActiveTransitionsInWidgetTree(
         }
         if (CommonUI.AnimatedSwitcherClass && Widget->IsA(CommonUI.AnimatedSwitcherClass))
         {
+            // IsTransitionPlaying is the switcher's own curve clock. Its overlay input guard is not a
+            // reliable second signal: Slate ticks the switcher's active timer only while its window is
+            // painted, so the guard can stay Visible long after the curve has expired.
             if (IsAnimatedSwitcherTransitioning(Widget, CommonUI))
             {
                 OutEntries.Add({ Widget->GetName(), Widget->GetClass()->GetName() });
@@ -198,7 +204,7 @@ void CollectActiveTransitionsInWidgetTree(
         }
         else if (CommonUI.ContainerBaseClass && Widget->IsA(CommonUI.ContainerBaseClass))
         {
-            if (IsActivatableContainerTransitioning(Widget))
+            if (IsOverlayInputGuardVisible(Widget))
             {
                 OutEntries.Add({ Widget->GetName(), Widget->GetClass()->GetName() });
             }
@@ -339,20 +345,21 @@ bool ParseRequest(const TSharedPtr<FJsonObject>& Source, FLiveWidgetRequest& Out
         return false;
     }
     OutRequest.WidgetClassPath = WidgetClassPath;
-    OutRequest.WidgetClass = ResolveWidgetClass(WidgetClassPath);
-    if (!OutRequest.WidgetClass)
+    UClass* ResolvedClass = ResolveWidgetClass(WidgetClassPath);
+    if (!ResolvedClass)
     {
         OutError = InvalidField(FString::Printf(
             TEXT("widget_class not found: %s (accepted: Widget Blueprint asset path, generated class path, native class name)"),
             *WidgetClassPath));
         return false;
     }
-    if (!OutRequest.WidgetClass->IsChildOf(UUserWidget::StaticClass()))
+    if (!ResolvedClass->IsChildOf(UUserWidget::StaticClass()))
     {
         OutError = InvalidField(FString::Printf(
-            TEXT("widget_class must resolve to a UserWidget subclass: %s"), *OutRequest.WidgetClass->GetPathName()));
+            TEXT("widget_class must resolve to a UserWidget subclass: %s"), *ResolvedClass->GetPathName()));
         return false;
     }
+    OutRequest.WidgetClass = ResolvedClass;
 
     if (const TSharedPtr<FJsonValue> WidgetsValue = GetPresentField(Source, TEXT("widgets")))
     {
@@ -759,6 +766,10 @@ TSharedPtr<FJsonObject> BuildInstanceJson(
 TArray<UUserWidget*> CollectMatchingLiveWidgets(UWorld* World, UClass* WidgetClass)
 {
     TArray<UUserWidget*> Matches;
+    if (!IsValid(WidgetClass))
+    {
+        return Matches;
+    }
     for (TObjectIterator<UUserWidget> It; It; ++It)
     {
         UUserWidget* Widget = *It;
@@ -789,7 +800,16 @@ bool CollectMatchingActiveTransitions(
     bool* bOutTruncated = nullptr)
 {
     OutTransitions.Reset();
-    const TArray<UUserWidget*> Matches = CollectMatchingLiveWidgets(World, Request.WidgetClass);
+    UClass* ResolvedClass = Request.WidgetClass.Get();
+    if (!IsValid(ResolvedClass))
+    {
+        if (bOutTruncated != nullptr)
+        {
+            *bOutTruncated = false;
+        }
+        return false;
+    }
+    const TArray<UUserWidget*> Matches = CollectMatchingLiveWidgets(World, ResolvedClass);
     const int32 Count = FMath::Min(Matches.Num(), Request.MaxInstances);
     if (bOutTruncated != nullptr)
     {
@@ -855,7 +875,7 @@ FLiveReadback ReadLiveWidgets(UWorld* World, const FLiveWidgetRequest& Request)
         }
     }
 
-    const TArray<UUserWidget*> Matches = CollectMatchingLiveWidgets(World, Request.WidgetClass);
+    const TArray<UUserWidget*> Matches = CollectMatchingLiveWidgets(World, Request.WidgetClass.Get());
 
     FLiveReadback Readback;
     Readback.bTruncated = Matches.Num() > Request.MaxInstances;
@@ -1129,6 +1149,17 @@ FCortexCommandResult BuildSnapshotLiveWidgetsSuccess(
     return FCortexCommandRouter::Success(Data);
 }
 
+TArray<FTSTicker::FDelegateHandle>& ActiveTransitionWaitHandles()
+{
+    static TArray<FTSTicker::FDelegateHandle> Handles;
+    return Handles;
+}
+
+void UntrackTransitionWaitHandle(const FTSTicker::FDelegateHandle& Handle)
+{
+    ActiveTransitionWaitHandles().Remove(Handle);
+}
+
 FCortexCommandResult WaitForTransitionsAndComplete(
     UWorld* World,
     const FLiveWidgetRequest& Request,
@@ -1148,36 +1179,119 @@ FCortexCommandResult WaitForTransitionsAndComplete(
             TEXT("wait_for_transitions requires a deferred execution context while transitions are active"));
     }
 
+    constexpr double TransportGraceSeconds = 5.0;
     const double StartTime = FPlatformTime::Seconds();
-    return FCortexPIEUtils::StartDeferredPIEPoll(
-        World,
-        0.0f,
-        TimeoutSeconds,
-        TEXT("umg.wait_for_transitions"),
-        MoveTemp(DeferredCallback),
-        [Request, TimeoutSeconds, StartTime, CompleteFn = MoveTemp(CompleteFn)](UWorld& PIEWorld) -> TOptional<FCortexCommandResult>
-        {
-            TArray<FActiveTransitionEntry> StillActive;
-            bool bTruncated = false;
-            if (!CollectMatchingActiveTransitions(&PIEWorld, Request, StillActive, &bTruncated))
+    const TSharedRef<FTSTicker::FDelegateHandle> HandleBox = MakeShared<FTSTicker::FDelegateHandle>();
+    const TSharedRef<bool> bSettledFramePending = MakeShared<bool>(false);
+
+    const FTSTicker::FDelegateHandle TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+        FTickerDelegate::CreateLambda(
+            [WeakWorld = TWeakObjectPtr<UWorld>(World),
+             Request,
+             TimeoutSeconds,
+             StartTime,
+             HandleBox,
+             bSettledFramePending,
+             Callback = MoveTemp(DeferredCallback),
+             CompleteFn = MoveTemp(CompleteFn)](float DeltaTime) mutable
             {
-                return CompleteFn(&PIEWorld);
-            }
-            if ((FPlatformTime::Seconds() - StartTime) >= TimeoutSeconds)
-            {
-                TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-                Details->SetArrayField(TEXT("active_transitions"), TransitionsToJsonArray(StillActive));
-                Details->SetNumberField(TEXT("timeout_seconds"), TimeoutSeconds);
-                Details->SetBoolField(TEXT("truncated"), bTruncated);
-                return FCortexCommandRouter::Error(
-                    CortexErrorCodes::ConditionTimeout,
-                    FString::Printf(TEXT("Timed out after %.2fs waiting for %d CommonUI transition(s) to finish"),
-                        TimeoutSeconds, StillActive.Num()),
-                    Details);
-            }
-            return TOptional<FCortexCommandResult>();
-        });
+                (void)DeltaTime;
+                auto Finish = [&](FCortexCommandResult Result) -> bool
+                {
+                    UntrackTransitionWaitHandle(*HandleBox);
+                    Callback(MoveTemp(Result));
+                    return false;
+                };
+
+                UWorld* PIEWorld = WeakWorld.Get();
+                if (PIEWorld == nullptr || PIEWorld != FCortexPIEUtils::GetPIEWorld())
+                {
+                    return Finish(FCortexCommandRouter::Error(
+                        CortexErrorCodes::PIETerminated,
+                        TEXT("PIE terminated during umg.wait_for_transitions")));
+                }
+
+                if (!IsValid(Request.WidgetClass.Get()))
+                {
+                    return Finish(FCortexCommandRouter::Error(
+                        CortexErrorCodes::InvalidOperation,
+                        TEXT("Target widget class was unloaded or garbage collected while waiting for transitions")));
+                }
+
+                // Enforce the real-time deadline BEFORE any transition readback: an already expired wait must
+                // not do more work, and a paused PIE must not defer the timeout to the transport deadline.
+                const double ElapsedSeconds = FPlatformTime::Seconds() - StartTime;
+                if (ElapsedSeconds >= TimeoutSeconds)
+                {
+                    TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+                    Details->SetNumberField(TEXT("timeout_seconds"), TimeoutSeconds);
+                    Details->SetBoolField(TEXT("transitions_read"), false);
+                    return Finish(FCortexCommandRouter::Error(
+                        CortexErrorCodes::ConditionTimeout,
+                        FString::Printf(TEXT("Timed out after %.2fs waiting for CommonUI transitions to finish"), TimeoutSeconds),
+                        Details));
+                }
+
+                TArray<FActiveTransitionEntry> StillActive;
+                bool bTruncated = false;
+                const bool bAnyTransitionActive =
+                    CollectMatchingActiveTransitions(PIEWorld, Request, StillActive, &bTruncated);
+
+                // The readback itself costs time; it also counts against the deadline so no snapshot can be
+                // written after the caller has been told the wait timed out.
+                if ((FPlatformTime::Seconds() - StartTime) >= TimeoutSeconds)
+                {
+                    TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+                    Details->SetArrayField(TEXT("active_transitions"), TransitionsToJsonArray(StillActive));
+                    Details->SetNumberField(TEXT("timeout_seconds"), TimeoutSeconds);
+                    Details->SetBoolField(TEXT("truncated"), bTruncated);
+                    return Finish(FCortexCommandRouter::Error(
+                        CortexErrorCodes::ConditionTimeout,
+                        FString::Printf(TEXT("Timed out after %.2fs waiting for %d CommonUI transition(s) to finish"),
+                            TimeoutSeconds, StillActive.Num()),
+                        Details));
+                }
+
+                if (PIEWorld->IsPaused())
+                {
+                    return true;
+                }
+
+                if (bAnyTransitionActive)
+                {
+                    *bSettledFramePending = false;
+                    return true;
+                }
+
+                // Wait one unpaused frame after transitions clear so Slate / world-space WidgetComponent
+                // paints the swapped incoming page and settled transform before capture.
+                if (!*bSettledFramePending)
+                {
+                    *bSettledFramePending = true;
+                    return true;
+                }
+
+                return Finish(CompleteFn(PIEWorld));
+            }),
+        0.0f);
+
+    *HandleBox = TickerHandle;
+    ActiveTransitionWaitHandles().Add(TickerHandle);
+
+    FCortexCommandResult Deferred;
+    Deferred.bIsDeferred = true;
+    Deferred.DeferredTimeoutSeconds = FMath::Max(TimeoutSeconds, 0.0) + TransportGraceSeconds;
+    return Deferred;
 }
+}
+
+void FCortexUMGLiveWidgetOps::Shutdown()
+{
+    for (const FTSTicker::FDelegateHandle& Handle : ActiveTransitionWaitHandles())
+    {
+        FTSTicker::GetCoreTicker().RemoveTicker(Handle);
+    }
+    ActiveTransitionWaitHandles().Empty();
 }
 
 FCortexCommandResult FCortexUMGLiveWidgetOps::GetLiveWidgets(
@@ -1361,6 +1475,40 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::DiffLiveWidgets(const TSharedPtr<F
         FFlatEntries After;
         FlattenInstance(Index, (*SnapshotInstances)[Index], Before);
         FlattenInstance(Index, Live.Instances[Index], After);
+
+        // Pre-upgrade v2 snapshots carry geometry objects without render_scale. Treat scale as unobserved
+        // when absent from the corresponding baseline geometry object, while comparing it whenever present.
+        TArray<FString> UnobservedScaleKeys;
+        for (const TPair<FString, TSharedPtr<FJsonValue>>& Entry : After)
+        {
+            int32 MarkerPos = INDEX_NONE;
+            if (Entry.Key.EndsWith(TEXT(".geometry.render_scale.x"))
+                || Entry.Key.EndsWith(TEXT(".geometry.render_scale.y")))
+            {
+                MarkerPos = Entry.Key.Find(TEXT(".render_scale."), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+            }
+            if (MarkerPos != INDEX_NONE)
+            {
+                const FString GeomPrefix = Entry.Key.Left(MarkerPos) + TEXT(".");
+                const bool bBaselineHadScale = Before.Contains(GeomPrefix + TEXT("render_scale.x"))
+                    || Before.Contains(GeomPrefix + TEXT("render_scale.y"));
+                if (!bBaselineHadScale)
+                {
+                    for (const TPair<FString, TSharedPtr<FJsonValue>>& BeforeEntry : Before)
+                    {
+                        if (BeforeEntry.Key.StartsWith(GeomPrefix, ESearchCase::CaseSensitive))
+                        {
+                            UnobservedScaleKeys.Add(Entry.Key);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        for (const FString& KeyToSkip : UnobservedScaleKeys)
+        {
+            After.Remove(KeyToSkip);
+        }
 
         TArray<FString> Keys;
         Before.GenerateKeyArray(Keys);

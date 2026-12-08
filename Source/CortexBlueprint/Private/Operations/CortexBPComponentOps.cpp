@@ -338,14 +338,15 @@ namespace CortexBPComponentOpsPrivate
 			UObject* CDO = TargetClass ? TargetClass->GetDefaultObject(false) : nullptr;
 			const FString ParentName = Blueprint->ParentClass ? Blueprint->ParentClass->GetName() : TEXT("ParentClass");
 
-			// 1. Exact FObjectProperty name match for a native component property on the class.
+			// 1. Exact FObjectProperty name match for a traversable native component property on the class.
+			//    The declared PropertyClass is not filtered: the runtime cast below is what proves the property
+			//    holds a component default subobject, and set_class_defaults traverses any FObjectProperty.
 			if (TargetClass != nullptr)
 			{
-				for (TFieldIterator<FObjectPropertyBase> It(TargetClass); It; ++It)
+				for (TFieldIterator<FObjectProperty> It(TargetClass); It; ++It)
 				{
-					const FObjectPropertyBase* ObjProp = *It;
-					if (ObjProp == nullptr || !ObjProp->PropertyClass
-						|| !ObjProp->PropertyClass->IsChildOf(UActorComponent::StaticClass()))
+					const FObjectProperty* ObjProp = *It;
+					if (ObjProp == nullptr)
 					{
 						continue;
 					}
@@ -361,15 +362,17 @@ namespace CortexBPComponentOpsPrivate
 				}
 			}
 
-			// 2. Native CDO subobject name (e.g. StaticMeshComponent0) mapped back to its FObjectProperty (e.g. StaticMeshComponent).
+			// 2. Native CDO subobject name (e.g. StaticMeshComponent0) mapped back to its traversable FObjectProperty
+			//    (e.g. StaticMeshComponent). The declared PropertyClass is NOT filtered: a UObject-typed property can
+			//    still hold a component default subobject, and set_class_defaults traverses it.
 			if (TargetClass != nullptr && CDO != nullptr)
 			{
+				TArray<const UActorComponent*> MatchingComponents;
 				TArray<FString> MatchingPropNames;
-				for (TFieldIterator<FObjectPropertyBase> It(TargetClass); It; ++It)
+				for (TFieldIterator<FObjectProperty> It(TargetClass); It; ++It)
 				{
-					const FObjectPropertyBase* ObjProp = *It;
-					if (ObjProp == nullptr || !ObjProp->PropertyClass
-						|| !ObjProp->PropertyClass->IsChildOf(UActorComponent::StaticClass()))
+					const FObjectProperty* ObjProp = *It;
+					if (ObjProp == nullptr)
 					{
 						continue;
 					}
@@ -377,11 +380,16 @@ namespace CortexBPComponentOpsPrivate
 					{
 						if (Comp->GetName() == ComponentName)
 						{
+							MatchingComponents.AddUnique(Comp);
 							MatchingPropNames.AddUnique(ObjProp->GetName());
 						}
 					}
 				}
-				if (!MatchingPropNames.IsEmpty())
+				// Only recommend when every matching property refers to ONE component object: same-named nested
+				// default subobjects are distinct objects, and a name match against the other one would point the
+				// caller at a component they did not ask for. Several properties may alias the same object
+				// (e.g. RootComponent and a typed property), which is fine.
+				if (MatchingComponents.Num() == 1 && !MatchingPropNames.IsEmpty())
 				{
 					MatchingPropNames.Sort();
 					return FString::Printf(

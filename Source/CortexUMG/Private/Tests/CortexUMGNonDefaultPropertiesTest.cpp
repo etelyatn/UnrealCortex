@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 #include "CortexCommandRouter.h"
 #include "CortexUMGCommandHandler.h"
+#include "CortexUMGNonDefaultTestTypes.h"
 #include "WidgetBlueprint.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidget.h"
@@ -184,6 +185,65 @@ bool FCortexUMGNonDefaultPropertiesTest::RunTest(const FString& Parameters)
 				TestFalse(TEXT("names_only omits non_default_properties"),
 					SizeNode->HasField(TEXT("non_default_properties")));
 			}
+		}
+	}
+
+	ResetLoaders(Package);
+	Package->ClearDirtyFlag();
+	Blueprint->ClearFlags(RF_Standalone);
+	Blueprint->MarkAsGarbage();
+	Package->MarkAsGarbage();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGNonDefaultContainerRefsExcludedTest,
+	"Cortex.UMG.NonDefaultProperties.ContainerWidgetRefsExcluded",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexUMGNonDefaultContainerRefsExcludedTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	UPackage* Package = CreatePackage(*(TEXT("/Temp/CortexUMGNonDefaultContainers_") +
+		FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+	TStrongObjectPtr<UWidgetBlueprint> Blueprint(NewObject<UWidgetBlueprint>(
+		Package, TEXT("WBP_NonDefaultContainers"), RF_Public | RF_Standalone | RF_Transactional));
+	Blueprint->ParentClass = UUserWidget::StaticClass();
+	Blueprint->WidgetTree = NewObject<UWidgetTree>(Blueprint.Get(), TEXT("WidgetTree"));
+
+	UCanvasPanel* Root = Blueprint->WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Root"));
+	Blueprint->WidgetTree->RootWidget = Root;
+
+	UCortexUMGNonDefaultContainerWidget* ContainerWidget =
+		Blueprint->WidgetTree->ConstructWidget<UCortexUMGNonDefaultContainerWidget>(
+			UCortexUMGNonDefaultContainerWidget::StaticClass(), TEXT("ContainerWidget"));
+	UTextBlock* ReferencedText = Blueprint->WidgetTree->ConstructWidget<UTextBlock>(
+		UTextBlock::StaticClass(), TEXT("ReferencedText"));
+	ContainerWidget->WidgetArrayContainer.Refs.Add(ReferencedText);
+	ContainerWidget->WidgetArrayContainer.RefMap.Add(TEXT("Primary"), ReferencedText);
+	ContainerWidget->WidgetArrayContainer.RefSet.Add(ReferencedText);
+	ContainerWidget->CustomScalar = 42.0f;
+	Root->AddChild(ContainerWidget);
+	Root->AddChild(ReferencedText);
+
+	FCortexCommandRouter Router;
+	Router.RegisterDomain(TEXT("umg"), TEXT("Cortex UMG"), TEXT("1.0.1"), MakeShared<FCortexUMGCommandHandler>());
+
+	TSharedPtr<FJsonObject> GetParams = MakeShared<FJsonObject>();
+	GetParams->SetStringField(TEXT("asset_path"), Blueprint->GetPathName());
+	GetParams->SetStringField(TEXT("widget_name"), TEXT("ContainerWidget"));
+	const FCortexCommandResult GetRes = Router.Execute(TEXT("umg.get_widget"), GetParams);
+	if (TestTrue(TEXT("get_widget on ContainerWidget succeeds"), GetRes.bSuccess && GetRes.Data.IsValid()))
+	{
+		const TSharedPtr<FJsonObject>* Props = nullptr;
+		if (TestTrue(TEXT("non_default_properties object present"),
+			GetRes.Data->TryGetObjectField(TEXT("non_default_properties"), Props) && Props != nullptr))
+		{
+			TestEqual(TEXT("CustomScalar included"), (*Props)->GetNumberField(TEXT("CustomScalar")), 42.0);
+			TestFalse(TEXT("struct containing UWidget containers is excluded"),
+				(*Props)->HasField(TEXT("WidgetArrayContainer")));
 		}
 	}
 

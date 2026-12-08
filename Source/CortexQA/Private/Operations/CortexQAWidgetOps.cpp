@@ -33,6 +33,7 @@ struct FCortexQAVirtualPointerState
 	TSharedPtr<FSlateVirtualUserHandle> VirtualUser;
 	TSet<FKey> PressedKeys;
 	FVector2D LastPointerCoord = FVector2D::ZeroVector;
+	FWeakWidgetPath LastHitPath;
 	FDelegateHandle EndPIEHandle;
 };
 
@@ -64,47 +65,68 @@ void ReleaseVirtualPointerState()
 		const FInputDeviceId DeviceId = ResolveInputDeviceForUser(UserIndex);
 		const FModifierKeysState Modifiers;
 
-		const TArray<FKey> KeysToRelease = GVirtualPointerState.PressedKeys.Array();
-		for (const FKey& Key : KeysToRelease)
-		{
-			// Remove before building the event to match UWidgetInteractionComponent::ReleasePointerKey semantics.
-			GVirtualPointerState.PressedKeys.Remove(Key);
-			const FPointerEvent ReleaseEvent(
-				DeviceId,
-				CortexQAPointerIndex,
-				GVirtualPointerState.LastPointerCoord,
-				GVirtualPointerState.LastPointerCoord,
-				GVirtualPointerState.PressedKeys,
-				Key,
-				0.0f,
-				Modifiers,
-				UserIndex);
-			SlateApp.RoutePointerUpEvent(FWidgetPath(), ReleaseEvent);
-		}
-
-		// Clear any lingering Slate hover state on virtual widgets before unregistering the user.
+		// 1. Clear hover FIRST using an off-desktop coordinate so hovered buttons receive OnMouseLeave
+		//    before any teardown pointer-up (prevents SButton::OnMouseButtonUp from firing OnClicked).
+		//    Synthetic: only hover state may change; never deliver OnMouseMove to the captor or start a drag.
 		const FPointerEvent ClearHoverEvent(
 			DeviceId,
 			CortexQAPointerIndex,
-			FVector2D(-1.0f, -1.0f),
+			FVector2D(-100000.0, -100000.0),
 			GVirtualPointerState.LastPointerCoord,
 			GVirtualPointerState.PressedKeys,
 			EKeys::Invalid,
 			0.0f,
 			Modifiers,
 			UserIndex);
-		SlateApp.RoutePointerMoveEvent(FWidgetPath(), ClearHoverEvent, false);
+		SlateApp.RoutePointerMoveEvent(FWidgetPath(), ClearHoverEvent, true);
 
 		if (TSharedPtr<FSlateUser> SlateUser = SlateApp.GetUser(UserIndex))
 		{
+			// Cancel an in-flight drag-drop before releasing pointers; the virtual user itself is destroyed
+			// when the handle resets (unique handle), which discards its drag-detection state.
+			if (SlateUser->IsDragDropping())
+			{
+				SlateUser->CancelDragDrop();
+			}
+
+			// 2. Route held-key release ONLY when a captor or previously recorded virtual path resolves;
+			//    never pass an empty FWidgetPath without capture (Slate falls back to desktop hit-testing).
+			FWidgetPath ReleasePath = SlateUser->GetCaptorPath(CortexQAPointerIndex);
+			if (!ReleasePath.IsValid() && GVirtualPointerState.LastHitPath.IsValid())
+			{
+				GVirtualPointerState.LastHitPath.ToWidgetPath(ReleasePath);
+			}
+
+			const TArray<FKey> KeysToRelease = GVirtualPointerState.PressedKeys.Array();
+			for (const FKey& Key : KeysToRelease)
+			{
+				// Remove before building the event to match UWidgetInteractionComponent::ReleasePointerKey semantics.
+				GVirtualPointerState.PressedKeys.Remove(Key);
+				if (ReleasePath.IsValid())
+				{
+					const FPointerEvent ReleaseEvent(
+						DeviceId,
+						CortexQAPointerIndex,
+						GVirtualPointerState.LastPointerCoord,
+						GVirtualPointerState.LastPointerCoord,
+						GVirtualPointerState.PressedKeys,
+						Key,
+						0.0f,
+						Modifiers,
+						UserIndex);
+					SlateApp.RoutePointerUpEvent(ReleasePath, ReleaseEvent);
+				}
+			}
+
 			SlateUser->ReleaseAllCapture();
 		}
 		SlateApp.ClearUserFocus(UserIndex, EFocusCause::SetDirectly);
-		SlateApp.UnregisterUser(UserIndex);
 	}
 
 	GVirtualPointerState.PressedKeys.Empty();
 	GVirtualPointerState.LastPointerCoord = FVector2D::ZeroVector;
+	GVirtualPointerState.LastHitPath = FWeakWidgetPath();
+	// ~FSlateVirtualUserHandle automatically calls UnregisterUser once when the unique handle is released.
 	GVirtualPointerState.VirtualUser.Reset();
 }
 
@@ -129,12 +151,19 @@ TSharedPtr<FSlateVirtualUserHandle> EnsureVirtualUser()
 	if (!GVirtualPointerState.VirtualUser.IsValid())
 	{
 		FSlateApplication& SlateApp = FSlateApplication::Get();
-		int32 CandidateIndex = CortexQAVirtualUserBaseIndex;
-		while (SlateApp.GetUser(CandidateIndex).IsValid())
+		// Probe VirtualUsers slots and adopt only an exclusively owned handle (refcount == 1)
+		// so we never hijack a slot occupied by a UWidgetInteractionComponent.
+		constexpr int32 MaxProbeSlots = 1024;
+		for (int32 Offset = 0; Offset < MaxProbeSlots; ++Offset)
 		{
-			++CandidateIndex;
+			TSharedRef<FSlateVirtualUserHandle> Handle =
+				SlateApp.FindOrCreateVirtualUser(CortexQAVirtualUserBaseIndex + Offset);
+			if (Handle.IsUnique())
+			{
+				GVirtualPointerState.VirtualUser = Handle;
+				break;
+			}
 		}
-		GVirtualPointerState.VirtualUser = SlateApp.FindOrCreateVirtualUser(CandidateIndex);
 	}
 
 	return GVirtualPointerState.VirtualUser;
@@ -617,12 +646,13 @@ FCortexCommandResult FCortexQAWidgetOps::InteractWidget(const TSharedPtr<FJsonOb
 				FString::Printf(TEXT("Widget '%s' has no built Slate widget"), *Req.WidgetName));
 		}
 		const FGeometry& ChildGeom = TargetWidget->GetCachedGeometry();
-		const FVector2D AbsSize = ChildGeom.GetAbsoluteSize();
-		if (AbsSize.X <= 0.0 || AbsSize.Y <= 0.0)
+		const FVector2D LocalSize = ChildGeom.GetLocalSize();
+		const double TransformDet = ChildGeom.GetAccumulatedRenderTransform().GetMatrix().Determinant();
+		if (LocalSize.X <= 0.0 || LocalSize.Y <= 0.0 || FMath::IsNearlyZero(TransformDet))
 		{
 			return FCortexCommandRouter::Error(
 				CortexErrorCodes::InteractionFailed,
-				FString::Printf(TEXT("Widget '%s' has zero size (collapsed or not yet laid out)"), *Req.WidgetName));
+				FString::Printf(TEXT("Widget '%s' has zero or degenerate geometry (collapsed or not yet laid out)"), *Req.WidgetName));
 		}
 		const FGeometry& WindowGeom = VirtualWindow->GetCachedGeometry();
 		if (WindowGeom.GetLocalSize().X <= 0.0 || WindowGeom.GetLocalSize().Y <= 0.0)
@@ -681,6 +711,9 @@ FCortexCommandResult FCortexQAWidgetOps::InteractWidget(const TSharedPtr<FJsonOb
 				*Req.MouseButton.ToString()));
 	}
 
+	// Preserve the virtual window path even when no child widget was hit so release can still update
+	// virtual-window hover (sending OnMouseLeave to previously hovered widgets) without leaking desktop moves.
+	FWidgetPath VirtualWindowMovePath = !ArrangedWidgets.IsEmpty() ? FWidgetPath(CopyTemp(ArrangedWidgets)) : FWidgetPath();
 	FWidgetPath HitPath = bHitChild ? FWidgetPath(MoveTemp(ArrangedWidgets)) : FWidgetPath();
 	FSlateApplication& SlateApp = FSlateApplication::Get();
 	const FModifierKeysState Modifiers;
@@ -701,6 +734,9 @@ FCortexCommandResult FCortexQAWidgetOps::InteractWidget(const TSharedPtr<FJsonOb
 
 	bool bHandled = false;
 	GVirtualPointerState.LastPointerCoord = TargetCoord;
+	GVirtualPointerState.LastHitPath = VirtualWindowMovePath.IsValid()
+		? FWeakWidgetPath(VirtualWindowMovePath)
+		: FWeakWidgetPath(HitPath);
 	switch (Req.Action)
 	{
 	case EWidgetInteractAction::Hover:
@@ -714,6 +750,13 @@ FCortexCommandResult FCortexQAWidgetOps::InteractWidget(const TSharedPtr<FJsonOb
 		break;
 
 	case EWidgetInteractAction::Release:
+		// Update hover at the release coordinates inside the virtual window before releasing so an
+		// off-widget release clears SButton::IsHovered and does not fire OnClicked via capture.
+		// Synthetic: SButton arms drag detection on press, so a non-synthetic move past the drag
+		// threshold could be consumed as a drag start instead of updating hover. An empty path means
+		// the pointer left every previously hovered widget; it is a routing path, not a desktop hit
+		// test, so nothing outside the virtual window can receive the move.
+		SlateApp.RoutePointerMoveEvent(VirtualWindowMovePath, MakePointerEvent(EKeys::Invalid, 0.0f), true);
 		// Remove before building the event to match UWidgetInteractionComponent::ReleasePointerKey semantics.
 		GVirtualPointerState.PressedKeys.Remove(Req.MouseButton);
 		bHandled = SlateApp.RoutePointerUpEvent(HitPath, MakePointerEvent(Req.MouseButton, 0.0f)).IsEventHandled();

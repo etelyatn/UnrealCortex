@@ -484,6 +484,50 @@ TSharedPtr<FJsonObject> BuildSlotSummaryJson(const UWidget* Widget)
     return SlotObj;
 }
 
+bool ContainsUnsupportedMemberProperty(const UStruct* Struct, TSet<const UStruct*>& Visited);
+
+bool IsUnsupportedMemberType(const FProperty* Prop, TSet<const UStruct*>& Visited)
+{
+    if (!Prop)
+    {
+        return false;
+    }
+    if (CastField<FDelegateProperty>(Prop) || CastField<FMulticastDelegateProperty>(Prop))
+    {
+        return true;
+    }
+    if (const FObjectPropertyBase* ObjProp = CastField<FObjectPropertyBase>(Prop))
+    {
+        if (ObjProp->PropertyClass && (ObjProp->PropertyClass->IsChildOf(UWidget::StaticClass())
+            || ObjProp->PropertyClass->IsChildOf(UPanelSlot::StaticClass())))
+        {
+            return true;
+        }
+    }
+    if (const FStructProperty* InnerStruct = CastField<FStructProperty>(Prop))
+    {
+        if (InnerStruct->Struct && InnerStruct->Struct->GetFName() == FName(TEXT("PointerToUberGraphFrame")))
+        {
+            return true;
+        }
+        return ContainsUnsupportedMemberProperty(InnerStruct->Struct, Visited);
+    }
+    if (const FArrayProperty* ArrayProp = CastField<FArrayProperty>(Prop))
+    {
+        return IsUnsupportedMemberType(ArrayProp->Inner, Visited);
+    }
+    if (const FSetProperty* SetProp = CastField<FSetProperty>(Prop))
+    {
+        return IsUnsupportedMemberType(SetProp->ElementProp, Visited);
+    }
+    if (const FMapProperty* MapProp = CastField<FMapProperty>(Prop))
+    {
+        return IsUnsupportedMemberType(MapProp->KeyProp, Visited)
+            || IsUnsupportedMemberType(MapProp->ValueProp, Visited);
+    }
+    return false;
+}
+
 bool ContainsUnsupportedMemberProperty(const UStruct* Struct, TSet<const UStruct*>& Visited)
 {
     if (!Struct || Visited.Contains(Struct))
@@ -493,33 +537,9 @@ bool ContainsUnsupportedMemberProperty(const UStruct* Struct, TSet<const UStruct
     Visited.Add(Struct);
     for (TFieldIterator<FProperty> It(Struct); It; ++It)
     {
-        const FProperty* Prop = *It;
-        if (!Prop)
-        {
-            continue;
-        }
-        if (CastField<FDelegateProperty>(Prop) || CastField<FMulticastDelegateProperty>(Prop))
+        if (IsUnsupportedMemberType(*It, Visited))
         {
             return true;
-        }
-        if (const FObjectPropertyBase* ObjProp = CastField<FObjectPropertyBase>(Prop))
-        {
-            if (ObjProp->PropertyClass && (ObjProp->PropertyClass->IsChildOf(UWidget::StaticClass())
-                || ObjProp->PropertyClass->IsChildOf(UPanelSlot::StaticClass())))
-            {
-                return true;
-            }
-        }
-        if (const FStructProperty* InnerStruct = CastField<FStructProperty>(Prop))
-        {
-            if (InnerStruct->Struct && InnerStruct->Struct->GetFName() == FName(TEXT("PointerToUberGraphFrame")))
-            {
-                return true;
-            }
-            if (ContainsUnsupportedMemberProperty(InnerStruct->Struct, Visited))
-            {
-                return true;
-            }
         }
     }
     return false;

@@ -1,5 +1,6 @@
 #include "Misc/AutomationTest.h"
 #include "CortexBPCommandHandler.h"
+#include "CortexBPComponentTestTypes.h"
 #include "CortexCommandRouter.h"
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
@@ -757,6 +758,64 @@ bool FCortexBPComponentDefaultsInheritedTemplateRejectedTest::RunTest(const FStr
 	TestEqual(TEXT("unknown component code"), UnknownResult.ErrorCode, CortexErrorCodes::ComponentNotFound);
 	TestFalse(TEXT("unknown component does not claim set_class_defaults route"),
 		UnknownResult.ErrorMessage.Contains(TEXT("set_class_defaults")));
+
+	// 6. Weak component alias does not shadow hard FObjectProperty recommendation
+	const FString AliasName = FString::Printf(TEXT("BP_WeakAlias_%s"), *UniqueSuffix);
+	const FString AliasPath = FString::Printf(TEXT("%s/%s"), *Dir, *AliasName);
+	CortexBPComponentDefaultsTest::FScopedBlueprintCleanup AliasCleanup(AliasPath);
+	TSharedPtr<FJsonObject> CreateAlias = MakeShared<FJsonObject>();
+	CreateAlias->SetStringField(TEXT("name"), AliasName);
+	CreateAlias->SetStringField(TEXT("path"), Dir);
+	CreateAlias->SetStringField(TEXT("type"), TEXT("Actor"));
+	CreateAlias->SetStringField(TEXT("parent_class"), ACortexBPWeakComponentAliasActor::StaticClass()->GetPathName());
+	if (TestTrue(TEXT("create weak-alias child BP"), Handler.Execute(TEXT("create"), CreateAlias).bSuccess))
+	{
+		TSharedPtr<FJsonObject> SubobjParams = MakeShared<FJsonObject>();
+		SubobjParams->SetStringField(TEXT("asset_path"), AliasPath);
+		SubobjParams->SetStringField(TEXT("component_name"), TEXT("SharedMeshSubobject"));
+		SubobjParams->SetObjectField(TEXT("properties"), Properties);
+		const FCortexCommandResult SubobjRes = Handler.Execute(TEXT("set_component_defaults"), SubobjParams);
+		TestFalse(TEXT("weak-alias subobject lookup rejected"), SubobjRes.bSuccess);
+		TestEqual(TEXT("weak-alias subobject error code"), SubobjRes.ErrorCode, CortexErrorCodes::ComponentNotFound);
+		TestTrue(TEXT("subobject guidance recommends traversable HardMeshComponent"),
+			SubobjRes.ErrorMessage.Contains(TEXT("HardMeshComponent.")));
+		TestFalse(TEXT("subobject guidance never recommends the weak alias"),
+			SubobjRes.ErrorMessage.Contains(TEXT("AliasWeakMeshComponent.<Field>")));
+
+		TSharedPtr<FJsonObject> WeakPropParams = MakeShared<FJsonObject>();
+		WeakPropParams->SetStringField(TEXT("asset_path"), AliasPath);
+		WeakPropParams->SetStringField(TEXT("component_name"), TEXT("AliasWeakMeshComponent"));
+		WeakPropParams->SetObjectField(TEXT("properties"), Properties);
+		const FCortexCommandResult WeakPropRes = Handler.Execute(TEXT("set_component_defaults"), WeakPropParams);
+		TestFalse(TEXT("weak property lookup rejected"), WeakPropRes.bSuccess);
+		TestEqual(TEXT("weak property error code"), WeakPropRes.ErrorCode, CortexErrorCodes::ComponentNotFound);
+		TestFalse(TEXT("weak property never recommends AliasWeakMeshComponent.<Field>"),
+			WeakPropRes.ErrorMessage.Contains(TEXT("AliasWeakMeshComponent.<Field>")));
+	}
+
+	// 7. A UObject-typed property that holds a component default subobject is traversable, so guidance
+	//    must still name it in both the exact-name and the CDO-subobject-name scans.
+	const FString ObjectTypedName = FString::Printf(TEXT("BP_ObjectTyped_%s"), *UniqueSuffix);
+	const FString ObjectTypedPath = FString::Printf(TEXT("%s/%s"), *Dir, *ObjectTypedName);
+	CortexBPComponentDefaultsTest::FScopedBlueprintCleanup ObjectTypedCleanup(ObjectTypedPath);
+	TSharedPtr<FJsonObject> CreateObjectTyped = MakeShared<FJsonObject>();
+	CreateObjectTyped->SetStringField(TEXT("name"), ObjectTypedName);
+	CreateObjectTyped->SetStringField(TEXT("path"), Dir);
+	CreateObjectTyped->SetStringField(TEXT("type"), TEXT("Actor"));
+	CreateObjectTyped->SetStringField(TEXT("parent_class"), ACortexBPObjectTypedComponentActor::StaticClass()->GetPathName());
+	if (TestTrue(TEXT("create object-typed child BP"), Handler.Execute(TEXT("create"), CreateObjectTyped).bSuccess))
+	{
+		TSharedPtr<FJsonObject> ByPropertyParams = MakeShared<FJsonObject>();
+		ByPropertyParams->SetStringField(TEXT("asset_path"), ObjectTypedPath);
+		ByPropertyParams->SetStringField(TEXT("component_name"), TEXT("ObjectTypedComponent"));
+		ByPropertyParams->SetObjectField(TEXT("properties"), Properties);
+		const FCortexCommandResult ByPropertyRes = Handler.Execute(TEXT("set_component_defaults"), ByPropertyParams);
+		TestFalse(TEXT("object-typed property lookup rejected"), ByPropertyRes.bSuccess);
+		TestTrue(TEXT("object-typed property guidance names the traversable path"),
+			ByPropertyRes.ErrorMessage.Contains(TEXT("ObjectTypedComponent.<Field>")));
+		TestFalse(TEXT("object-typed property guidance never claims a missing exposed property"),
+			ByPropertyRes.ErrorMessage.Contains(TEXT("without an exposed component property")));
+	}
 
 	return true;
 }

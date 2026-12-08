@@ -78,10 +78,14 @@ public:
 	UPROPERTY()
 	TObjectPtr<UTextBlock> PassiveLabel;
 
+	UPROPERTY()
+	TObjectPtr<UButton> RotatedButton;
+
 	int32 PrimaryClickCount = 0;
 	int32 PrimaryPressCount = 0;
 	int32 PrimaryReleaseCount = 0;
 	int32 PrimaryHoverCount = 0;
+	int32 RotatedClickCount = 0;
 
 	UFUNCTION()
 	void HandlePrimaryClicked()
@@ -105,6 +109,12 @@ public:
 	void HandlePrimaryHovered()
 	{
 		++PrimaryHoverCount;
+	}
+
+	UFUNCTION()
+	void HandleRotatedClicked()
+	{
+		++RotatedClickCount;
 	}
 
 	virtual bool Initialize() override
@@ -161,6 +171,15 @@ public:
 				LabelSlot->SetPosition(FVector2D(20.0f, 260.0f));
 				LabelSlot->SetSize(FVector2D(200.0f, 40.0f));
 			}
+
+			RotatedButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("RotatedButton"));
+			RotatedButton->SetRenderTransformAngle(90.0f);
+			if (UCanvasPanelSlot* RotSlot = Cast<UCanvasPanelSlot>(Root->AddChild(RotatedButton)))
+			{
+				RotSlot->SetPosition(FVector2D(280.0f, 260.0f));
+				RotSlot->SetSize(FVector2D(80.0f, 40.0f));
+			}
+			RotatedButton->OnClicked.AddDynamic(this, &UCortexQAWorldTestWidget::HandleRotatedClicked);
 		}
 		return bOk;
 	}

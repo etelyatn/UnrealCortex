@@ -7,6 +7,8 @@
 #include "Dom/JsonValue.h"
 #include "Editor.h"
 #include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
 #include "GameFramework/Actor.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
@@ -296,7 +298,8 @@ bool FCortexQAInteractWidgetPressReleaseHoverScrollTest::RunTest(const FString& 
 		Test.TestFalse(TEXT("duplicate press refuses while key held"), DupPressResult.bSuccess);
 		Test.TestEqual(TEXT("duplicate press error code"), DupPressResult.ErrorCode, CortexErrorCodes::InvalidOperation);
 
-		// Release off-widget at empty corner (5, 5): capture routes the up event and releases capture.
+		// Release off-widget at empty corner (5, 5): capture routes the up event without firing OnClicked.
+		const int32 ClicksBeforeOffRelease = Fixture.Screen->PrimaryClickCount;
 		TSharedPtr<FJsonObject> OffReleaseParams = MakeShared<FJsonObject>();
 		OffReleaseParams->SetStringField(TEXT("actor"), Fixture.Actor->GetPathName());
 		OffReleaseParams->SetStringField(TEXT("action"), TEXT("release"));
@@ -305,6 +308,17 @@ bool FCortexQAInteractWidgetPressReleaseHoverScrollTest::RunTest(const FString& 
 		const FCortexCommandResult OffReleaseResult = Router.Execute(TEXT("qa.interact_widget"), OffReleaseParams);
 		Test.TestTrue(TEXT("off-widget release with capture succeeds"), OffReleaseResult.bSuccess);
 		Test.TestEqual(TEXT("OnReleased fired"), Fixture.Screen->PrimaryReleaseCount, 1);
+		Test.TestEqual(TEXT("off-widget release does not click PrimaryButton"),
+			Fixture.Screen->PrimaryClickCount, ClicksBeforeOffRelease);
+
+		// Rotated button (90 degrees) targeted by widget_name clicks cleanly.
+		TSharedPtr<FJsonObject> RotClickParams = MakeShared<FJsonObject>();
+		RotClickParams->SetStringField(TEXT("actor"), Fixture.Actor->GetPathName());
+		RotClickParams->SetStringField(TEXT("action"), TEXT("click"));
+		RotClickParams->SetStringField(TEXT("widget_name"), TEXT("RotatedButton"));
+		const FCortexCommandResult RotClickResult = Router.Execute(TEXT("qa.interact_widget"), RotClickParams);
+		Test.TestTrue(TEXT("click on 90-deg rotated button succeeds"), RotClickResult.bSuccess);
+		Test.TestEqual(TEXT("RotatedButton OnClicked fired"), Fixture.Screen->RotatedClickCount, 1);
 
 		// Scroll down on ScrollList using scroll_delta = -3.0 (widget_name targeting).
 		const float InitialScroll = Fixture.Screen->ScrollList->GetScrollOffset();
@@ -495,5 +509,55 @@ bool FCortexQAInteractWidgetValidationTest::RunTest(const FString& Parameters)
 			Test.TestEqual(TEXT("INVALID_OPERATION"), ScrR.ErrorCode, CortexErrorCodes::InvalidOperation);
 		}
 	});
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexQAInteractWidgetVirtualUserIsolationTest,
+	"Cortex.QA.InteractWidget.VirtualUserSlotIsolation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexQAInteractWidgetVirtualUserIsolationTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	TSharedPtr<FSlateVirtualUserHandle> OccupiedSlot99;
+	int32 Slot99UserIndex = INDEX_NONE;
+	if (FSlateApplication::IsInitialized())
+	{
+		OccupiedSlot99 = FSlateApplication::Get().FindOrCreateVirtualUser(99);
+		Slot99UserIndex = OccupiedSlot99->GetUserIndex();
+	}
+
+	CortexQAWidgetInteractTest::RunInWorldWidgetPIE(this,
+		[OccupiedSlot99, Slot99UserIndex](FAutomationTestBase& Test, const CortexQAWidgetInteractTest::FWorldWidgetFixture& Fixture)
+	{
+		FCortexCommandRouter Router;
+		Router.RegisterDomain(TEXT("qa"), TEXT("Cortex QA"), TEXT("1.0.0"), MakeShared<FCortexQACommandHandler>());
+
+		TSharedPtr<FJsonObject> ClickParams = MakeShared<FJsonObject>();
+		ClickParams->SetStringField(TEXT("actor"), Fixture.Actor->GetPathName());
+		ClickParams->SetStringField(TEXT("action"), TEXT("click"));
+		ClickParams->SetStringField(TEXT("widget_name"), TEXT("PrimaryButton"));
+		const FCortexCommandResult Res = Router.Execute(TEXT("qa.interact_widget"), ClickParams);
+		Test.TestTrue(TEXT("interact_widget succeeds when slot 99 is preoccupied"), Res.bSuccess);
+		Test.TestEqual(TEXT("PrimaryButton clicked with distinct virtual user"), Fixture.Screen->PrimaryClickCount, 1);
+		if (FSlateApplication::IsInitialized() && OccupiedSlot99.IsValid())
+		{
+			Test.TestTrue(TEXT("preoccupied virtual slot 99 remains alive during PIE"),
+				FSlateApplication::Get().GetUser(Slot99UserIndex).IsValid());
+		}
+	});
+
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, OccupiedSlot99, Slot99UserIndex]() mutable
+	{
+		if (FSlateApplication::IsInitialized() && OccupiedSlot99.IsValid())
+		{
+			TestTrue(TEXT("preoccupied slot 99 user stays registered after EndPIE"),
+				FSlateApplication::Get().GetUser(Slot99UserIndex).IsValid());
+			OccupiedSlot99.Reset();
+		}
+		return true;
+	}));
 	return true;
 }

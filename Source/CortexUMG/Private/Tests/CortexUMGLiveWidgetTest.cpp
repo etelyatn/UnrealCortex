@@ -1258,6 +1258,25 @@ bool FCortexUMGLiveWidgetsRenderScaleAndOldDiffTest::RunTest(const FString& Para
 					TSharedPtr<FJsonObject> InstObj = (*Insts)[0]->AsObject();
 					InstObj->RemoveField(TEXT("transition_active"));
 					InstObj->RemoveField(TEXT("active_transitions"));
+					const TSharedPtr<FJsonObject>* InstGeom = nullptr;
+					if (InstObj->TryGetObjectField(TEXT("geometry"), InstGeom) && InstGeom && InstGeom->IsValid())
+					{
+						(*InstGeom)->RemoveField(TEXT("render_scale"));
+					}
+					const TSharedPtr<FJsonObject>* WidgetsObj = nullptr;
+					if (InstObj->TryGetObjectField(TEXT("widgets"), WidgetsObj) && WidgetsObj && WidgetsObj->IsValid())
+					{
+						for (const auto& ChildPair : (*WidgetsObj)->Values)
+						{
+							const TSharedPtr<FJsonObject>* ChildObj = nullptr;
+							const TSharedPtr<FJsonObject>* ChildGeom = nullptr;
+							if (ChildPair.Value.IsValid() && ChildPair.Value->TryGetObject(ChildObj) && ChildObj && ChildObj->IsValid()
+								&& (*ChildObj)->TryGetObjectField(TEXT("geometry"), ChildGeom) && ChildGeom && ChildGeom->IsValid())
+							{
+								(*ChildGeom)->RemoveField(TEXT("render_scale"));
+							}
+						}
+					}
 					FString UpdatedText;
 					FJsonSerializer::Serialize(SnapJson.ToSharedRef(), TJsonWriterFactory<>::Create(&UpdatedText));
 					FFileHelper::SaveStringToFile(UpdatedText, *SnapshotFilePath(Label));
@@ -1452,12 +1471,179 @@ bool FCortexUMGLiveWidgetsCommonUITransitionAndWaitTest::RunTest(const FString& 
 			{
 				TestFalse(TEXT("waited instance transition_active is false"),
 					Inst->GetBoolField(TEXT("transition_active")));
+				const TSharedPtr<FJsonObject>* WidgetsObj = nullptr;
+				const TSharedPtr<FJsonObject>* PageBObj = nullptr;
+				const TSharedPtr<FJsonObject>* PageBGeom = nullptr;
+				if (TestTrue(TEXT("waited instance carries widgets"), Inst->TryGetObjectField(TEXT("widgets"), WidgetsObj) && WidgetsObj)
+					&& TestTrue(TEXT("incoming PageB present after transition"), (*WidgetsObj)->TryGetObjectField(TEXT("PageB"), PageBObj) && PageBObj)
+					&& TestTrue(TEXT("incoming PageB carries geometry"), (*PageBObj)->TryGetObjectField(TEXT("geometry"), PageBGeom) && PageBGeom))
+				{
+					TestTrue(TEXT("incoming PageB slate_built is true"), (*PageBGeom)->GetBoolField(TEXT("slate_built")));
+					const TSharedPtr<FJsonObject>* ScaleObj = nullptr;
+					if (TestTrue(TEXT("incoming PageB settled render_scale present"),
+						(*PageBGeom)->TryGetObjectField(TEXT("render_scale"), ScaleObj) && ScaleObj))
+					{
+						TestTrue(TEXT("incoming PageB render_scale.x settled at 1.0"),
+							FMath::IsNearlyEqual((*ScaleObj)->GetNumberField(TEXT("x")), 1.0, 0.02));
+					}
+				}
 			}
 		}
 		return true;
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
 	{
+		CleanupLiveWidgetTest(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveWidgetsPausedTransitionTimeoutTest,
+	"Cortex.UMG.LiveWidgets.PausedTransitionTimeoutPreservesSnapshot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveWidgetsPausedTransitionTimeoutTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	UClass* SwitcherClass = FindObject<UClass>(nullptr, TEXT("/Script/CommonUI.CommonActivatableWidgetSwitcher"));
+	if (SwitcherClass == nullptr)
+	{
+		AddInfo(TEXT("CommonUI plugin is not loaded; skipping paused CommonUI transition timeout test"));
+		return true;
+	}
+
+	TSharedRef<FLiveWidgetTestState> State = MakeShared<FLiveWidgetTestState>();
+	struct FPausedState
+	{
+		FString SentinelLabel;
+		FString SentinelContents;
+		FCortexCommandResult SnapTimeoutResult;
+		bool bCompleted = false;
+		double ResumeStartTime = 0.0;
+	};
+	TSharedRef<FPausedState> PState = MakeShared<FPausedState>();
+	PState->SentinelLabel = NewLabel(TEXT("paused_snap"));
+	State->Labels.Add(PState->SentinelLabel);
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, PState, SwitcherClass]()
+	{
+		UCortexUMGLiveWidgetTestWidget* Host = Cast<UCortexUMGLiveWidgetTestWidget>(
+			SpawnLiveWidget(*this, *State, UCortexUMGLiveWidgetTestWidget::StaticClass(), false));
+		if (Host == nullptr || Host->WidgetTree == nullptr)
+		{
+			AddError(TEXT("Failed to spawn host widget"));
+			return true;
+		}
+		UPanelWidget* RootPanel = Cast<UPanelWidget>(Host->WidgetTree->RootWidget);
+		UWidget* Switcher = Host->WidgetTree->ConstructWidget<UWidget>(SwitcherClass, TEXT("PausedSwitcher"));
+		if (RootPanel == nullptr || Switcher == nullptr)
+		{
+			AddError(TEXT("Failed to create CommonActivatableWidgetSwitcher"));
+			return true;
+		}
+		if (FNumericProperty* DurationProp = CastField<FNumericProperty>(SwitcherClass->FindPropertyByName(TEXT("TransitionDuration"))))
+		{
+			DurationProp->SetFloatingPointPropertyValue(DurationProp->ContainerPtrToValuePtr<void>(Switcher), 0.25f);
+		}
+		UTextBlock* PageA = Host->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("PageA"));
+		UTextBlock* PageB = Host->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("PageB"));
+		if (UPanelWidget* SwitcherPanel = Cast<UPanelWidget>(Switcher))
+		{
+			SwitcherPanel->AddChild(PageA);
+			SwitcherPanel->AddChild(PageB);
+		}
+		RootPanel->AddChild(Switcher);
+		Host->AddToViewport();
+		State->SlateHolds.Add(Host->TakeWidget());
+
+		// Take baseline snapshot before triggering transition, then record exact file bytes.
+		const FCortexCommandResult BaselineSnap = RunUMG(TEXT("umg.snapshot_live_widgets"),
+			MakeSnapshotParams(PState->SentinelLabel, LiveBaseClassName));
+		ExpectSuccess(*this, TEXT("sentinel snapshot captured"), BaselineSnap);
+		FFileHelper::LoadFileToString(PState->SentinelContents, *SnapshotFilePath(PState->SentinelLabel));
+
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().Tick();
+		}
+		if (UFunction* SetIdxFunc = SwitcherClass->FindFunctionByName(TEXT("SetActiveWidgetIndex")))
+		{
+			int32 TargetIndex = 1;
+			Switcher->ProcessEvent(SetIdxFunc, &TargetIndex);
+		}
+
+		if (GEditor != nullptr)
+		{
+			GEditor->SetPIEWorldsPaused(true);
+		}
+
+		FCortexCommandRouter Router;
+		Router.RegisterDomain(TEXT("umg"), TEXT("Cortex UMG"), TEXT("1.0.1"), MakeShared<FCortexUMGCommandHandler>());
+		TSharedPtr<FJsonObject> Params = MakeSnapshotParams(PState->SentinelLabel, LiveBaseClassName);
+		Params->SetBoolField(TEXT("wait_for_transitions"), true);
+		Params->SetNumberField(TEXT("transition_timeout"), 0.05);
+		const FCortexCommandResult Immediate = Router.Execute(
+			TEXT("umg.snapshot_live_widgets"),
+			Params,
+			[PState](FCortexCommandResult Deferred)
+			{
+				PState->SnapTimeoutResult = MoveTemp(Deferred);
+				PState->bCompleted = true;
+			});
+		if (!Immediate.bIsDeferred)
+		{
+			PState->SnapTimeoutResult = Immediate;
+			PState->bCompleted = true;
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PState]()
+	{
+		if (!PState->bCompleted)
+		{
+			return false;
+		}
+		TestFalse(TEXT("paused transition snapshot times out"), PState->SnapTimeoutResult.bSuccess);
+		TestEqual(TEXT("paused timeout error code is CONDITION_TIMEOUT"),
+			PState->SnapTimeoutResult.ErrorCode, CortexErrorCodes::ConditionTimeout);
+
+		// Unpause and wait briefly; sentinel snapshot must stay untouched.
+		if (GEditor != nullptr)
+		{
+			GEditor->SetPIEWorldsPaused(false);
+		}
+		PState->ResumeStartTime = FPlatformTime::Seconds();
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PState]()
+	{
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().Tick();
+		}
+		if ((FPlatformTime::Seconds() - PState->ResumeStartTime) < 0.35)
+		{
+			return false;
+		}
+		FString AfterResumeContents;
+		FFileHelper::LoadFileToString(AfterResumeContents, *SnapshotFilePath(PState->SentinelLabel));
+		TestEqual(TEXT("sentinel snapshot preserved after timeout + resume"),
+			AfterResumeContents, PState->SentinelContents);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		if (GEditor != nullptr)
+		{
+			GEditor->SetPIEWorldsPaused(false);
+		}
 		CleanupLiveWidgetTest(*State);
 		return true;
 	}));
