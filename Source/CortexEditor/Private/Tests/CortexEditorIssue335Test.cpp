@@ -200,6 +200,11 @@ namespace CortexEditorIssue335Test
 				const FVector2D Size = Geometry.GetLocalSize();
 				if (Size.X <= 1.0 || Size.Y <= 1.0)
 				{
+					// Slate can expose the game viewport before its first layout pass; wait a few frames.
+					if (++GeometryWaitFrames < 60)
+					{
+						return false;
+					}
 					Test->AddError(TEXT("The PIE viewport widget has no laid-out geometry"));
 					return true;
 				}
@@ -287,6 +292,7 @@ namespace CortexEditorIssue335Test
 		TSharedPtr<SWindow> CoverWindow;
 		FVector2D Target = FVector2D::ZeroVector;
 		int32 Phase = 0;
+		int32 GeometryWaitFrames = 0;
 	};
 
 	/** A mapped action whose only key is Escape must be refused by the same PlayWorld guard as inject_key. */

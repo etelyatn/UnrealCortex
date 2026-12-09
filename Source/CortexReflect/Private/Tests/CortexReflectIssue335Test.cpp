@@ -12,6 +12,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Character.h"
 #include "K2Node_VariableGet.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
@@ -273,14 +274,28 @@ bool FCortexReflectHierarchyUnloadedBlueprintsTest::RunTest(const FString& Param
 	{
 		return false;
 	}
+	// A Blueprint under an engine intermediary (ACharacter) is the common CommonUI/Actor case: the
+	// project-only walk prunes the engine parent, so the registry record must attach to the nearest
+	// emitted ancestor instead of being dropped.
+	UBlueprint* CharacterBlueprint = Fixture.MakeBlueprint(
+		TEXT("BP_Issue335HierarchyCharacter"), ACharacter::StaticClass());
+	if (!TestNotNull(TEXT("character hierarchy Blueprint created"), CharacterBlueprint))
+	{
+		return false;
+	}
 	const FString ExpectedAssetPath = Blueprint->GetPathName();
 	const FString ExpectedGeneratedClassPath = Blueprint->GeneratedClass->GetPathName();
+	const FString ExpectedCharacterAssetPath = CharacterBlueprint->GetPathName();
 	if (!TestTrue(TEXT("saved hierarchy Blueprint"), Fixture.SaveAsset(Blueprint)))
 	{
 		return false;
 	}
+	if (!TestTrue(TEXT("saved character hierarchy Blueprint"), Fixture.SaveAsset(CharacterBlueprint)))
+	{
+		return false;
+	}
 	Fixture.RegisterSavedFiles();
-	if (!TestTrue(TEXT("unloaded hierarchy Blueprint"), FFixture::Unload({Blueprint})))
+	if (!TestTrue(TEXT("unloaded hierarchy Blueprints"), FFixture::Unload({Blueprint, CharacterBlueprint})))
 	{
 		return false;
 	}
@@ -313,6 +328,13 @@ bool FCortexReflectHierarchyUnloadedBlueprintsTest::RunTest(const FString& Param
 	TestTrue(TEXT("the unloaded Blueprint child reports its loaded state"),
 		Node->TryGetBoolField(TEXT("loaded"), bLoaded));
 	TestFalse(TEXT("the unloaded Blueprint child reports loaded=false"), bLoaded);
+
+	const TSharedPtr<FJsonObject> CharacterNode = FindChildByAssetPath(Result.Data, ExpectedCharacterAssetPath);
+	TestNotNull(TEXT("an unloaded Blueprint under a pruned engine parent is listed"), CharacterNode.Get());
+	double Unplaced = -1.0;
+	TestTrue(TEXT("the hierarchy reports the unplaced count"),
+		Result.Data->TryGetNumberField(TEXT("unplaced_unloaded_blueprints"), Unplaced));
+	TestEqual(TEXT("no registry Blueprint is unplaced"), static_cast<int32>(Unplaced), 0);
 
 	TestFalse(TEXT("the unloaded tree filters skeleton/reinstanced classes"), HasForbiddenClassName(Result.Data));
 
