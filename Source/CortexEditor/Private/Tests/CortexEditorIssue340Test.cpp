@@ -211,6 +211,8 @@ namespace CortexEditorIssue340Test
 				ViewportWidget->GetCachedGeometry().GetLocalSize() * 0.5);
 
 			State->Items.Add(MakeShared<FString>(TEXT("Row")));
+			// The row delegate must not own the state: the state owns the list, and the cycle would outlive the test.
+			const TWeakPtr<FClickTestState> WeakState = State;
 			State->Window = SNew(SWindow)
 				.ScreenPosition(Center - FVector2D(150.0, 30.0))
 				.ClientSize(FVector2D(300.0, 60.0))
@@ -234,12 +236,15 @@ namespace CortexEditorIssue340Test
 							SNew(STextBlock).Text(FText::FromString(*Item))
 						];
 					})
-					.OnSelectionChanged_Lambda([InState = State](TSharedPtr<FString>, ESelectInfo::Type)
+					.OnSelectionChanged_Lambda([WeakState](TSharedPtr<FString>, ESelectInfo::Type)
 					{
-						InState->bSelected = true;
-						if (InState->bInsideExecute)
+						if (const TSharedPtr<FClickTestState> InState = WeakState.Pin())
 						{
-							InState->bSelectedDuringCall = true;
+							InState->bSelected = true;
+							if (InState->bInsideExecute)
+							{
+								InState->bSelectedDuringCall = true;
+							}
 						}
 					})
 				]);
@@ -398,6 +403,8 @@ namespace CortexEditorIssue340Test
 				FSlateApplication::Get().DestroyWindowImmediately(State->Window.ToSharedRef());
 				State->Window.Reset();
 			}
+			State->ListView.Reset();
+			State->Items.Reset();
 			return true;
 		}
 
@@ -531,7 +538,17 @@ namespace CortexEditorIssue340Test
 					MoveResult.Data->HasTypedField<EJson::Boolean>(TEXT("handled")));
 			}
 
-			// 4. A pixel outside the viewport is refused instead of being clamped onto the window.
+			// 4. A public click without a deferred callback (the core.batch_query shape) is refused, not half-run.
+			const TSharedPtr<FJsonObject> BatchClick = MakeShared<FJsonObject>();
+			BatchClick->SetStringField(TEXT("action"), TEXT("click"));
+			BatchClick->SetNumberField(TEXT("x"), ViewportGeometry.GetAbsolutePosition().X + 40.0);
+			BatchClick->SetNumberField(TEXT("y"), ViewportGeometry.GetAbsolutePosition().Y + 40.0);
+			const FCortexCommandResult BatchClickResult = Handler->Execute(TEXT("inject_mouse"), BatchClick);
+			Test->TestFalse(TEXT("a callback-less click is refused"), BatchClickResult.bSuccess);
+			Test->TestEqual(TEXT("the callback-less click refusal code"), BatchClickResult.ErrorCode,
+				CortexErrorCodes::InvalidOperation);
+
+			// 5. A pixel outside the viewport is refused instead of being clamped onto the window.
 			const TSharedPtr<FJsonObject> OutsideParams = MakeShared<FJsonObject>();
 			OutsideParams->SetStringField(TEXT("action"), TEXT("move"));
 			OutsideParams->SetStringField(TEXT("space"), TEXT("viewport"));

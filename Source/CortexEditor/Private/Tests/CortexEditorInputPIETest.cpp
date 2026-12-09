@@ -122,6 +122,65 @@ private:
 	TFunction<FCortexCommandResult()> Command;
 };
 
+class FCortexRunDeferredCommandAndExpectSuccess : public IAutomationLatentCommand
+{
+public:
+	FCortexRunDeferredCommandAndExpectSuccess(
+		FAutomationTestBase* InTest,
+		FString InLabel,
+		TFunction<FCortexCommandResult(FDeferredResponseCallback)> InCommand)
+		: Test(InTest)
+		, Label(MoveTemp(InLabel))
+		, Command(MoveTemp(InCommand))
+	{
+	}
+
+	virtual bool Update() override
+	{
+		if (bIssued)
+		{
+			if (bAnswered)
+			{
+				return true;
+			}
+			if (++FramesWaited > 180)
+			{
+				Test->AddError(FString::Printf(TEXT("%s never answered its deferred reply"), *Label));
+				return true;
+			}
+			return false;
+		}
+
+		bIssued = true;
+		const FCortexCommandResult Issued = Command(
+			[this](FCortexCommandResult CallbackResult)
+			{
+				bAnswered = true;
+				Test->TestTrue(*FString::Printf(TEXT("%s should succeed"), *Label), CallbackResult.bSuccess);
+				if (!CallbackResult.bSuccess)
+				{
+					Test->AddError(FString::Printf(TEXT("%s failed with %s: %s"),
+						*Label, *CallbackResult.ErrorCode, *CallbackResult.ErrorMessage));
+					return;
+				}
+				Test->TestTrue(*FString::Printf(TEXT("%s reports press_handled and release_handled"), *Label),
+					CallbackResult.Data.IsValid()
+					&& CallbackResult.Data->HasTypedField<EJson::Boolean>(TEXT("press_handled"))
+					&& CallbackResult.Data->HasTypedField<EJson::Boolean>(TEXT("release_handled")));
+			});
+		Test->TestTrue(*FString::Printf(TEXT("%s answers after its release tick"), *Label), Issued.bIsDeferred);
+		return false;
+	}
+
+private:
+	FAutomationTestBase* Test;
+	FString Label;
+	TFunction<FCortexCommandResult(FDeferredResponseCallback)> Command;
+	bool bIssued = false;
+	bool bAnswered = false;
+	int32 FramesWaited = 0;
+};
+
 /**
  * Shared state of the hover persistence test: the PIE viewport widget under the cursor, the
  * screen-space target at its center, the cursor before the injection and the command result.
@@ -426,9 +485,9 @@ bool FCortexEditorPIEInjectMouseClickTest::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEPlayingCommand(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
-	ADD_LATENT_AUTOMATION_COMMAND(FCortexRunEditorCommandAndExpectSuccess(this, TEXT("inject_mouse click"), [Handler, ParamsObj]()
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexRunDeferredCommandAndExpectSuccess(this, TEXT("inject_mouse click"), [Handler, ParamsObj](FDeferredResponseCallback Callback)
 	{
-		return Handler->Execute(TEXT("inject_mouse"), ParamsObj);
+		return Handler->Execute(TEXT("inject_mouse"), ParamsObj, MoveTemp(Callback));
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitForPIEStoppedCommand(this));

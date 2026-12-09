@@ -375,6 +375,32 @@ bool TryLocatePIEViewportPath(const FVector2D& ScreenPos, FWidgetPath& OutPath)
 	return OutPath.IsValid() && OutPath.ContainsWidget(Target.ViewportWidget.Get());
 }
 
+/**
+ * The pointer captor inside the PIE window, used for a release whose screen point left the viewport while the press
+ * was held: the widget that took the press still owns the capture, so the release must reach it.
+ */
+bool TryLocatePIECaptorPath(FWidgetPath& OutPath)
+{
+	FCortexPIEViewportTarget Target;
+	if (!FCortexEditorCursorOps::ResolvePIEViewportTarget(Target) || !Target.ViewportWidget.IsValid())
+	{
+		return false;
+	}
+	FSlateApplication& Slate = FSlateApplication::Get();
+	const TSharedPtr<FSlateUser> MouseUser = Slate.GetUser(Slate.GetUserIndexForMouse());
+	if (!MouseUser.IsValid() || !MouseUser->HasCapture(FSlateApplicationBase::CursorPointerIndex))
+	{
+		return false;
+	}
+	const FWidgetPath CaptorPath = MouseUser->GetCaptorPath(FSlateApplicationBase::CursorPointerIndex);
+	if (!CaptorPath.IsValid() || !CaptorPath.ContainsWidget(Target.ViewportWidget.Get()))
+	{
+		return false;
+	}
+	OutPath = CaptorPath;
+	return true;
+}
+
 /** The direct route promises not to move the real pointer; a widget reply that repositions it is undone. */
 struct FCortexDirectPointerCursorGuard
 {
@@ -402,7 +428,11 @@ bool DispatchDirectMouseButton(const FVector2D& ScreenPos, const FKey& Button, c
 	FWidgetPath Path;
 	if (!TryLocatePIEViewportPath(ScreenPos, Path))
 	{
-		return false;
+		// A held press keeps the capture even if its point left the viewport (window moved, layout changed).
+		if (EventType != IE_Released || !TryLocatePIECaptorPath(Path))
+		{
+			return false;
+		}
 	}
 	FSlateApplication& Slate = FSlateApplication::Get();
 	TSet<FKey> PressedButtons;
@@ -934,7 +964,8 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 	TSharedPtr<FCortexEditorPIEState> PIEState,
 	const TSharedPtr<FJsonObject>& Params,
-	FDeferredResponseCallback DeferredCallback)
+	FDeferredResponseCallback DeferredCallback,
+	bool bSequenceStep)
 {
 	FString Action;
 	if (!Params.IsValid() || !Params->TryGetStringField(TEXT("action"), Action) || Action.IsEmpty())
@@ -1072,6 +1103,14 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 
 	if (Action == TEXT("click"))
 	{
+		if (!DeferredCallback && !bSequenceStep)
+		{
+			// Only a sequence step may answer before the release; a public caller (including core.batch_query,
+			// which runs subcommands without a deferred callback) must get the split result or a refusal.
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidOperation,
+				TEXT("inject_mouse click answers after its release and cannot run inside core.batch_query; call it directly, or use an inject_input_sequence click step"));
+		}
 		const FKey Button = ResolveMouseButton(ButtonString);
 		const bool bDirectRoute = TargetMode == TEXT("pie_window");
 		bool bPressHandled = false;
@@ -1098,7 +1137,9 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		FCortexEditorCursorOps::WritePIEHoverDiagnostics(
 			Data, FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(ScreenPos));
 
-		const float DelaySeconds = static_cast<float>(HoldMs / 1000.0);
+		// FTSTicker executes tickers that become due inside the tick that added them, so a zero hold would put the
+		// release in the press's own tick. 1 ms keeps the release in the next tick, which the sequence depends on.
+		const float DelaySeconds = static_cast<float>(FMath::Max(HoldMs, 1.0) / 1000.0);
 		if (!DeferredCallback)
 		{
 			// A sequence step answers at once; its release still lands on a later tick.
@@ -1733,7 +1774,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 					}
 					else if (StepKind == TEXT("mouse"))
 					{
-						StepResult = FCortexEditorInputOps::InjectMouse(ActivePIEState, StepObj);
+						StepResult = FCortexEditorInputOps::InjectMouse(ActivePIEState, StepObj, nullptr, /*bSequenceStep=*/true);
 					}
 					else
 					{
