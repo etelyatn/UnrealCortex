@@ -193,10 +193,10 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 			.Required(TEXT("x"), TEXT("number"), TEXT("PIE viewport pixel X, 0 <= x < viewport width; not DPI-scaled"))
 			.Required(TEXT("y"), TEXT("number"), TEXT("PIE viewport pixel Y, 0 <= y < viewport height; not DPI-scaled"))
 			.StrictParams(),
-		FCortexCommandInfo{ TEXT("inject_input_action"), TEXT("Inject Enhanced Input into active PIE. delivery=inject (default) supplies one frame of action value; delivery=mapped_keys synthesizes a tap of every key currently mapped to the action, which is what CommonUI action bindings listen to (plain action injection does not drive them)") }
+		FCortexCommandInfo{ TEXT("inject_input_action"), TEXT("Inject Enhanced Input into active PIE. delivery=inject (default) supplies one frame of action value; delivery=mapped_keys presses one selected key currently mapped to the action (keyboard preferred), which is what CommonUI action bindings listen to (plain action injection does not drive them)") }
 			.Required(TEXT("action_name"), TEXT("string"), TEXT("Input action: object path (/Game/Input/IA_Jump.IA_Jump), package path (/Game/Input/IA_Jump), or the name of a loaded action"))
 			.Optional(TEXT("value"), TEXT("any"), TEXT("Number or x/y/z numeric object; action type determines axes; defaults to 1 (delivery=inject)"))
-			.Optional(TEXT("delivery"), TEXT("string"), TEXT("inject (default: one frame of Enhanced Input) or mapped_keys (tap the keys currently mapped to the action; drives CommonUI action bindings)"))
+			.Optional(TEXT("delivery"), TEXT("string"), TEXT("inject (default: one frame of Enhanced Input) or mapped_keys (press one selected key currently mapped to the action; drives CommonUI action bindings)"))
 			.Optional(TEXT("duration_ms"), TEXT("number"), TEXT("Press duration for delivery=mapped_keys in milliseconds (default 100)"))
 			.Optional(TEXT("allow_editor_shortcut"), TEXT("boolean"), TEXT("Allow a mapped key whose chord executes a PlayWorld editor command (default false refuses the delivery)")),
 		FCortexCommandInfo{ TEXT("inject_input_continuous"), TEXT("Start, update, or stop session-owned Enhanced Input in active PIE") }

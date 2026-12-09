@@ -460,6 +460,69 @@ FCortexCommandResult ResolveEnhancedInputTarget(
 	return FCortexCommandRouter::Success(nullptr);
 }
 
+/** The one mapped key a mapped_keys action step presses; enforces the PlayWorld guard before dispatch. */
+FCortexCommandResult ResolveMappedKeyForAction(
+	const FString& ActionName,
+	const bool bAllowEditorShortcut,
+	FKey& OutKey,
+	TArray<FKey>& OutMappedKeys)
+{
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = nullptr;
+	UInputAction* Action = nullptr;
+	const FCortexCommandResult TargetResult = ResolveEnhancedInputTarget(ActionName, Subsystem, Action);
+	if (!TargetResult.bSuccess)
+	{
+		return TargetResult;
+	}
+
+	OutMappedKeys.Reset();
+	for (const FKey& MappedKey : Subsystem->QueryKeysMappedToAction(Action))
+	{
+		if (MappedKey.IsValid())
+		{
+			OutMappedKeys.AddUnique(MappedKey);
+		}
+	}
+	if (OutMappedKeys.Num() == 0)
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			FString::Printf(
+				TEXT("No keys are currently mapped to action %s; delivery=mapped_keys needs an active key mapping (use inject_key otherwise)"),
+				*ActionName));
+	}
+	OutMappedKeys.Sort([](const FKey& Left, const FKey& Right)
+	{
+		return Left.ToString() < Right.ToString();
+	});
+
+	// One key is enough to drive the binding; pressing every mapped key would trigger CommonUI
+	// once per key and can flip the input type through a gamepad key. Prefer a keyboard key.
+	OutKey = OutMappedKeys[0];
+	for (const FKey& Candidate : OutMappedKeys)
+	{
+		if (!Candidate.IsGamepadKey() && !Candidate.IsMouseButton())
+		{
+			OutKey = Candidate;
+			break;
+		}
+	}
+
+	if (!bAllowEditorShortcut)
+	{
+		FString EditorShortcut;
+		if (IsPlayWorldShortcut(OutKey, EditorShortcut))
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidOperation,
+				FString::Printf(
+					TEXT("Action %s is mapped to key %s, which is bound to the editor's PlayWorld.%s shortcut and would alter the PIE session; pass allow_editor_shortcut=true to dispatch it anyway"),
+					*ActionName, *OutKey.ToString(), *EditorShortcut));
+		}
+	}
+	return FCortexCommandRouter::Success(nullptr);
+}
+
 /**
  * Strict field accessors. The JSON `TryGet*Field` helpers coerce between types (e.g. the numeric
  * string "50" becomes a number, a number becomes a string), which would silently accept malformed
@@ -993,60 +1056,15 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputAction(
 
 	if (Delivery == TEXT("mapped_keys"))
 	{
-		UEnhancedInputLocalPlayerSubsystem* Subsystem = nullptr;
-		UInputAction* Action = nullptr;
-		const FCortexCommandResult TargetResult = ResolveEnhancedInputTarget(ActionName, Subsystem, Action);
-		if (!TargetResult.bSuccess)
-		{
-			return TargetResult;
-		}
-		// Same query CommonUI uses for enhanced-action bindings: the keys currently mapped to the action.
-		TArray<FKey> MappedKeys;
-		for (const FKey& MappedKey : Subsystem->QueryKeysMappedToAction(Action))
-		{
-			if (MappedKey.IsValid())
-			{
-				MappedKeys.AddUnique(MappedKey);
-			}
-		}
-		if (MappedKeys.Num() == 0)
-		{
-			return FCortexCommandRouter::Error(
-				CortexErrorCodes::InvalidOperation,
-				FString::Printf(
-					TEXT("No keys are currently mapped to action %s; delivery=mapped_keys needs an active key mapping (use inject_key otherwise)"),
-					*ActionName));
-		}
-		MappedKeys.Sort([](const FKey& Left, const FKey& Right)
-		{
-			return Left.ToString() < Right.ToString();
-		});
-
-		// One key is enough to drive the binding; pressing every mapped key would trigger CommonUI
-		// once per key and can flip the input type through a gamepad key. Prefer a keyboard key.
-		FKey SelectedKey = MappedKeys[0];
-		for (const FKey& Candidate : MappedKeys)
-		{
-			if (!Candidate.IsGamepadKey() && !Candidate.IsMouseButton())
-			{
-				SelectedKey = Candidate;
-				break;
-			}
-		}
-
 		bool bAllowEditorShortcut = false;
 		Params->TryGetBoolField(TEXT("allow_editor_shortcut"), bAllowEditorShortcut);
-		if (!bAllowEditorShortcut)
+		FKey SelectedKey;
+		TArray<FKey> MappedKeys;
+		const FCortexCommandResult ResolveResult = ResolveMappedKeyForAction(
+			ActionName, bAllowEditorShortcut, SelectedKey, MappedKeys);
+		if (!ResolveResult.bSuccess)
 		{
-			FString EditorShortcut;
-			if (IsPlayWorldShortcut(SelectedKey, EditorShortcut))
-			{
-				return FCortexCommandRouter::Error(
-					CortexErrorCodes::InvalidOperation,
-					FString::Printf(
-						TEXT("Action %s is mapped to key %s, which is bound to the editor's PlayWorld.%s shortcut and would alter the PIE session; pass allow_editor_shortcut=true to dispatch it anyway"),
-						*ActionName, *SelectedKey.ToString(), *EditorShortcut));
-			}
+			return ResolveResult;
 		}
 
 		double DurationMs = 100.0;
@@ -1458,6 +1476,47 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 	if (!Context.bSuccess)
 	{
 		return Context;
+	}
+
+	// mapped_keys action steps resolve their selected key before any step runs, so an earlier
+	// press cannot be left held by a shortcut refusal at runtime.
+	for (int32 StepIndex = 0; StepIndex < ValidatedSteps.Num(); ++StepIndex)
+	{
+		const FCortexValidatedSequenceStep& Step = ValidatedSteps[StepIndex];
+		if (Step.Kind != TEXT("action"))
+		{
+			continue;
+		}
+		FString Delivery = TEXT("inject");
+		if (Step.Step->HasField(TEXT("delivery"))
+			&& (!TryGetStrictStringField(Step.Step, TEXT("delivery"), Delivery)
+				|| (Delivery != TEXT("inject") && Delivery != TEXT("mapped_keys"))))
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("steps[%d].delivery must be inject or mapped_keys"), StepIndex));
+		}
+		if (Delivery != TEXT("mapped_keys"))
+		{
+			continue;
+		}
+		FString ActionName;
+		if (!TryGetStrictStringField(Step.Step, TEXT("action_name"), ActionName))
+		{
+			continue;
+		}
+		bool bAllowEditorShortcut = false;
+		Step.Step->TryGetBoolField(TEXT("allow_editor_shortcut"), bAllowEditorShortcut);
+		FKey SelectedKey;
+		TArray<FKey> MappedKeys;
+		const FCortexCommandResult KeyResult = ResolveMappedKeyForAction(
+			ActionName, bAllowEditorShortcut, SelectedKey, MappedKeys);
+		if (!KeyResult.bSuccess)
+		{
+			return FCortexCommandRouter::Error(
+				KeyResult.ErrorCode,
+				FString::Printf(TEXT("steps[%d]: %s"), StepIndex, *KeyResult.ErrorMessage));
+		}
 	}
 
 	const int32 TotalSteps = ValidatedSteps.Num();

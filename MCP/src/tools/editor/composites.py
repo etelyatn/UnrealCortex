@@ -516,6 +516,9 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
             - `steps_executed`
             - `total_duration_ms` (scheduled max step time)
             - `actual_duration_ms` (wall-clock elapsed time)
+            A refused step ends the sequence with that step's error; later steps do not run. PlayWorld
+            shortcuts are checked before any step runs, so an earlier press cannot be left held by a
+            shortcut refusal.
             On cancellation, command may return `OperationCancelled`.
 
         Example:

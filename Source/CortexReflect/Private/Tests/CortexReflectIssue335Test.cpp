@@ -283,6 +283,12 @@ bool FCortexReflectHierarchyUnloadedBlueprintsTest::RunTest(const FString& Param
 	{
 		return false;
 	}
+	UBlueprint* GrandchildBlueprint = Fixture.MakeBlueprint(
+		TEXT("BP_Issue335HierarchyGrandchild"), CharacterBlueprint->GeneratedClass);
+	if (!TestNotNull(TEXT("grandchild hierarchy Blueprint created"), GrandchildBlueprint))
+	{
+		return false;
+	}
 	const FString ExpectedAssetPath = Blueprint->GetPathName();
 	const FString ExpectedGeneratedClassPath = Blueprint->GeneratedClass->GetPathName();
 	const FString ExpectedCharacterAssetPath = CharacterBlueprint->GetPathName();
@@ -294,8 +300,12 @@ bool FCortexReflectHierarchyUnloadedBlueprintsTest::RunTest(const FString& Param
 	{
 		return false;
 	}
+	if (!TestTrue(TEXT("saved grandchild hierarchy Blueprint"), Fixture.SaveAsset(GrandchildBlueprint)))
+	{
+		return false;
+	}
 	Fixture.RegisterSavedFiles();
-	if (!TestTrue(TEXT("unloaded hierarchy Blueprints"), FFixture::Unload({Blueprint, CharacterBlueprint})))
+	if (!TestTrue(TEXT("unloaded hierarchy Blueprints"), FFixture::Unload({Blueprint, CharacterBlueprint, GrandchildBlueprint})))
 	{
 		return false;
 	}
@@ -335,6 +345,8 @@ bool FCortexReflectHierarchyUnloadedBlueprintsTest::RunTest(const FString& Param
 	TestTrue(TEXT("the hierarchy reports the unplaced count"),
 		Result.Data->TryGetNumberField(TEXT("unplaced_unloaded_blueprints"), Unplaced));
 	TestEqual(TEXT("no registry Blueprint is unplaced"), static_cast<int32>(Unplaced), 0);
+	bool bDepthTruncated = false;
+	TestTrue(TEXT("depth reports truncation"), Result.Data->TryGetBoolField(TEXT("truncated"), bDepthTruncated) && bDepthTruncated);
 
 	TestFalse(TEXT("the unloaded tree filters skeleton/reinstanced classes"), HasForbiddenClassName(Result.Data));
 

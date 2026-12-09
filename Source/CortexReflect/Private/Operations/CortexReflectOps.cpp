@@ -114,6 +114,7 @@ struct FCortexHierarchyRegistryMaps
 {
 	TMap<FString, TArray<FCortexHierarchyRegistryRecord>> ChildrenByParent;
 	TMap<FString, FString> ParentByClassPath;
+	TMap<FString, bool> ProjectByClassPath;
 	bool bAvailable = false;
 };
 
@@ -187,6 +188,7 @@ FCortexHierarchyRegistryMaps BuildHierarchyRegistryMaps(UClass* Root)
 		Record.Name = FString(Prefix) + GeneratedName;
 		Record.bProject = IsPackageUnderProjectDir(Record.PackageName);
 		Maps.ParentByClassPath.Add(Record.GeneratedClassPath, Record.ParentClassPath);
+		Maps.ProjectByClassPath.Add(Record.GeneratedClassPath, Record.bProject);
 		AddedClassPaths.Add(ClassPaths.GeneratedClassPath);
 	}
 
@@ -408,6 +410,46 @@ void AttachUnplacedRegistryRecords(
 	TMap<FString, FCortexHierarchyNodeEntry> Nodes;
 	CollectHierarchyNodeEntries(RootNode, 0, Nodes);
 
+	const auto ResolveEmittedAncestor = [&](const FString& ParentPath, bool bWaitForEligibleParent, bool& bOutWaitOnParent, FString& OutAncestor) -> bool
+	{
+		bOutWaitOnParent = false;
+		OutAncestor.Reset();
+		FString Probe = ParentPath;
+		for (int32 Guard = 0; Guard < 64 && !Probe.IsEmpty(); ++Guard)
+		{
+			if (Nodes.Contains(Probe))
+			{
+				OutAncestor = Probe;
+				return true;
+			}
+			if (const FString* RegistryParent = Registry.ParentByClassPath.Find(Probe))
+			{
+				// A filtered parent (engine Blueprint under include_engine=false) is transparent; an
+				// eligible parent that is not emitted yet must be attached before this child.
+				const bool bEligibleParent = bIncludeEngine || Registry.ProjectByClassPath.FindRef(Probe);
+				if (bWaitForEligibleParent && bEligibleParent && !EmittedClassPaths.Contains(Probe))
+				{
+					bOutWaitOnParent = true;
+					return false;
+				}
+				Probe = *RegistryParent;
+				continue;
+			}
+			UClass* ProbeClass = FindObject<UClass>(nullptr, *Probe);
+			if (ProbeClass == nullptr)
+			{
+				break;
+			}
+			UClass* SuperClass = ProbeClass->GetSuperClass();
+			if (SuperClass == nullptr)
+			{
+				break;
+			}
+			Probe = SuperClass->GetClassPathName().ToString();
+		}
+		return false;
+	};
+
 	bool bAttachedAny = true;
 	while (bAttachedAny)
 	{
@@ -425,45 +467,9 @@ void AttachUnplacedRegistryRecords(
 					continue;
 				}
 
+				bool bWaitOnParent = false;
 				FString AncestorPath;
-				if (Registry.ParentByClassPath.Contains(Record.ParentClassPath))
-				{
-					if (!EmittedClassPaths.Contains(Record.ParentClassPath))
-					{
-						continue;
-					}
-					AncestorPath = Record.ParentClassPath;
-				}
-				else
-				{
-					FString Probe = Record.ParentClassPath;
-					for (int32 Guard = 0; Guard < 64 && !Probe.IsEmpty(); ++Guard)
-					{
-						if (Nodes.Contains(Probe))
-						{
-							AncestorPath = Probe;
-							break;
-						}
-						if (const FString* RegistryParent = Registry.ParentByClassPath.Find(Probe))
-						{
-							Probe = *RegistryParent;
-							continue;
-						}
-						UClass* ProbeClass = FindObject<UClass>(nullptr, *Probe);
-						if (ProbeClass == nullptr)
-						{
-							break;
-						}
-						UClass* SuperClass = ProbeClass->GetSuperClass();
-						if (SuperClass == nullptr)
-						{
-							break;
-						}
-						Probe = SuperClass->GetClassPathName().ToString();
-					}
-				}
-
-				if (AncestorPath.IsEmpty())
+				if (!ResolveEmittedAncestor(Record.ParentClassPath, true, bWaitOnParent, AncestorPath))
 				{
 					continue;
 				}
@@ -517,8 +523,16 @@ void AttachUnplacedRegistryRecords(
 	{
 		for (const FCortexHierarchyRegistryRecord& Record : Pair.Value)
 		{
-			if (!EmittedClassPaths.Contains(Record.GeneratedClassPath)
-				&& (bIncludeEngine || Record.bProject))
+			if (EmittedClassPaths.Contains(Record.GeneratedClassPath)
+				|| (!bIncludeEngine && !Record.bProject))
+			{
+				continue;
+			}
+			// A record cut by depth or by the result budget still has an emitted ancestor; only a
+			// record whose parent chain cannot reach the tree is genuinely unplaced.
+			bool bWaitOnParent = false;
+			FString UnusedAncestor;
+			if (!ResolveEmittedAncestor(Record.ParentClassPath, false, bWaitOnParent, UnusedAncestor))
 			{
 				++OutUnplaced;
 			}
