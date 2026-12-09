@@ -1036,6 +1036,17 @@ FCortexCommandResult FCortexGraphNodeOps::SearchNodes(const TSharedPtr<FJsonObje
 	Params->TryGetStringField(TEXT("node_class"), NodeClass);
 	Params->TryGetStringField(TEXT("function_name"), FunctionName);
 	Params->TryGetStringField(TEXT("display_name"), DisplayName);
+	// query is the free-text spelling of the display-name substring filter.
+	if (Params->HasField(TEXT("query")))
+	{
+		if (Params->HasField(TEXT("display_name")))
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				TEXT("query is an alias of display_name: pass one of them"));
+		}
+		Params->TryGetStringField(TEXT("query"), DisplayName);
+	}
 
 	FCortexCommandResult LoadError;
 	UBlueprint* Blueprint = LoadBlueprint(AssetPath, LoadError);
