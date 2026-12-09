@@ -2,6 +2,7 @@
 #include "CortexCoreModule.h"
 #include "ICortexCommandRegistry.h"
 #include "CortexUMGCommandHandler.h"
+#include "Operations/CortexUMGLiveWidgetOps.h"
 
 DEFINE_LOG_CATEGORY(LogCortexUMG);
 
@@ -25,6 +26,7 @@ void FCortexUMGModule::StartupModule()
 
 void FCortexUMGModule::ShutdownModule()
 {
+    FCortexUMGLiveWidgetOps::Shutdown();
     UE_LOG(LogCortexUMG, Log, TEXT("CortexUMG module shutting down"));
 }
 

@@ -1,5 +1,6 @@
 #include "Misc/AutomationTest.h"
 #include "CortexBPCommandHandler.h"
+#include "CortexBPComponentTestTypes.h"
 #include "CortexCommandRouter.h"
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
@@ -663,6 +664,158 @@ bool FCortexBPComponentDefaultsInheritedTemplateRejectedTest::RunTest(const FStr
 	TestFalse(TEXT("inherited/native component template is rejected"), Result.bSuccess);
 	TestEqual(TEXT("inherited rejection uses component error"), Result.ErrorCode, CortexErrorCodes::ComponentNotFound);
 	TestTrue(TEXT("inherited rejection is actionable"), Result.ErrorMessage.Contains(TEXT("owned SCS")));
+	TestTrue(TEXT("native subobject hint names StaticMeshComponent property"),
+		Result.ErrorMessage.Contains(TEXT("StaticMeshComponent")));
+	TestTrue(TEXT("native subobject hint points to set_class_defaults"),
+		Result.ErrorMessage.Contains(TEXT("set_class_defaults")));
+
+	// 2. Native component targeted by its property name also guides to set_class_defaults
+	TSharedPtr<FJsonObject> PropNameParams = MakeShared<FJsonObject>();
+	PropNameParams->SetStringField(TEXT("asset_path"), AssetPath);
+	PropNameParams->SetStringField(TEXT("component_name"), TEXT("StaticMeshComponent"));
+	PropNameParams->SetObjectField(TEXT("properties"), Properties);
+	const FCortexCommandResult PropNameResult = Handler.Execute(TEXT("set_component_defaults"), PropNameParams);
+	TestFalse(TEXT("native property name rejected"), PropNameResult.bSuccess);
+	TestEqual(TEXT("native property name error code"), PropNameResult.ErrorCode, CortexErrorCodes::ComponentNotFound);
+	TestTrue(TEXT("native property name hint points to set_class_defaults"),
+		PropNameResult.ErrorMessage.Contains(TEXT("set_class_defaults")));
+	TestTrue(TEXT("native property name hint includes StaticMeshComponent."),
+		PropNameResult.ErrorMessage.Contains(TEXT("StaticMeshComponent.")));
+
+	// 3. Fingerprint-guarded preflight path returns the same actionable hint
+	TSharedPtr<FJsonObject> InfoParams = MakeShared<FJsonObject>();
+	InfoParams->SetStringField(TEXT("asset_path"), AssetPath);
+	const FCortexCommandResult Info = Handler.Execute(TEXT("get_info"), InfoParams);
+	if (TestTrue(TEXT("get_info succeeds"), Info.bSuccess && Info.Data.IsValid()))
+	{
+		const TSharedPtr<FJsonObject>* Fingerprint = nullptr;
+		if (Info.Data->TryGetObjectField(TEXT("fingerprint"), Fingerprint) && Fingerprint != nullptr)
+		{
+			TSharedPtr<FJsonObject> GuardedParams = MakeShared<FJsonObject>();
+			GuardedParams->SetStringField(TEXT("asset_path"), AssetPath);
+			GuardedParams->SetStringField(TEXT("component_name"), TEXT("StaticMeshComponent0"));
+			GuardedParams->SetObjectField(TEXT("properties"), Properties);
+			GuardedParams->SetObjectField(TEXT("expected_fingerprint"), *Fingerprint);
+			const FCortexCommandResult GuardedResult = Handler.Execute(TEXT("set_component_defaults"), GuardedParams);
+			TestFalse(TEXT("guarded native rejection fails"), GuardedResult.bSuccess);
+			TestEqual(TEXT("guarded native rejection code"), GuardedResult.ErrorCode, CortexErrorCodes::ComponentNotFound);
+			TestTrue(TEXT("guarded native rejection points to set_class_defaults"),
+				GuardedResult.ErrorMessage.Contains(TEXT("set_class_defaults")));
+		}
+	}
+
+	// 4. Inherited SCS component from parent Blueprint points to owning parent Blueprint
+	const FString ParentName = FString::Printf(TEXT("BP_ParentSCS_%s"), *UniqueSuffix);
+	const FString ParentPath = FString::Printf(TEXT("%s/%s"), *Dir, *ParentName);
+	const FString ChildName = FString::Printf(TEXT("BP_ChildSCS_%s"), *UniqueSuffix);
+	const FString ChildPath = FString::Printf(TEXT("%s/%s"), *Dir, *ChildName);
+	CortexBPComponentDefaultsTest::FScopedBlueprintCleanup ParentCleanup(ParentPath);
+	CortexBPComponentDefaultsTest::FScopedBlueprintCleanup ChildCleanup(ChildPath);
+
+	TSharedPtr<FJsonObject> CreateParent = MakeShared<FJsonObject>();
+	CreateParent->SetStringField(TEXT("name"), ParentName);
+	CreateParent->SetStringField(TEXT("path"), Dir);
+	CreateParent->SetStringField(TEXT("type"), TEXT("Actor"));
+	if (TestTrue(TEXT("create parent BP"), Handler.Execute(TEXT("create"), CreateParent).bSuccess))
+	{
+		TSharedPtr<FJsonObject> AddComp = MakeShared<FJsonObject>();
+		AddComp->SetStringField(TEXT("asset_path"), ParentPath);
+		AddComp->SetStringField(TEXT("component_class"), TEXT("StaticMeshComponent"));
+		AddComp->SetStringField(TEXT("component_name"), TEXT("InheritedMesh"));
+		TestTrue(TEXT("add parent SCS component"), Handler.Execute(TEXT("add_scs_component"), AddComp).bSuccess);
+		TSharedPtr<FJsonObject> CompileParent = MakeShared<FJsonObject>();
+		CompileParent->SetStringField(TEXT("asset_path"), ParentPath);
+		TestTrue(TEXT("compile parent BP"), Handler.Execute(TEXT("compile"), CompileParent).bSuccess);
+
+		TSharedPtr<FJsonObject> CreateChild = MakeShared<FJsonObject>();
+		CreateChild->SetStringField(TEXT("name"), ChildName);
+		CreateChild->SetStringField(TEXT("path"), Dir);
+		CreateChild->SetStringField(TEXT("type"), TEXT("Actor"));
+		CreateChild->SetStringField(TEXT("parent_class"), FString::Printf(TEXT("%s.%s_C"), *ParentPath, *ParentName));
+		if (TestTrue(TEXT("create child BP"), Handler.Execute(TEXT("create"), CreateChild).bSuccess))
+		{
+			TSharedPtr<FJsonObject> InheritedParams = MakeShared<FJsonObject>();
+			InheritedParams->SetStringField(TEXT("asset_path"), ChildPath);
+			InheritedParams->SetStringField(TEXT("component_name"), TEXT("InheritedMesh"));
+			InheritedParams->SetObjectField(TEXT("properties"), Properties);
+			const FCortexCommandResult InheritedResult = Handler.Execute(TEXT("set_component_defaults"), InheritedParams);
+			TestFalse(TEXT("inherited SCS rejected on child"), InheritedResult.bSuccess);
+			TestEqual(TEXT("inherited SCS error code"), InheritedResult.ErrorCode, CortexErrorCodes::ComponentNotFound);
+			TestTrue(TEXT("inherited SCS hint names parent BP"),
+				InheritedResult.ErrorMessage.Contains(ParentPath));
+			TestTrue(TEXT("inherited SCS hint preserves owned SCS phrasing"),
+				InheritedResult.ErrorMessage.Contains(TEXT("owned SCS")));
+		}
+	}
+
+	// 5. Unknown component name keeps generic message without claiming native/inherited
+	TSharedPtr<FJsonObject> UnknownParams = MakeShared<FJsonObject>();
+	UnknownParams->SetStringField(TEXT("asset_path"), AssetPath);
+	UnknownParams->SetStringField(TEXT("component_name"), TEXT("TotallyMissingComp_330"));
+	UnknownParams->SetObjectField(TEXT("properties"), Properties);
+	const FCortexCommandResult UnknownResult = Handler.Execute(TEXT("set_component_defaults"), UnknownParams);
+	TestFalse(TEXT("unknown component rejected"), UnknownResult.bSuccess);
+	TestEqual(TEXT("unknown component code"), UnknownResult.ErrorCode, CortexErrorCodes::ComponentNotFound);
+	TestFalse(TEXT("unknown component does not claim set_class_defaults route"),
+		UnknownResult.ErrorMessage.Contains(TEXT("set_class_defaults")));
+
+	// 6. Weak component alias does not shadow hard FObjectProperty recommendation
+	const FString AliasName = FString::Printf(TEXT("BP_WeakAlias_%s"), *UniqueSuffix);
+	const FString AliasPath = FString::Printf(TEXT("%s/%s"), *Dir, *AliasName);
+	CortexBPComponentDefaultsTest::FScopedBlueprintCleanup AliasCleanup(AliasPath);
+	TSharedPtr<FJsonObject> CreateAlias = MakeShared<FJsonObject>();
+	CreateAlias->SetStringField(TEXT("name"), AliasName);
+	CreateAlias->SetStringField(TEXT("path"), Dir);
+	CreateAlias->SetStringField(TEXT("type"), TEXT("Actor"));
+	CreateAlias->SetStringField(TEXT("parent_class"), ACortexBPWeakComponentAliasActor::StaticClass()->GetPathName());
+	if (TestTrue(TEXT("create weak-alias child BP"), Handler.Execute(TEXT("create"), CreateAlias).bSuccess))
+	{
+		TSharedPtr<FJsonObject> SubobjParams = MakeShared<FJsonObject>();
+		SubobjParams->SetStringField(TEXT("asset_path"), AliasPath);
+		SubobjParams->SetStringField(TEXT("component_name"), TEXT("SharedMeshSubobject"));
+		SubobjParams->SetObjectField(TEXT("properties"), Properties);
+		const FCortexCommandResult SubobjRes = Handler.Execute(TEXT("set_component_defaults"), SubobjParams);
+		TestFalse(TEXT("weak-alias subobject lookup rejected"), SubobjRes.bSuccess);
+		TestEqual(TEXT("weak-alias subobject error code"), SubobjRes.ErrorCode, CortexErrorCodes::ComponentNotFound);
+		TestTrue(TEXT("subobject guidance recommends traversable HardMeshComponent"),
+			SubobjRes.ErrorMessage.Contains(TEXT("HardMeshComponent.")));
+		TestFalse(TEXT("subobject guidance never recommends the weak alias"),
+			SubobjRes.ErrorMessage.Contains(TEXT("AliasWeakMeshComponent.<Field>")));
+
+		TSharedPtr<FJsonObject> WeakPropParams = MakeShared<FJsonObject>();
+		WeakPropParams->SetStringField(TEXT("asset_path"), AliasPath);
+		WeakPropParams->SetStringField(TEXT("component_name"), TEXT("AliasWeakMeshComponent"));
+		WeakPropParams->SetObjectField(TEXT("properties"), Properties);
+		const FCortexCommandResult WeakPropRes = Handler.Execute(TEXT("set_component_defaults"), WeakPropParams);
+		TestFalse(TEXT("weak property lookup rejected"), WeakPropRes.bSuccess);
+		TestEqual(TEXT("weak property error code"), WeakPropRes.ErrorCode, CortexErrorCodes::ComponentNotFound);
+		TestFalse(TEXT("weak property never recommends AliasWeakMeshComponent.<Field>"),
+			WeakPropRes.ErrorMessage.Contains(TEXT("AliasWeakMeshComponent.<Field>")));
+	}
+
+	// 7. A UObject-typed property that holds a component default subobject is traversable, so guidance
+	//    must still name it in both the exact-name and the CDO-subobject-name scans.
+	const FString ObjectTypedName = FString::Printf(TEXT("BP_ObjectTyped_%s"), *UniqueSuffix);
+	const FString ObjectTypedPath = FString::Printf(TEXT("%s/%s"), *Dir, *ObjectTypedName);
+	CortexBPComponentDefaultsTest::FScopedBlueprintCleanup ObjectTypedCleanup(ObjectTypedPath);
+	TSharedPtr<FJsonObject> CreateObjectTyped = MakeShared<FJsonObject>();
+	CreateObjectTyped->SetStringField(TEXT("name"), ObjectTypedName);
+	CreateObjectTyped->SetStringField(TEXT("path"), Dir);
+	CreateObjectTyped->SetStringField(TEXT("type"), TEXT("Actor"));
+	CreateObjectTyped->SetStringField(TEXT("parent_class"), ACortexBPObjectTypedComponentActor::StaticClass()->GetPathName());
+	if (TestTrue(TEXT("create object-typed child BP"), Handler.Execute(TEXT("create"), CreateObjectTyped).bSuccess))
+	{
+		TSharedPtr<FJsonObject> ByPropertyParams = MakeShared<FJsonObject>();
+		ByPropertyParams->SetStringField(TEXT("asset_path"), ObjectTypedPath);
+		ByPropertyParams->SetStringField(TEXT("component_name"), TEXT("ObjectTypedComponent"));
+		ByPropertyParams->SetObjectField(TEXT("properties"), Properties);
+		const FCortexCommandResult ByPropertyRes = Handler.Execute(TEXT("set_component_defaults"), ByPropertyParams);
+		TestFalse(TEXT("object-typed property lookup rejected"), ByPropertyRes.bSuccess);
+		TestTrue(TEXT("object-typed property guidance names the traversable path"),
+			ByPropertyRes.ErrorMessage.Contains(TEXT("ObjectTypedComponent.<Field>")));
+		TestFalse(TEXT("object-typed property guidance never claims a missing exposed property"),
+			ByPropertyRes.ErrorMessage.Contains(TEXT("without an exposed component property")));
+	}
 
 	return true;
 }

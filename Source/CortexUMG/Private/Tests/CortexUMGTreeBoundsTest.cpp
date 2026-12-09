@@ -634,6 +634,57 @@ bool FCortexUMGTreeBoundsOversizedCombinedReadTest::RunTest(const FString& Param
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGTreeBoundsOversizedPlainTreeRefusedTest,
+	"Cortex.UMG.TreeBounds.OversizedPlainTreeRefused",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGTreeBoundsOversizedPlainTreeRefusedTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexUMGTreeBoundsFixture Fixture(FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	if (!Fixture.BuildOversizedTree(120, 512))
+	{
+		AddError(TEXT("oversized fixture tree could not be created"));
+		return false;
+	}
+
+	const FCortexCommandResult Oversized = Fixture.Router.Execute(TEXT("umg.get_tree"), Fixture.ReadParams(false));
+	FString OversizedError;
+	const bool bBoundedEnvelope =
+		Oversized.Data.IsValid() && Oversized.Data->TryGetStringField(TEXT("_error"), OversizedError);
+	TestTrue(TEXT("oversized plain inline get_tree is refused with bounded envelope"),
+		!Oversized.bSuccess || bBoundedEnvelope);
+	if (Oversized.bSuccess && Oversized.Data.IsValid())
+	{
+		TestTrue(TEXT("oversized plain tree reports RESPONSE_TOO_LARGE"),
+			OversizedError.Equals(TEXT("RESPONSE_TOO_LARGE"), ESearchCase::CaseSensitive));
+		TestFalse(TEXT("oversized plain tree omits root"), Oversized.Data->HasField(TEXT("root")));
+	}
+
+	const FString OutPath = FPaths::ConvertRelativePathToFull(FPaths::Combine(
+		FPaths::ProjectSavedDir(), TEXT("Cortex330"),
+		FString::Printf(TEXT("oversized_plain_%s.json"), *FGuid::NewGuid().ToString(EGuidFormats::Digits))));
+	TSharedPtr<FJsonObject> FileParams = Fixture.ReadParams(false);
+	FileParams->SetStringField(TEXT("out_path"), OutPath);
+	const FCortexCommandResult ToFile = Fixture.Router.Execute(TEXT("umg.get_tree"), FileParams);
+	if (TestTrue(TEXT("oversized plain tree writes to out_path"), ToFile.bSuccess && ToFile.Data.IsValid()))
+	{
+		FString FileText;
+		if (TestTrue(TEXT("oversized plain file written"), FFileHelper::LoadFileToString(FileText, *OutPath)))
+		{
+			TSharedPtr<FJsonObject> FileJson;
+			const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(FileText);
+			if (TestTrue(TEXT("oversized plain file parses"), FJsonSerializer::Deserialize(Reader, FileJson) && FileJson.IsValid()))
+			{
+				TestTrue(TEXT("oversized plain file contains root"), FileJson->HasField(TEXT("root")));
+			}
+		}
+	}
+	IFileManager::Get().Delete(*OutPath);
+	return true;
+}
+
 // --- full tree recovery and read-only guarantees ---------------------------------------------
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(

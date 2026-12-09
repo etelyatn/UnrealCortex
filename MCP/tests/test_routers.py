@@ -1569,3 +1569,33 @@ def test_cached_read_is_refetched_after_a_writable_batch_query():
     blueprint_cmd("list_scs_components", read_params)
 
     assert sent.count("blueprint.list_scs_components") == 2
+
+
+@pytest.mark.parametrize("command", ["umg.get_live_widgets", "umg.snapshot_live_widgets"])
+def test_dispatch_timeout_for_wait_for_transitions(command):
+    from cortex_mcp.tools.routers import _DEFERRED_TIMEOUT_MARGIN, _dispatch_timeout
+
+    assert _dispatch_timeout(command, {}) is None
+    assert _dispatch_timeout(command, {"wait_for_transitions": False}) is None
+    assert _dispatch_timeout(command, {"wait_for_transitions": "true"}) is None
+    assert _dispatch_timeout(command, {"wait_for_transitions": True}) == 5.0 + _DEFERRED_TIMEOUT_MARGIN
+    assert _dispatch_timeout(command, {"wait_for_transitions": True, "transition_timeout": 12.0}) == 12.0 + _DEFERRED_TIMEOUT_MARGIN
+    assert _dispatch_timeout(command, {"wait_for_transitions": True, "transition_timeout": "bad"}) == 5.0 + _DEFERRED_TIMEOUT_MARGIN
+    assert _dispatch_timeout(command, {"wait_for_transitions": True, "transition_timeout": -2}) == 5.0 + _DEFERRED_TIMEOUT_MARGIN
+    assert _dispatch_timeout("umg.diff_live_widgets", {"wait_for_transitions": True}) is None
+
+
+def test_offline_discovery_exposes_issue330_commands():
+    from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
+
+    qa_cmds = {cmd["name"]: cmd for cmd in FALLBACK_COMMANDS["qa"]}
+    assert "interact_widget" in qa_cmds
+    interact_params = {p["name"]: p for p in qa_cmds["interact_widget"]["params"]}
+    assert {"actor", "action", "component", "widget_name", "x", "y", "button", "scroll_delta"}.issubset(interact_params)
+    assert interact_params["actor"]["required"] is True
+    assert interact_params["action"]["required"] is True
+
+    umg_cmds = {cmd["name"]: cmd for cmd in FALLBACK_COMMANDS["umg"]}
+    for name in ("get_live_widgets", "snapshot_live_widgets"):
+        param_names = {p["name"] for p in umg_cmds[name]["params"]}
+        assert {"wait_for_transitions", "transition_timeout"}.issubset(param_names)
