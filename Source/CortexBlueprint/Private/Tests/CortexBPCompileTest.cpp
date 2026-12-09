@@ -85,6 +85,21 @@ bool FCortexBPCompileTest::RunTest(const FString& Parameters)
 			Result.ErrorCode, CortexErrorCodes::InvalidField);
 	}
 
+	// Test: items and asset_path are mutually exclusive; batch items name target
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), TEXT("/Game/Blueprints/BP_SimpleActor"));
+		TArray<TSharedPtr<FJsonValue>> Items;
+		TSharedPtr<FJsonObject> Item = MakeShared<FJsonObject>();
+		Item->SetStringField(TEXT("target"), TEXT("/Game/Blueprints/BP_SimpleActor"));
+		Items.Add(MakeShared<FJsonValueObject>(Item));
+		Params->SetArrayField(TEXT("items"), Items);
+		const FCortexCommandResult Result = Handler.Execute(TEXT("compile"), Params);
+		TestFalse(TEXT("compile with both items and asset_path should fail"), Result.bSuccess);
+		TestEqual(TEXT("mixed modes are INVALID_FIELD"),
+			Result.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+
 	// Test: compile non-existent Blueprint
 	{
 		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();

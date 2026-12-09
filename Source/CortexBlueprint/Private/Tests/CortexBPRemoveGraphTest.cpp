@@ -793,6 +793,7 @@ bool FCortexBPRemoveGraphOverrideEventTest::RunTest(const FString& Parameters)
 	{
 		if (Blueprint != nullptr)
 		{
+			Blueprint->MarkAsGarbage();
 			Blueprint->GetOutermost()->MarkAsGarbage();
 		}
 		return false;
@@ -854,6 +855,7 @@ bool FCortexBPRemoveGraphOverrideEventTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Override event node is gone"), EventGraph->Nodes.Contains(Override));
 	TestFalse(TEXT("Its exclusive exec chain is gone"), EventGraph->Nodes.Contains(Print));
 
+	Blueprint->MarkAsGarbage();
 	Blueprint->GetOutermost()->MarkAsGarbage();
 	return true;
 }
