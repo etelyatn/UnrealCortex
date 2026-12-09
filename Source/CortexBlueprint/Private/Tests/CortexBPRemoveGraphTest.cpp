@@ -1,11 +1,14 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
 #include "CortexBPCommandHandler.h"
+#include "CortexBPAdoptTestTypes.h"
 #include "CortexCommandRouter.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Blueprint.h"
+#include "GameFramework/Actor.h"
 #include "K2Node_CustomEvent.h"
+#include "K2Node_Event.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_Knot.h"
 #include "EdGraph/EdGraph.h"
@@ -13,6 +16,7 @@
 #include "EdGraphSchema_K2.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
 
 static FCortexCommandResult ExecuteRemoveGraphWithPreview(
@@ -756,5 +760,100 @@ bool FCortexBPRemoveGraphRerouteTest::RunTest(const FString& Parameters)
 	// Cleanup
 	BP->GetOutermost()->MarkAsGarbage();
 
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPRemoveGraphOverrideEventTest,
+	"Cortex.Blueprint.RemoveGraph.OverrideEvent",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPRemoveGraphOverrideEventTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexBPCommandHandler Handler;
+	const FString FixtureName = TEXT("BP_RemoveGraphEvent_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString TestDirectory = TEXT("/Game/Temp/CortexBPTest_RemoveGraphEvent_") + FixtureName;
+	const FString TestBPPath = TestDirectory / FixtureName;
+
+	TSharedPtr<FJsonObject> CreateParams = MakeShared<FJsonObject>();
+	CreateParams->SetStringField(TEXT("name"), FixtureName);
+	CreateParams->SetStringField(TEXT("path"), TestDirectory);
+	CreateParams->SetStringField(TEXT("type"), TEXT("Actor"));
+	CreateParams->SetStringField(TEXT("parent_class"), ACortexBPAdoptParent::StaticClass()->GetPathName());
+	if (!TestTrue(TEXT("Setup: create BP"), Handler.Execute(TEXT("create"), CreateParams).bSuccess))
+	{
+		return false;
+	}
+
+	UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *TestBPPath);
+	UEdGraph* EventGraph = Blueprint != nullptr && Blueprint->UbergraphPages.Num() > 0 ? Blueprint->UbergraphPages[0] : nullptr;
+	if (!TestNotNull(TEXT("Blueprint loads"), Blueprint) || !TestNotNull(TEXT("EventGraph"), EventGraph))
+	{
+		if (Blueprint != nullptr)
+		{
+			Blueprint->GetOutermost()->MarkAsGarbage();
+		}
+		return false;
+	}
+
+	UK2Node_Event* Override = NewObject<UK2Node_Event>(EventGraph);
+	Override->EventReference.SetExternalMember(TEXT("CortexIssue339Event"), ACortexBPAdoptParent::StaticClass());
+	Override->bOverrideFunction = true;
+	Override->CreateNewGuid();
+	EventGraph->AddNode(Override, false, false);
+	Override->AllocateDefaultPins();
+
+	UK2Node_CallFunction* Print = NewObject<UK2Node_CallFunction>(EventGraph);
+	Print->FunctionReference.SetExternalMember(TEXT("PrintString"), UKismetSystemLibrary::StaticClass());
+	Print->CreateNewGuid();
+	EventGraph->AddNode(Print, false, false);
+	Print->AllocateDefaultPins();
+	const UEdGraphSchema_K2* Schema = GetDefault<UEdGraphSchema_K2>();
+	TestTrue(TEXT("Override event wired to the call"), Schema->TryCreateConnection(
+		Override->FindPin(UEdGraphSchema_K2::PN_Then, EGPD_Output),
+		Print->FindPin(UEdGraphSchema_K2::PN_Execute, EGPD_Input)));
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), TestBPPath);
+	Params->SetStringField(TEXT("name"), TEXT("CortexIssue339Event"));
+	Params->SetBoolField(TEXT("cascade_exec_chain"), true);
+	Params->SetBoolField(TEXT("compile"), true);
+	Params->SetBoolField(TEXT("save"), false);
+
+	TSharedPtr<FJsonObject> Preview = MakeShared<FJsonObject>(*Params);
+	Preview->SetBoolField(TEXT("dry_run"), true);
+	const FCortexCommandResult PreviewResult = Handler.Execute(TEXT("remove_graph"), Preview);
+	TestTrue(TEXT("Dry run accepts an overridden native event"), PreviewResult.bSuccess);
+	if (PreviewResult.Data.IsValid())
+	{
+		const TSharedPtr<FJsonObject>* Target = nullptr;
+		if (TestTrue(TEXT("Target reported"), PreviewResult.Data->TryGetObjectField(TEXT("target"), Target)))
+		{
+			TestEqual(TEXT("Target kind"), (*Target)->GetStringField(TEXT("kind")), FString(TEXT("event")));
+		}
+		const TSharedPtr<FJsonObject>* Removed = nullptr;
+		if (TestTrue(TEXT("Removed reported"), PreviewResult.Data->TryGetObjectField(TEXT("removed"), Removed)))
+		{
+			TestEqual(TEXT("Removed type"), (*Removed)->GetStringField(TEXT("type")), FString(TEXT("Event")));
+			TestEqual(TEXT("Node count includes the exclusive exec chain"), static_cast<int32>((*Removed)->GetNumberField(TEXT("node_count"))), 2);
+		}
+	}
+
+	TSharedPtr<FJsonObject> Apply = MakeShared<FJsonObject>(*Params);
+	Apply->SetBoolField(TEXT("dry_run"), false);
+	if (PreviewResult.Data.IsValid())
+	{
+		Apply->SetObjectField(TEXT("expected_fingerprint"), PreviewResult.Data->GetObjectField(TEXT("fingerprint_before")));
+		Apply->SetStringField(TEXT("expected_validation_hash"), PreviewResult.Data->GetStringField(TEXT("validation_hash")));
+	}
+	const FCortexCommandResult ApplyResult = Handler.Execute(TEXT("remove_graph"), Apply);
+	TestTrue(TEXT("Apply removes the overridden native event"), ApplyResult.bSuccess);
+	TestFalse(TEXT("Override event node is gone"), EventGraph->Nodes.Contains(Override));
+	TestFalse(TEXT("Its exclusive exec chain is gone"), EventGraph->Nodes.Contains(Print));
+
+	Blueprint->GetOutermost()->MarkAsGarbage();
 	return true;
 }

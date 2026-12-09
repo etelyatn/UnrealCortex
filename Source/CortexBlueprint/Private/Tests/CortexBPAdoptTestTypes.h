@@ -45,6 +45,18 @@ public:
 	/** Function collision target. */
 	UFUNCTION(BlueprintCallable)
 	void NativeCall() {}
+
+	/** Unique BlueprintImplementableEvent for override-removal tests. */
+	UFUNCTION(BlueprintImplementableEvent)
+	void CortexIssue339Event();
+
+	/** Class-typed default target for adopt_native_member readback tests. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TSubclassOf<AActor> SpawnClass;
+
+	/** Object-typed default target for adopt_native_member readback tests. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TObjectPtr<UObject> ObjectRef;
 };
 
 /** Second Actor-family parent without members. */
