@@ -483,6 +483,222 @@ TSharedPtr<FJsonObject> BuildSlotSummaryJson(const UWidget* Widget)
     }
     return SlotObj;
 }
+
+bool ContainsUnsupportedMemberProperty(const UStruct* Struct, TSet<const UStruct*>& Visited);
+
+bool IsUnsupportedMemberType(const FProperty* Prop, TSet<const UStruct*>& Visited)
+{
+    if (!Prop)
+    {
+        return false;
+    }
+    if (CastField<FDelegateProperty>(Prop) || CastField<FMulticastDelegateProperty>(Prop))
+    {
+        return true;
+    }
+    if (const FObjectPropertyBase* ObjProp = CastField<FObjectPropertyBase>(Prop))
+    {
+        if (ObjProp->PropertyClass && (ObjProp->PropertyClass->IsChildOf(UWidget::StaticClass())
+            || ObjProp->PropertyClass->IsChildOf(UPanelSlot::StaticClass())))
+        {
+            return true;
+        }
+    }
+    if (const FStructProperty* InnerStruct = CastField<FStructProperty>(Prop))
+    {
+        if (InnerStruct->Struct && InnerStruct->Struct->GetFName() == FName(TEXT("PointerToUberGraphFrame")))
+        {
+            return true;
+        }
+        return ContainsUnsupportedMemberProperty(InnerStruct->Struct, Visited);
+    }
+    if (const FArrayProperty* ArrayProp = CastField<FArrayProperty>(Prop))
+    {
+        return IsUnsupportedMemberType(ArrayProp->Inner, Visited);
+    }
+    if (const FSetProperty* SetProp = CastField<FSetProperty>(Prop))
+    {
+        return IsUnsupportedMemberType(SetProp->ElementProp, Visited);
+    }
+    if (const FMapProperty* MapProp = CastField<FMapProperty>(Prop))
+    {
+        return IsUnsupportedMemberType(MapProp->KeyProp, Visited)
+            || IsUnsupportedMemberType(MapProp->ValueProp, Visited);
+    }
+    return false;
+}
+
+bool ContainsUnsupportedMemberProperty(const UStruct* Struct, TSet<const UStruct*>& Visited)
+{
+    if (!Struct || Visited.Contains(Struct))
+    {
+        return false;
+    }
+    Visited.Add(Struct);
+    for (TFieldIterator<FProperty> It(Struct); It; ++It)
+    {
+        if (IsUnsupportedMemberType(*It, Visited))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsCompactTreeStruct(const UScriptStruct* Struct)
+{
+    if (!Struct)
+    {
+        return false;
+    }
+    const FName StructName = Struct->GetFName();
+    return StructName == NAME_Vector2D
+        || StructName == FName(TEXT("Vector2f"))
+        || StructName == FName(TEXT("Margin"))
+        || StructName == NAME_LinearColor
+        || StructName == FName(TEXT("SlateColor"))
+        || StructName == FName(TEXT("Anchors"));
+}
+
+bool IsSupportedNonDefaultProperty(const FProperty* Property, const bool bCompactForTree)
+{
+    if (!Property)
+    {
+        return false;
+    }
+    if (CastField<FBoolProperty>(Property)
+        || CastField<FNumericProperty>(Property)
+        || CastField<FEnumProperty>(Property)
+        || CastField<FStrProperty>(Property)
+        || CastField<FNameProperty>(Property)
+        || CastField<FTextProperty>(Property))
+    {
+        return true;
+    }
+    if (const FStructProperty* StructProp = CastField<FStructProperty>(Property))
+    {
+        if (!StructProp->Struct || StructProp->Struct->GetFName() == FName(TEXT("PointerToUberGraphFrame")))
+        {
+            return false;
+        }
+        if (bCompactForTree)
+        {
+            return IsCompactTreeStruct(StructProp->Struct);
+        }
+        TSet<const UStruct*> Visited;
+        return !ContainsUnsupportedMemberProperty(StructProp->Struct, Visited);
+    }
+    return false;
+}
+
+/**
+ * Editable widget properties whose effective value differs from the widget class default, shared by
+ * get_widget and get_tree. Pairs same-owner `bOverride_<Name>` toggles with `<Name>` so cleared
+ * stale values are excluded and active zero-valued overrides are included.
+ */
+TSharedPtr<FJsonObject> BuildNonDefaultPropertiesJson(const UWidget* Widget, const bool bCompactForTree)
+{
+    if (!Widget || !Widget->GetClass())
+    {
+        return nullptr;
+    }
+    const UObject* CDO = Widget->GetClass()->GetDefaultObject();
+    if (!CDO)
+    {
+        return nullptr;
+    }
+
+    auto IsCandidateNonDefaultProp = [bCompactForTree](const FProperty* Prop) -> bool
+    {
+        if (!Prop || !Prop->HasAnyPropertyFlags(CPF_Edit)
+            || Prop->HasAnyPropertyFlags(CPF_Transient | CPF_DuplicateTransient | CPF_NonPIEDuplicateTransient | CPF_Deprecated | CPF_DisableEditOnInstance))
+        {
+            return false;
+        }
+        const FName PropFName = Prop->GetFName();
+        if (PropFName == GET_MEMBER_NAME_CHECKED(UWidget, bIsVariable)
+            || PropFName == FName(TEXT("Slot"))
+            || PropFName == FName(TEXT("Slots")))
+        {
+            return false;
+        }
+        return IsSupportedNonDefaultProperty(Prop, bCompactForTree);
+    };
+
+    static const FString OverridePrefix(TEXT("bOverride_"));
+    TMap<const FProperty*, const FBoolProperty*> TargetToOverrideFlag;
+    TSet<const FProperty*> ConsumedOverrideFlags;
+
+    for (TFieldIterator<FProperty> It(Widget->GetClass()); It; ++It)
+    {
+        const FBoolProperty* BoolProp = CastField<FBoolProperty>(*It);
+        if (!BoolProp || !BoolProp->HasAnyPropertyFlags(CPF_Edit))
+        {
+            continue;
+        }
+        const FString PropName = BoolProp->GetName();
+        if (!PropName.StartsWith(OverridePrefix))
+        {
+            continue;
+        }
+        const FString TargetName = PropName.Mid(OverridePrefix.Len());
+        if (TargetName.IsEmpty())
+        {
+            continue;
+        }
+        if (const FProperty* TargetProp = Widget->GetClass()->FindPropertyByName(FName(*TargetName)))
+        {
+            if (TargetProp->GetOwnerStruct() == BoolProp->GetOwnerStruct()
+                && IsCandidateNonDefaultProp(TargetProp))
+            {
+                TargetToOverrideFlag.Add(TargetProp, BoolProp);
+                ConsumedOverrideFlags.Add(BoolProp);
+            }
+        }
+    }
+
+    TArray<const FProperty*> Admitted;
+    for (TFieldIterator<FProperty> It(Widget->GetClass()); It; ++It)
+    {
+        const FProperty* Prop = *It;
+        if (!Prop || ConsumedOverrideFlags.Contains(Prop) || !IsCandidateNonDefaultProp(Prop))
+        {
+            continue;
+        }
+
+        if (const FBoolProperty* const* OverrideFlagPtr = TargetToOverrideFlag.Find(Prop))
+        {
+            const bool bOverridden = (*OverrideFlagPtr)->GetPropertyValue_InContainer(Widget);
+            if (!bOverridden)
+            {
+                continue;
+            }
+        }
+        else if (Prop->Identical_InContainer(Widget, CDO))
+        {
+            continue;
+        }
+
+        Admitted.Add(Prop);
+    }
+
+    Admitted.Sort([](const FProperty& A, const FProperty& B)
+    {
+        return A.GetName().Compare(B.GetName(), ESearchCase::CaseSensitive) < 0;
+    });
+
+    TSharedPtr<FJsonObject> Out = MakeShared<FJsonObject>();
+    for (const FProperty* Prop : Admitted)
+    {
+        TSharedPtr<FJsonValue> Value =
+            FCortexSerializer::PropertyToJson(Prop, Prop->ContainerPtrToValuePtr<void>(Widget));
+        if (Value.IsValid())
+        {
+            Out->SetField(Prop->GetName(), Value);
+        }
+    }
+    return Out;
+}
 }
 
 TSharedPtr<FJsonObject> FCortexUMGWidgetTreeOps::BuildWidgetTreeJson(
@@ -504,6 +720,11 @@ TSharedPtr<FJsonObject> FCortexUMGWidgetTreeOps::BuildWidgetTreeJson(
         if (TSharedPtr<FJsonObject> SlotJson = BuildSlotSummaryJson(Widget))
         {
             Obj->SetObjectField(TEXT("slot"), SlotJson);
+        }
+        if (TSharedPtr<FJsonObject> NonDefaults = BuildNonDefaultPropertiesJson(Widget, true);
+            NonDefaults.IsValid() && NonDefaults->Values.Num() > 0)
+        {
+            Obj->SetObjectField(TEXT("non_default_properties"), NonDefaults);
         }
 
         // WBP breadcrumb for nested user widgets.
@@ -907,12 +1128,9 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::GetTree(const TSharedPtr<FJsonObje
         return FCortexCommandRouter::Success(Summary);
     }
 
-    // The asset-owned binding inventory is appended by its own owner and is never shortened by the
-    // tree budget, so a combined read whose complete response exceeds the module's established
-    // bounded-response ceiling refuses explicitly instead of returning a partial payload that hides
-    // the inventory. The measured quantity is the model-facing compact JSON text this command
-    // actually ships (the transport's condensed writer), not a pretty-printed estimate of it.
-    if (Data->HasField(TEXT("property_binding_state")))
+    // Enforce the module's bounded-response ceiling across every inline get_tree response so larger
+    // per-node payloads (non-default properties, slots, or property_binding_state) redirect cleanly
+    // to out_path rather than exceeding the inline MCP budget.
     {
         FString CompactText;
         const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
@@ -929,7 +1147,9 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::GetTree(const TSharedPtr<FJsonObje
             Bounded->SetNumberField(TEXT("max_response_chars"),
                 CortexUMGAnimationTrackUtils::MaxDetailedResponseChars);
             Bounded->SetStringField(TEXT("hint"),
-                TEXT("Pass out_path to write the complete tree, including the binding inventory, to a file."));
+                Data->HasField(TEXT("property_binding_state"))
+                    ? TEXT("Pass out_path to write the complete tree, including the binding inventory, to a file.")
+                    : TEXT("Pass out_path to write the complete tree to a file, or narrow the read with depth/max_nodes/names_only."));
             return FCortexCommandRouter::Success(Bounded);
         }
     }
@@ -1452,6 +1672,10 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::GetWidget(const TSharedPtr<FJsonOb
         Data->SetStringField(TEXT("slot_type"), TEXT(""));
         Data->SetField(TEXT("slot"), MakeShared<FJsonValueNull>());
     }
+
+    TSharedPtr<FJsonObject> NonDefaults = BuildNonDefaultPropertiesJson(Widget, false);
+    Data->SetObjectField(TEXT("non_default_properties"),
+        NonDefaults.IsValid() ? NonDefaults : MakeShared<FJsonObject>());
 
     return FCortexCommandRouter::Success(Data);
 }

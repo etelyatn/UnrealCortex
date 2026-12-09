@@ -2,6 +2,7 @@
 #include "CortexCoreModule.h"
 #include "ICortexCommandRegistry.h"
 #include "CortexQACommandHandler.h"
+#include "Operations/CortexQAWidgetOps.h"
 
 DEFINE_LOG_CATEGORY(LogCortexQA);
 
@@ -24,6 +25,7 @@ void FCortexQAModule::StartupModule()
 
 void FCortexQAModule::ShutdownModule()
 {
+    FCortexQAWidgetOps::Shutdown();
     UE_LOG(LogCortexQA, Log, TEXT("CortexQA module shutting down"));
 }
 

@@ -11,13 +11,16 @@
 #include "Components/EditableText.h"
 #include "Components/EditableTextBox.h"
 #include "Components/Image.h"
+#include "Components/PanelWidget.h"
 #include "Components/RichTextBlock.h"
 #include "Components/TextBlock.h"
 #include "Components/Widget.h"
+#include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "Layout/Children.h"
 #include "Misc/DateTime.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -30,6 +33,7 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "WidgetBlueprint.h"
+#include "Widgets/SWidget.h"
 
 namespace
 {
@@ -38,12 +42,14 @@ constexpr int32 MaximumMaxInstances = 100;
 constexpr int32 MaxReportedDifferences = 200;
 constexpr int32 MaxLabelLength = 64;
 constexpr int32 SnapshotFormatVersion = 2;
+constexpr double DefaultTransitionTimeoutSeconds = 5.0;
+constexpr double MaximumTransitionTimeoutSeconds = 30.0;
 
 /** The capture selectors shared by get, snapshot and (read back from the snapshot file) diff. */
 struct FLiveWidgetRequest
 {
     FString WidgetClassPath;
-    UClass* WidgetClass = nullptr;
+    TWeakObjectPtr<UClass> WidgetClass;
     TArray<FString> Widgets;
     bool bHasWidgets = false;
     bool bIncludeProperties = true;
@@ -54,7 +60,197 @@ struct FLiveReadback
 {
     TArray<TSharedPtr<FJsonValue>> Instances;
     bool bTruncated = false;
+    bool bTransitionActive = false;
 };
+
+struct FActiveTransitionEntry
+{
+    FString WidgetName;
+    FString ClassName;
+};
+
+struct FCommonUITransitionReflection
+{
+    UClass* AnimatedSwitcherClass = nullptr;
+    UClass* ContainerBaseClass = nullptr;
+    UFunction* IsTransitionPlayingFunc = nullptr;
+    FBoolProperty* IsTransitionPlayingReturnProp = nullptr;
+    UFunction* GetActiveWidgetFunc = nullptr;
+    FObjectPropertyBase* GetActiveWidgetReturnProp = nullptr;
+
+    static FCommonUITransitionReflection Resolve()
+    {
+        FCommonUITransitionReflection Out;
+        Out.AnimatedSwitcherClass = FindObject<UClass>(nullptr, TEXT("/Script/CommonUI.CommonAnimatedSwitcher"));
+        Out.ContainerBaseClass = FindObject<UClass>(nullptr, TEXT("/Script/CommonUI.CommonActivatableWidgetContainerBase"));
+
+        if (Out.AnimatedSwitcherClass)
+        {
+            UFunction* Func = Out.AnimatedSwitcherClass->FindFunctionByName(TEXT("IsTransitionPlaying"));
+            FBoolProperty* RetProp = Func ? CastField<FBoolProperty>(Func->GetReturnProperty()) : nullptr;
+            if (Func && RetProp && Func->NumParms == 1 && Func->ParmsSize >= sizeof(bool))
+            {
+                Out.IsTransitionPlayingFunc = Func;
+                Out.IsTransitionPlayingReturnProp = RetProp;
+            }
+        }
+
+        if (Out.ContainerBaseClass)
+        {
+            UFunction* Func = Out.ContainerBaseClass->FindFunctionByName(TEXT("GetActiveWidget"));
+            FObjectPropertyBase* RetProp = Func ? CastField<FObjectPropertyBase>(Func->GetReturnProperty()) : nullptr;
+            if (Func && RetProp && Func->NumParms == 1)
+            {
+                Out.GetActiveWidgetFunc = Func;
+                Out.GetActiveWidgetReturnProp = RetProp;
+            }
+        }
+        return Out;
+    }
+
+    bool IsAvailable() const
+    {
+        return AnimatedSwitcherClass != nullptr || ContainerBaseClass != nullptr;
+    }
+};
+
+bool IsAnimatedSwitcherTransitioning(UWidget* Widget, const FCommonUITransitionReflection& CommonUI)
+{
+    if (!Widget || !CommonUI.IsTransitionPlayingFunc || !CommonUI.IsTransitionPlayingReturnProp)
+    {
+        return false;
+    }
+    TArray<uint8> Parms;
+    Parms.SetNumZeroed(CommonUI.IsTransitionPlayingFunc->ParmsSize);
+    CommonUI.IsTransitionPlayingFunc->InitializeStruct(Parms.GetData());
+    Widget->ProcessEvent(CommonUI.IsTransitionPlayingFunc, Parms.GetData());
+    const bool bPlaying = CommonUI.IsTransitionPlayingReturnProp->GetPropertyValue_InContainer(Parms.GetData());
+    CommonUI.IsTransitionPlayingFunc->DestroyStruct(Parms.GetData());
+    return bPlaying;
+}
+
+/**
+ * UCommonActivatableWidgetContainerBase exposes no IsTransitionPlaying UFUNCTION, so its transition is read from
+ * the SOverlay input guard it wraps around SCommonAnimatedSwitcher (SSpacer at slot 1, Visible while transitioning).
+ * Only the container uses it: a bare UCommonAnimatedSwitcher reports through IsTransitionPlaying, whose lingering
+ * guard is not a valid idle signal (Slate never ticks the active timer that would collapse it while unpainted).
+ */
+bool IsOverlayInputGuardVisible(const UWidget* Widget)
+{
+    const TSharedPtr<SWidget> Cached = Widget ? Widget->GetCachedWidget() : nullptr;
+    if (!Cached.IsValid() || Cached->GetType() != FName(TEXT("SOverlay")))
+    {
+        return false;
+    }
+    const FChildren* Children = Cached->GetChildren();
+    if (!Children || Children->Num() < 2)
+    {
+        return false;
+    }
+    const TSharedRef<const SWidget> Child0 = Children->GetChildAt(0);
+    const TSharedRef<const SWidget> Child1 = Children->GetChildAt(1);
+    return Child0->GetType() == FName(TEXT("SCommonAnimatedSwitcher"))
+        && Child1->GetType() == FName(TEXT("SSpacer"))
+        && Child1->GetVisibility() == EVisibility::Visible;
+}
+
+UUserWidget* GetContainerActiveUserWidget(UWidget* Container, const FCommonUITransitionReflection& CommonUI)
+{
+    if (!Container || !CommonUI.GetActiveWidgetFunc || !CommonUI.GetActiveWidgetReturnProp)
+    {
+        return nullptr;
+    }
+    TArray<uint8> Parms;
+    Parms.SetNumZeroed(CommonUI.GetActiveWidgetFunc->ParmsSize);
+    CommonUI.GetActiveWidgetFunc->InitializeStruct(Parms.GetData());
+    Container->ProcessEvent(CommonUI.GetActiveWidgetFunc, Parms.GetData());
+    UObject* Obj = CommonUI.GetActiveWidgetReturnProp->GetObjectPropertyValue_InContainer(Parms.GetData());
+    CommonUI.GetActiveWidgetFunc->DestroyStruct(Parms.GetData());
+    return Cast<UUserWidget>(Obj);
+}
+
+void CollectActiveTransitionsInWidgetTree(
+    const UUserWidget* RootUserWidget,
+    const FCommonUITransitionReflection& CommonUI,
+    TSet<const UUserWidget*>& VisitedUserWidgets,
+    TArray<FActiveTransitionEntry>& OutEntries)
+{
+    if (!RootUserWidget || !CommonUI.IsAvailable() || VisitedUserWidgets.Contains(RootUserWidget))
+    {
+        return;
+    }
+    VisitedUserWidgets.Add(RootUserWidget);
+
+    if (!RootUserWidget->WidgetTree)
+    {
+        return;
+    }
+
+    RootUserWidget->WidgetTree->ForEachWidget([&](UWidget* Widget)
+    {
+        if (!Widget)
+        {
+            return;
+        }
+        if (CommonUI.AnimatedSwitcherClass && Widget->IsA(CommonUI.AnimatedSwitcherClass))
+        {
+            // IsTransitionPlaying is the switcher's own curve clock. Its overlay input guard is not a
+            // reliable second signal: Slate ticks the switcher's active timer only while its window is
+            // painted, so the guard can stay Visible long after the curve has expired.
+            if (IsAnimatedSwitcherTransitioning(Widget, CommonUI))
+            {
+                OutEntries.Add({ Widget->GetName(), Widget->GetClass()->GetName() });
+            }
+        }
+        else if (CommonUI.ContainerBaseClass && Widget->IsA(CommonUI.ContainerBaseClass))
+        {
+            if (IsOverlayInputGuardVisible(Widget))
+            {
+                OutEntries.Add({ Widget->GetName(), Widget->GetClass()->GetName() });
+            }
+            if (UUserWidget* ActiveChild = GetContainerActiveUserWidget(Widget, CommonUI))
+            {
+                CollectActiveTransitionsInWidgetTree(ActiveChild, CommonUI, VisitedUserWidgets, OutEntries);
+            }
+        }
+
+        if (const UUserWidget* NestedUserWidget = Cast<UUserWidget>(Widget))
+        {
+            CollectActiveTransitionsInWidgetTree(NestedUserWidget, CommonUI, VisitedUserWidgets, OutEntries);
+        }
+    });
+}
+
+TArray<FActiveTransitionEntry> CollectActiveTransitions(const UUserWidget* Instance)
+{
+    TArray<FActiveTransitionEntry> Entries;
+    const FCommonUITransitionReflection CommonUI = FCommonUITransitionReflection::Resolve();
+    if (!CommonUI.IsAvailable())
+    {
+        return Entries;
+    }
+    TSet<const UUserWidget*> Visited;
+    CollectActiveTransitionsInWidgetTree(Instance, CommonUI, Visited, Entries);
+    Entries.Sort([](const FActiveTransitionEntry& A, const FActiveTransitionEntry& B)
+    {
+        return A.WidgetName.Compare(B.WidgetName, ESearchCase::CaseSensitive) < 0;
+    });
+    return Entries;
+}
+
+TArray<TSharedPtr<FJsonValue>> TransitionsToJsonArray(const TArray<FActiveTransitionEntry>& Entries)
+{
+    TArray<TSharedPtr<FJsonValue>> Arr;
+    Arr.Reserve(Entries.Num());
+    for (const FActiveTransitionEntry& Entry : Entries)
+    {
+        TSharedPtr<FJsonObject> Obj = MakeShared<FJsonObject>();
+        Obj->SetStringField(TEXT("widget_name"), Entry.WidgetName);
+        Obj->SetStringField(TEXT("class"), Entry.ClassName);
+        Arr.Add(MakeShared<FJsonValueObject>(Obj));
+    }
+    return Arr;
+}
 
 /** PIE scene-viewport geometry, used to express a widget's screen position in viewport pixels. */
 struct FLiveWidgetGeometryContext
@@ -149,20 +345,21 @@ bool ParseRequest(const TSharedPtr<FJsonObject>& Source, FLiveWidgetRequest& Out
         return false;
     }
     OutRequest.WidgetClassPath = WidgetClassPath;
-    OutRequest.WidgetClass = ResolveWidgetClass(WidgetClassPath);
-    if (!OutRequest.WidgetClass)
+    UClass* ResolvedClass = ResolveWidgetClass(WidgetClassPath);
+    if (!ResolvedClass)
     {
         OutError = InvalidField(FString::Printf(
             TEXT("widget_class not found: %s (accepted: Widget Blueprint asset path, generated class path, native class name)"),
             *WidgetClassPath));
         return false;
     }
-    if (!OutRequest.WidgetClass->IsChildOf(UUserWidget::StaticClass()))
+    if (!ResolvedClass->IsChildOf(UUserWidget::StaticClass()))
     {
         OutError = InvalidField(FString::Printf(
-            TEXT("widget_class must resolve to a UserWidget subclass: %s"), *OutRequest.WidgetClass->GetPathName()));
+            TEXT("widget_class must resolve to a UserWidget subclass: %s"), *ResolvedClass->GetPathName()));
         return false;
     }
+    OutRequest.WidgetClass = ResolvedClass;
 
     if (const TSharedPtr<FJsonValue> WidgetsValue = GetPresentField(Source, TEXT("widgets")))
     {
@@ -273,6 +470,13 @@ TSharedPtr<FJsonObject> BuildGeometryJson(const UWidget* Widget, const FLiveWidg
     Json->SetObjectField(TEXT("absolute_position"), PointJson(AbsolutePosition));
     Json->SetObjectField(TEXT("absolute_size"), PointJson(Geometry.GetAbsoluteSize()));
     Json->SetObjectField(TEXT("local_size"), PointJson(Geometry.GetLocalSize()));
+    const float LayoutScale = Geometry.GetAccumulatedLayoutTransform().GetScale();
+    FVector2D RenderScale(Geometry.GetAccumulatedRenderTransform().GetMatrix().GetScale().GetVector());
+    if (FMath::Abs(LayoutScale) > UE_KINDA_SMALL_NUMBER)
+    {
+        RenderScale /= static_cast<double>(LayoutScale);
+    }
+    Json->SetObjectField(TEXT("render_scale"), PointJson(RenderScale));
 
     FVector2D ViewportPosition = FVector2D::ZeroVector;
     bool bHasViewportPosition = false;
@@ -552,7 +756,105 @@ TSharedPtr<FJsonObject> BuildInstanceJson(
     }
     Json->SetObjectField(TEXT("widgets"), WidgetsJson);
     Json->SetArrayField(TEXT("missing"), Missing);
+
+    const TArray<FActiveTransitionEntry> ActiveTransitions = CollectActiveTransitions(Instance);
+    Json->SetBoolField(TEXT("transition_active"), !ActiveTransitions.IsEmpty());
+    Json->SetArrayField(TEXT("active_transitions"), TransitionsToJsonArray(ActiveTransitions));
     return Json;
+}
+
+TArray<UUserWidget*> CollectMatchingLiveWidgets(UWorld* World, UClass* WidgetClass)
+{
+    TArray<UUserWidget*> Matches;
+    if (!IsValid(WidgetClass))
+    {
+        return Matches;
+    }
+    for (TObjectIterator<UUserWidget> It; It; ++It)
+    {
+        UUserWidget* Widget = *It;
+        if (!IsValid(Widget) || Widget->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject)
+            || Widget->GetWorld() != World || !Widget->IsA(WidgetClass))
+        {
+            continue;
+        }
+        Matches.Add(Widget);
+    }
+    Matches.Sort([](const UUserWidget& A, const UUserWidget& B)
+    {
+        const int32 NumberA = A.GetFName().GetNumber();
+        const int32 NumberB = B.GetFName().GetNumber();
+        if (NumberA != NumberB)
+        {
+            return NumberA < NumberB;
+        }
+        return A.GetName().Compare(B.GetName(), ESearchCase::CaseSensitive) < 0;
+    });
+    return Matches;
+}
+
+bool CollectMatchingActiveTransitions(
+    UWorld* World,
+    const FLiveWidgetRequest& Request,
+    TArray<FActiveTransitionEntry>& OutTransitions,
+    bool* bOutTruncated = nullptr)
+{
+    OutTransitions.Reset();
+    UClass* ResolvedClass = Request.WidgetClass.Get();
+    if (!IsValid(ResolvedClass))
+    {
+        if (bOutTruncated != nullptr)
+        {
+            *bOutTruncated = false;
+        }
+        return false;
+    }
+    const TArray<UUserWidget*> Matches = CollectMatchingLiveWidgets(World, ResolvedClass);
+    const int32 Count = FMath::Min(Matches.Num(), Request.MaxInstances);
+    if (bOutTruncated != nullptr)
+    {
+        *bOutTruncated = Matches.Num() > Request.MaxInstances;
+    }
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        OutTransitions.Append(CollectActiveTransitions(Matches[Index]));
+    }
+    return !OutTransitions.IsEmpty();
+}
+
+bool ParseWaitOptions(
+    const TSharedPtr<FJsonObject>& Params,
+    bool& bOutWaitForTransitions,
+    double& OutTransitionTimeoutSeconds,
+    FCortexCommandResult& OutError)
+{
+    bOutWaitForTransitions = false;
+    OutTransitionTimeoutSeconds = DefaultTransitionTimeoutSeconds;
+    if (!Params.IsValid())
+    {
+        return true;
+    }
+    if (const TSharedPtr<FJsonValue> WaitVal = GetPresentField(Params, TEXT("wait_for_transitions")))
+    {
+        if (WaitVal->Type != EJson::Boolean || !WaitVal->TryGetBool(bOutWaitForTransitions))
+        {
+            OutError = InvalidField(TEXT("wait_for_transitions must be a boolean"));
+            return false;
+        }
+    }
+    if (const TSharedPtr<FJsonValue> TimeoutVal = GetPresentField(Params, TEXT("transition_timeout")))
+    {
+        double Timeout = 0.0;
+        if (TimeoutVal->Type != EJson::Number || !TimeoutVal->TryGetNumber(Timeout)
+            || !FMath::IsFinite(Timeout) || Timeout <= 0.0 || Timeout > MaximumTransitionTimeoutSeconds)
+        {
+            OutError = InvalidField(FString::Printf(
+                TEXT("transition_timeout must be a finite number > 0 and <= %.0f"), MaximumTransitionTimeoutSeconds));
+            return false;
+        }
+        OutTransitionTimeoutSeconds = Timeout;
+    }
+    return true;
 }
 
 /**
@@ -573,27 +875,7 @@ FLiveReadback ReadLiveWidgets(UWorld* World, const FLiveWidgetRequest& Request)
         }
     }
 
-    TArray<UUserWidget*> Matches;
-    for (TObjectIterator<UUserWidget> It; It; ++It)
-    {
-        UUserWidget* Widget = *It;
-        if (!IsValid(Widget) || Widget->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject)
-            || Widget->GetWorld() != World || !Widget->IsA(Request.WidgetClass))
-        {
-            continue;
-        }
-        Matches.Add(Widget);
-    }
-    Matches.Sort([](const UUserWidget& A, const UUserWidget& B)
-    {
-        const int32 NumberA = A.GetFName().GetNumber();
-        const int32 NumberB = B.GetFName().GetNumber();
-        if (NumberA != NumberB)
-        {
-            return NumberA < NumberB;
-        }
-        return A.GetName().Compare(B.GetName(), ESearchCase::CaseSensitive) < 0;
-    });
+    const TArray<UUserWidget*> Matches = CollectMatchingLiveWidgets(World, Request.WidgetClass.Get());
 
     FLiveReadback Readback;
     Readback.bTruncated = Matches.Num() > Request.MaxInstances;
@@ -601,8 +883,13 @@ FLiveReadback ReadLiveWidgets(UWorld* World, const FLiveWidgetRequest& Request)
     Readback.Instances.Reserve(Count);
     for (int32 Index = 0; Index < Count; ++Index)
     {
-        Readback.Instances.Add(MakeShared<FJsonValueObject>(
-            BuildInstanceJson(Index, Matches[Index], Request, GeometryContext)));
+        const TSharedPtr<FJsonObject> InstJson = BuildInstanceJson(Index, Matches[Index], Request, GeometryContext);
+        bool bInstTransitioning = false;
+        if (InstJson->TryGetBoolField(TEXT("transition_active"), bInstTransitioning) && bInstTransitioning)
+        {
+            Readback.bTransitionActive = true;
+        }
+        Readback.Instances.Add(MakeShared<FJsonValueObject>(InstJson));
     }
     return Readback;
 }
@@ -641,7 +928,8 @@ void FlattenInstance(const int32 Index, const TSharedPtr<FJsonValue>& Instance, 
     for (const auto& Pair : (*Object)->Values)
     {
         const FString Field = CortexEngineCompat::JsonKeyToString(Pair.Key);
-        if (Field == TEXT("name") || Field == TEXT("index"))
+        if (Field == TEXT("name") || Field == TEXT("index")
+            || Field == TEXT("transition_active") || Field == TEXT("active_transitions"))
         {
             continue;
         }
@@ -803,57 +1091,25 @@ bool FCortexUMGLiveWidgetOps::LeavesEqual(const TSharedPtr<FJsonValue>& A, const
     }
 }
 
-FCortexCommandResult FCortexUMGLiveWidgetOps::GetLiveWidgets(const TSharedPtr<FJsonObject>& Params)
+namespace
 {
-    FLiveWidgetRequest Request;
-    FCortexCommandResult Error;
-    if (!ParseRequest(Params, Request, Error))
-    {
-        return Error;
-    }
-
-    UWorld* World = FCortexPIEUtils::GetPIEWorld();
-    if (!World)
-    {
-        return FCortexPIEUtils::PIENotActiveError();
-    }
-
+FCortexCommandResult BuildGetLiveWidgetsSuccess(UWorld* World, const FLiveWidgetRequest& Request)
+{
     FLiveReadback Readback = ReadLiveWidgets(World, Request);
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
     Data->SetNumberField(TEXT("count"), Readback.Instances.Num());
     Data->SetArrayField(TEXT("instances"), Readback.Instances);
     Data->SetBoolField(TEXT("truncated"), Readback.bTruncated);
+    Data->SetBoolField(TEXT("transition_active"), Readback.bTransitionActive);
     return FCortexCommandRouter::Success(Data);
 }
 
-FCortexCommandResult FCortexUMGLiveWidgetOps::SnapshotLiveWidgets(const TSharedPtr<FJsonObject>& Params)
+FCortexCommandResult BuildSnapshotLiveWidgetsSuccess(
+    UWorld* World,
+    const FLiveWidgetRequest& Request,
+    const FString& Label,
+    const FCortexResolvedFilePath& Path)
 {
-    FString Label;
-    FCortexCommandResult Error;
-    if (!ParseLabel(Params, Label, Error))
-    {
-        return Error;
-    }
-    FLiveWidgetRequest Request;
-    if (!ParseRequest(Params, Request, Error))
-    {
-        return Error;
-    }
-
-    UWorld* World = FCortexPIEUtils::GetPIEWorld();
-    if (!World)
-    {
-        return FCortexPIEUtils::PIENotActiveError();
-    }
-
-    FCortexResolvedFilePath Path;
-    FString PathErrorCode;
-    FString PathErrorMessage;
-    if (!FCortexSafeFileContract::ResolveWritePath(SnapshotPath(Label), Path, PathErrorCode, PathErrorMessage))
-    {
-        return FCortexCommandRouter::Error(PathErrorCode, PathErrorMessage);
-    }
-
     const FLiveReadback Readback = ReadLiveWidgets(World, Request);
 
     TSharedRef<FJsonObject> File = MakeShared<FJsonObject>();
@@ -872,6 +1128,7 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::SnapshotLiveWidgets(const TSharedP
     File->SetNumberField(TEXT("max_instances"), Request.MaxInstances);
     File->SetStringField(TEXT("captured_at"), FDateTime::UtcNow().ToIso8601());
     File->SetBoolField(TEXT("truncated"), Readback.bTruncated);
+    File->SetBoolField(TEXT("transition_active"), Readback.bTransitionActive);
     File->SetArrayField(TEXT("instances"), Readback.Instances);
 
     const FCortexJsonFileWriteResult WriteResult = FCortexSafeFileContract::WriteJsonReportAtomic(Path, File);
@@ -888,7 +1145,246 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::SnapshotLiveWidgets(const TSharedP
     Data->SetNumberField(TEXT("instance_count"), Readback.Instances.Num());
     Data->SetNumberField(TEXT("entry_count"), CountEntries(Readback.Instances));
     Data->SetBoolField(TEXT("truncated"), Readback.bTruncated);
+    Data->SetBoolField(TEXT("transition_active"), Readback.bTransitionActive);
     return FCortexCommandRouter::Success(Data);
+}
+
+TArray<FTSTicker::FDelegateHandle>& ActiveTransitionWaitHandles()
+{
+    static TArray<FTSTicker::FDelegateHandle> Handles;
+    return Handles;
+}
+
+void UntrackTransitionWaitHandle(const FTSTicker::FDelegateHandle& Handle)
+{
+    ActiveTransitionWaitHandles().Remove(Handle);
+}
+
+FCortexCommandResult WaitForTransitionsAndComplete(
+    UWorld* World,
+    const FLiveWidgetRequest& Request,
+    const double TimeoutSeconds,
+    FDeferredResponseCallback DeferredCallback,
+    TFunction<FCortexCommandResult(UWorld*)> CompleteFn)
+{
+    TArray<FActiveTransitionEntry> Active;
+    if (!CollectMatchingActiveTransitions(World, Request, Active))
+    {
+        return CompleteFn(World);
+    }
+    if (!DeferredCallback)
+    {
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidOperation,
+            TEXT("wait_for_transitions requires a deferred execution context while transitions are active"));
+    }
+
+    constexpr double TransportGraceSeconds = 5.0;
+    const double StartTime = FPlatformTime::Seconds();
+    const TSharedRef<FTSTicker::FDelegateHandle> HandleBox = MakeShared<FTSTicker::FDelegateHandle>();
+    const TSharedRef<bool> bSettledFramePending = MakeShared<bool>(false);
+
+    const FTSTicker::FDelegateHandle TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+        FTickerDelegate::CreateLambda(
+            [WeakWorld = TWeakObjectPtr<UWorld>(World),
+             Request,
+             TimeoutSeconds,
+             StartTime,
+             HandleBox,
+             bSettledFramePending,
+             Callback = MoveTemp(DeferredCallback),
+             CompleteFn = MoveTemp(CompleteFn)](float DeltaTime) mutable
+            {
+                (void)DeltaTime;
+                auto Finish = [&](FCortexCommandResult Result) -> bool
+                {
+                    UntrackTransitionWaitHandle(*HandleBox);
+                    Callback(MoveTemp(Result));
+                    return false;
+                };
+
+                UWorld* PIEWorld = WeakWorld.Get();
+                if (PIEWorld == nullptr || PIEWorld != FCortexPIEUtils::GetPIEWorld())
+                {
+                    return Finish(FCortexCommandRouter::Error(
+                        CortexErrorCodes::PIETerminated,
+                        TEXT("PIE terminated during umg.wait_for_transitions")));
+                }
+
+                if (!IsValid(Request.WidgetClass.Get()))
+                {
+                    return Finish(FCortexCommandRouter::Error(
+                        CortexErrorCodes::InvalidOperation,
+                        TEXT("Target widget class was unloaded or garbage collected while waiting for transitions")));
+                }
+
+                // Enforce the real-time deadline BEFORE any transition readback: an already expired wait must
+                // not do more work, and a paused PIE must not defer the timeout to the transport deadline.
+                const double ElapsedSeconds = FPlatformTime::Seconds() - StartTime;
+                if (ElapsedSeconds >= TimeoutSeconds)
+                {
+                    TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+                    Details->SetNumberField(TEXT("timeout_seconds"), TimeoutSeconds);
+                    Details->SetBoolField(TEXT("transitions_read"), false);
+                    return Finish(FCortexCommandRouter::Error(
+                        CortexErrorCodes::ConditionTimeout,
+                        FString::Printf(TEXT("Timed out after %.2fs waiting for CommonUI transitions to finish"), TimeoutSeconds),
+                        Details));
+                }
+
+                TArray<FActiveTransitionEntry> StillActive;
+                bool bTruncated = false;
+                const bool bAnyTransitionActive =
+                    CollectMatchingActiveTransitions(PIEWorld, Request, StillActive, &bTruncated);
+
+                // The readback itself costs time; it also counts against the deadline so no snapshot can be
+                // written after the caller has been told the wait timed out.
+                if ((FPlatformTime::Seconds() - StartTime) >= TimeoutSeconds)
+                {
+                    TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+                    Details->SetArrayField(TEXT("active_transitions"), TransitionsToJsonArray(StillActive));
+                    Details->SetNumberField(TEXT("timeout_seconds"), TimeoutSeconds);
+                    Details->SetBoolField(TEXT("truncated"), bTruncated);
+                    return Finish(FCortexCommandRouter::Error(
+                        CortexErrorCodes::ConditionTimeout,
+                        FString::Printf(TEXT("Timed out after %.2fs waiting for %d CommonUI transition(s) to finish"),
+                            TimeoutSeconds, StillActive.Num()),
+                        Details));
+                }
+
+                if (PIEWorld->IsPaused())
+                {
+                    return true;
+                }
+
+                if (bAnyTransitionActive)
+                {
+                    *bSettledFramePending = false;
+                    return true;
+                }
+
+                // Wait one unpaused frame after transitions clear so Slate / world-space WidgetComponent
+                // paints the swapped incoming page and settled transform before capture.
+                if (!*bSettledFramePending)
+                {
+                    *bSettledFramePending = true;
+                    return true;
+                }
+
+                return Finish(CompleteFn(PIEWorld));
+            }),
+        0.0f);
+
+    *HandleBox = TickerHandle;
+    ActiveTransitionWaitHandles().Add(TickerHandle);
+
+    FCortexCommandResult Deferred;
+    Deferred.bIsDeferred = true;
+    Deferred.DeferredTimeoutSeconds = FMath::Max(TimeoutSeconds, 0.0) + TransportGraceSeconds;
+    return Deferred;
+}
+}
+
+void FCortexUMGLiveWidgetOps::Shutdown()
+{
+    for (const FTSTicker::FDelegateHandle& Handle : ActiveTransitionWaitHandles())
+    {
+        FTSTicker::GetCoreTicker().RemoveTicker(Handle);
+    }
+    ActiveTransitionWaitHandles().Empty();
+}
+
+FCortexCommandResult FCortexUMGLiveWidgetOps::GetLiveWidgets(
+    const TSharedPtr<FJsonObject>& Params,
+    FDeferredResponseCallback DeferredCallback)
+{
+    FLiveWidgetRequest Request;
+    FCortexCommandResult Error;
+    if (!ParseRequest(Params, Request, Error))
+    {
+        return Error;
+    }
+
+    bool bWaitForTransitions = false;
+    double TransitionTimeoutSeconds = DefaultTransitionTimeoutSeconds;
+    if (!ParseWaitOptions(Params, bWaitForTransitions, TransitionTimeoutSeconds, Error))
+    {
+        return Error;
+    }
+
+    UWorld* World = FCortexPIEUtils::GetPIEWorld();
+    if (!World)
+    {
+        return FCortexPIEUtils::PIENotActiveError();
+    }
+
+    if (bWaitForTransitions)
+    {
+        return WaitForTransitionsAndComplete(
+            World,
+            Request,
+            TransitionTimeoutSeconds,
+            MoveTemp(DeferredCallback),
+            [Request](UWorld* LiveWorld)
+            {
+                return BuildGetLiveWidgetsSuccess(LiveWorld, Request);
+            });
+    }
+
+    return BuildGetLiveWidgetsSuccess(World, Request);
+}
+
+FCortexCommandResult FCortexUMGLiveWidgetOps::SnapshotLiveWidgets(
+    const TSharedPtr<FJsonObject>& Params,
+    FDeferredResponseCallback DeferredCallback)
+{
+    FString Label;
+    FCortexCommandResult Error;
+    if (!ParseLabel(Params, Label, Error))
+    {
+        return Error;
+    }
+    FLiveWidgetRequest Request;
+    if (!ParseRequest(Params, Request, Error))
+    {
+        return Error;
+    }
+
+    bool bWaitForTransitions = false;
+    double TransitionTimeoutSeconds = DefaultTransitionTimeoutSeconds;
+    if (!ParseWaitOptions(Params, bWaitForTransitions, TransitionTimeoutSeconds, Error))
+    {
+        return Error;
+    }
+
+    UWorld* World = FCortexPIEUtils::GetPIEWorld();
+    if (!World)
+    {
+        return FCortexPIEUtils::PIENotActiveError();
+    }
+
+    FCortexResolvedFilePath Path;
+    FString PathErrorCode;
+    FString PathErrorMessage;
+    if (!FCortexSafeFileContract::ResolveWritePath(SnapshotPath(Label), Path, PathErrorCode, PathErrorMessage))
+    {
+        return FCortexCommandRouter::Error(PathErrorCode, PathErrorMessage);
+    }
+
+    if (bWaitForTransitions)
+    {
+        return WaitForTransitionsAndComplete(
+            World,
+            Request,
+            TransitionTimeoutSeconds,
+            MoveTemp(DeferredCallback),
+            [Request, Label, Path](UWorld* LiveWorld)
+            {
+                return BuildSnapshotLiveWidgetsSuccess(LiveWorld, Request, Label, Path);
+            });
+    }
+
+    return BuildSnapshotLiveWidgetsSuccess(World, Request, Label, Path);
 }
 
 FCortexCommandResult FCortexUMGLiveWidgetOps::DiffLiveWidgets(const TSharedPtr<FJsonObject>& Params)
@@ -979,6 +1475,40 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::DiffLiveWidgets(const TSharedPtr<F
         FFlatEntries After;
         FlattenInstance(Index, (*SnapshotInstances)[Index], Before);
         FlattenInstance(Index, Live.Instances[Index], After);
+
+        // Pre-upgrade v2 snapshots carry geometry objects without render_scale. Treat scale as unobserved
+        // when absent from the corresponding baseline geometry object, while comparing it whenever present.
+        TArray<FString> UnobservedScaleKeys;
+        for (const TPair<FString, TSharedPtr<FJsonValue>>& Entry : After)
+        {
+            int32 MarkerPos = INDEX_NONE;
+            if (Entry.Key.EndsWith(TEXT(".geometry.render_scale.x"))
+                || Entry.Key.EndsWith(TEXT(".geometry.render_scale.y")))
+            {
+                MarkerPos = Entry.Key.Find(TEXT(".render_scale."), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+            }
+            if (MarkerPos != INDEX_NONE)
+            {
+                const FString GeomPrefix = Entry.Key.Left(MarkerPos) + TEXT(".");
+                const bool bBaselineHadScale = Before.Contains(GeomPrefix + TEXT("render_scale.x"))
+                    || Before.Contains(GeomPrefix + TEXT("render_scale.y"));
+                if (!bBaselineHadScale)
+                {
+                    for (const TPair<FString, TSharedPtr<FJsonValue>>& BeforeEntry : Before)
+                    {
+                        if (BeforeEntry.Key.StartsWith(GeomPrefix, ESearchCase::CaseSensitive))
+                        {
+                            UnobservedScaleKeys.Add(Entry.Key);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        for (const FString& KeyToSkip : UnobservedScaleKeys)
+        {
+            After.Remove(KeyToSkip);
+        }
 
         TArray<FString> Keys;
         Before.GenerateKeyArray(Keys);
