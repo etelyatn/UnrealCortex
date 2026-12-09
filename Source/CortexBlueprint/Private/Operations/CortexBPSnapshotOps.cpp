@@ -628,9 +628,14 @@ namespace CortexBPSnapshotPrivate
 	/** FText descriptors compare through their identity (case-sensitive); everything else uses JSON equality. */
 	bool SnapshotJsonValuesEqual(const TSharedPtr<FJsonValue>& Left, const TSharedPtr<FJsonValue>& Right)
 	{
-		if (!Left.IsValid() || !Right.IsValid() || Left->Type != Right->Type)
+		if (!Left.IsValid() || !Right.IsValid())
 		{
 			return false;
+		}
+		if (Left->Type != Right->Type)
+		{
+			// Native JSON comparison intentionally treats 42 and "42" as equal; keep that for scalars.
+			return FJsonValue::CompareEqual(*Left, *Right);
 		}
 		switch (Left->Type)
 		{
@@ -646,7 +651,9 @@ namespace CortexBPSnapshotPrivate
 			FString RightType;
 			if (LeftObject->TryGetStringField(TEXT("type"), LeftType)
 				&& RightObject->TryGetStringField(TEXT("type"), RightType)
-				&& LeftType == TEXT("FText") && RightType == TEXT("FText"))
+				&& LeftType == TEXT("FText") && RightType == TEXT("FText")
+				&& LeftObject->HasTypedField<EJson::String>(TEXT("value"))
+				&& RightObject->HasTypedField<EJson::String>(TEXT("value")))
 			{
 				TArray<FString> Errors;
 				return FCortexSerializer::TextDescriptorsEqual(Left, Right, Errors);

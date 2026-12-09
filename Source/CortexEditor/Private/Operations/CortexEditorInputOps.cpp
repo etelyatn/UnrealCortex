@@ -150,7 +150,7 @@ bool DispatchMouseButtonEvent(const FKey& Button, const FVector2D& ScreenPos, EI
 	}
 
 	const FPointerEvent PointerEvent(
-		FSlateApplication::Get().GetUserIndexForKeyboard(),
+		FSlateApplication::Get().GetUserIndexForMouse(),
 		FSlateApplicationBase::CursorPointerIndex,
 		ScreenPos,
 		ScreenPos,
@@ -182,7 +182,7 @@ bool DispatchMouseMove(const FVector2D& ScreenPos)
 
 	const FVector2D LastPos = FSlateApplication::Get().GetCursorPos();
 	const FPointerEvent PointerEvent(
-		FSlateApplication::Get().GetUserIndexForKeyboard(),
+		FSlateApplication::Get().GetUserIndexForMouse(),
 		FSlateApplicationBase::CursorPointerIndex,
 		ScreenPos,
 		LastPos,
@@ -204,7 +204,7 @@ bool DispatchMouseScroll(const FVector2D& ScreenPos, float Delta)
 	EnsurePIEViewportFocus();
 
 	const FPointerEvent WheelEvent(
-		FSlateApplication::Get().GetUserIndexForKeyboard(),
+		FSlateApplication::Get().GetUserIndexForMouse(),
 		FSlateApplicationBase::CursorPointerIndex,
 		ScreenPos,
 		ScreenPos,
@@ -336,7 +336,7 @@ bool DispatchDirectMouseButton(const FVector2D& ScreenPos, const FKey& Button, c
 		PressedButtons.Add(Button);
 	}
 	const FPointerEvent PointerEvent(
-		Slate.GetUserIndexForKeyboard(),
+		Slate.GetUserIndexForMouse(),
 		FSlateApplicationBase::CursorPointerIndex,
 		ScreenPos,
 		ScreenPos,
@@ -365,7 +365,7 @@ bool DispatchDirectMouseMove(const FVector2D& ScreenPos)
 	}
 	FSlateApplication& Slate = FSlateApplication::Get();
 	const FPointerEvent PointerEvent(
-		Slate.GetUserIndexForKeyboard(),
+		Slate.GetUserIndexForMouse(),
 		FSlateApplicationBase::CursorPointerIndex,
 		ScreenPos,
 		Slate.GetCursorPos(),
@@ -386,7 +386,7 @@ bool DispatchDirectMouseScroll(const FVector2D& ScreenPos, const float Delta)
 	}
 	FSlateApplication& Slate = FSlateApplication::Get();
 	const FPointerEvent WheelEvent(
-		Slate.GetUserIndexForKeyboard(),
+		Slate.GetUserIndexForMouse(),
 		FSlateApplicationBase::CursorPointerIndex,
 		ScreenPos,
 		ScreenPos,
