@@ -360,14 +360,14 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Source Blueprint asset path"))
 		.Required(TEXT("new_name"), TEXT("string"), TEXT("New Blueprint asset name"))
 		.Required(TEXT("new_path"), TEXT("string"), TEXT("Destination content path")));
-	Commands.Add(FCortexCommandInfo{TEXT("compile"), TEXT("Compile a Blueprint")}
-		.OptionalBatchItems(TEXT("Batch items with target and expected_fingerprint"))
-		.OptionalExpectedFingerprint()
-		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path")));
-	Commands.Add(FCortexCommandInfo{TEXT("save"), TEXT("Save a Blueprint")}
-		.OptionalBatchItems(TEXT("Batch items with target and expected_fingerprint"))
-		.OptionalExpectedFingerprint()
-		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path")));
+	Commands.Add(FCortexCommandInfo{TEXT("compile"), TEXT("Compile a Blueprint, or a batch of Blueprints with items. Single-target mode requires asset_path; batch mode takes items[{target, expected_fingerprint?}] and no asset_path")}
+		.Optional(TEXT("asset_path"), TEXT("string"), TEXT("Single-target Blueprint asset path; required unless items is used"))
+		.OptionalBatchItems(TEXT("Batch items, each {target: Blueprint asset path, expected_fingerprint?: object}; mutually exclusive with single-target mode"))
+		.OptionalExpectedFingerprint());
+	Commands.Add(FCortexCommandInfo{TEXT("save"), TEXT("Save a Blueprint, or a batch of Blueprints with items. Single-target mode requires asset_path; batch mode takes items[{target, expected_fingerprint?}] and no asset_path")}
+		.Optional(TEXT("asset_path"), TEXT("string"), TEXT("Single-target Blueprint asset path; required unless items is used"))
+		.OptionalBatchItems(TEXT("Batch items, each {target: Blueprint asset path, expected_fingerprint?: object}; mutually exclusive with single-target mode"))
+		.OptionalExpectedFingerprint());
 	Commands.Add(FCortexCommandInfo{TEXT("rename"), TEXT("Rename/move a Blueprint asset")}
 		.Required(TEXT("source_path"), TEXT("string"), TEXT("Source Blueprint asset path"))
 		.Required(TEXT("dest_path"), TEXT("string"), TEXT("Destination Blueprint asset path")));
@@ -396,14 +396,14 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("outputs"), TEXT("array"), TEXT("Output parameter definitions")));
 	Commands.Add(FCortexCommandInfo{
 		TEXT("remove_graph"),
-		TEXT("Preview or remove graphs/custom events with explicit compile/save lifecycle. Pass name for one target or names for a set: the preview lists every graph and returns one fingerprint and one validation hash over the whole set, and apply removes all of them or none (one transaction, one compile, fail-closed readback and rollback). Apply needs only expected_validation_hash (the dry run's validation_hash field), which already commits to the live fingerprint; expected_fingerprint is optional and is still checked when supplied. A missing hash is STALE_PRECONDITION. The set response lists removed_graphs, targets and deletions; the single-name response keeps removed, removed_nodes, target and deletion. A custom event cannot be listed together with the graph that contains it.") }
+		TEXT("Preview or remove graphs, custom events and overridden parent events with explicit compile/save lifecycle. Pass name for one target or names for a set: the preview lists every graph and returns one fingerprint and one validation hash over the whole set, and apply removes all of them or none (one transaction, one compile, fail-closed readback and rollback). Apply needs only expected_validation_hash (the dry run's validation_hash field), which already commits to the live fingerprint; expected_fingerprint is optional and is still checked when supplied. A missing hash is STALE_PRECONDITION. The set response lists removed_graphs, targets and deletions; the single-name response keeps removed, removed_nodes, target and deletion. A custom event or overridden event cannot be listed together with the graph that contains it.") }
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
-		.Optional(TEXT("name"), TEXT("string"), TEXT("Graph or custom-event name selector; exactly one of name or names is required"))
-		.Optional(TEXT("names"), TEXT("array"), TEXT("Non-empty array of unique graph or custom-event names removed as one atomic set; exactly one of name or names is required"))
+		.Optional(TEXT("name"), TEXT("string"), TEXT("Graph, custom-event or overridden-event name selector; exactly one of name or names is required"))
+		.Optional(TEXT("names"), TEXT("array"), TEXT("Non-empty array of unique graph, custom-event or overridden-event names removed as one atomic set; exactly one of name or names is required"))
 		.Required(TEXT("dry_run"), TEXT("boolean"), TEXT("true=preview, false=apply"))
 		.Required(TEXT("compile"), TEXT("boolean"), TEXT("Compile after apply"))
 		.Required(TEXT("save"), TEXT("boolean"), TEXT("Persist the verified result after compile/readback"))
-		.Optional(TEXT("cascade_exec_chain"), TEXT("boolean"), TEXT("Custom-event exec cascade, default false"))
+		.Optional(TEXT("cascade_exec_chain"), TEXT("boolean"), TEXT("Custom-event or overridden-event exec cascade, default false"))
 		.OptionalExpectedFingerprint(TEXT("Optional stale-write guard: the dry run's fingerprint_before; checked when supplied (expected_validation_hash alone authorizes apply)"))
 		.Optional(TEXT("expected_validation_hash"), TEXT("string"), TEXT("Apply-required validation hash: the dry run's validation_hash field")));
 	Commands.Add(FCortexCommandInfo{TEXT("get_class_defaults"), TEXT("Read a Blueprint CDO's default properties (metadata-only discovery unless values requested)")}
@@ -581,7 +581,7 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blocked Blueprint asset path"))
 		.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("true = verify and report would_clear, clear nothing (default false)"))
 		.StrictParams());
-	Commands.Add(FCortexCommandInfo{TEXT("adopt_native_member"), TEXT("Hand Blueprint variables over to properties the native parent already declares: every get/set node and AnimGraph binding is retargeted without being destroyed, the variable is removed, the Blueprint is compiled once, and the old default, loaded placed-instance values and loaded child CDOs are carried to the native property, then read back fail-closed (READBACK_MISMATCH restores the Blueprint). Handles state variable_present and engine_already_adopted; a native property that is not Blueprint visible is planned as engine_already_adopted once the Blueprint variable is gone (with a warning that nodes cannot resolve to it) and refused while the variable still exists. Refuses unknown or non-native properties, incompatible types (INVALID_FIELD), a Blueprint that is not compiled (STALE_PRECONDITION), unmapped variables the parent already declares (NAME_COLLISION), renames without a property redirect (MISSING_PROPERTY_REDIRECT with the exact [CoreRedirects] line unless instance_values:<variable> is acknowledged), dependents that reference a renamed variable (INVALID_OPERATION) and SaveGame variables until acknowledged_losses carries save_game:<variable> (POTENTIAL_DATA_LOSS)")}
+	Commands.Add(FCortexCommandInfo{TEXT("adopt_native_member"), TEXT("Hand Blueprint variables over to properties the native parent already declares: every get/set node and AnimGraph binding is retargeted without being destroyed, the variable is removed, the Blueprint is compiled once, and the old default, loaded placed-instance values and loaded child CDOs are carried to the native property, then read back fail-closed (READBACK_MISMATCH restores the Blueprint). Handles state variable_present and engine_already_adopted; a native property that is not Blueprint visible is planned as engine_already_adopted once the Blueprint variable is gone (with a warning that nodes cannot resolve to it) and refused while the variable still exists. Refuses unknown or non-native properties, incompatible types (INVALID_FIELD), a Blueprint that is not compiled (STALE_PRECONDITION), unmapped variables the parent already declares (NAME_COLLISION), renames without a property redirect (MISSING_PROPERTY_REDIRECT with the exact [CoreRedirects] line unless instance_values:<variable> is acknowledged), dependents that reference a renamed variable (INVALID_OPERATION) and SaveGame variables until acknowledged_losses carries save_game:<variable> (POTENTIAL_DATA_LOSS). The engine conforms a same-named variable when a native parent gains the property and the Blueprint loads; the Blueprint's saved default is gone before this call. Record it first (export_snapshot or get_class_defaults) and pass mappings[].default, or acknowledge default_unverified:<variable> to keep the native value")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
 		.Required(TEXT("mappings"), TEXT("array"), TEXT("[{bp_variable, native_property, default?}]; default only for engine_already_adopted"))
 		.Optional(TEXT("transfer_default"), TEXT("boolean"), TEXT("true = the old Blueprint default becomes the native default; false = the CDO takes the parent default (default true)"))

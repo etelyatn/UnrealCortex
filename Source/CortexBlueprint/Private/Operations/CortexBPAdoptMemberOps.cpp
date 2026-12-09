@@ -90,6 +90,39 @@ namespace
 		return FBlueprintEditorUtils::PropertyValueFromString(Property, Snap.Text, reinterpret_cast<uint8*>(Container), Container);
 	}
 
+	/** The object path inside an exported reference (`Class'/Game/X.X_C'`) or the text itself. */
+	FString ObjectReferencePath(const FString& Text)
+	{
+		FString Path = Text.TrimStartAndEnd();
+		if (Path.IsEmpty() || Path.Equals(TEXT("None"), ESearchCase::IgnoreCase))
+		{
+			return FString();
+		}
+		int32 FirstQuote = INDEX_NONE;
+		int32 LastQuote = INDEX_NONE;
+		if (Path.FindChar(TCHAR('\''), FirstQuote) && Path.FindLastChar(TCHAR('\''), LastQuote) && LastQuote > FirstQuote)
+		{
+			Path = Path.Mid(FirstQuote + 1, LastQuote - FirstQuote - 1);
+		}
+		return Path;
+	}
+
+	/** True when Object is the reference the caller wrote, as a path or an object/class name. */
+	bool ObjectReferenceMatches(const UObject* Object, const FString& Text)
+	{
+		const FString Path = ObjectReferencePath(Text);
+		if (Path.IsEmpty())
+		{
+			return Object == nullptr;
+		}
+		if (Object == nullptr)
+		{
+			return false;
+		}
+		return Object->GetPathName().Equals(Path, ESearchCase::IgnoreCase)
+			|| Object->GetName().Equals(Path, ESearchCase::IgnoreCase);
+	}
+
 	bool ValueEquals(const FProperty* Property, const UObject* Container, const FValueSnap& Snap)
 	{
 		const FValueSnap Now = CaptureValue(Property, Container);
@@ -100,6 +133,12 @@ namespace
 		if (Snap.bNumeric && Now.bNumeric)
 		{
 			return Property->IsA<FFloatProperty>() ? static_cast<float>(Snap.Number) == static_cast<float>(Now.Number) : Snap.Number == Now.Number;
+		}
+		if (const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Property))
+		{
+			// The CDO export text names the reference's class (`BlueprintGeneratedClass'/Game/...'`), while a
+			// caller-supplied default is usually the plain path; compare the reference, not its spelling.
+			return ObjectReferenceMatches(ObjectProperty->GetObjectPropertyValue_InContainer(Container), Snap.Text);
 		}
 		return Snap.Text == Now.Text;
 	}

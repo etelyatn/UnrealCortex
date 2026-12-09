@@ -42,6 +42,19 @@ FString NormalizeBlueprintContentPath(const FString& AssetPath)
 	return FCortexEditorUtils::NormalizeMountedContentPath(AssetPath);
 }
 
+/** Batch mode names each target in items; a top-level asset_path would be silently ignored. */
+bool RejectMixedBatchAndSingleTarget(const TSharedPtr<FJsonObject>& Params, FCortexCommandResult& OutError)
+{
+	if (Params.IsValid() && Params->HasField(TEXT("items")) && Params->HasField(TEXT("asset_path")))
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			TEXT("items and asset_path are mutually exclusive; batch items name target"));
+		return true;
+	}
+	return false;
+}
+
 FString NormalizeBlueprintDirectoryPath(const FString& DirectoryPath)
 {
 	return FCortexEditorUtils::NormalizeMountedContentPath(DirectoryPath);
@@ -1695,6 +1708,11 @@ FCortexCommandResult FCortexBPAssetOps::Compile(const TSharedPtr<FJsonObject>& P
 {
 	if (Params.IsValid() && Params->HasField(TEXT("items")))
 	{
+		FCortexCommandResult MixedModeError;
+		if (CortexBPAssetOpsPrivate::RejectMixedBatchAndSingleTarget(Params, MixedModeError))
+		{
+			return MixedModeError;
+		}
 		FCortexBatchMutationRequest Request;
 		FCortexCommandResult ParseError;
 		if (!FCortexBatchMutation::ParseRequest(Params, TEXT("asset_path"), Request, ParseError))
@@ -1757,6 +1775,11 @@ FCortexCommandResult FCortexBPAssetOps::Save(const TSharedPtr<FJsonObject>& Para
 {
 	if (Params.IsValid() && Params->HasField(TEXT("items")))
 	{
+		FCortexCommandResult MixedModeError;
+		if (CortexBPAssetOpsPrivate::RejectMixedBatchAndSingleTarget(Params, MixedModeError))
+		{
+			return MixedModeError;
+		}
 		FCortexBatchMutationRequest Request;
 		FCortexCommandResult ParseError;
 		if (!FCortexBatchMutation::ParseRequest(Params, TEXT("asset_path"), Request, ParseError))

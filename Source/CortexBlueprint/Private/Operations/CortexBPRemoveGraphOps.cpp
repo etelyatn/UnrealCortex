@@ -12,6 +12,7 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
 #include "K2Node_CustomEvent.h"
+#include "K2Node_Event.h"
 #include "K2Node_MacroInstance.h"
 #include "K2Node_Composite.h"
 #include "K2Node_Knot.h"
@@ -336,8 +337,11 @@ bool BuildPlan(
 		return true;
 	}
 
-	UK2Node_CustomEvent* FoundEvent = nullptr;
+	UEdGraphNode* FoundEvent = nullptr;
 	UEdGraph* OwningGraph = nullptr;
+	FString FoundEventName;
+	FString FoundEventKind;
+	FString FoundEventType;
 	for (UEdGraph* EventGraph : Blueprint->UbergraphPages)
 	{
 		if (!EventGraph)
@@ -346,15 +350,35 @@ bool BuildPlan(
 		}
 		for (UEdGraphNode* Node : EventGraph->Nodes)
 		{
-			UK2Node_CustomEvent* CustomEvent = Cast<UK2Node_CustomEvent>(Node);
-			if (CustomEvent && CustomEvent->CustomFunctionName.ToString() == ResolvedName)
+			// Custom events and overridden parent events are both event terminators; the latter keeps its
+			// function in the event reference instead of a custom function name.
+			if (UK2Node_CustomEvent* CustomEvent = Cast<UK2Node_CustomEvent>(Node))
 			{
-				FoundEvent = CustomEvent;
+				if (CustomEvent->CustomFunctionName.ToString() == ResolvedName)
+				{
+					FoundEvent = CustomEvent;
+					FoundEventName = CustomEvent->CustomFunctionName.ToString();
+					FoundEventKind = TEXT("custom_event");
+					FoundEventType = TEXT("CustomEvent");
+				}
+			}
+			else if (UK2Node_Event* Event = Cast<UK2Node_Event>(Node))
+			{
+				if (Event->bOverrideFunction && Event->EventReference.GetMemberName().ToString() == ResolvedName)
+				{
+					FoundEvent = Event;
+					FoundEventName = Event->EventReference.GetMemberName().ToString();
+					FoundEventKind = TEXT("event");
+					FoundEventType = TEXT("Event");
+				}
+			}
+			if (FoundEvent != nullptr)
+			{
 				OwningGraph = EventGraph;
 				break;
 			}
 		}
-		if (FoundEvent)
+		if (FoundEvent != nullptr)
 		{
 			break;
 		}
@@ -363,7 +387,7 @@ bool BuildPlan(
 	{
 		if (!OwningGraph->GraphGuid.IsValid() || !FoundEvent->NodeGuid.IsValid())
 		{
-			OutError = InvalidOperation(TEXT("Cannot remove a custom event with an invalid graph or node GUID"));
+			OutError = InvalidOperation(TEXT("Cannot remove an event with an invalid graph or node GUID"));
 			return false;
 		}
 		TSet<UEdGraphNode*> RemovalSet;
@@ -390,10 +414,10 @@ bool BuildPlan(
 		});
 
 		Item.Target = MakeShared<FJsonObject>();
-		Item.Target->SetStringField(TEXT("kind"), TEXT("custom_event"));
+		Item.Target->SetStringField(TEXT("kind"), FoundEventKind);
 		Item.Target->SetStringField(TEXT("graph_guid"), OwningGraph->GraphGuid.ToString());
 		Item.Target->SetStringField(TEXT("node_guid"), FoundEvent->NodeGuid.ToString());
-		Item.Target->SetStringField(TEXT("name"), FoundEvent->CustomFunctionName.ToString());
+		Item.Target->SetStringField(TEXT("name"), FoundEventName);
 
 		Item.Deletion = MakeShared<FJsonObject>();
 		Item.Deletion->SetStringField(TEXT("kind"), TEXT("nodes"));
@@ -406,7 +430,7 @@ bool BuildPlan(
 		Item.Deletion->SetArrayField(TEXT("node_guids"), NodeGuids);
 		Item.Removed = MakeShared<FJsonObject>();
 		Item.Removed->SetStringField(TEXT("name"), Name);
-		Item.Removed->SetStringField(TEXT("type"), TEXT("CustomEvent"));
+		Item.Removed->SetStringField(TEXT("type"), FoundEventType);
 		Item.Removed->SetNumberField(TEXT("node_count"), RemovalSet.Num());
 		Item.Removed->SetBoolField(TEXT("cascade_exec_chain"), bCascadeExecChain);
 		return true;
@@ -433,6 +457,13 @@ bool BuildPlan(
 			if (UK2Node_CustomEvent* CustomEvent = Cast<UK2Node_CustomEvent>(Node))
 			{
 				AvailableNames.Add(CustomEvent->CustomFunctionName.ToString());
+			}
+			else if (UK2Node_Event* Event = Cast<UK2Node_Event>(Node))
+			{
+				if (Event->bOverrideFunction)
+				{
+					AvailableNames.Add(Event->EventReference.GetMemberName().ToString());
+				}
 			}
 		}
 	}

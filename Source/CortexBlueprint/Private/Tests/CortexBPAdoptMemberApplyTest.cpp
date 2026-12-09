@@ -947,3 +947,61 @@ bool FCortexBPAdoptMemberUndoNotRecordedTest::RunTest(const FString& Parameters)
 	Discard(Fixture.Blueprint);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPAdoptClassDefaultReadbackTest,
+	"Cortex.Blueprint.AdoptMember.ClassDefaultReadback",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPAdoptClassDefaultReadbackTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAdoptTest;
+	(void)Parameters;
+	ExpectConformanceWarnings(*this);
+
+	UBlueprint* Blueprint = MakeBlueprint(TEXT("AdoptClassReadback"), AActor::StaticClass());
+	if (!TestNotNull(TEXT("Fixture"), Blueprint))
+	{
+		return false;
+	}
+	FEdGraphPinType ClassType;
+	ClassType.PinCategory = UEdGraphSchema_K2::PC_Class;
+	ClassType.PinSubCategoryObject = AActor::StaticClass();
+	FBlueprintEditorUtils::AddMemberVariable(Blueprint, TEXT("SpawnClass"), ClassType);
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+
+	// The native parent now declares the same property: the next compile is the engine's own conformance.
+	Blueprint->ParentClass = ACortexBPAdoptParent::StaticClass();
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	if (!TestFalse(TEXT("The engine removed SpawnClass from NewVariables"), HasVariable(Blueprint, TEXT("SpawnClass"))))
+	{
+		Discard(Blueprint);
+		return false;
+	}
+
+	TSharedRef<FJsonObject> ClassMapping = Mapping(TEXT("SpawnClass"), TEXT("SpawnClass"));
+	ClassMapping->SetStringField(TEXT("default"), AActor::StaticClass()->GetPathName());
+	const FCortexCommandResult Result = FCortexBPAdoptMemberOps::Execute(AdoptParams(Blueprint, {ClassMapping}));
+	if (!Result.bSuccess)
+	{
+		AddInfo(Explain(Result));
+	}
+	TestTrue(TEXT("Adoption succeeds"), Result.bSuccess);
+	if (Result.bSuccess && Result.Data.IsValid())
+	{
+		TestEqual(TEXT("readback matched"), Result.Data->GetStringField(TEXT("readback_status")), FString(TEXT("matched")));
+		const TSharedPtr<FJsonObject> MappingJson = FindMapping(Result, TEXT("SpawnClass"));
+		TestEqual(TEXT("state"), StringOf(MappingJson, TEXT("state")), FString(TEXT("engine_already_adopted")));
+	}
+	if (const ACortexBPAdoptParent* Defaults = Blueprint->GeneratedClass != nullptr
+		? Cast<ACortexBPAdoptParent>(Blueprint->GeneratedClass->GetDefaultObject()) : nullptr)
+	{
+		TestEqual(TEXT("The class default is the matching native class"), Defaults->SpawnClass.Get(), AActor::StaticClass());
+	}
+	else
+	{
+		TestTrue(TEXT("The compiled CDO is the native parent"), false);
+	}
+	Discard(Blueprint);
+	return true;
+}

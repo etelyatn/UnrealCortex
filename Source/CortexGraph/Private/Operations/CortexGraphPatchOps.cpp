@@ -2858,6 +2858,40 @@ bool FCortexGraphPatchOps::Preflight(
 				ReservedNodes.Add(Locator, *Found);
 			}
 		}
+		if (TargetGraph != nullptr)
+		{
+			// A pinned function graph has exactly one entry and result in the normal case; expose them
+			// as placement anchors so a patch does not need a prior graph read to find their GUIDs.
+			UEdGraphNode* EntryNode = nullptr;
+			int32 EntryCount = 0;
+			UEdGraphNode* ResultNode = nullptr;
+			int32 ResultCount = 0;
+			for (UEdGraphNode* Node : TargetGraph->Nodes)
+			{
+				if (Node == nullptr)
+				{
+					continue;
+				}
+				if (Cast<UK2Node_FunctionEntry>(Node))
+				{
+					EntryNode = Node;
+					++EntryCount;
+				}
+				else if (Cast<UK2Node_FunctionResult>(Node))
+				{
+					ResultNode = Node;
+					++ResultCount;
+				}
+			}
+			if (EntryCount == 1 && !ReservedNodes.Contains(TEXT("entry")))
+			{
+				ReservedNodes.Add(TEXT("entry"), EntryNode);
+			}
+			if (ResultCount == 1 && !ReservedNodes.Contains(TEXT("result")))
+			{
+				ReservedNodes.Add(TEXT("result"), ResultNode);
+			}
+		}
 		FCortexPatchLayoutPlan LayoutPlan;
 		UEdGraph* PlacementGraph = TargetGraph;
 		if (!PlacementGraph && bImplementationTarget && bImplementationWouldCreate && bImplementationIsEvent
