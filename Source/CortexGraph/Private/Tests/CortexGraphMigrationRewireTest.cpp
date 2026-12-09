@@ -2318,4 +2318,65 @@ bool FCortexGraphMigrationRewireCompleteInventoryWithinBudgetTest::RunTest(const
 	Fixture.Cleanup();
 	return true;
 }
+
+// ---------------------------------------------------------------------------
+// The first preview's token applies the exact consumer set that preview published
+// ---------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphMigrationRewireSinglePreviewHashTest,
+	"Cortex.Graph.Authoring.Migration.Rewire.SinglePreviewHashApplies",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphMigrationRewireSinglePreviewHashTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphMigrationRewireTest;
+	ResetSeams();
+	ExpectFixtureCompileError(*this);
+
+	FFixture Fixture;
+	TestTrue(TEXT("rewire fixture is created"), Fixture.Build(TEXT("WBP_MigrationRewireSinglePreview_T338")));
+	if (!Fixture.Blueprint) { Fixture.Cleanup(); return false; }
+
+	const TArray<FString> ExpectedEdges = Fixture.OrphanEdgeEndpoints();
+	const TCHAR* const PatchId = TEXT("00000000-0000-0000-0000-000000338001");
+
+	// The documented workflow: preview without migration.edges publishes the discovered inventory and one token.
+	TSharedPtr<FJsonObject> PreviewRequest = RewireRequest(Fixture, PatchId);
+	FCortexGraphPreparedPatch Preview;
+	FCortexCommandResult Error;
+	const bool bPreviewed = PreviewRequest.IsValid()
+		&& FCortexGraphPatchOps::Preflight(Fixture.Blueprint, PreviewRequest, Preview, Error);
+	TestTrue(FString::Printf(TEXT("the publish-only preview succeeds [%s: %s]"),
+		*Error.ErrorCode, *Error.ErrorMessage), bPreviewed);
+	if (!bPreviewed)
+	{
+		Fixture.Cleanup();
+		return false;
+	}
+
+	TArray<FString> PublishedEdges;
+	TestTrue(TEXT("the preview publishes the discovered edge inventory"),
+		PublishedEdgeEndpoints(Preview.NormalizedRequest, PublishedEdges));
+	TestEqual(TEXT("the published inventory is exactly the orphan's live edges"),
+		FString::Join(PublishedEdges, TEXT("\n")), FString::Join(ExpectedEdges, TEXT("\n")));
+
+	// The apply echoes exactly that inventory and carries the first preview's token.
+	TSharedPtr<FJsonObject> ApplyRequest = RewireRequest(Fixture, PatchId, &PublishedEdges, Preview.ValidationHash, false);
+	FCortexGraphPatchOutcome Outcome;
+	Error = FCortexCommandResult();
+	const bool bApplied = ApplyRequest.IsValid()
+		&& FCortexGraphPatchOps::Execute(Fixture.Blueprint, ApplyRequest, Outcome, Error);
+	TestTrue(FString::Printf(TEXT("the first preview's token accepts the echoed edge set [%s: %s]"),
+		*Error.ErrorCode, *Error.ErrorMessage), bApplied);
+
+	if (bApplied)
+	{
+		TestNull(TEXT("the repaired call no longer carries the orphan output"), Fixture.FindCallPin(StalePinName));
+		TestNotNull(TEXT("the current output is still live"), Fixture.FindCallPin(ReplacementPinName));
+	}
+
+	Fixture.Cleanup();
+	return true;
+}
 #endif // WITH_EDITOR && WITH_AUTOMATION_TESTS

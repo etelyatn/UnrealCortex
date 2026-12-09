@@ -523,7 +523,15 @@ bool FCortexLevelOpenLevelTest::RunTest(const FString& Parameters)
 		return true;
 	}
 
-	// Now open it
+	// The asset_path alias names the same level; path remains accepted below.
+	TSharedPtr<FJsonObject> AliasOpenParams = MakeShared<FJsonObject>();
+	AliasOpenParams->SetStringField(TEXT("asset_path"), TestPath);
+	AliasOpenParams->SetBoolField(TEXT("force"), true);
+	const FCortexCommandResult AliasResult = Router.Execute(TEXT("level.open_level"), AliasOpenParams);
+	TestTrue(FString::Printf(TEXT("open_level accepts asset_path as an alias (%s: %s)"),
+		*AliasResult.ErrorCode, *AliasResult.ErrorMessage), AliasResult.bSuccess);
+
+	// Now open it through the canonical parameter
 	TSharedPtr<FJsonObject> OpenParams = MakeShared<FJsonObject>();
 	OpenParams->SetStringField(TEXT("path"), TestPath);
 	OpenParams->SetBoolField(TEXT("force"), true);
@@ -557,6 +565,26 @@ bool FCortexLevelOpenLevelTest::RunTest(const FString& Parameters)
 		UEditorLoadingAndSavingUtils::LoadMap(OriginalLevelFile);
 	}
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexLevelOpenLevelPathAliasConflictTest,
+	"Cortex.Level.Lifecycle.OpenLevel.PathAliasConflict",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexLevelOpenLevelPathAliasConflictTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexCommandRouter Router = CreateLifecycleRouter();
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("path"), TEXT("/Game/Maps/PathAliasCanonical"));
+	Params->SetStringField(TEXT("asset_path"), TEXT("/Game/Maps/PathAliasDifferent"));
+	const FCortexCommandResult Result = Router.Execute(TEXT("level.open_level"), Params);
+	TestFalse(TEXT("conflicting path and asset_path are refused"), Result.bSuccess);
+	TestEqual(TEXT("conflicting aliases report INVALID_FIELD"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 	return true;
 }
 

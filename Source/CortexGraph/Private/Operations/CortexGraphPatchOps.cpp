@@ -1744,7 +1744,16 @@ bool FCortexGraphPatchOps::Preflight(
 
 				FString CallOutputIntent;
 				CallOutputIntent += TEXT("graph_patch_v1|");
-				CallOutputIntent += CanonicalObject(Normalized);
+				// awaiting_approval separates the publish-only preview from the review-carrying request; it is a
+				// plan phase, not the caller's intent. Normalizing it out lets the first preview's token accept the
+				// apply that echoes exactly the published edge set (the apply still re-verifies that set natively).
+				TSharedPtr<FJsonObject> HashPlan = MakeShared<FJsonObject>();
+				HashPlan->Values = OutPrepared.RewirePlan->Values;
+				HashPlan->SetBoolField(TEXT("awaiting_approval"), false);
+				TSharedPtr<FJsonObject> HashNormalized = MakeShared<FJsonObject>();
+				HashNormalized->Values = Normalized->Values;
+				HashNormalized->SetObjectField(TEXT("migration"), HashPlan);
+				CallOutputIntent += CanonicalObject(HashNormalized);
 				CallOutputIntent += TEXT("|fingerprint=");
 				CallOutputIntent += OutPrepared.FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
 				CallOutputIntent += TEXT("|engine=UE5.8|schema=K2");

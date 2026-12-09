@@ -2020,6 +2020,118 @@ FCortexCommandResult FCortexReflectOps::FindOverrides(const TSharedPtr<FJsonObje
 	return FCortexCommandRouter::Success(Result);
 }
 
+namespace
+{
+	/** One class member a Property Access path segment resolved to. */
+	struct FPropertyAccessMember
+	{
+		FName Name;
+		const UClass* FunctionOwner = nullptr;
+		const UClass* PropertyOwner = nullptr;
+	};
+
+	/** `Name` or `Name[N]`: the lookup name without the optional array index. */
+	FString GetPropertyAccessSegmentName(const FString& Segment)
+	{
+		int32 Bracket = INDEX_NONE;
+		return Segment.FindChar(TEXT('['), Bracket) ? Segment.Left(Bracket) : Segment;
+	}
+
+	/** The struct/class the next path segment resolves against, or null when the value has no traversable members. */
+	const UStruct* GetPropertyAccessContinuation(const FProperty* Property, const bool bIndexed)
+	{
+		if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
+		{
+			if (!bIndexed)
+			{
+				return nullptr;
+			}
+			Property = ArrayProperty->Inner;
+		}
+		if (const FObjectPropertyBase* ObjectProperty = CastField<FObjectPropertyBase>(Property))
+		{
+			return ObjectProperty->PropertyClass;
+		}
+		if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property))
+		{
+			return StructProperty->Struct;
+		}
+		return nullptr;
+	}
+
+	/**
+	 * Walks a Property Access path from Scope the way the engine resolver does: a property or a zero-parameter,
+	 * single-return getter function per segment, continuing from the property type or the getter's return value.
+	 * Every member the path reaches is recorded so the caller can compare its owning class with the queried symbol.
+	 */
+	void ResolvePropertyAccessMembers(const UStruct* Scope, const TArray<FString>& Path, TArray<FPropertyAccessMember>& OutMembers)
+	{
+		for (const FString& Segment : Path)
+		{
+			const FString Name = GetPropertyAccessSegmentName(Segment);
+			if (!Scope || Name.IsEmpty())
+			{
+				return;
+			}
+
+			const FName MemberName(*Name);
+			if (const FProperty* Property = Scope->FindPropertyByName(MemberName))
+			{
+				FPropertyAccessMember& Member = OutMembers.AddDefaulted_GetRef();
+				Member.Name = MemberName;
+				Member.PropertyOwner = Property->GetOwnerClass();
+				Scope = GetPropertyAccessContinuation(Property, Segment.Contains(TEXT("[")));
+				continue;
+			}
+			if (const UFunction* Function = FindUFieldOrFProperty<UFunction>(Scope, MemberName))
+			{
+				if (Function->NumParms != 1 || Function->GetReturnProperty() == nullptr)
+				{
+					return;
+				}
+				FPropertyAccessMember& Member = OutMembers.AddDefaulted_GetRef();
+				Member.Name = MemberName;
+				Member.FunctionOwner = Function->GetOwnerClass();
+				// A getter may return an array; the segment's own index unwraps it for the next segment,
+				// exactly as the engine resolver does.
+				Scope = GetPropertyAccessContinuation(Function->GetReturnProperty(), Segment.Contains(TEXT("[")));
+				continue;
+			}
+			return;
+		}
+	}
+
+	/** The path of a Property Access node; false for any other node class or an empty path. */
+	bool GetPropertyAccessPath(const UEdGraphNode* Node, TArray<FString>& OutPath)
+	{
+		static TWeakObjectPtr<UClass> CachedNodeClass;
+		if (!CachedNodeClass.IsValid())
+		{
+			CachedNodeClass = FindObject<UClass>(nullptr, TEXT("/Script/PropertyAccessNode.K2Node_PropertyAccess"));
+		}
+		const UClass* NodeClass = CachedNodeClass.Get();
+		if (!Node || !NodeClass || !Node->IsA(NodeClass))
+		{
+			return false;
+		}
+		const FArrayProperty* PathProperty = FindFProperty<FArrayProperty>(NodeClass, TEXT("Path"));
+		if (!PathProperty || !CastField<FStrProperty>(PathProperty->Inner))
+		{
+			return false;
+		}
+		OutPath = *PathProperty->ContainerPtrToValuePtr<TArray<FString>>(Node);
+		return OutPath.Num() > 0;
+	}
+
+	/** A member belongs to the queried symbol when either class is an ancestor of the other. */
+	bool IsSymbolOwnerMatch(const UClass* MemberOwner, const UClass* AuthoritativeOwner)
+	{
+		const UClass* Normalized = MemberOwner ? MemberOwner->GetAuthoritativeClass() : nullptr;
+		return Normalized != nullptr
+			&& (Normalized->IsChildOf(AuthoritativeOwner) || AuthoritativeOwner->IsChildOf(Normalized));
+	}
+}
+
 FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>& Params)
 {
 	FString SymbolName;
@@ -2276,6 +2388,11 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 			return ReferenceResults;
 		}
 
+		// Variable references resolve against the compiled class; Property Access paths resolve against the
+		// skeleton class, which is what the node and its editor resolver use.
+		const UClass* const SelfScope = Blueprint->GeneratedClass ? Blueprint->GeneratedClass : Blueprint->SkeletonGeneratedClass;
+		const UClass* const PropertyAccessScope = Blueprint->SkeletonGeneratedClass ? Blueprint->SkeletonGeneratedClass : Blueprint->GeneratedClass;
+
 		TArray<UEdGraph*> AllGraphs;
 		Blueprint->GetAllGraphs(AllGraphs);
 
@@ -2296,7 +2413,11 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 				if (bIsProperty)
 				{
 					UK2Node_Variable* VarNode = Cast<UK2Node_Variable>(Node);
-					if (VarNode && VarNode->VariableReference.GetMemberName() == SymbolFName)
+					// Matched by the member's resolved owner, never by name alone: an unrelated Blueprint's own
+					// same-named variable is not a usage of the queried class's variable.
+					if (VarNode
+						&& VarNode->VariableReference.GetMemberName() == SymbolFName
+						&& IsSymbolOwnerMatch(CortexReflectNodeRefs::GetVariableMemberOwner(VarNode, SelfScope), AuthoritativeOwner))
 					{
 						TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
 						RefObj->SetStringField(TEXT("context"), Graph->GetName());
@@ -2323,9 +2444,9 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 					const UK2Node_CallFunction* CallNode = Cast<UK2Node_CallFunction>(Node);
 					// Matched by the member's resolved owner, never by name alone: a same-named function on an unrelated class is not a usage.
 					const UClass* MemberOwner = (CallNode && CallNode->FunctionReference.GetMemberName() == SymbolFName)
-						? CortexReflectNodeRefs::GetCallMemberOwner(CallNode, Blueprint->GeneratedClass ? Blueprint->GeneratedClass : Blueprint->SkeletonGeneratedClass)
+						? CortexReflectNodeRefs::GetCallMemberOwner(CallNode, SelfScope)
 						: nullptr;
-					if (MemberOwner && (MemberOwner->IsChildOf(AuthoritativeOwner) || AuthoritativeOwner->IsChildOf(MemberOwner)))
+					if (IsSymbolOwnerMatch(MemberOwner, AuthoritativeOwner))
 					{
 						TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
 						RefObj->SetStringField(TEXT("context"), Graph->GetName());
@@ -2333,6 +2454,39 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 						RefObj->SetStringField(TEXT("kind"), TEXT("member"));
 						RefObj->SetStringField(TEXT("node_class"), CortexReflectNodeRefs::GetNodeClassLabel(CallNode));
 						ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
+					}
+				}
+
+				if (bIsProperty || bIsFunction)
+				{
+					// Property Access paths (Animation Blueprints) carry getter calls and member reads that are not
+					// their own node class. Resolve the path and report the segment that names the queried symbol.
+					TArray<FString> PropertyAccessPath;
+					TArray<FPropertyAccessMember> PropertyAccessMembers;
+					if (GetPropertyAccessPath(Node, PropertyAccessPath))
+					{
+						ResolvePropertyAccessMembers(PropertyAccessScope, PropertyAccessPath, PropertyAccessMembers);
+					}
+					for (const FPropertyAccessMember& Member : PropertyAccessMembers)
+					{
+						if (Member.Name != SymbolFName)
+						{
+							continue;
+						}
+						const bool bFunctionMatch = bIsFunction && IsSymbolOwnerMatch(Member.FunctionOwner, AuthoritativeOwner);
+						const bool bPropertyMatch = bIsProperty && IsSymbolOwnerMatch(Member.PropertyOwner, AuthoritativeOwner);
+						if (!bFunctionMatch && !bPropertyMatch)
+						{
+							continue;
+						}
+						TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
+						RefObj->SetStringField(TEXT("context"), Graph->GetName());
+						RefObj->SetStringField(TEXT("type"), bFunctionMatch ? TEXT("call") : TEXT("read"));
+						RefObj->SetStringField(TEXT("kind"), TEXT("member"));
+						RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_PropertyAccess"));
+						RefObj->SetStringField(TEXT("path"), FString::Join(PropertyAccessPath, TEXT(".")));
+						ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
+						break;
 					}
 				}
 

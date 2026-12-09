@@ -378,8 +378,10 @@ namespace
 
 	static bool ShouldExposePropertyForDiscovery(const FProperty* Property)
 	{
+		// DisableEditOnTemplate controls instance editing, not the class default: the property is still a
+		// default a migration inventory must see, and its entry carries editable_on_template=false.
 		return Property != nullptr
-			&& !Property->HasAnyPropertyFlags(CPF_Deprecated | CPF_DisableEditOnTemplate)
+			&& !Property->HasAnyPropertyFlags(CPF_Deprecated)
 			&& Property->HasAnyPropertyFlags(CPF_Edit | CPF_BlueprintVisible);
 	}
 
@@ -582,6 +584,12 @@ namespace
 		{
 			return false;
 		}
+		if (!bInheritedOnly && RootProperty->HasAnyPropertyFlags(CPF_DisableEditOnTemplate))
+		{
+			// Settable discovery lists only what set_class_defaults accepts; the setter refuses a property
+			// that is marked instance-only. The inherited and get_class_defaults reads still report it.
+			return false;
+		}
 		if (bInheritedOnly && RootProperty->GetOwnerStruct() == GeneratedClass)
 		{
 			return false;
@@ -755,6 +763,9 @@ namespace
 	{
 		TSharedPtr<FJsonObject> PropertyInfo = MakeShared<FJsonObject>();
 		PropertyInfo->SetStringField(TEXT("type"), Property->GetCPPType());
+		// False means the property is marked DisableEditOnTemplate: it is still a class default, but
+		// set_class_defaults refuses to write it.
+		PropertyInfo->SetBoolField(TEXT("editable_on_template"), !Property->HasAnyPropertyFlags(CPF_DisableEditOnTemplate));
 
 		if (bIncludeValues)
 		{
@@ -2124,7 +2135,7 @@ FCortexCommandResult FCortexBPClassDefaultsOps::GetClassDefaults(const TSharedPt
 				continue;
 			}
 
-			if (Property->HasAnyPropertyFlags(CPF_Deprecated | CPF_DisableEditOnTemplate))
+			if (Property->HasAnyPropertyFlags(CPF_Deprecated))
 			{
 				continue;
 			}

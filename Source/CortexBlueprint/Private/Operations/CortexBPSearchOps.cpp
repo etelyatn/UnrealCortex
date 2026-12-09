@@ -288,14 +288,10 @@ void FCortexBPSearchOps::SearchGraphContents(
 
 				if (!bAddedNodeMatch)
 				{
-					// FullTitle is what SNodeTitle displays and carries friendly names; only its first line is the
-					// title (later lines are the context, e.g. "Target is Actor").
-					FString Title = Node->GetNodeTitle(ENodeTitleType::FullTitle).ToString();
-					int32 FirstLineEnd = INDEX_NONE;
-					if (Title.FindChar(TEXT('\n'), FirstLineEnd))
-					{
-						Title.LeftInline(FirstLineEnd);
-					}
+					// FullTitle is what SNodeTitle displays: the friendly name followed by its context lines. The whole
+					// title is matched so a message node is found by the interface named in its "Target is <Interface>"
+					// context line, not only by the first line.
+					const FString Title = Node->GetNodeTitle(ENodeTitleType::FullTitle).ToString();
 					if (!Title.IsEmpty() && MatchesQuery(Title, Query, bCaseSensitive))
 					{
 						FSearchMatch Match;
