@@ -264,18 +264,53 @@ namespace CortexEditorIssue335Test
 			Params->SetNumberField(TEXT("x"), Target.X);
 			Params->SetNumberField(TEXT("y"), Target.Y);
 			Params->SetStringField(TEXT("target"), TEXT("pie_window"));
-			const FCortexCommandResult Result = Handler->Execute(TEXT("inject_mouse"), Params);
+			Params->SetNumberField(TEXT("hold_ms"), 30.0);
+			if (!bClickIssued)
+			{
+				bClickIssued = true;
+				const FCortexCommandResult Issued = Handler->Execute(
+					TEXT("inject_mouse"), Params,
+					[this](FCortexCommandResult CallbackResult)
+					{
+						bAnswered = true;
+						bAnswerSuccess = CallbackResult.bSuccess;
+						ErrorCode = CallbackResult.ErrorCode;
+						ErrorMessage = CallbackResult.ErrorMessage;
+						if (CallbackResult.Data.IsValid())
+						{
+							AnswerData = CallbackResult.Data;
+						}
+					});
+				Test->TestTrue(TEXT("a covered-window click answers after its release tick"), Issued.bIsDeferred);
+				Test->TestTrue(TEXT("the direct route does not move the OS cursor"),
+					FVector2D::Distance(Slate.GetCursorPos(), CursorBefore) <= 2.0);
+				return false;
+			}
+
+			// The reply arrives on the release tick; wait for it before asserting the halves.
+			if (!bAnswered)
+			{
+				if (++FramesWaiting > 180)
+				{
+					Test->AddError(TEXT("Timed out waiting for the deferred covered-window click reply"));
+					return true;
+				}
+				return false;
+			}
 
 			Test->TestTrue(*FString::Printf(TEXT("covered-window click succeeds (%s: %s)"),
-				*Result.ErrorCode, *Result.ErrorMessage), Result.bSuccess);
-			if (Result.bSuccess && Result.Data.IsValid())
+				*ErrorCode, *ErrorMessage), bAnswerSuccess);
+			if (bAnswerSuccess && AnswerData.IsValid())
 			{
 				Test->TestEqual(TEXT("the routed target is echoed"),
-					Result.Data->GetStringField(TEXT("target")), FString(TEXT("pie_window")));
-				Test->TestTrue(TEXT("the direct PIE-window route dispatched the click"),
-					Result.Data->GetBoolField(TEXT("dispatched")));
+					AnswerData->GetStringField(TEXT("target")), FString(TEXT("pie_window")));
+				Test->TestTrue(TEXT("the direct PIE-window route handled the press"),
+					AnswerData->HasTypedField<EJson::Boolean>(TEXT("press_handled"))
+					&& AnswerData->GetBoolField(TEXT("press_handled")));
+				Test->TestTrue(TEXT("the direct PIE-window route reports the release separately"),
+					AnswerData->HasTypedField<EJson::Boolean>(TEXT("release_handled")));
 			}
-			Test->TestTrue(TEXT("the direct route does not move the OS cursor"),
+			Test->TestTrue(TEXT("the direct route leaves the OS cursor untouched"),
 				FVector2D::Distance(Slate.GetCursorPos(), CursorBefore) <= 2.0);
 
 			if (CoverWindow.IsValid())
@@ -293,6 +328,13 @@ namespace CortexEditorIssue335Test
 		FVector2D Target = FVector2D::ZeroVector;
 		int32 Phase = 0;
 		int32 GeometryWaitFrames = 0;
+		bool bClickIssued = false;
+		bool bAnswered = false;
+		bool bAnswerSuccess = false;
+		int32 FramesWaiting = 0;
+		FString ErrorCode;
+		FString ErrorMessage;
+		TSharedPtr<FJsonObject> AnswerData;
 	};
 
 	/** A mapped action whose only key is Escape must be refused by the same PlayWorld guard as inject_key. */

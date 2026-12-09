@@ -111,6 +111,11 @@ struct FCortexHoverDiagTestState
 	TWeakPtr<SWindow> HiddenPIEWindow;
 	TSharedPtr<SWindow> OverlayWindow;
 
+	/** The click replies after its release tick; the test asserts its diagnostics in a later step. */
+	bool bClickAnswered = false;
+	TSharedPtr<FJsonObject> ClickData;
+	FString ClickErrorCode;
+
 	void Cleanup()
 	{
 		FCortexEditorCursorOps::ClearScreenLockedOverrideForTests();
@@ -633,10 +638,15 @@ bool FCortexEditorPIEHoverPossibleWhenClearTest::RunTest(const FString& Paramete
 		ClickParams->SetStringField(TEXT("action"), TEXT("click"));
 		ClickParams->SetNumberField(TEXT("x"), Center.X);
 		ClickParams->SetNumberField(TEXT("y"), Center.Y);
-		const FCortexCommandResult ClickRes = State->Handler->Execute(TEXT("inject_mouse"), ClickParams);
-		TestTrue(TEXT("inject_mouse click clear succeeds"), ClickRes.bSuccess);
-		CheckStrictBoolField(*this, ClickRes.Data, TEXT("hover_possible"), true);
-		TestFalse(TEXT("inject_mouse click clear omits reason"), ClickRes.Data.IsValid() && ClickRes.Data->HasField(TEXT("reason")));
+		const FCortexCommandResult ClickIssued = State->Handler->Execute(
+			TEXT("inject_mouse"), ClickParams,
+			[InState = State](FCortexCommandResult CallbackResult)
+			{
+				InState->bClickAnswered = true;
+				InState->ClickData = CallbackResult.Data;
+				InState->ClickErrorCode = CallbackResult.ErrorCode;
+			});
+		TestTrue(TEXT("inject_mouse click clear answers after its release tick"), ClickIssued.bIsDeferred);
 
 		const TSharedPtr<FJsonObject> ScrollParams = MakeShared<FJsonObject>();
 		ScrollParams->SetStringField(TEXT("action"), TEXT("scroll"));
@@ -673,6 +683,13 @@ bool FCortexEditorPIEHoverPossibleWhenClearTest::RunTest(const FString& Paramete
 		TestTrue(TEXT("inject_mouse move clear succeeds"), MoveRes.bSuccess);
 		CheckStrictBoolField(*this, MoveRes.Data, TEXT("hover_possible"), true);
 		TestFalse(TEXT("inject_mouse clear omits reason"), MoveRes.Data.IsValid() && MoveRes.Data->HasField(TEXT("reason")));
+	});
+	CortexHoverDiagAddStep(20, [this, State]()
+	{
+		TestTrue(TEXT("inject_mouse click clear answered"), State->bClickAnswered);
+		CheckStrictBoolField(*this, State->ClickData, TEXT("hover_possible"), true);
+		TestFalse(TEXT("inject_mouse click clear omits reason"),
+			State->ClickData.IsValid() && State->ClickData->HasField(TEXT("reason")));
 	});
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexHoverDiagCleanupCommand(State));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
@@ -781,12 +798,15 @@ bool FCortexEditorPIEHoverScreenLockedTest::RunTest(const FString& Parameters)
 		ClickParams->SetStringField(TEXT("action"), TEXT("click"));
 		ClickParams->SetNumberField(TEXT("x"), Center.X);
 		ClickParams->SetNumberField(TEXT("y"), Center.Y);
-		const FCortexCommandResult ClickRes = State->Handler->Execute(TEXT("inject_mouse"), ClickParams);
-		TestTrue(TEXT("inject_mouse click succeeds while locked"), ClickRes.bSuccess);
-		CheckStrictBoolField(*this, ClickRes.Data, TEXT("hover_possible"), false);
-		FString ClickReason;
-		TestTrue(TEXT("inject_mouse click locked carries reason"), ClickRes.Data.IsValid() && ClickRes.Data->TryGetStringField(TEXT("reason"), ClickReason));
-		TestEqual(TEXT("inject_mouse click locked reason is screen_locked"), ClickReason, FString(TEXT("screen_locked")));
+		const FCortexCommandResult ClickIssued = State->Handler->Execute(
+			TEXT("inject_mouse"), ClickParams,
+			[InState = State](FCortexCommandResult CallbackResult)
+			{
+				InState->bClickAnswered = true;
+				InState->ClickData = CallbackResult.Data;
+				InState->ClickErrorCode = CallbackResult.ErrorCode;
+			});
+		TestTrue(TEXT("inject_mouse click locked answers after its release tick"), ClickIssued.bIsDeferred);
 
 		const TSharedPtr<FJsonObject> ScrollParams = MakeShared<FJsonObject>();
 		ScrollParams->SetStringField(TEXT("action"), TEXT("scroll"));
@@ -799,6 +819,16 @@ bool FCortexEditorPIEHoverScreenLockedTest::RunTest(const FString& Parameters)
 		FString ScrollReason;
 		TestTrue(TEXT("inject_mouse scroll locked carries reason"), ScrollRes.Data.IsValid() && ScrollRes.Data->TryGetStringField(TEXT("reason"), ScrollReason));
 		TestEqual(TEXT("inject_mouse scroll locked reason is screen_locked"), ScrollReason, FString(TEXT("screen_locked")));
+	});
+	CortexHoverDiagAddStep(20, [this, State]()
+	{
+		TestTrue(TEXT("inject_mouse click locked answered"), State->bClickAnswered);
+		CheckStrictBoolField(*this, State->ClickData, TEXT("hover_possible"), false);
+		FString ClickReason;
+		TestTrue(TEXT("inject_mouse click locked carries reason"),
+			State->ClickData.IsValid() && State->ClickData->TryGetStringField(TEXT("reason"), ClickReason));
+		TestEqual(TEXT("inject_mouse click locked reason is screen_locked"), ClickReason,
+			FString(TEXT("screen_locked")));
 	});
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexHoverDiagCleanupCommand(State));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
