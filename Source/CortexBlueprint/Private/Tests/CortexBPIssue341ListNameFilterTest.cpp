@@ -27,18 +27,19 @@ bool FCortexBPIssue341ListNameFilterTest::RunTest(const FString& Parameters)
 	const FString Gamma = FString::Printf(TEXT("BP_Issue341Gamma_%s"), *Suffix);
 
 	FCortexBPCommandHandler Handler;
-	TArray<FString> Created;
+	int32 CreatedCount = 0;
 	for (const FString& Name : { Alpha, Beta, Gamma })
 	{
 		if (CreateBlueprint(Handler, Dir, Name, TEXT("Actor"), FString()))
 		{
-			Created.Add(Name);
+			++CreatedCount;
 		}
 	}
-	if (!TestEqual(TEXT("the three fixture Blueprints were created"), Created.Num(), 3))
+	if (!TestEqual(TEXT("the three fixture Blueprints were created"), CreatedCount, 3))
 	{
-		// A partially created folder would contaminate the shared inventory for the tests that follow.
-		for (const FString& Name : Created)
+		// Delete by name: create can register an asset before failing to save it, so its result is not the proof that
+		// nothing was left behind. A partial folder would contaminate the shared inventory for the tests that follow.
+		for (const FString& Name : { Alpha, Beta, Gamma })
 		{
 			DeleteBlueprint(Handler, Dir, Name);
 		}
