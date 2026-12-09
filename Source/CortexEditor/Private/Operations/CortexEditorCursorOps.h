@@ -3,6 +3,9 @@
 #include "CoreMinimal.h"
 #include "CortexTypes.h"
 
+class SWidget;
+class SWindow;
+
 struct FCortexPIEWindowDiagnostics
 {
 	bool bScreenLocked = false;
@@ -16,6 +19,13 @@ struct FCortexPIEHoverDiagnostics
 	FCortexPIEWindowDiagnostics Window;
 	bool bHoverPossible = false;
 	FString Reason;
+};
+
+/** The PIE viewport widget and its Slate window, independent of which OS window currently owns a point. */
+struct FCortexPIEViewportTarget
+{
+	TSharedPtr<SWidget> ViewportWidget;
+	TSharedPtr<SWindow> PIEWindow;
 };
 
 /**
@@ -44,6 +54,13 @@ public:
 
 	/** Evaluates whether Slate can route pointer hover to the PIE viewport at ScreenPosition. */
 	static FCortexPIEHoverDiagnostics EvaluatePIEHoverAtScreenPosition(const FVector2D& ScreenPosition);
+
+	/**
+	 * Resolves the PIE viewport widget and its window without consulting the OS cursor or the window
+	 * under a point. Used by inject_mouse target=pie_window to route inside the PIE window even when
+	 * another window covers the point.
+	 */
+	static bool ResolvePIEViewportTarget(FCortexPIEViewportTarget& OutTarget);
 
 	/** Writes screen_locked, pie_window_visible, and pie_window_frontmost onto Data. */
 	static void WritePIEWindowDiagnostics(const TSharedPtr<FJsonObject>& Data, const FCortexPIEWindowDiagnostics& Diagnostics);

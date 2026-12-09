@@ -823,18 +823,27 @@ TSharedPtr<FJsonObject> FCortexSerializer::TextToJson(const FText& Text)
 	Result->SetStringField(TEXT("value"), Text.ToString());
 
 	FName TableId;
-	FString Key;
-	if (FTextInspector::GetTableIdAndKey(Text, TableId, Key))
+	FString TableKey;
+	if (FTextInspector::GetTableIdAndKey(Text, TableId, TableKey))
 	{
 		Result->SetStringField(TEXT("source_kind"), CortexTextSourceStringTable);
 		TSharedPtr<FJsonObject> StringTableObject = MakeShared<FJsonObject>();
 		StringTableObject->SetStringField(TEXT("table_id"), TableId.ToString());
-		StringTableObject->SetStringField(TEXT("key"), Key);
+		StringTableObject->SetStringField(TEXT("key"), TableKey);
 		Result->SetObjectField(TEXT("string_table"), StringTableObject);
 	}
 	else
 	{
 		Result->SetStringField(TEXT("source_kind"), CortexTextSourceLiteral);
+		// A literal's localization identity is the namespace/key pair. It is not derivable from the
+		// display text and is what a reparent/adoption must preserve, so it is reported whenever present.
+		const TOptional<FString> Namespace = FTextInspector::GetNamespace(Text);
+		const TOptional<FString> Key = FTextInspector::GetKey(Text);
+		if (Namespace.IsSet() && Key.IsSet() && !Key->IsEmpty())
+		{
+			Result->SetStringField(TEXT("namespace"), Namespace.GetValue());
+			Result->SetStringField(TEXT("key"), Key.GetValue());
+		}
 	}
 
 	return Result;
@@ -911,9 +920,44 @@ bool FCortexSerializer::NormalizeTextDescriptor(
 			OutErrors.Add(TEXT("Literal FText descriptor must not include string_table"));
 			return false;
 		}
+		const TSharedPtr<FJsonValue> NamespaceValue = InputObject->TryGetField(TEXT("namespace"));
+		const TSharedPtr<FJsonValue> KeyValue = InputObject->TryGetField(TEXT("key"));
+		if (NamespaceValue.IsValid() && NamespaceValue->Type != EJson::String)
+		{
+			OutErrors.Add(TEXT("Literal FText namespace must be a string"));
+			return false;
+		}
+		if (KeyValue.IsValid() && KeyValue->Type != EJson::String)
+		{
+			OutErrors.Add(TEXT("Literal FText key must be a string"));
+			return false;
+		}
+		const bool bHasNamespace = NamespaceValue.IsValid();
+		const bool bHasKey = KeyValue.IsValid();
+		if (bHasNamespace != bHasKey)
+		{
+			OutErrors.Add(TEXT("Literal FText descriptor must supply namespace (which may be empty) and key together"));
+			return false;
+		}
+		FString Namespace;
+		FString Key;
+		if (bHasNamespace)
+		{
+			Namespace = NamespaceValue->AsString();
+			Key = KeyValue->AsString();
+			if (Key.IsEmpty())
+			{
+				OutErrors.Add(TEXT("Literal FText key must be non-empty"));
+				return false;
+			}
+			Normalized->SetStringField(TEXT("namespace"), Namespace);
+			Normalized->SetStringField(TEXT("key"), Key);
+		}
 		if (OutText != nullptr)
 		{
-			*OutText = FText::FromString(LiteralValue);
+			*OutText = bHasNamespace
+				? FText::ChangeKey(Namespace, Key, FText::FromString(LiteralValue))
+				: FText::FromString(LiteralValue);
 		}
 		OutDescriptor = Normalized;
 		return true;
@@ -980,7 +1024,8 @@ bool FCortexSerializer::TextDescriptorsEqual(
 	{
 		return false;
 	}
-	if (NormalizedLeft->GetStringField(TEXT("value")) != NormalizedRight->GetStringField(TEXT("value")))
+	if (!NormalizedLeft->GetStringField(TEXT("value")).Equals(
+			NormalizedRight->GetStringField(TEXT("value")), ESearchCase::CaseSensitive))
 	{
 		return false;
 	}
@@ -988,8 +1033,25 @@ bool FCortexSerializer::TextDescriptorsEqual(
 	{
 		const TSharedPtr<FJsonObject> LeftTable = NormalizedLeft->GetObjectField(TEXT("string_table"));
 		const TSharedPtr<FJsonObject> RightTable = NormalizedRight->GetObjectField(TEXT("string_table"));
-		return LeftTable->GetStringField(TEXT("table_id")) == RightTable->GetStringField(TEXT("table_id"))
-			&& LeftTable->GetStringField(TEXT("key")) == RightTable->GetStringField(TEXT("key"));
+		return LeftTable->GetStringField(TEXT("table_id")).Equals(
+				RightTable->GetStringField(TEXT("table_id")), ESearchCase::CaseSensitive)
+			&& LeftTable->GetStringField(TEXT("key")).Equals(
+				RightTable->GetStringField(TEXT("key")), ESearchCase::CaseSensitive);
+	}
+
+	// Two literals with the same display text are different localizable identities when namespace/key differ.
+	const bool bLeftHasNamespace = NormalizedLeft->HasField(TEXT("namespace"));
+	const bool bRightHasNamespace = NormalizedRight->HasField(TEXT("namespace"));
+	if (bLeftHasNamespace != bRightHasNamespace)
+	{
+		return false;
+	}
+	if (bLeftHasNamespace)
+	{
+		return NormalizedLeft->GetStringField(TEXT("namespace")).Equals(
+				NormalizedRight->GetStringField(TEXT("namespace")), ESearchCase::CaseSensitive)
+			&& NormalizedLeft->GetStringField(TEXT("key")).Equals(
+				NormalizedRight->GetStringField(TEXT("key")), ESearchCase::CaseSensitive);
 	}
 
 	return true;
@@ -1037,9 +1099,13 @@ FCortexPropertySerializationResult FCortexSerializer::PropertyToJsonDeep(const F
 
 		FName TableId;
 		FString Key;
+		const TOptional<FString> Namespace = FTextInspector::GetNamespace(TextValue);
+		const TOptional<FString> ModelKey = FTextInspector::GetKey(TextValue);
+		const bool bHasLiteralIdentity = Namespace.IsSet() && ModelKey.IsSet() && !ModelKey->IsEmpty();
 		if (Policy.bIncludeTextMetadata
 			&& !TextValue.IsEmpty()
-			&& !FTextInspector::GetTableIdAndKey(TextValue, TableId, Key))
+			&& !FTextInspector::GetTableIdAndKey(TextValue, TableId, Key)
+			&& !bHasLiteralIdentity)
 		{
 			AddIssue(
 				Result,

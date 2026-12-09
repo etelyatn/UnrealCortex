@@ -128,7 +128,7 @@ TArray<FCortexCommandInfo> ReflectCommandInfos()
 			.Optional(TEXT("path_prefixes"), TEXT("array"), TEXT("Interface classes only: mounted content folders searched for implementing Blueprints (default /Game)")),
 		FCortexCommandInfo{ TEXT("find_usages"), TEXT("Find cross-references to a symbol") }
 			.Required(TEXT("symbol"), TEXT("string"), TEXT("Symbol name to search for"))
-			.Optional(TEXT("class_name"), TEXT("string"), TEXT("Restrict search to a class context"))
+			.Required(TEXT("class_name"), TEXT("string"), TEXT("Owning class whose symbol is searched"))
 			.Optional(TEXT("scope"), TEXT("string"), TEXT("Search scope"))
 			.Optional(TEXT("deep_scan"), TEXT("boolean"), TEXT("Load and inspect unloaded Blueprint candidates (default false; skipped candidates are reported in not_scanned)"))
 			.Optional(TEXT("path_filter"), TEXT("string"), TEXT("Restrict matches to a path prefix"))

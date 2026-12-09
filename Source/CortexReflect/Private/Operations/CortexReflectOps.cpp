@@ -95,6 +95,451 @@ bool IsPackageUnderProjectDir(const FString& PackageName)
 	return FPaths::IsUnderDirectory(AssetDir, ProjectDir);
 }
 
+/**
+ * An on-disk Blueprint derived from the queried root, keyed by its generated class path's parent.
+ * The hierarchy walk itself only sees resident classes; this lets it list Blueprint children that
+ * were never loaded, with the same identity fields as a loaded node.
+ */
+struct FCortexHierarchyRegistryRecord
+{
+	FString GeneratedClassPath;
+	FString ParentClassPath;
+	FString AssetPath;
+	FString Name;
+	FString PackageName;
+	bool bProject = false;
+};
+
+struct FCortexHierarchyRegistryMaps
+{
+	TMap<FString, TArray<FCortexHierarchyRegistryRecord>> ChildrenByParent;
+	TMap<FString, FString> ParentByClassPath;
+	TMap<FString, bool> ProjectByClassPath;
+	bool bAvailable = false;
+};
+
+/** Blueprint records derived from Root from the Asset Registry; unavailable while the registry is still scanning. */
+FCortexHierarchyRegistryMaps BuildHierarchyRegistryMaps(UClass* Root)
+{
+	FCortexHierarchyRegistryMaps Maps;
+	IAssetRegistry* AssetRegistry = IAssetRegistry::Get();
+	if (AssetRegistry == nullptr || AssetRegistry->IsLoadingAssets() || AssetRegistry->IsGathering() || Root == nullptr)
+	{
+		return Maps;
+	}
+
+	TSet<FTopLevelAssetPath> DerivedClassPaths;
+	AssetRegistry->GetDerivedClassNames({ Root->GetClassPathName() }, TSet<FTopLevelAssetPath>(), DerivedClassPaths);
+
+	FARFilter Filter;
+	Filter.ClassPaths.Add(UBlueprint::StaticClass()->GetClassPathName());
+	Filter.bRecursiveClasses = true;
+	Filter.bIncludeOnlyOnDiskAssets = true;
+	TArray<FAssetData> Assets;
+	AssetRegistry->GetAssets(Filter, Assets);
+
+	TSet<FTopLevelAssetPath> AddedClassPaths;
+	for (const FAssetData& Asset : Assets)
+	{
+		const FAssetTagValueRef GeneratedTag = Asset.TagsAndValues.FindTag(FBlueprintTags::GeneratedClassPath);
+		const FAssetTagValueRef ParentTag = Asset.TagsAndValues.FindTag(FBlueprintTags::ParentClassPath);
+		const FAssetTagValueRef NativeParentTag = Asset.TagsAndValues.FindTag(FBlueprintTags::NativeParentClassPath);
+		FCortexBlueprintCatalogClassPaths ClassPaths;
+		TArray<FString> InvalidFields;
+		if (!FCortexReflectOps::ParseBlueprintCatalogClassPaths(
+			GeneratedTag.IsSet() ? GeneratedTag.AsString() : FString(),
+			ParentTag.IsSet() ? ParentTag.AsString() : FString(),
+			NativeParentTag.IsSet() ? NativeParentTag.AsString() : FString(),
+			ClassPaths,
+			InvalidFields))
+		{
+			continue;
+		}
+		if (!ClassPaths.GeneratedClassPath.IsValid() || !ClassPaths.ParentClassPath.IsValid()
+			|| !DerivedClassPaths.Contains(ClassPaths.GeneratedClassPath))
+		{
+			continue;
+		}
+
+		const FString GeneratedName = ClassPaths.GeneratedClassPath.GetAssetName().ToString();
+		if (GeneratedName.StartsWith(TEXT("SKEL_")) || GeneratedName.StartsWith(TEXT("REINST_"))
+			|| AddedClassPaths.Contains(ClassPaths.GeneratedClassPath))
+		{
+			continue;
+		}
+
+		// The class-name prefix of a generated class follows its native hierarchy (ABP_ for actors, UBP_ otherwise).
+		UClass* NativeParent = ClassPaths.NativeParentClassPath.IsValid()
+			? FindObject<UClass>(nullptr, *ClassPaths.NativeParentClassPath.ToString())
+			: nullptr;
+		if (NativeParent == nullptr && ClassPaths.ParentClassPath.IsValid())
+		{
+			NativeParent = FindObject<UClass>(nullptr, *ClassPaths.ParentClassPath.ToString());
+		}
+		const TCHAR* Prefix = NativeParent != nullptr && NativeParent->IsChildOf(AActor::StaticClass())
+			? TEXT("A")
+			: TEXT("U");
+
+		FCortexHierarchyRegistryRecord& Record = Maps.ChildrenByParent.FindOrAdd(ClassPaths.ParentClassPath.ToString()).AddDefaulted_GetRef();
+		Record.GeneratedClassPath = ClassPaths.GeneratedClassPath.ToString();
+		Record.ParentClassPath = ClassPaths.ParentClassPath.ToString();
+		Record.PackageName = Asset.PackageName.ToString();
+		Record.AssetPath = Record.PackageName + TEXT(".") + Asset.AssetName.ToString();
+		Record.Name = FString(Prefix) + GeneratedName;
+		Record.bProject = IsPackageUnderProjectDir(Record.PackageName);
+		Maps.ParentByClassPath.Add(Record.GeneratedClassPath, Record.ParentClassPath);
+		Maps.ProjectByClassPath.Add(Record.GeneratedClassPath, Record.bProject);
+		AddedClassPaths.Add(ClassPaths.GeneratedClassPath);
+	}
+
+	for (TPair<FString, TArray<FCortexHierarchyRegistryRecord>>& Pair : Maps.ChildrenByParent)
+	{
+		Pair.Value.Sort([](const FCortexHierarchyRegistryRecord& Left, const FCortexHierarchyRegistryRecord& Right)
+		{
+			return Left.Name < Right.Name;
+		});
+	}
+	Maps.bAvailable = true;
+	return Maps;
+}
+
+void CollectHierarchyClassPaths(const TSharedPtr<FJsonObject>& Node, TSet<FString>& OutClassPaths)
+{
+	if (!Node.IsValid())
+	{
+		return;
+	}
+	FString ClassPath;
+	if (Node->TryGetStringField(TEXT("class_path"), ClassPath) && !ClassPath.IsEmpty())
+	{
+		OutClassPaths.Add(ClassPath);
+	}
+	const TArray<TSharedPtr<FJsonValue>>* Children = nullptr;
+	if (Node->TryGetArrayField(TEXT("children"), Children) && Children != nullptr)
+	{
+		for (const TSharedPtr<FJsonValue>& Child : *Children)
+		{
+			CollectHierarchyClassPaths(Child->AsObject(), OutClassPaths);
+		}
+	}
+}
+
+TSharedPtr<FJsonObject> MakeRegistryBlueprintNode(const FCortexHierarchyRegistryRecord& Record);
+
+/**
+ * Appends Asset Registry Blueprint children to an already built loaded-only tree. A loaded child is
+ * represented with the same generated class path, so it is never duplicated; depth and result budget
+ * stay those of the command. Unloaded nodes carry loaded=false so a caller can tell a stub from a resident class.
+ */
+void AppendRegistryBlueprintChildren(
+	const TSharedPtr<FJsonObject>& Node,
+	const int32 CurrentDepth,
+	const int32 MaxDepth,
+	const bool bIncludeBlueprint,
+	const bool bIncludeEngine,
+	const int32 MaxResults,
+	const FCortexHierarchyRegistryMaps& Registry,
+	TSet<FString>& EmittedClassPaths,
+	int32& TotalCount,
+	int32& CppCount,
+	int32& BPCount,
+	int32& ProjectCppCount,
+	int32& ProjectBPCount,
+	bool& bTruncated)
+{
+	if (!Node.IsValid())
+	{
+		return;
+	}
+	if (CurrentDepth >= MaxDepth)
+	{
+		// A known registry descendant omitted by the depth limit means the walk is not complete.
+		if (bIncludeBlueprint && Registry.bAvailable && !bTruncated)
+		{
+			FString ParentClassPath;
+			if (Node->TryGetStringField(TEXT("class_path"), ParentClassPath) && !ParentClassPath.IsEmpty())
+			{
+				const TArray<FCortexHierarchyRegistryRecord>* Records = Registry.ChildrenByParent.Find(ParentClassPath);
+				if (Records != nullptr)
+				{
+					for (const FCortexHierarchyRegistryRecord& Record : *Records)
+					{
+						if (!EmittedClassPaths.Contains(Record.GeneratedClassPath) && (bIncludeEngine || Record.bProject))
+						{
+							bTruncated = true;
+							break;
+						}
+					}
+				}
+			}
+		}
+		return;
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* ChildrenPtr = nullptr;
+	TArray<TSharedPtr<FJsonValue>> Children;
+	if (Node->TryGetArrayField(TEXT("children"), ChildrenPtr) && ChildrenPtr != nullptr)
+	{
+		Children = *ChildrenPtr;
+	}
+	for (const TSharedPtr<FJsonValue>& ChildValue : Children)
+	{
+		AppendRegistryBlueprintChildren(
+			ChildValue->AsObject(), CurrentDepth + 1, MaxDepth,
+			bIncludeBlueprint, bIncludeEngine, MaxResults, Registry, EmittedClassPaths,
+			TotalCount, CppCount, BPCount, ProjectCppCount, ProjectBPCount, bTruncated);
+	}
+
+	if (!bIncludeBlueprint || !Registry.bAvailable)
+	{
+		return;
+	}
+	FString ParentClassPath;
+	if (!Node->TryGetStringField(TEXT("class_path"), ParentClassPath) || ParentClassPath.IsEmpty())
+	{
+		return;
+	}
+	const TArray<FCortexHierarchyRegistryRecord>* Records = Registry.ChildrenByParent.Find(ParentClassPath);
+	if (Records == nullptr)
+	{
+		return;
+	}
+
+	for (const FCortexHierarchyRegistryRecord& Record : *Records)
+	{
+		if (EmittedClassPaths.Contains(Record.GeneratedClassPath))
+		{
+			continue;
+		}
+		if (!bIncludeEngine && !Record.bProject)
+		{
+			continue;
+		}
+		if (TotalCount >= MaxResults)
+		{
+			bTruncated = true;
+			break;
+		}
+
+		const TSharedPtr<FJsonObject> RegistryNode = MakeRegistryBlueprintNode(Record);
+		EmittedClassPaths.Add(Record.GeneratedClassPath);
+		++TotalCount;
+		++BPCount;
+		if (Record.bProject)
+		{
+			++ProjectBPCount;
+		}
+		AppendRegistryBlueprintChildren(
+			RegistryNode, CurrentDepth + 1, MaxDepth,
+			bIncludeBlueprint, bIncludeEngine, MaxResults, Registry, EmittedClassPaths,
+			TotalCount, CppCount, BPCount, ProjectCppCount, ProjectBPCount, bTruncated);
+		Children.Add(MakeShared<FJsonValueObject>(RegistryNode));
+	}
+	Node->SetArrayField(TEXT("children"), Children);
+}
+
+struct FCortexHierarchyNodeEntry
+{
+	TSharedPtr<FJsonObject> Node;
+	int32 Depth = 0;
+};
+
+void CollectHierarchyNodeEntries(
+	const TSharedPtr<FJsonObject>& Node,
+	const int32 Depth,
+	TMap<FString, FCortexHierarchyNodeEntry>& OutNodes)
+{
+	if (!Node.IsValid())
+	{
+		return;
+	}
+	FString ClassPath;
+	if (Node->TryGetStringField(TEXT("class_path"), ClassPath) && !ClassPath.IsEmpty())
+	{
+		OutNodes.Add(ClassPath, FCortexHierarchyNodeEntry{ Node, Depth });
+	}
+	const TArray<TSharedPtr<FJsonValue>>* Children = nullptr;
+	if (Node->TryGetArrayField(TEXT("children"), Children) && Children != nullptr)
+	{
+		for (const TSharedPtr<FJsonValue>& Child : *Children)
+		{
+			CollectHierarchyNodeEntries(Child->AsObject(), Depth + 1, OutNodes);
+		}
+	}
+}
+
+TSharedPtr<FJsonObject> MakeRegistryBlueprintNode(const FCortexHierarchyRegistryRecord& Record)
+{
+	const TSharedPtr<FJsonObject> RegistryNode = MakeShared<FJsonObject>();
+	RegistryNode->SetStringField(TEXT("name"), Record.Name);
+	RegistryNode->SetStringField(TEXT("type"), TEXT("blueprint"));
+	RegistryNode->SetStringField(TEXT("class_path"), Record.GeneratedClassPath);
+	RegistryNode->SetStringField(TEXT("asset_path"), Record.AssetPath);
+	RegistryNode->SetBoolField(TEXT("loaded"), false);
+	RegistryNode->SetArrayField(TEXT("children"), {});
+	return RegistryNode;
+}
+
+/**
+ * A registry record whose direct parent was pruned (an engine intermediary, or an unloaded Blueprint
+ * chain cut by depth) has no node to attach to. Attach it under the nearest emitted ancestor instead,
+ * resolving native super classes when the parent is not a Blueprint record. Records whose parent is a
+ * Blueprint record wait for that record to be emitted first, so parent/child order stays bottom-up.
+ */
+void AttachUnplacedRegistryRecords(
+	const TSharedPtr<FJsonObject>& RootNode,
+	const int32 MaxDepth,
+	const bool bIncludeBlueprint,
+	const bool bIncludeEngine,
+	const int32 MaxResults,
+	const FCortexHierarchyRegistryMaps& Registry,
+	TSet<FString>& EmittedClassPaths,
+	int32& TotalCount,
+	int32& CppCount,
+	int32& BPCount,
+	int32& ProjectCppCount,
+	int32& ProjectBPCount,
+	bool& bTruncated,
+	int32& OutUnplaced)
+{
+	if (!bIncludeBlueprint || !Registry.bAvailable || !RootNode.IsValid())
+	{
+		return;
+	}
+
+	TMap<FString, FCortexHierarchyNodeEntry> Nodes;
+	CollectHierarchyNodeEntries(RootNode, 0, Nodes);
+
+	const auto ResolveEmittedAncestor = [&](const FString& ParentPath, bool bWaitForEligibleParent, bool& bOutWaitOnParent, FString& OutAncestor) -> bool
+	{
+		bOutWaitOnParent = false;
+		OutAncestor.Reset();
+		FString Probe = ParentPath;
+		for (int32 Guard = 0; Guard < 64 && !Probe.IsEmpty(); ++Guard)
+		{
+			if (Nodes.Contains(Probe))
+			{
+				OutAncestor = Probe;
+				return true;
+			}
+			if (const FString* RegistryParent = Registry.ParentByClassPath.Find(Probe))
+			{
+				// A filtered parent (engine Blueprint under include_engine=false) is transparent; an
+				// eligible parent that is not emitted yet must be attached before this child.
+				const bool bEligibleParent = bIncludeEngine || Registry.ProjectByClassPath.FindRef(Probe);
+				if (bWaitForEligibleParent && bEligibleParent && !EmittedClassPaths.Contains(Probe))
+				{
+					bOutWaitOnParent = true;
+					return false;
+				}
+				Probe = *RegistryParent;
+				continue;
+			}
+			UClass* ProbeClass = FindObject<UClass>(nullptr, *Probe);
+			if (ProbeClass == nullptr)
+			{
+				break;
+			}
+			UClass* SuperClass = ProbeClass->GetSuperClass();
+			if (SuperClass == nullptr)
+			{
+				break;
+			}
+			Probe = SuperClass->GetClassPathName().ToString();
+		}
+		return false;
+	};
+
+	bool bAttachedAny = true;
+	while (bAttachedAny)
+	{
+		bAttachedAny = false;
+		for (const TPair<FString, TArray<FCortexHierarchyRegistryRecord>>& Pair : Registry.ChildrenByParent)
+		{
+			for (const FCortexHierarchyRegistryRecord& Record : Pair.Value)
+			{
+				if (EmittedClassPaths.Contains(Record.GeneratedClassPath))
+				{
+					continue;
+				}
+				if (!bIncludeEngine && !Record.bProject)
+				{
+					continue;
+				}
+
+				bool bWaitOnParent = false;
+				FString AncestorPath;
+				if (!ResolveEmittedAncestor(Record.ParentClassPath, true, bWaitOnParent, AncestorPath))
+				{
+					continue;
+				}
+				const FCortexHierarchyNodeEntry* Ancestor = Nodes.Find(AncestorPath);
+				if (Ancestor == nullptr)
+				{
+					continue;
+				}
+				if (Ancestor->Depth >= MaxDepth)
+				{
+					bTruncated = true;
+					continue;
+				}
+				if (TotalCount >= MaxResults)
+				{
+					bTruncated = true;
+					continue;
+				}
+
+				const TSharedPtr<FJsonObject> RegistryNode = MakeRegistryBlueprintNode(Record);
+				const TArray<TSharedPtr<FJsonValue>>* ExistingChildren = nullptr;
+				TArray<TSharedPtr<FJsonValue>> Children;
+				if (Ancestor->Node->TryGetArrayField(TEXT("children"), ExistingChildren) && ExistingChildren != nullptr)
+				{
+					Children = *ExistingChildren;
+				}
+				Children.Add(MakeShared<FJsonValueObject>(RegistryNode));
+				Ancestor->Node->SetArrayField(TEXT("children"), Children);
+
+				EmittedClassPaths.Add(Record.GeneratedClassPath);
+				++TotalCount;
+				++BPCount;
+				if (Record.bProject)
+				{
+					++ProjectBPCount;
+				}
+
+				const int32 NodeDepth = Ancestor->Depth + 1;
+				Nodes.Add(Record.GeneratedClassPath, FCortexHierarchyNodeEntry{ RegistryNode, NodeDepth });
+				AppendRegistryBlueprintChildren(
+					RegistryNode, NodeDepth, MaxDepth,
+					bIncludeBlueprint, bIncludeEngine, MaxResults, Registry, EmittedClassPaths,
+					TotalCount, CppCount, BPCount, ProjectCppCount, ProjectBPCount, bTruncated);
+				CollectHierarchyNodeEntries(RegistryNode, NodeDepth, Nodes);
+				bAttachedAny = true;
+			}
+		}
+	}
+
+	for (const TPair<FString, TArray<FCortexHierarchyRegistryRecord>>& Pair : Registry.ChildrenByParent)
+	{
+		for (const FCortexHierarchyRegistryRecord& Record : Pair.Value)
+		{
+			if (EmittedClassPaths.Contains(Record.GeneratedClassPath)
+				|| (!bIncludeEngine && !Record.bProject))
+			{
+				continue;
+			}
+			// A record cut by depth or by the result budget still has an emitted ancestor; only a
+			// record whose parent chain cannot reach the tree is genuinely unplaced.
+			bool bWaitOnParent = false;
+			FString UnusedAncestor;
+			if (!ResolveEmittedAncestor(Record.ParentClassPath, false, bWaitOnParent, UnusedAncestor))
+			{
+				++OutUnplaced;
+			}
+		}
+	}
+}
+
 }
 
 // Returns the full C++ name of a class (e.g. "AActor" not "Actor").
@@ -536,11 +981,13 @@ void FCortexReflectOps::BuildHierarchyTree(
 {
 	OutNode = MakeShared<FJsonObject>();
 	OutNode->SetStringField(TEXT("name"), GetCppClassName(Root));
+	OutNode->SetStringField(TEXT("class_path"), Root->GetClassPathName().ToString());
 
 	UBlueprintGeneratedClass* BPGC = Cast<UBlueprintGeneratedClass>(Root);
 	if (BPGC)
 	{
 		OutNode->SetStringField(TEXT("type"), TEXT("blueprint"));
+		OutNode->SetBoolField(TEXT("loaded"), true);
 		OutBPCount++;
 		if (IsProjectClass(Root))
 		{
@@ -584,6 +1031,13 @@ void FCortexReflectOps::BuildHierarchyTree(
 
 		for (UClass* Child : DirectChildren)
 		{
+			// Skeleton and reinstanced classes are transient compiler products, never user-facing nodes.
+			const FString ChildClassName = Child != nullptr ? Child->GetName() : FString();
+			if (ChildClassName.StartsWith(TEXT("SKEL_")) || ChildClassName.StartsWith(TEXT("REINST_")))
+			{
+				continue;
+			}
+
 			if (OutTotalCount >= MaxResults)
 			{
 				// Candidate children remain but the node budget is spent: the walk is bounded.
@@ -702,6 +1156,11 @@ FCortexCommandResult FCortexReflectOps::ClassHierarchy(const TSharedPtr<FJsonObj
 		GetDerivedClasses(RootClass, AllDescendants, true);
 		for (UClass* Desc : AllDescendants)
 		{
+			const FString DescName = Desc != nullptr ? Desc->GetName() : FString();
+			if (DescName.StartsWith(TEXT("SKEL_")) || DescName.StartsWith(TEXT("REINST_")))
+			{
+				continue;
+			}
 			if (!IsProjectClass(Desc))
 			{
 				continue;
@@ -744,6 +1203,34 @@ FCortexCommandResult FCortexReflectOps::ClassHierarchy(const TSharedPtr<FJsonObj
 		EngineAncestorsOfProject
 	);
 
+	// The loaded walk cannot see a Blueprint that is not resident. Append the Asset Registry's on-disk
+	// Blueprint descendants with the same class identity so they are not silently missing from the tree.
+	FCortexHierarchyRegistryMaps RegistryMaps;
+	int32 UnplacedUnloadedBlueprints = 0;
+	if (bIncludeBlueprint)
+	{
+		RegistryMaps = BuildHierarchyRegistryMaps(RootClass);
+		if (RegistryMaps.bAvailable)
+		{
+			TSet<FString> EmittedClassPaths;
+			CollectHierarchyClassPaths(TreeNode, EmittedClassPaths);
+			AppendRegistryBlueprintChildren(
+				TreeNode, 0, Depth,
+				bIncludeBlueprint, bIncludeEngine,
+				MaxResults, RegistryMaps, EmittedClassPaths,
+				TotalCount, CppCount, BPCount,
+				ProjectCppCount, ProjectBPCount,
+				bHierarchyTruncated);
+			AttachUnplacedRegistryRecords(
+				TreeNode, Depth,
+				bIncludeBlueprint, bIncludeEngine,
+				MaxResults, RegistryMaps, EmittedClassPaths,
+				TotalCount, CppCount, BPCount,
+				ProjectCppCount, ProjectBPCount,
+				bHierarchyTruncated, UnplacedUnloadedBlueprints);
+		}
+	}
+
 	// Keep the root node in the hierarchy for context, but in project-only mode
 	// exclude an engine root class from aggregate counts.
 	if (!bIncludeEngine && !IsProjectClass(RootClass))
@@ -768,6 +1255,20 @@ FCortexCommandResult FCortexReflectOps::ClassHierarchy(const TSharedPtr<FJsonObj
 	// Authoritative traversal-exhaustion signal: true when the depth/MaxResults walk stopped early.
 	// It is produced by the walk itself, never recomputed from the emitted child array.
 	TreeNode->SetBoolField(TEXT("truncated"), bHierarchyTruncated);
+	// Says whether the tree was enriched from the Asset Registry or lists only resident classes.
+	TreeNode->SetBoolField(TEXT("includes_unloaded_blueprints"), bIncludeBlueprint && RegistryMaps.bAvailable);
+	TreeNode->SetNumberField(TEXT("unplaced_unloaded_blueprints"), UnplacedUnloadedBlueprints);
+	if (bIncludeBlueprint && !RegistryMaps.bAvailable)
+	{
+		TreeNode->SetStringField(TEXT("unloaded_blueprints_note"),
+			TEXT("Asset Registry was still scanning; only loaded classes are listed"));
+	}
+	else if (UnplacedUnloadedBlueprints > 0)
+	{
+		TreeNode->SetStringField(TEXT("unloaded_blueprints_note"),
+			FString::Printf(TEXT("%d registry Blueprint(s) had no emitted ancestor and are not listed"),
+				UnplacedUnloadedBlueprints));
+	}
 
 	// Build flat classes list only when explicitly requested (opt-in duplicate access).
 	if (bIncludeFlatClasses)
@@ -1792,12 +2293,14 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 						if (VarNode->IsA<UK2Node_VariableGet>())
 						{
 							RefObj->SetStringField(TEXT("type"), TEXT("read"));
+							RefObj->SetStringField(TEXT("kind"), TEXT("member"));
 							RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_VariableGet"));
 							ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 						}
 						else if (VarNode->IsA<UK2Node_VariableSet>())
 						{
 							RefObj->SetStringField(TEXT("type"), TEXT("write"));
+							RefObj->SetStringField(TEXT("kind"), TEXT("member"));
 							RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_VariableSet"));
 							ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 						}
@@ -1816,6 +2319,7 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 						TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
 						RefObj->SetStringField(TEXT("context"), Graph->GetName());
 						RefObj->SetStringField(TEXT("type"), CallNode->IsA<UK2Node_Message>() ? TEXT("message") : TEXT("call"));
+						RefObj->SetStringField(TEXT("kind"), TEXT("member"));
 						RefObj->SetStringField(TEXT("node_class"), CortexReflectNodeRefs::GetNodeClassLabel(CallNode));
 						ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 					}
@@ -1827,6 +2331,7 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 					TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
 					RefObj->SetStringField(TEXT("context"), Graph->GetName());
 					RefObj->SetStringField(TEXT("type"), TEXT("cast"));
+					RefObj->SetStringField(TEXT("kind"), TEXT("type"));
 					RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_DynamicCast"));
 					ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 				}
@@ -1837,6 +2342,7 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 					TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
 					RefObj->SetStringField(TEXT("context"), Graph->GetName());
 					RefObj->SetStringField(TEXT("type"), TEXT("spawn"));
+					RefObj->SetStringField(TEXT("kind"), TEXT("type"));
 					RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_SpawnActorFromClass"));
 					ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 				}
@@ -1857,6 +2363,7 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 					TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
 					RefObj->SetStringField(TEXT("context"), TEXT("SimpleConstructionScript"));
 					RefObj->SetStringField(TEXT("type"), TEXT("component"));
+					RefObj->SetStringField(TEXT("kind"), TEXT("type"));
 					RefObj->SetStringField(TEXT("node_class"), TEXT("USCS_Node"));
 					ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 				}

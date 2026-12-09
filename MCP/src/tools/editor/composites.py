@@ -449,7 +449,12 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
             return f"Error: {e}"
 
     @mcp.tool()
-    def press_key(key: str, action: str = "tap", duration_ms: int = 100) -> str:
+    def press_key(
+        key: str,
+        action: str = "tap",
+        duration_ms: int = 100,
+        allow_editor_shortcut: bool = False,
+    ) -> str:
         """Inject a single key event into active PIE session.
 
         Use this for simple, single-key inputs (jump, confirm, cancel, etc.).
@@ -460,6 +465,8 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
                 "Escape", "F1", "LeftMouseButton"). Case-sensitive.
             action: "tap" (press + timed release), "press", or "release".
             duration_ms: Hold duration in ms for "tap" action (default 100).
+            allow_editor_shortcut: Dispatch a key bound to a PlayWorld PIE shortcut
+                (Escape, F8, F10, pause/step) instead of refusing it. Default false.
 
         Returns:
             Includes `dispatched` from Slate event handling. For `action="tap"`,
@@ -469,7 +476,12 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
         try:
             response = connection.send_command(
                 "editor.inject_key",
-                {"key": key, "action": action, "duration_ms": duration_ms},
+                {
+                    "key": key,
+                    "action": action,
+                    "duration_ms": duration_ms,
+                    "allow_editor_shortcut": allow_editor_shortcut,
+                },
             )
             return format_response(response.get("data", {}), "press_key")
         except (ConnectionError, RuntimeError) as e:
@@ -488,10 +500,15 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
                 - at_ms (int): When to execute (ms from start)
                 - kind (str): "key", "mouse", or "action"
                 - For kind="key": key (str), action (str, default "tap"),
-                  duration_ms (int, default 100)
+                  duration_ms (int, default 100), allow_editor_shortcut (bool,
+                  default false; a PlayWorld shortcut without it is refused
+                  before any step runs)
                 - For kind="mouse": action (str: "click"/"move"/"scroll"),
-                  button (str, for click), x/y (float), delta (float, for scroll)
-                - For kind="action": action_name (str), value (float, default 1.0)
+                  button (str, for click), x/y (float), delta (float, for scroll),
+                  target ("auto"/"pie_window")
+                - For kind="action": action_name (str), value (float, default 1.0),
+                  delivery ("inject"/"mapped_keys"), duration_ms (int, default 100),
+                  allow_editor_shortcut (bool, default false)
             timeout: Total timeout for deferred completion (default 60s).
 
         Returns:
@@ -499,6 +516,9 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
             - `steps_executed`
             - `total_duration_ms` (scheduled max step time)
             - `actual_duration_ms` (wall-clock elapsed time)
+            A refused step ends the sequence with that step's error; later steps do not run. PlayWorld
+            shortcuts are checked before any step runs, so an earlier press cannot be left held by a
+            shortcut refusal.
             On cancellation, command may return `OperationCancelled`.
 
         Example:

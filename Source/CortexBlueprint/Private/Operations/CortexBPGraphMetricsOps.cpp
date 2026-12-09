@@ -1,7 +1,10 @@
 #include "Operations/CortexBPGraphMetricsOps.h"
 #include "CortexEngineCompat.h"
 
+#include "AssetRegistry/AssetData.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "CortexBlueprintModule.h"
+#include "CortexEditorUtils.h"
 #include "CortexGraphTree.h"
 #include "CortexGraphNodeVariation.h"
 #include "CortexTypes.h"
@@ -25,13 +28,74 @@
 #include "K2Node_Select.h"
 #include "K2Node_Switch.h"
 #include "K2Node_VariableGet.h"
+#include "Misc/PackageName.h"
 #include "Operations/CortexBPAssetOps.h"
 #include "Operations/CortexBPGraphExecReach.h"
 #include "Operations/CortexBPGraphReachability.h"
+#include "UObject/ObjectRedirector.h"
 
 namespace
 {
 	constexpr int32 MaxUnreachableNodeIds = 50;
+
+	/**
+	 * The destination of an ObjectRedirector stored at AssetPath, or an empty string when the asset is
+	 * not a redirector. Reads the Asset Registry tag, so the answer does not depend on loading either object.
+	 */
+	FString FindRedirectorDestinationPath(const FString& AssetPath)
+	{
+		IAssetRegistry* AssetRegistry = IAssetRegistry::Get();
+		if (AssetRegistry == nullptr)
+		{
+			return FString();
+		}
+		// Match LoadBlueprint's mounted-path normalization so a project-relative request still reports its redirector.
+		const FString NormalizedPath = FCortexEditorUtils::NormalizeMountedContentPath(AssetPath);
+		const FString ObjectPath = FPackageName::ExportTextPathToObjectPath(
+			NormalizedPath.IsEmpty() ? AssetPath : NormalizedPath);
+		const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
+		// A package-only path has no object delimiter; UE's load retry uses the package short name as the object name.
+		const FString ObjectName = ObjectPath.Contains(TEXT(".")) || ObjectPath.Contains(TEXT(":"))
+			? FPackageName::ObjectPathToObjectName(ObjectPath)
+			: FPackageName::GetShortName(PackageName);
+		if (PackageName.IsEmpty() || ObjectName.IsEmpty())
+		{
+			return FString();
+		}
+
+		TArray<FAssetData> Assets;
+		AssetRegistry->GetAssetsByPackageName(FName(*PackageName), Assets, /*bIncludeOnlyOnDiskAssets=*/true, /*bSkipARFilteredAssets=*/false);
+		for (const FAssetData& Asset : Assets)
+		{
+			if (!Asset.IsValid() || Asset.AssetName.ToString() != ObjectName)
+			{
+				continue;
+			}
+			if (Asset.AssetClassPath != UObjectRedirector::StaticClass()->GetClassPathName())
+			{
+				return FString();
+			}
+			const FAssetTagValueRef DestinationTag = Asset.TagsAndValues.FindTag(TEXT("DestinationObject"));
+			return DestinationTag.IsSet()
+				? FPackageName::ExportTextPathToObjectPath(DestinationTag.AsString())
+				: FString();
+		}
+		return FString();
+	}
+
+	/** Adds redirector provenance so a metrics payload is never silently read as the requested live asset. */
+	void AddRedirectorProvenance(const TSharedPtr<FJsonObject>& Data, const FString& RequestedAssetPath)
+	{
+		if (!Data.IsValid())
+		{
+			return;
+		}
+		const FString Destination = FindRedirectorDestinationPath(RequestedAssetPath);
+		if (!Destination.IsEmpty())
+		{
+			Data->SetStringField(TEXT("resolved_from_redirector"), Destination);
+		}
+	}
 
 	struct FLogicCounts
 	{
@@ -542,7 +606,9 @@ FCortexCommandResult FCortexBPGraphMetricsOps::GraphMetrics(const TSharedPtr<FJs
 			const UBlueprint* BatchBlueprint = FCortexBPAssetOps::LoadBlueprint(BatchPath, BatchLoadError);
 			if (BatchBlueprint != nullptr)
 			{
-				Assets.Add(MakeShared<FJsonValueObject>(BuildGraphMetrics(BatchBlueprint, BatchPath, Thresholds)));
+				const TSharedPtr<FJsonObject> Metrics = BuildGraphMetrics(BatchBlueprint, BatchPath, Thresholds);
+				AddRedirectorProvenance(Metrics, BatchPath);
+				Assets.Add(MakeShared<FJsonValueObject>(Metrics));
 				continue;
 			}
 			TSharedPtr<FJsonObject> ErrorBody = MakeShared<FJsonObject>();
@@ -566,7 +632,9 @@ FCortexCommandResult FCortexBPGraphMetricsOps::GraphMetrics(const TSharedPtr<FJs
 		return FCortexCommandRouter::Error(CortexErrorCodes::BlueprintNotFound, LoadError);
 	}
 
-	return FCortexCommandRouter::Success(BuildGraphMetrics(Blueprint, AssetPath, Thresholds));
+	const TSharedPtr<FJsonObject> Metrics = BuildGraphMetrics(Blueprint, AssetPath, Thresholds);
+	AddRedirectorProvenance(Metrics, AssetPath);
+	return FCortexCommandRouter::Success(Metrics);
 }
 
 TSharedPtr<FJsonObject> FCortexBPGraphMetricsOps::BuildGraphMetrics(

@@ -12,6 +12,7 @@
 #include "K2Node_CallFunction.h"
 #include "K2Node_CallParentFunction.h"
 #include "K2Node_Event.h"
+#include "UObject/ObjectRedirector.h"
 #include "UObject/TopLevelAssetPath.h"
 #include "UObject/UObjectIterator.h"
 
@@ -179,6 +180,27 @@ namespace
 	 * asset the registry attributes to it is loaded. A resident package with an unloaded Blueprint is invisible to the
 	 * loaded Blueprint scan, so it must not count as inspected.
 	 */
+	/** A package holding only redirectors cannot call the override; a redirector is never a Blueprint caller. */
+	bool IsRedirectorOnlyPackage(const IAssetRegistry& AssetRegistry, const FName PackageName)
+	{
+		TArray<FAssetData> PackageAssets;
+		AssetRegistry.GetAssetsByPackageName(PackageName, PackageAssets, /*bIncludeOnlyOnDiskAssets=*/true, /*bSkipARFilteredAssets=*/false);
+		bool bHasRedirector = false;
+		for (const FAssetData& Asset : PackageAssets)
+		{
+			if (!Asset.IsValid())
+			{
+				continue;
+			}
+			if (Asset.AssetClassPath != UObjectRedirector::StaticClass()->GetClassPathName())
+			{
+				return false;
+			}
+			bHasRedirector = true;
+		}
+		return bHasRedirector;
+	}
+
 	bool IsOverrideReferencerLoaded(const IAssetRegistry& AssetRegistry, const FName PackageName, TMap<FName, bool>& Cache)
 	{
 		if (const bool* Known = Cache.Find(PackageName))
@@ -269,7 +291,7 @@ TArray<TSharedPtr<FJsonValue>> FCortexGraphOverrideEvents::Describe(UBlueprint* 
 			AssetRegistry->GetReferencers(PackageSeed, Referencers, UE::AssetRegistry::EDependencyCategory::Package);
 			for (const FName& Referencer : Referencers)
 			{
-				if (!Referencer.IsNone())
+				if (!Referencer.IsNone() && !IsRedirectorOnlyPackage(*AssetRegistry, Referencer))
 				{
 					CandidatePackages.Add(Referencer);
 				}

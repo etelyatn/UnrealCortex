@@ -549,6 +549,23 @@ FCortexPIEWindowDiagnostics FCortexEditorCursorOps::InspectPIEWindowState()
 	return ResolvePIEWindowContext().Window;
 }
 
+bool FCortexEditorCursorOps::ResolvePIEViewportTarget(FCortexPIEViewportTarget& OutTarget)
+{
+	OutTarget = FCortexPIEViewportTarget();
+	if (!FSlateApplication::IsInitialized())
+	{
+		return false;
+	}
+	const FCortexResolvedPIEWindowContext Context = ResolvePIEWindowContext();
+	if (!Context.ViewportWidget.IsValid() || !Context.PIEWindow.IsValid())
+	{
+		return false;
+	}
+	OutTarget.ViewportWidget = Context.ViewportWidget;
+	OutTarget.PIEWindow = Context.PIEWindow;
+	return true;
+}
+
 FCortexPIEHoverDiagnostics FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(const FVector2D& ScreenPosition)
 {
 	const FCortexResolvedPIEWindowContext Context = ResolvePIEWindowContext();

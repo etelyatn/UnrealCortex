@@ -469,6 +469,56 @@ bool FCortexBPCompareSnapshotsEdgeCasesTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("refusal names the duplicate key"), Duplicate.ErrorMessage.Contains(TEXT("Variable_0000")));
 		IFileManager::Get().Delete(*DuplicatePath);
 		IFileManager::Get().Delete(*CleanPath);
+
+		// Nested values keep native scalar equality and only the serialized FText descriptor shape gets identity comparison.
+		const auto MakeProbeSnapshot = [&Suffix](const TCHAR* Label, const TSharedPtr<FJsonValue>& Probe) -> FString
+		{
+			const TSharedRef<FJsonObject> Snapshot = MakeSyntheticSnapshot(1);
+			TArray<TSharedPtr<FJsonValue>> Records = Snapshot->GetObjectField(TEXT("sections"))->GetArrayField(TEXT("variables"));
+			Records[0]->AsObject()->SetField(TEXT("probe"), Probe);
+			Snapshot->GetObjectField(TEXT("sections"))->SetArrayField(TEXT("variables"), Records);
+			const FString Path = OutputPath(Label, Suffix);
+			WriteJsonFile(Path, Snapshot);
+			return Path;
+		};
+		const auto CompareProbes = [&](const TCHAR* Label, const TSharedPtr<FJsonValue>& A, const TSharedPtr<FJsonValue>& B) -> FCortexCommandResult
+		{
+			const FString PathA = MakeProbeSnapshot(*FString::Printf(TEXT("%s_a"), Label), A);
+			const FString PathB = MakeProbeSnapshot(*FString::Printf(TEXT("%s_b"), Label), B);
+			const FCortexCommandResult Result = CompareSnapshotFiles(PathA, PathB);
+			IFileManager::Get().Delete(*PathA);
+			IFileManager::Get().Delete(*PathB);
+			return Result;
+		};
+		const auto FTextProbe = [](const TCHAR* Key) -> TSharedPtr<FJsonValue>
+		{
+			const TSharedPtr<FJsonObject> Descriptor = MakeShared<FJsonObject>();
+			Descriptor->SetStringField(TEXT("type"), TEXT("FText"));
+			Descriptor->SetStringField(TEXT("value"), TEXT("Same"));
+			Descriptor->SetStringField(TEXT("source_kind"), TEXT("literal"));
+			Descriptor->SetStringField(TEXT("namespace"), TEXT("NS"));
+			Descriptor->SetStringField(TEXT("key"), Key);
+			return MakeShared<FJsonValueObject>(Descriptor);
+		};
+
+		{
+			const TSharedPtr<FJsonObject> Map = MakeShared<FJsonObject>();
+			Map->SetStringField(TEXT("type"), TEXT("FText"));
+			Map->SetStringField(TEXT("label"), TEXT("A"));
+			const FCortexCommandResult Result = CompareProbes(TEXT("edge_map"), MakeShared<FJsonValueObject>(Map), MakeShared<FJsonValueObject>(Map));
+			TestTrue(TEXT("ordinary map compare succeeds"), Result.bSuccess && Result.Data.IsValid());
+			TestEqual(TEXT("an ordinary nested map is not an FText descriptor"), CountOf(Result.Data, TEXT("variables"), TEXT("changed")) + CountOf(Result.Data, TEXT("variables"), TEXT("added")) + CountOf(Result.Data, TEXT("variables"), TEXT("removed")), 0);
+		}
+		{
+			const FCortexCommandResult Result = CompareProbes(TEXT("edge_scalar"), MakeShared<FJsonValueNumber>(42.0), MakeShared<FJsonValueString>(TEXT("42")));
+			TestTrue(TEXT("scalar probe compare succeeds"), Result.bSuccess && Result.Data.IsValid());
+			TestEqual(TEXT("native scalar equality is preserved"), static_cast<int32>(Result.Data->GetNumberField(TEXT("difference_count"))), 0);
+		}
+		{
+			const FCortexCommandResult Result = CompareProbes(TEXT("edge_text"), FTextProbe(TEXT("KeyA")), FTextProbe(TEXT("keya")));
+			TestTrue(TEXT("nested FText compare succeeds"), Result.bSuccess && Result.Data.IsValid());
+			TestEqual(TEXT("nested FText identity compares case-sensitively"), static_cast<int32>(Result.Data->GetNumberField(TEXT("difference_count"))), 1);
+		}
 	}
 	return true;
 }
