@@ -20,7 +20,7 @@
 
 namespace
 {
-	using namespace CortexIssue122ReflectTest;
+	using FIssue338Fixture = CortexIssue122ReflectTest::FFixture;
 
 	FEdGraphPinType DoubleType()
 	{
@@ -37,7 +37,7 @@ namespace
 
 	UK2Node_VariableGet* AddSelfVariableGet(UBlueprint* Blueprint, const TCHAR* Name)
 	{
-		UEdGraph* Graph = FFixture::EventGraph(Blueprint);
+		UEdGraph* Graph = FIssue338Fixture::EventGraph(Blueprint);
 		FGraphNodeCreator<UK2Node_VariableGet> Creator(*Graph);
 		UK2Node_VariableGet* Node = Creator.CreateNode();
 		Node->VariableReference.SetSelfMember(FName(Name));
@@ -87,7 +87,7 @@ namespace
 
 	TSharedPtr<FJsonObject> UsageFor(const TSharedPtr<FJsonObject>& Data, const FString& AssetPath)
 	{
-		for (const TSharedPtr<FJsonObject>& Usage : Objects(Data, TEXT("usages")))
+		for (const TSharedPtr<FJsonObject>& Usage : CortexIssue122ReflectTest::Objects(Data, TEXT("usages")))
 		{
 			if (Usage.IsValid() && Usage->GetStringField(TEXT("asset_path")) == AssetPath)
 			{
@@ -100,7 +100,7 @@ namespace
 	TArray<FString> ReferenceTypes(const TSharedPtr<FJsonObject>& Usage)
 	{
 		TArray<FString> Types;
-		for (const TSharedPtr<FJsonObject>& Reference : Objects(Usage, TEXT("references")))
+		for (const TSharedPtr<FJsonObject>& Reference : CortexIssue122ReflectTest::Objects(Usage, TEXT("references")))
 		{
 			if (Reference.IsValid())
 			{
@@ -119,7 +119,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FCortexReflectUsagesMemberOwnerTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	FFixture Fixture;
+	FIssue338Fixture Fixture;
 
 	UBlueprint* Owner = Fixture.MakeBlueprint(TEXT("BP_Issue338Owner"), AActor::StaticClass());
 	if (!TestNotNull(TEXT("owner Blueprint"), Owner))
@@ -138,7 +138,7 @@ bool FCortexReflectUsagesMemberOwnerTest::RunTest(const FString& Parameters)
 	}
 	AddSelfVariable(Shadow, TEXT("Health"));
 	AddSelfVariableGet(Shadow, TEXT("Health"));
-	FFixture::AddCast(FFixture::EventGraph(Shadow), Owner->GeneratedClass);
+	FIssue338Fixture::AddCast(FIssue338Fixture::EventGraph(Shadow), Owner->GeneratedClass);
 	FKismetEditorUtilities::CompileBlueprint(Shadow);
 
 	AddSelfVariableGet(Child, TEXT("Health"));
@@ -152,7 +152,7 @@ bool FCortexReflectUsagesMemberOwnerTest::RunTest(const FString& Parameters)
 	}
 	Fixture.RegisterSavedFiles();
 
-	const FCortexCommandResult Result = Run(
+	const FCortexCommandResult Result = CortexIssue122ReflectTest::Run(
 		TEXT("find_usages"), UsagesParams(Owner->GetPathName(), TEXT("Health"), Fixture.Dir));
 	if (!TestTrue(TEXT("find_usages succeeds"), Result.bSuccess))
 	{
@@ -186,7 +186,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FCortexReflectUsagesPropertyAccessTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	FFixture Fixture;
+	FIssue338Fixture Fixture;
 
 	UBlueprint* Child = Fixture.MakeBlueprint(TEXT("BP_Issue338PAChild"), AActor::StaticClass());
 	if (!TestNotNull(TEXT("child Blueprint"), Child))
@@ -195,7 +195,7 @@ bool FCortexReflectUsagesPropertyAccessTest::RunTest(const FString& Parameters)
 	}
 	// A property access path that calls a function and then reads a property of its result.
 	const TArray<FString> Path = { TEXT("K2_GetActorLocation"), TEXT("X") };
-	UEdGraphNode* const PropertyAccess = AddPropertyAccess(FFixture::EventGraph(Child), Path);
+	UEdGraphNode* const PropertyAccess = AddPropertyAccess(FIssue338Fixture::EventGraph(Child), Path);
 	if (!TestNotNull(TEXT("the property access node is created"), PropertyAccess))
 	{
 		return false;
@@ -224,7 +224,7 @@ bool FCortexReflectUsagesPropertyAccessTest::RunTest(const FString& Parameters)
 	}
 	Fixture.RegisterSavedFiles();
 
-	const FCortexCommandResult Result = Run(
+	const FCortexCommandResult Result = CortexIssue122ReflectTest::Run(
 		TEXT("find_usages"), UsagesParams(TEXT("AActor"), TEXT("K2_GetActorLocation"), Fixture.Dir));
 	if (!TestTrue(TEXT("find_usages succeeds"), Result.bSuccess))
 	{
