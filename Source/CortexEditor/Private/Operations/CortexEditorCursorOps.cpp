@@ -544,6 +544,52 @@ bool FCortexEditorCursorOps::TryPlaceCursorAtScreenPosition(const FVector2D& Scr
 	return true;
 }
 
+bool FCortexEditorCursorOps::TryViewportPixelToScreenPosition(
+	const FVector2D& ViewportPixel,
+	FVector2D& OutScreenPosition,
+	FIntPoint* OutViewportSize)
+{
+	if (!FMath::IsFinite(ViewportPixel.X) || !FMath::IsFinite(ViewportPixel.Y))
+	{
+		return false;
+	}
+
+	UWorld* PIEWorld = GEditor != nullptr ? GEditor->PlayWorld : nullptr;
+	if (PIEWorld == nullptr || GEditor->bIsSimulatingInEditor)
+	{
+		return false;
+	}
+
+	ULocalPlayer* LocalPlayer = PIEWorld->GetFirstLocalPlayerFromController();
+	UGameViewportClient* ViewportClient = LocalPlayer != nullptr ? LocalPlayer->ViewportClient.Get() : nullptr;
+	FSceneViewport* Viewport = ViewportClient != nullptr ? ViewportClient->GetGameViewport() : nullptr;
+	if (Viewport == nullptr)
+	{
+		return false;
+	}
+
+	const FIntPoint ViewportSize = Viewport->GetSizeXY();
+	const FVector2D ViewportLocalSize = Viewport->GetCachedGeometry().GetLocalSize();
+	if (ViewportSize.X <= 0 || ViewportSize.Y <= 0 || ViewportLocalSize.X <= 0.0 || ViewportLocalSize.Y <= 0.0)
+	{
+		return false;
+	}
+	if (OutViewportSize != nullptr)
+	{
+		*OutViewportSize = ViewportSize;
+	}
+	if (ViewportPixel.X < 0.0 || ViewportPixel.Y < 0.0
+		|| ViewportPixel.X >= ViewportSize.X || ViewportPixel.Y >= ViewportSize.Y)
+	{
+		return false;
+	}
+
+	// FSceneViewport::SetMouse in reverse: pixel -> viewport-local -> screen (the DPI scale lives in LocalToAbsolute).
+	OutScreenPosition = Viewport->GetCachedGeometry().LocalToAbsolute(
+		ViewportPixel / FVector2D(ViewportSize.X, ViewportSize.Y) * ViewportLocalSize);
+	return true;
+}
+
 FCortexPIEWindowDiagnostics FCortexEditorCursorOps::InspectPIEWindowState()
 {
 	return ResolvePIEWindowContext().Window;

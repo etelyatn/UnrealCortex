@@ -14,8 +14,9 @@ public:
 		TSharedPtr<FCortexEditorPIEState> PIEState,
 		const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult InjectMouse(
-		const FCortexEditorPIEState& PIEState,
-		const TSharedPtr<FJsonObject>& Params);
+		TSharedPtr<FCortexEditorPIEState> PIEState,
+		const TSharedPtr<FJsonObject>& Params,
+		FDeferredResponseCallback DeferredCallback = nullptr);
 	static FCortexCommandResult InjectInputAction(
 		TSharedPtr<FCortexEditorPIEState> PIEState,
 		const TSharedPtr<FJsonObject>& Params);

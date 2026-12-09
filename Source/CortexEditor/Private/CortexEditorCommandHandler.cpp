@@ -65,7 +65,7 @@ FCortexCommandResult FCortexEditorCommandHandler::Execute(
 	}
 	if (PIEState.IsValid() && Command == TEXT("inject_mouse"))
 	{
-		return FCortexEditorInputOps::InjectMouse(*PIEState, Params);
+		return FCortexEditorInputOps::InjectMouse(PIEState, Params, MoveTemp(DeferredCallback));
 	}
 	if (Command == TEXT("set_pie_cursor"))
 	{
@@ -118,7 +118,7 @@ FCortexCommandResult FCortexEditorCommandHandler::Execute(
 	}
 	if (Command == TEXT("get_viewport_info"))
 	{
-		return FCortexEditorViewportOps::GetViewportInfo();
+		return FCortexEditorViewportOps::GetViewportInfo(Params);
 	}
 	if (Command == TEXT("capture_screenshot"))
 	{
@@ -177,23 +177,25 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 		FCortexCommandInfo{ TEXT("get_pie_state"), TEXT("Get PIE state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics") },
 		FCortexCommandInfo{ TEXT("restart_pie"), TEXT("Restart PIE session") }
 			.Optional(TEXT("mode"), TEXT("string"), TEXT("PIE launch mode: selected_viewport (default) or new_window (separate floating window). Any other value is refused with INVALID_FIELD before PIE is stopped")),
-		FCortexCommandInfo{ TEXT("inject_key"), TEXT("Inject keyboard input into PIE. Keys bound to a PlayWorld editor command (Escape stops PIE, F8 ejects, F10 steps) are refused unless allow_editor_shortcut is true, so an injected key cannot silently end or alter the session") }
+		FCortexCommandInfo{ TEXT("inject_key"), TEXT("Inject keyboard input into PIE. Keys bound to a PlayWorld editor command (Escape stops PIE, F8 ejects, F10 steps) are refused unless allow_editor_shortcut is true, so an injected key cannot silently end or alter the session. Replies press_handled for press and tap, release_handled for release: whether Slate handled the dispatched event (the tap release lands later and is not reported)") }
 			.Required(TEXT("key"), TEXT("string"), TEXT("Key to inject"))
 			.Optional(TEXT("action"), TEXT("string"), TEXT("tap, press, or release"))
 			.Optional(TEXT("duration_ms"), TEXT("number"), TEXT("Press duration in milliseconds"))
 			.Optional(TEXT("allow_editor_shortcut"), TEXT("boolean"), TEXT("Dispatch a key whose chord is bound to a PlayWorld editor command (default false refuses it)")),
-		FCortexCommandInfo{ TEXT("inject_mouse"), TEXT("Inject Slate mouse input into PIE. action move places the real OS cursor and the PIE viewport's cached cursor position at the requested screen point when it lies inside the PIE viewport, then dispatches the move, so hover persists across the engine's real-cursor re-sample; the first placement per PIE session records the OS cursor and restores it after PIE if untouched. Outside the viewport, without a PIE player viewport or platform cursor, or under hidden-cursor mouse capture, the Slate move is still dispatched and cursor_moved is false. Reports hover_possible (bool) and, when false, reason (screen_locked, no_pie_window, pie_window_not_visible, modal_dialog_open, mouse_captured, pie_window_not_under_cursor). click and scroll remain Slate events; use set_pie_cursor for cursor-driven gameplay") }
+		FCortexCommandInfo{ TEXT("inject_mouse"), TEXT("Inject Slate mouse input into PIE. click is a real sequence: a move to the point, the press, then the release on a later tick after hold_ms, so a table or list row that selects on the release of a press it captured selects like a real click; the reply waits for the release and reports press_handled and release_handled separately (a deferred command, so not usable inside core.batch_query). space=viewport takes x/y as PIE viewport pixels (the pixels capture_screenshot returns) and reports the resolved screen point as x/y plus the requested pixel as viewport_x/viewport_y; space=screen (default) takes Slate screen coordinates. action move places the real OS cursor and the PIE viewport's cached cursor position at the requested screen point when it lies inside the PIE viewport, then dispatches the move, so hover persists across the engine's real-cursor re-sample; the first placement per PIE session records the OS cursor and restores it after PIE if untouched. Outside the viewport, without a PIE player viewport or platform cursor, or under hidden-cursor mouse capture, the Slate move is still dispatched and cursor_moved is false. target=pie_window routes move/click/scroll inside the PIE window's Slate hierarchy even when another window covers the point. Reports handled for move and scroll, and hover_possible (bool) plus, when false, reason (screen_locked, no_pie_window, pie_window_not_visible, modal_dialog_open, mouse_captured, pie_window_not_under_cursor). Use set_pie_cursor for cursor-driven gameplay") }
 			.Required(TEXT("action"), TEXT("string"), TEXT("click, move, or scroll"))
 			.Optional(TEXT("button"), TEXT("string"), TEXT("left (default), right, or middle; used for click"))
-			.Optional(TEXT("x"), TEXT("number"), TEXT("Screen-space X coordinate; defaults to current cursor X"))
-			.Optional(TEXT("y"), TEXT("number"), TEXT("Screen-space Y coordinate; defaults to current cursor Y"))
+			.Optional(TEXT("x"), TEXT("number"), TEXT("Screen-space X coordinate (default: current cursor X); with space=viewport a PIE viewport pixel, 0 <= x < viewport width"))
+			.Optional(TEXT("y"), TEXT("number"), TEXT("Screen-space Y coordinate (default: current cursor Y); with space=viewport a PIE viewport pixel, 0 <= y < viewport height"))
 			.Optional(TEXT("delta"), TEXT("number"), TEXT("Scroll delta; required for scroll"))
+			.Optional(TEXT("space"), TEXT("string"), TEXT("screen (default: Slate screen coordinates) or viewport (x/y are PIE viewport pixels, the pixels capture_screenshot returns; a pixel outside the viewport is refused)"))
+			.Optional(TEXT("hold_ms"), TEXT("number"), TEXT("click only: milliseconds the press is held before the release tick, 0 to 2000 (default 50)"))
 			.Optional(TEXT("target"), TEXT("string"), TEXT("auto (default: Slate hit-testing, which a covering window can win) or pie_window (route the pointer event inside the PIE window's Slate hierarchy without moving the OS cursor; a click can focus/capture the PIE viewport as a real click does)")),
 		FCortexCommandInfo{ TEXT("set_pie_cursor"), TEXT("Place the real OS cursor, and the PIE viewport's cached cursor position, at a PIE viewport pixel so APlayerController::GetMousePosition (and deprojection from it) keeps reporting it; inject_mouse move also places the real cursor there. The override lasts until the real mouse moves. The first call of a PIE session records the OS cursor and it is restored one tick after PIE ends, only if it is still where this command put it. Replies x, y (applied pixels), viewport_size, player_mouse_position (the player controller's GetMousePosition readback, null when unavailable), hover_possible (bool), and reason when hover_possible is false (screen_locked, no_pie_window, pie_window_not_visible, modal_dialog_open, mouse_captured, pie_window_not_under_cursor). PIE_NOT_ACTIVE without a PIE player viewport; INVALID_FIELD for a position outside the viewport; INVALID_OPERATION while the viewport holds hidden-cursor mouse capture; NOT_AVAILABLE without a platform cursor") }
 			.Required(TEXT("x"), TEXT("number"), TEXT("PIE viewport pixel X, 0 <= x < viewport width; not DPI-scaled"))
 			.Required(TEXT("y"), TEXT("number"), TEXT("PIE viewport pixel Y, 0 <= y < viewport height; not DPI-scaled"))
 			.StrictParams(),
-		FCortexCommandInfo{ TEXT("inject_input_action"), TEXT("Inject Enhanced Input into active PIE. delivery=inject (default) supplies one frame of action value; delivery=mapped_keys presses one selected key currently mapped to the action (keyboard preferred), which is what CommonUI action bindings listen to (plain action injection does not drive them)") }
+		FCortexCommandInfo{ TEXT("inject_input_action"), TEXT("Inject Enhanced Input into active PIE. delivery=inject (default) supplies one frame of action value; delivery=mapped_keys presses one selected key currently mapped to the action (keyboard preferred), which is what CommonUI action bindings listen to (plain action injection does not drive them); mapped_keys replies press_handled, whether Slate handled the press") }
 			.Required(TEXT("action_name"), TEXT("string"), TEXT("Input action: object path (/Game/Input/IA_Jump.IA_Jump), package path (/Game/Input/IA_Jump), or the name of a loaded action"))
 			.Optional(TEXT("value"), TEXT("any"), TEXT("Number or x/y/z numeric object; action type determines axes; defaults to 1 (delivery=inject)"))
 			.Optional(TEXT("delivery"), TEXT("string"), TEXT("inject (default: one frame of Enhanced Input) or mapped_keys (press one selected key currently mapped to the action; drives CommonUI action bindings)"))
@@ -214,7 +216,8 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 			.Optional(TEXT("panel"), TEXT("string"), TEXT("editor (default with asset_path; asset editor tab content), window (default without; whole top-level window), details (largest visible Details panel), graph (largest visible graph editor)"))
 			.Optional(TEXT("output_path"), TEXT("string"), TEXT("PNG path; relative paths resolve against the project directory (default Saved/CortexScreenshots/cortex_panel_<timestamp>.png)"))
 			.StrictParams(),
-		FCortexCommandInfo{ TEXT("get_viewport_info"), TEXT("Get viewport state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics") },
+		FCortexCommandInfo{ TEXT("get_viewport_info"), TEXT("Get viewport state for the view a caller is looking at. target auto (default) follows the running PIE session exactly like capture_screenshot source=auto, editor reads the level editor viewport, pie requires a running session (PIE_NOT_ACTIVE otherwise, including Simulate-In-Editor). The reply names source (editor or pie) and pie_active; the PIE branch reports the PIE viewport's pixel resolution, the window's client-area origin in screen space (viewport_origin, the base capture_screenshot pixels map from), the player camera location/rotation (camera_provenance player_camera_manager) and view_mode game. Also reports screen_locked, pie_window_visible, pie_window_frontmost, camera_available and camera_provenance") }
+			.Optional(TEXT("target"), TEXT("string"), TEXT("auto (default: the PIE viewport while PIE runs, else the level editor viewport), editor, or pie")),
 		FCortexCommandInfo{ TEXT("set_viewport_camera"), TEXT("Position editor viewport camera; possessed PIE requires explicit transient override") }
 			.Required(TEXT("location"), TEXT("object"), TEXT("Camera location with numeric x/y/z"))
 			.Optional(TEXT("rotation"), TEXT("object"), TEXT("Camera rotation with numeric pitch/yaw/roll"))

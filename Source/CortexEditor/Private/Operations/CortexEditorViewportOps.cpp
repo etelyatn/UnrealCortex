@@ -1,6 +1,9 @@
 #include "Operations/CortexEditorViewportOps.h"
 #include "Operations/CortexEditorCursorOps.h"
 #include "CortexEditorModule.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Misc/EngineVersionComparison.h"
 #include "CortexCommandRouter.h"
 #include "Framework/Application/SlateApplication.h"
@@ -459,9 +462,35 @@ FCortexCommandResult CapturePIEViewport(const FString& OutputPath)
 }
 }
 
-FCortexCommandResult FCortexEditorViewportOps::GetViewportInfo()
+FCortexCommandResult FCortexEditorViewportOps::GetViewportInfo(const TSharedPtr<FJsonObject>& Params)
 {
+	FString Target = TEXT("auto");
+	if (Params.IsValid() && Params->HasField(TEXT("target"))
+		&& (!Params->TryGetStringField(TEXT("target"), Target)
+			|| (Target != TEXT("auto") && Target != TEXT("editor") && Target != TEXT("pie"))))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			TEXT("Invalid target: expected auto, editor, or pie"));
+	}
+
+	// The screenshot source and this readback must agree on which view is current: auto follows the session,
+	// and Simulate-In-Editor shows the editor camera, so it is not a PIE viewport.
+	const bool bSessionActive = GEditor != nullptr && GEditor->PlayWorld != nullptr;
+	const bool bPIEViewportActive = bSessionActive && !GEditor->bIsSimulatingInEditor;
+	const bool bUsePIE = Target == TEXT("pie") || (Target == TEXT("auto") && bPIEViewportActive);
+	if (Target == TEXT("pie") && !bPIEViewportActive)
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::PIENotActive,
+			TEXT("target=pie requires a running PIE session (not Simulate-In-Editor). Call start_pie first."));
+	}
+
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+	Data->SetStringField(TEXT("source"), bUsePIE ? TEXT("pie") : TEXT("editor"));
+	Data->SetBoolField(TEXT("pie_active"), bSessionActive);
+	Data->SetBoolField(TEXT("camera_available"), false);
+	Data->SetStringField(TEXT("camera_provenance"), TEXT("unavailable"));
 
 	TSharedPtr<FJsonObject> Resolution = MakeShared<FJsonObject>();
 	Resolution->SetNumberField(TEXT("x"), 0);
@@ -483,6 +512,51 @@ FCortexCommandResult FCortexEditorViewportOps::GetViewportInfo()
 	Data->SetObjectField(TEXT("camera_rotation"), CameraRotation);
 
 	FCortexEditorCursorOps::WritePIEWindowDiagnostics(Data, FCortexEditorCursorOps::InspectPIEWindowState());
+
+	if (bUsePIE)
+	{
+		Data->SetStringField(TEXT("view_mode"), TEXT("game"));
+
+		FSceneViewport* PIEViewport = GEditor != nullptr
+			? static_cast<FSceneViewport*>(GEditor->GetPIEViewport())
+			: nullptr;
+		if (PIEViewport != nullptr)
+		{
+			const FIntPoint Size = PIEViewport->GetSizeXY();
+			Resolution->SetNumberField(TEXT("x"), Size.X);
+			Resolution->SetNumberField(TEXT("y"), Size.Y);
+
+			// capture_screenshot returns the client area; pixel (0, 0) in screen space is where it starts.
+			FVector2D Origin;
+			if (FCortexEditorCursorOps::TryViewportPixelToScreenPosition(FVector2D::ZeroVector, Origin))
+			{
+				TSharedPtr<FJsonObject> OriginObject = MakeShared<FJsonObject>();
+				OriginObject->SetNumberField(TEXT("x"), Origin.X);
+				OriginObject->SetNumberField(TEXT("y"), Origin.Y);
+				Data->SetObjectField(TEXT("viewport_origin"), OriginObject);
+			}
+		}
+
+		UWorld* PIEWorld = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+		APlayerController* PlayerController = PIEWorld != nullptr ? PIEWorld->GetFirstPlayerController() : nullptr;
+		APlayerCameraManager* CameraManager = PlayerController != nullptr ? PlayerController->PlayerCameraManager : nullptr;
+		if (CameraManager != nullptr)
+		{
+			const FVector ViewLoc = CameraManager->GetCameraLocation();
+			CameraLocation->SetNumberField(TEXT("x"), ViewLoc.X);
+			CameraLocation->SetNumberField(TEXT("y"), ViewLoc.Y);
+			CameraLocation->SetNumberField(TEXT("z"), ViewLoc.Z);
+
+			const FRotator ViewRot = CameraManager->GetCameraRotation();
+			CameraRotation->SetNumberField(TEXT("pitch"), ViewRot.Pitch);
+			CameraRotation->SetNumberField(TEXT("yaw"), ViewRot.Yaw);
+			CameraRotation->SetNumberField(TEXT("roll"), ViewRot.Roll);
+
+			Data->SetBoolField(TEXT("camera_available"), true);
+			Data->SetStringField(TEXT("camera_provenance"), TEXT("player_camera_manager"));
+		}
+		return FCortexCommandRouter::Success(Data);
+	}
 
 	const TSharedPtr<IAssetViewport> Viewport = GetActiveAssetViewport();
 	if (!Viewport.IsValid())
@@ -507,6 +581,9 @@ FCortexCommandResult FCortexEditorViewportOps::GetViewportInfo()
 	CameraRotation->SetNumberField(TEXT("pitch"), ViewRot.Pitch);
 	CameraRotation->SetNumberField(TEXT("yaw"), ViewRot.Yaw);
 	CameraRotation->SetNumberField(TEXT("roll"), ViewRot.Roll);
+
+	Data->SetBoolField(TEXT("camera_available"), true);
+	Data->SetStringField(TEXT("camera_provenance"), TEXT("editor_client"));
 
 	const EViewModeIndex CurrentViewMode = ViewportClient.GetViewMode();
 	FString ViewModeStr;

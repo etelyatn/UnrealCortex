@@ -318,8 +318,8 @@ public:
 		{
 			Test->TestFalse(TEXT("the outside-viewport move reports no real cursor move"),
 				Fallback.Data->GetBoolField(TEXT("cursor_moved")));
-			Test->TestTrue(TEXT("the outside-viewport move carries dispatched"),
-				Fallback.Data->HasField(TEXT("dispatched")));
+			Test->TestTrue(TEXT("the outside-viewport move reports handled"),
+				Fallback.Data->HasTypedField<EJson::Boolean>(TEXT("handled")));
 			Test->TestEqual(TEXT("the outside-viewport move echoes the requested x"),
 				Fallback.Data->GetNumberField(TEXT("x")), State->AwayPoint.X);
 			Test->TestEqual(TEXT("the outside-viewport move echoes the requested y"),
