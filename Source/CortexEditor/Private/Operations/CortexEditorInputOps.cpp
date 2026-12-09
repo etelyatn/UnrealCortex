@@ -6,6 +6,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
 #include "Editor.h"
+#include "Framework/Application/SlateUser.h"
 #include "Framework/Commands/UICommandInfo.h"
 #include "Kismet2/DebuggerCommands.h"
 #include "Input/HittestGrid.h"
@@ -282,6 +283,18 @@ bool TryLocatePIEViewportPath(const FVector2D& ScreenPos, FWidgetPath& OutPath)
 		return false;
 	}
 	FSlateApplication& Slate = FSlateApplication::Get();
+	// A captor outside PIE would receive the release/wheel ahead of the supplied path; refuse instead of leaking.
+	if (const TSharedPtr<FSlateUser> MouseUser = Slate.GetUser(Slate.GetUserIndexForMouse()))
+	{
+		if (MouseUser->HasCapture(FSlateApplicationBase::CursorPointerIndex))
+		{
+			const FWidgetPath CaptorPath = MouseUser->GetCaptorPath(FSlateApplicationBase::CursorPointerIndex);
+			if (!CaptorPath.IsValid() || !CaptorPath.ContainsWidget(Target.ViewportWidget.Get()))
+			{
+				return false;
+			}
+		}
+	}
 	TArray<FWidgetAndPointer> WidgetsAndCursors = Target.PIEWindow->GetHittestGrid().GetBubblePath(
 		ScreenPos, /*CursorRadius=*/0.0f, /*bIgnoreEnabledStatus=*/false, Slate.GetUserIndexForMouse());
 	OutPath = FWidgetPath(WidgetsAndCursors);

@@ -222,6 +222,20 @@ bool FCortexBPGraphMetricsRedirectorTest::RunTest(const FString& Parameters)
 			Result.Data->GetStringField(TEXT("asset_path")), RedirectorObjectPath);
 	}
 
+	// A package-only path (no .ObjectName suffix) resolves the same redirector through UE's load retry.
+	TSharedPtr<FJsonObject> PackageParams = MakeShared<FJsonObject>();
+	PackageParams->SetStringField(TEXT("asset_path"), Dir + TEXT("/BP_Issue335RedirectStub"));
+	const FCortexCommandResult PackageResult = Handler.Execute(TEXT("graph_metrics"), PackageParams);
+	TestTrue(*FString::Printf(TEXT("graph_metrics through a package-only redirector path succeeds (%s: %s)"),
+		*PackageResult.ErrorCode, *PackageResult.ErrorMessage), PackageResult.bSuccess && PackageResult.Data.IsValid());
+	if (PackageResult.bSuccess && PackageResult.Data.IsValid())
+	{
+		FString ResolvedFrom;
+		TestTrue(TEXT("the package-only path still names the redirect destination"),
+			PackageResult.Data->TryGetStringField(TEXT("resolved_from_redirector"), ResolvedFrom));
+		TestEqual(TEXT("package-only destination matches"), ResolvedFrom, TargetObjectPath);
+	}
+
 	RetireAsset(Redirector);
 	RetireAsset(Target);
 	IFileManager::Get().Delete(*RedirectorFilename, false, true, true);

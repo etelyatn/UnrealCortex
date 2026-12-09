@@ -241,8 +241,32 @@ void AppendRegistryBlueprintChildren(
 	int32& ProjectBPCount,
 	bool& bTruncated)
 {
-	if (!Node.IsValid() || CurrentDepth >= MaxDepth)
+	if (!Node.IsValid())
 	{
+		return;
+	}
+	if (CurrentDepth >= MaxDepth)
+	{
+		// A known registry descendant omitted by the depth limit means the walk is not complete.
+		if (bIncludeBlueprint && Registry.bAvailable && !bTruncated)
+		{
+			FString ParentClassPath;
+			if (Node->TryGetStringField(TEXT("class_path"), ParentClassPath) && !ParentClassPath.IsEmpty())
+			{
+				const TArray<FCortexHierarchyRegistryRecord>* Records = Registry.ChildrenByParent.Find(ParentClassPath);
+				if (Records != nullptr)
+				{
+					for (const FCortexHierarchyRegistryRecord& Record : *Records)
+					{
+						if (!EmittedClassPaths.Contains(Record.GeneratedClassPath) && (bIncludeEngine || Record.bProject))
+						{
+							bTruncated = true;
+							break;
+						}
+					}
+				}
+			}
+		}
 		return;
 	}
 

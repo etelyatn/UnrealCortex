@@ -2950,7 +2950,7 @@ FCortexCommandResult FCortexGraphNodeOps::ApplyTextPinValue(
 	const TSharedPtr<FJsonObject> VerifiedText = FCortexSerializer::TextToJson(Pin->DefaultTextValue);
 	TArray<FString> CompareErrors;
 	const bool bVerifiedInMemory = FCortexSerializer::TextDescriptorsEqual(
-		MakeShared<FJsonValueObject>(AppliedText),
+		MakeShared<FJsonValueObject>(RelaxUnspecifiedTextIdentity(AppliedText, VerifiedText)),
 		MakeShared<FJsonValueObject>(VerifiedText),
 		CompareErrors);
 	if (!bVerifiedInMemory)
@@ -3035,7 +3035,7 @@ FCortexCommandResult FCortexGraphNodeOps::ApplyTextPinValue(
 	const TSharedPtr<FJsonObject> ReloadedText = FCortexSerializer::TextToJson(ReloadedPin->DefaultTextValue);
 	CompareErrors.Reset();
 	const bool bVerifiedReloaded = FCortexSerializer::TextDescriptorsEqual(
-		MakeShared<FJsonValueObject>(AppliedText),
+		MakeShared<FJsonValueObject>(RelaxUnspecifiedTextIdentity(AppliedText, ReloadedText)),
 		MakeShared<FJsonValueObject>(ReloadedText),
 		CompareErrors);
 	if (!bVerifiedReloaded)

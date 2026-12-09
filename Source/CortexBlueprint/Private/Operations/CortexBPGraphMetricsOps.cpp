@@ -54,7 +54,10 @@ namespace
 		const FString ObjectPath = FPackageName::ExportTextPathToObjectPath(
 			NormalizedPath.IsEmpty() ? AssetPath : NormalizedPath);
 		const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
-		const FString ObjectName = FPackageName::ObjectPathToObjectName(ObjectPath);
+		// A package-only path has no object delimiter; UE's load retry uses the package short name as the object name.
+		const FString ObjectName = ObjectPath.Contains(TEXT(".")) || ObjectPath.Contains(TEXT(":"))
+			? FPackageName::ObjectPathToObjectName(ObjectPath)
+			: FPackageName::GetShortName(PackageName);
 		if (PackageName.IsEmpty() || ObjectName.IsEmpty())
 		{
 			return FString();

@@ -628,22 +628,61 @@ namespace CortexBPSnapshotPrivate
 	/** FText descriptors compare through their identity (case-sensitive); everything else uses JSON equality. */
 	bool SnapshotJsonValuesEqual(const TSharedPtr<FJsonValue>& Left, const TSharedPtr<FJsonValue>& Right)
 	{
-		if (Left.IsValid() && Right.IsValid() && Left->Type == EJson::Object && Right->Type == EJson::Object)
+		if (!Left.IsValid() || !Right.IsValid() || Left->Type != Right->Type)
+		{
+			return false;
+		}
+		switch (Left->Type)
+		{
+		case EJson::Object:
 		{
 			const TSharedPtr<FJsonObject> LeftObject = Left->AsObject();
 			const TSharedPtr<FJsonObject> RightObject = Right->AsObject();
+			if (!LeftObject.IsValid() || !RightObject.IsValid())
+			{
+				return false;
+			}
 			FString LeftType;
 			FString RightType;
-			if (LeftObject.IsValid() && RightObject.IsValid()
-				&& LeftObject->TryGetStringField(TEXT("type"), LeftType)
+			if (LeftObject->TryGetStringField(TEXT("type"), LeftType)
 				&& RightObject->TryGetStringField(TEXT("type"), RightType)
 				&& LeftType == TEXT("FText") && RightType == TEXT("FText"))
 			{
 				TArray<FString> Errors;
 				return FCortexSerializer::TextDescriptorsEqual(Left, Right, Errors);
 			}
+			TSet<FString> Names;
+			for (const auto& Pair : LeftObject->Values) { Names.Add(FString(Pair.Key.ToView())); }
+			for (const auto& Pair : RightObject->Values) { Names.Add(FString(Pair.Key.ToView())); }
+			for (const FString& Name : Names)
+			{
+				if (!SnapshotJsonValuesEqual(LeftObject->TryGetField(Name), RightObject->TryGetField(Name)))
+				{
+					return false;
+				}
+			}
+			return true;
 		}
-		return FJsonValue::CompareEqual(*Left, *Right);
+		case EJson::Array:
+		{
+			const TArray<TSharedPtr<FJsonValue>>& LeftArray = Left->AsArray();
+			const TArray<TSharedPtr<FJsonValue>>& RightArray = Right->AsArray();
+			if (LeftArray.Num() != RightArray.Num())
+			{
+				return false;
+			}
+			for (int32 Index = 0; Index < LeftArray.Num(); ++Index)
+			{
+				if (!SnapshotJsonValuesEqual(LeftArray[Index], RightArray[Index]))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		default:
+			return FJsonValue::CompareEqual(*Left, *Right);
+		}
 	}
 
 	/** Equal on every field except those ignored; the `value` field of a float/double pair compares at float precision. */
