@@ -6,6 +6,7 @@
 #include "Operations/CortexBPReparentOps.h"
 #include "Operations/CortexBPSaveGameGuard.h"
 #include "Operations/CortexBPCommandParams.h"
+#include "Operations/CortexBPDirtiedPackageTracker.h"
 #include "Operations/CortexBPSCSDiagnostics.h"
 #include "CortexBlueprintModule.h"
 #include "CortexCommandRouter.h"
@@ -1536,6 +1537,10 @@ FCortexCommandResult FCortexBPCleanupOps::RecompileDependents(const TSharedPtr<F
 		FString::Printf(TEXT("Cortex: Recompile Dependents of %s"), *TargetBlueprint->GetName())
 	));
 
+	// The compile of a dependent reinstances its instances and can dirty other loaded packages (level maps included).
+	// Report the newly dirty ones so the caller can decide to save or discard them (#338 item 6).
+	TUniquePtr<FCortexBPDirtiedPackageTracker> DirtiedPackages = MakeUnique<FCortexBPDirtiedPackageTracker>();
+
 	TArray<TSharedPtr<FJsonValue>> ResultsArray;
 	ResultsArray.Reserve(DependentBlueprints.Num());
 	int32 SuccessCount = 0;
@@ -1582,11 +1587,19 @@ FCortexCommandResult FCortexBPCleanupOps::RecompileDependents(const TSharedPtr<F
 		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	}
 
+	const TArray<TSharedPtr<FJsonValue>> DirtyPackages =
+		DirtiedPackages->BuildNewlyDirtyPackages(TargetBlueprint->GetOutermost());
+
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("asset_path"), AssetPath);
 	Data->SetNumberField(TEXT("dependent_count"), DependentBlueprints.Num());
 	Data->SetNumberField(TEXT("recompiled_count"), SuccessCount);
 	Data->SetArrayField(TEXT("results"), ResultsArray);
+	Data->SetArrayField(TEXT("dirty_packages"), DirtyPackages);
+	if (!DirtyPackages.IsEmpty())
+	{
+		Data->SetStringField(TEXT("dirty_instruction"), FCortexBPDirtiedPackageTracker::DirtyInstruction());
+	}
 
 	// Honest failure: a dependent that did not compile fails the command instead of a
 	// success envelope with an all-error results array (issue #224).
@@ -1596,6 +1609,11 @@ FCortexCommandResult FCortexBPCleanupOps::RecompileDependents(const TSharedPtr<F
 		Details->SetNumberField(TEXT("dependent_count"), DependentBlueprints.Num());
 		Details->SetNumberField(TEXT("recompiled_count"), SuccessCount);
 		Details->SetArrayField(TEXT("results"), ResultsArray);
+		Details->SetArrayField(TEXT("dirty_packages"), DirtyPackages);
+		if (!DirtyPackages.IsEmpty())
+		{
+			Details->SetStringField(TEXT("dirty_instruction"), FCortexBPDirtiedPackageTracker::DirtyInstruction());
+		}
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::CompileFailed,
 			FString::Printf(

@@ -863,15 +863,21 @@ bool FCortexBPSearchCallNodesTest::RunTest(const FString& Parameters)
 			FindMatch(TitleResult.Data, TEXT("node_title"), PrintNodeId).Get());
 	}
 
-	// FullTitle carries a context line ("Target is ..."); only the displayed first line is the title.
+	// FullTitle carries a context line ("Target is ..."); it is part of the node title too (#338): an interface
+	// message's owning interface is only named there.
 	const TSharedPtr<FJsonObject> ContextParams = MakeShared<FJsonObject>();
 	ContextParams->SetStringField(TEXT("asset_path"), AssetPath);
 	ContextParams->SetStringField(TEXT("query"), TEXT("Target is"));
 	const FCortexCommandResult ContextResult = Handler.Execute(TEXT("search"), ContextParams);
 	if (TestTrue(TEXT("context-line search succeeds"), ContextResult.bSuccess) && ContextResult.Data.IsValid())
 	{
-		TestFalse(TEXT("a context-line-only fragment does not match the node title"),
-			FindMatch(ContextResult.Data, TEXT("node_title"), LocationNodeId).IsValid());
+		const TSharedPtr<FJsonObject> ContextMatch = FindMatch(ContextResult.Data, TEXT("node_title"), LocationNodeId);
+		if (TestNotNull(TEXT("a context-line fragment matches the node title"), ContextMatch.Get()))
+		{
+			FString MatchedTitle;
+			TestTrue(TEXT("the title match carries the complete title"),
+				ContextMatch->TryGetStringField(TEXT("value"), MatchedTitle) && MatchedTitle.Contains(TEXT("Target is")));
+		}
 	}
 
 	const TSharedPtr<FJsonObject> NodesParams = MakeShared<FJsonObject>();

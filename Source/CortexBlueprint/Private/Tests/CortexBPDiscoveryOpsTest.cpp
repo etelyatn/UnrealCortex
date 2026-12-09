@@ -2,6 +2,8 @@
 #include "CortexEngineCompat.h"
 
 #include "CortexBPTestLiftActor.h"
+#include "EdGraphSchema_K2.h"
+#include "GameFramework/Actor.h"
 #include "Operations/CortexBPClassDefaultsOps.h"
 #include "Operations/CortexBPComponentOps.h"
 #include "Containers/Ticker.h"
@@ -421,6 +423,84 @@ bool FCortexBPDiscoveryMetadataOnlyTest::RunTest(const FString& Parameters)
 				TestTrue(*FString::Printf(TEXT("%s population inside the default page is complete"), Command), bComplete);
 			}
 		}
+	}
+
+	BP->MarkAsGarbage();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPDiscoveryInstanceOnlyReferenceTest,
+	"Cortex.Blueprint.Discovery.Defaults.InstanceOnlyReference",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #338 item 3: the engine flags actor-reference Blueprint variables with CPF_DisableEditOnTemplate, and discovery
+// dropped them while still claiming a complete population. They are admitted and flagged instead.
+bool FCortexBPDiscoveryInstanceOnlyReferenceTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	UBlueprint* BP = CreateDiscoveryBlueprint(TEXT("BP_DiscoveryInstanceOnlyRef"));
+	if (!TestNotNull(TEXT("Blueprint created"), BP))
+	{
+		return false;
+	}
+
+	FEdGraphPinType ActorReference;
+	ActorReference.PinCategory = UEdGraphSchema_K2::PC_Object;
+	ActorReference.PinSubCategoryObject = AActor::StaticClass();
+	TestTrue(TEXT("actor-reference variable added"),
+		FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("TargetActor"), ActorReference));
+	FKismetEditorUtilities::CompileBlueprint(BP);
+
+	const FProperty* Added = FindFProperty<FProperty>(BP->GeneratedClass, TEXT("TargetActor"));
+	if (!TestNotNull(TEXT("The compiled class carries the variable"), Added))
+	{
+		BP->MarkAsGarbage();
+		return false;
+	}
+	TestTrue(TEXT("The engine flags an actor-reference variable EditInstanceOnly"),
+		Added->HasAnyPropertyFlags(CPF_DisableEditOnTemplate));
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), BP->GetPathName());
+	const FCortexCommandResult Result = FCortexBPClassDefaultsOps::GetClassDefaults(Params);
+	if (!TestTrue(TEXT("get_class_defaults discovery succeeds"), Result.bSuccess) || !Result.Data.IsValid())
+	{
+		BP->MarkAsGarbage();
+		return false;
+	}
+
+	const TSharedPtr<FJsonObject>* Properties = nullptr;
+	if (TestTrue(TEXT("Discovery exposes properties"),
+		Result.Data->TryGetObjectField(TEXT("properties"), Properties) && Properties != nullptr))
+	{
+		const TSharedPtr<FJsonObject>* Entry = nullptr;
+		if (TestTrue(TEXT("Discovery lists the instance-only actor reference"),
+			(*Properties)->TryGetObjectField(TEXT("TargetActor"), Entry) && Entry != nullptr))
+		{
+			bool bEditableOnTemplate = true;
+			TestTrue(TEXT("The entry declares editable_on_template"),
+				(*Entry)->TryGetBoolField(TEXT("editable_on_template"), bEditableOnTemplate));
+			TestFalse(TEXT("The entry is not editable on templates"), bEditableOnTemplate);
+		}
+	}
+
+	double TotalProperties = 0.0;
+	TestTrue(TEXT("Discovery declares a total population"),
+		Result.Data->TryGetNumberField(TEXT("total_properties"), TotalProperties));
+	const TSharedPtr<FJsonObject>* Pagination = nullptr;
+	if (TestTrue(TEXT("Discovery declares pagination"),
+		Result.Data->TryGetObjectField(TEXT("discovery_pagination"), Pagination) && Pagination != nullptr))
+	{
+		double Returned = -1.0;
+		bool bComplete = false;
+		TestTrue(TEXT("Pagination declares the returned count"),
+			(*Pagination)->TryGetNumberField(TEXT("returned"), Returned));
+		TestTrue(TEXT("Pagination declares completeness"),
+			(*Pagination)->TryGetBoolField(TEXT("is_complete"), bComplete));
+		TestEqual(TEXT("A single default page is complete over the admitted population"),
+			static_cast<int32>(Returned), static_cast<int32>(TotalProperties));
+		TestTrue(TEXT("The page covering the whole population is complete"), bComplete);
 	}
 
 	BP->MarkAsGarbage();

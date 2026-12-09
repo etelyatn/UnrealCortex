@@ -317,7 +317,13 @@ FCortexCommandResult FCortexLevelLifecycleOps::OpenLevel(const TSharedPtr<FJsonO
 	FString Path;
 	if (!Params->TryGetStringField(TEXT("path"), Path) || Path.IsEmpty())
 	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required parameter: path"));
+		// Most asset commands name the asset asset_path; accept it as an alias of path (#338 item 7).
+		Params->TryGetStringField(TEXT("asset_path"), Path);
+	}
+	if (Path.IsEmpty())
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("Missing required parameter: path (asset_path is accepted as an alias)"));
 	}
 
 	FString ValidationError;

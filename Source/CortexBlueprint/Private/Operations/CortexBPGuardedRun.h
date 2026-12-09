@@ -95,9 +95,11 @@ public:
 		bool bJournalCdo = false;
 
 		/**
-		 * A failure lists the other loaded packages the run marked dirty at any point, including ones the undo made clean again (a compile
-		 * reinstances dependents and embedded widget instances, which neither the undo nor the journal restore), as reload_packages
-		 * [{package, file, was_dirty_before}] with a reload_instruction. The target Blueprint's own package is never listed.
+		 * A run reports the other loaded packages it marked dirty as dirty_packages [{package, file}] (newly dirty only:
+		 * clean before the first mark, dirty now) plus dirty_instruction on success, and as reload_packages
+		 * [{package, file, was_dirty_before}] with a reload_instruction on failure (a compile reinstances dependents and
+		 * embedded widget instances, which neither the undo nor the journal restore). The target Blueprint's own package
+		 * is never listed in either array.
 		 */
 		bool bReportDirtiedPackages = false;
 	};

@@ -879,6 +879,71 @@ bool FCortexGraphMigrationRewirePublicRoutePreviewTest::RunTest(const FString& P
 }
 
 // ---------------------------------------------------------------------------
+// 2b. The first preview (without migration.edges) publishes a token the apply accepts
+// ---------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphMigrationRewireFirstPreviewHashTest,
+	"Cortex.Graph.Authoring.Migration.Rewire.FirstPreviewHash",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphMigrationRewireFirstPreviewHashTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphMigrationRewireTest;
+	ResetSeams();
+	ExpectFixtureCompileError(*this);
+
+	FFixture Fixture;
+	TestTrue(TEXT("rewire fixture is created"), Fixture.Build(TEXT("WBP_MigrationRewireFirstHash_T338")));
+	if (!Fixture.Blueprint) { Fixture.Cleanup(); return false; }
+
+	const TArray<FString> ExpectedEdges = Fixture.OrphanEdgeEndpoints();
+	const TCHAR* const PatchId = TEXT("00000000-0000-0000-0000-000000338001");
+
+	// A preview without migration.edges publishes the discovered inventory and its token, as the schema instructs.
+	TSharedPtr<FJsonObject> FirstPreviewRequest = RewireRequest(Fixture, PatchId);
+	FCortexGraphPreparedPatch FirstPreview;
+	FCortexCommandResult Error;
+	if (!TestTrue(FString::Printf(TEXT("the edge-less preview succeeds [%s: %s]"), *Error.ErrorCode, *Error.ErrorMessage),
+		FirstPreviewRequest.IsValid()
+			&& FCortexGraphPatchOps::Preflight(Fixture.Blueprint, FirstPreviewRequest, FirstPreview, Error)))
+	{
+		Fixture.Cleanup();
+		return false;
+	}
+	TestFalse(TEXT("the first preview publishes a validation hash"), FirstPreview.ValidationHash.IsEmpty());
+
+	// The apply that echoes exactly the published edges must accept that first preview's token (#338 item 4).
+	TSharedPtr<FJsonObject> ApplyRequest = RewireRequest(
+		Fixture, PatchId, &ExpectedEdges, FirstPreview.ValidationHash, /*bDryRun=*/false);
+	FCortexGraphPreparedPatch ApplyPrepared;
+	Error = FCortexCommandResult();
+	const bool bApplied = TestTrue(
+		FString::Printf(TEXT("the apply accepts the first preview's hash [%s: %s]"), *Error.ErrorCode, *Error.ErrorMessage),
+		ApplyRequest.IsValid() && FCortexGraphPatchOps::Preflight(Fixture.Blueprint, ApplyRequest, ApplyPrepared, Error));
+	TestNotEqual(TEXT("the apply is not refused as a stale intent"), Error.ErrorCode,
+		FString(CortexErrorCodes::StalePrecondition));
+	if (bApplied)
+	{
+		// The token describes the intent, not whether the caller echoed the edge review: a second preview with the
+		// edges returns the same token, so both review orders converge.
+		TSharedPtr<FJsonObject> SecondPreviewRequest = RewireRequest(Fixture, PatchId, &ExpectedEdges);
+		FCortexGraphPreparedPatch SecondPreview;
+		FCortexCommandResult SecondError;
+		if (TestTrue(TEXT("the edge-carrying preview succeeds"),
+			SecondPreviewRequest.IsValid()
+				&& FCortexGraphPatchOps::Preflight(Fixture.Blueprint, SecondPreviewRequest, SecondPreview, SecondError)))
+		{
+			TestEqual(TEXT("the reviewed preview republishes the same token"), SecondPreview.ValidationHash,
+				FirstPreview.ValidationHash);
+		}
+	}
+
+	Fixture.Cleanup();
+	return true;
+}
+
+// ---------------------------------------------------------------------------
 // 3. An injected apply failure restores the original links *and* the orphan pin flags
 // ---------------------------------------------------------------------------
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(

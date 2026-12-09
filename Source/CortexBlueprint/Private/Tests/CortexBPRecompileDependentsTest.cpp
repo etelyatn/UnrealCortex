@@ -420,3 +420,102 @@ bool FCortexBPRecompileDependentsFailureHonestTest::RunTest(const FString& Param
 	return true;
 #endif
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPRecompileDependentsDirtyPackagesTest,
+	"Cortex.Blueprint.RecompileDependents.ReportsDirtiedPackages",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #338 item 6: the compile of a dependent can dirty its package (and other loaded packages). The response must list
+// them instead of leaving the caller to find out at shutdown.
+bool FCortexBPRecompileDependentsDirtyPackagesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	UBlueprint* ParentBP = FKismetEditorUtilities::CreateBlueprint(
+		AActor::StaticClass(),
+		CreateWritableRecompileTestPackage(TEXT("BP_RecompileDirtyParent")),
+		FName(TEXT("BP_RecompileDirtyParent")),
+		BPTYPE_Normal,
+		UBlueprint::StaticClass(),
+		UBlueprintGeneratedClass::StaticClass());
+	if (!TestNotNull(TEXT("Parent BP created"), ParentBP))
+	{
+		return false;
+	}
+	FKismetEditorUtilities::CompileBlueprint(ParentBP);
+
+	UBlueprint* ChildBP = FKismetEditorUtilities::CreateBlueprint(
+		ParentBP->GeneratedClass,
+		CreateWritableRecompileTestPackage(TEXT("BP_RecompileDirtyChild")),
+		FName(TEXT("BP_RecompileDirtyChild")),
+		BPTYPE_Normal,
+		UBlueprint::StaticClass(),
+		UBlueprintGeneratedClass::StaticClass());
+	if (!TestNotNull(TEXT("Child BP created"), ChildBP))
+	{
+		ParentBP->MarkAsGarbage();
+		return false;
+	}
+	FKismetEditorUtilities::CompileBlueprint(ChildBP);
+	ChildBP->GetOutermost()->SetDirtyFlag(false);
+
+	UBlueprint* Side = FKismetEditorUtilities::CreateBlueprint(
+		AActor::StaticClass(),
+		CreateWritableRecompileTestPackage(TEXT("BP_RecompileDirtySide")),
+		FName(TEXT("BP_RecompileDirtySide")),
+		BPTYPE_Normal,
+		UBlueprint::StaticClass(),
+		UBlueprintGeneratedClass::StaticClass());
+	if (!TestNotNull(TEXT("Side BP created"), Side))
+	{
+		ChildBP->MarkAsGarbage();
+		ParentBP->MarkAsGarbage();
+		return false;
+	}
+	FKismetEditorUtilities::CompileBlueprint(Side);
+	Side->GetOutermost()->SetDirtyFlag(false);
+
+	FCortexBPCleanupOps::SetRecompileDependentsPostCompileTestHook([Side](UBlueprint*)
+	{
+		Side->GetOutermost()->MarkPackageDirty();
+	});
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), ParentBP->GetPathName());
+	const FCortexCommandResult Result = FCortexBPCleanupOps::RecompileDependents(Params);
+	FCortexBPCleanupOps::SetRecompileDependentsPostCompileTestHook(nullptr);
+
+	TestTrue(TEXT("recompile_dependents succeeds"), Result.bSuccess);
+	if (Result.Data.IsValid())
+	{
+		const TArray<TSharedPtr<FJsonValue>>* DirtyPackages = nullptr;
+		if (TestTrue(TEXT("The response lists the packages the command dirtied"),
+			Result.Data->TryGetArrayField(TEXT("dirty_packages"), DirtyPackages) && DirtyPackages != nullptr))
+		{
+			bool bSideReported = false;
+			for (const TSharedPtr<FJsonValue>& Value : *DirtyPackages)
+			{
+				const TSharedPtr<FJsonObject> Entry = Value.IsValid() ? Value->AsObject() : nullptr;
+				FString PackageName;
+				if (Entry.IsValid() && Entry->TryGetStringField(TEXT("package"), PackageName))
+				{
+					TestTrue(TEXT("The target's own package is not listed as another dirtied package"),
+						PackageName != ParentBP->GetOutermost()->GetName());
+					bSideReported |= PackageName == Side->GetOutermost()->GetName();
+				}
+			}
+			TestTrue(TEXT("The package marked dirty during the compile is reported"), bSideReported);
+		}
+		FString Instruction;
+		TestTrue(TEXT("The response explains what to do with the dirtied packages"),
+			Result.Data->TryGetStringField(TEXT("dirty_instruction"), Instruction) && !Instruction.IsEmpty());
+	}
+
+	Side->GetOutermost()->SetDirtyFlag(false);
+	Side->MarkAsGarbage();
+	ChildBP->MarkAsGarbage();
+	ParentBP->MarkAsGarbage();
+	return true;
+}
+#endif

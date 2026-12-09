@@ -7,6 +7,8 @@ class UClass;
 class UEdGraph;
 class UEdGraphNode;
 class UK2Node_CallFunction;
+class UK2Node_Variable;
+class UFunction;
 
 /**
  * Class references carried by Blueprint graph nodes, shared by find_usages and export_dependency_graph so both
@@ -44,4 +46,19 @@ namespace CortexReflectNodeRefs
 	 * owner cannot be resolved. Matching by this owner, never by member name, is what keeps same-named members apart.
 	 */
 	const UClass* GetCallMemberOwner(const UK2Node_CallFunction* Node, const UClass* Context);
+
+	/**
+	 * The class a variable node's member belongs to, resolved in Context (a self-context member resolves to Context).
+	 * Local-scope references are not class members and return null. Matching by this owner keeps a Blueprint's own
+	 * same-named variable apart from the queried class's variable (#338 item 2a).
+	 */
+	const UClass* GetVariableMemberOwner(const UK2Node_Variable* Node, const UClass* Context);
+
+	/**
+	 * Calls Visitor for every function a K2Node_PropertyAccess path resolves to. The node type lives in an engine
+	 * plugin's private header, so it is recognised by class name and its reflected Path array is resolved through the
+	 * PropertyAccessEditor modular feature against the owning Blueprint's skeleton class. Returns false when the node
+	 * is not a property access, the feature is unavailable, or the path does not resolve.
+	 */
+	bool ForEachPropertyAccessFunction(const UEdGraphNode* Node, TFunctionRef<void(const UFunction*)> Visitor);
 }

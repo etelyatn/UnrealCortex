@@ -359,7 +359,8 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Optional(TEXT("template"), TEXT("string"), TEXT("Template name or path"))
             .Optional(TEXT("open"), TEXT("boolean"), TEXT("Open the level after creation")),
         FCortexCommandInfo{ TEXT("open_level"), TEXT("Open an existing level in the editor") }
-            .Required(TEXT("path"), TEXT("string"), TEXT("Content path of the level"))
+            .Optional(TEXT("path"), TEXT("string"), TEXT("Content path of the level"))
+            .Optional(TEXT("asset_path"), TEXT("string"), TEXT("Alias of path; path wins when both are present"))
             .Optional(TEXT("save_current"), TEXT("boolean"), TEXT("Save current level before switching"))
             .Optional(TEXT("force"), TEXT("boolean"), TEXT("Discard unsaved changes and open")),
         FCortexCommandInfo{ TEXT("duplicate_level"), TEXT("Duplicate an existing level asset; temporarily switches the editor world and reopens the current level from its map file, so a dirty current level returns UNSAVED_CHANGES and an Untitled one returns LEVEL_NOT_SAVED") }

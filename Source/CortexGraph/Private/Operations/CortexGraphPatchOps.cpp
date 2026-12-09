@@ -1714,6 +1714,10 @@ bool FCortexGraphPatchOps::Preflight(
 					return false;
 				}
 				OutPrepared.RewirePlan = CallOutputPlan.ToJson();
+				// Whether the caller echoed the reviewed edges is a property of the request, not of the intent: a preview
+				// that publishes the inventory and an apply that echoes it must hash the same plan (#338 item 4). The
+				// field is re-attached after hashing, like retarget_calls.
+				OutPrepared.RewirePlan->RemoveField(TEXT("awaiting_approval"));
 				OutPrepared.GraphGuid = CallOutputPlan.GraphGuid;
 				OutPrepared.SubgraphPath = CallOutputPlan.SubgraphPath;
 				OutPrepared.bHasEntryNode = false;
@@ -1752,6 +1756,7 @@ bool FCortexGraphPatchOps::Preflight(
 				const FIoHash CallOutputDigest = FIoHash::HashBuffer(
 					reinterpret_cast<const uint8*>(CallOutputUtf8.Get()), CallOutputUtf8.Length());
 				OutPrepared.ValidationHash = LexToString(CallOutputDigest);
+				OutPrepared.RewirePlan->SetBoolField(TEXT("awaiting_approval"), CallOutputPlan.bAwaitingApproval);
 
 				if (!bDryRun)
 				{

@@ -1207,6 +1207,7 @@ namespace
 		// State A (variable declared next to the native property) cannot be rebuilt by the editor undo; the journal, the binding
 		// restore and the value restore recover everything the adoption touches.
 		Spec.bUndoOnFailure = false;
+		Spec.bReportDirtiedPackages = true;
 		Spec.Expected = Expected;
 		Spec.DigestExtra = [Plan](UBlueprint* Target) { return OperationDigest(Target, *Plan); };
 

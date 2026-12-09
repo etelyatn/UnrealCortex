@@ -756,6 +756,13 @@ namespace
 		TSharedPtr<FJsonObject> PropertyInfo = MakeShared<FJsonObject>();
 		PropertyInfo->SetStringField(TEXT("type"), Property->GetCPPType());
 
+		// An actor reference is EditInstanceOnly by engine policy; discovery lists it for inventory reads and says
+		// so instead of silently dropping it (#338 item 3).
+		if (Property->HasAnyPropertyFlags(CPF_DisableEditOnTemplate))
+		{
+			PropertyInfo->SetBoolField(TEXT("editable_on_template"), false);
+		}
+
 		if (bIncludeValues)
 		{
 			TSharedPtr<FJsonValue> SerializedValue;
@@ -2124,7 +2131,7 @@ FCortexCommandResult FCortexBPClassDefaultsOps::GetClassDefaults(const TSharedPt
 				continue;
 			}
 
-			if (Property->HasAnyPropertyFlags(CPF_Deprecated | CPF_DisableEditOnTemplate))
+			if (Property->HasAnyPropertyFlags(CPF_Deprecated))
 			{
 				continue;
 			}

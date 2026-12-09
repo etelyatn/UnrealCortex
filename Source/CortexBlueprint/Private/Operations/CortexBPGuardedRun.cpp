@@ -18,6 +18,7 @@
 #include "K2Node_Event.h"
 #include "Operations/CortexBPAssetOps.h"
 #include "Operations/CortexBPCommandParams.h"
+#include "Operations/CortexBPDirtiedPackageTracker.h"
 #include "Operations/CortexBPCompileSupport.h"
 #include "Operations/CortexBPMigrationGuard.h"
 #include "Operations/CortexBPSnapshotOps.h"
@@ -640,83 +641,6 @@ namespace
 		return bOk;
 	}
 
-	/** Records every package marked dirty while it is alive (also a package that was dirty already), with its state before the first mark. */
-	class FDirtiedPackageTracker
-	{
-	public:
-		FDirtiedPackageTracker()
-		{
-			MarkedHandle = UPackage::PackageMarkedDirtyEvent.AddRaw(this, &FDirtiedPackageTracker::OnMarkedDirty);
-			StateHandle = UPackage::PackageDirtyStateChangedEvent.AddRaw(this, &FDirtiedPackageTracker::OnDirtyStateChanged);
-		}
-
-		~FDirtiedPackageTracker()
-		{
-			UPackage::PackageMarkedDirtyEvent.Remove(MarkedHandle);
-			UPackage::PackageDirtyStateChangedEvent.Remove(StateHandle);
-		}
-
-		FDirtiedPackageTracker(const FDirtiedPackageTracker&) = delete;
-		FDirtiedPackageTracker& operator=(const FDirtiedPackageTracker&) = delete;
-
-		/** reload_packages entries, sorted by package name. The target's own package, transient, script and PIE packages are skipped. */
-		TArray<TSharedPtr<FJsonValue>> BuildReloadPackages(const UPackage* Own) const
-		{
-			TArray<TPair<FString, TSharedPtr<FJsonValue>>> Entries;
-			for (const TPair<TWeakObjectPtr<UPackage>, bool>& Pair : Packages)
-			{
-				const UPackage* Package = Pair.Key.Get();
-				if (Package == nullptr || Package == Own || Package == GetTransientPackage()
-					|| Package->HasAnyPackageFlags(PKG_PlayInEditor))
-				{
-					continue;
-				}
-				const FString Name = Package->GetName();
-				if (FPackageName::IsScriptPackage(Name))
-				{
-					continue;
-				}
-				FString File;
-				if (!FPackageName::TryConvertLongPackageNameToFilename(Name, File, FPackageName::GetAssetPackageExtension())
-					|| !IFileManager::Get().FileExists(*File))
-				{
-					File.Reset();
-				}
-				TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
-				Entry->SetStringField(TEXT("package"), Name);
-				Entry->SetStringField(TEXT("file"), File);
-				Entry->SetBoolField(TEXT("was_dirty_before"), Pair.Value);
-				const TSharedPtr<FJsonValue> EntryValue = MakeShared<FJsonValueObject>(Entry);
-				Entries.Emplace(Name, EntryValue);
-			}
-			Entries.Sort([](const TPair<FString, TSharedPtr<FJsonValue>>& A, const TPair<FString, TSharedPtr<FJsonValue>>& B) { return A.Key < B.Key; });
-			TArray<TSharedPtr<FJsonValue>> Out;
-			for (const TPair<FString, TSharedPtr<FJsonValue>>& Entry : Entries)
-			{
-				Out.Add(Entry.Value);
-			}
-			return Out;
-		}
-
-	private:
-		void OnMarkedDirty(UPackage* Package, bool bWasDirty)
-		{
-			Packages.FindOrAdd(TWeakObjectPtr<UPackage>(Package), bWasDirty);
-		}
-
-		void OnDirtyStateChanged(UPackage* Package)
-		{
-			// Only the clean -> dirty transition is a modification.
-			if (Package != nullptr && Package->IsDirty())
-			{
-				Packages.FindOrAdd(TWeakObjectPtr<UPackage>(Package), false);
-			}
-		}
-
-		TMap<TWeakObjectPtr<UPackage>, bool> Packages;
-		FDelegateHandle MarkedHandle;
-		FDelegateHandle StateHandle;
-	};
 }
 
 FCortexCommandResult FCortexBPGuardedRun::Execute(const FSpec& Spec)
@@ -784,11 +708,24 @@ FCortexCommandResult FCortexBPGuardedRun::Execute(const FSpec& Spec)
 	}
 
 	FJournal Journal;
-	TUniquePtr<FDirtiedPackageTracker> DirtiedPackages;
+	TUniquePtr<FCortexBPDirtiedPackageTracker> DirtiedPackages;
 	if (Spec.bReportDirtiedPackages)
 	{
-		DirtiedPackages = MakeUnique<FDirtiedPackageTracker>();
+		DirtiedPackages = MakeUnique<FCortexBPDirtiedPackageTracker>();
 	}
+	const auto AppendDirtyPackages = [&DirtiedPackages, Package](const TSharedPtr<FJsonObject>& Data)
+	{
+		if (!DirtiedPackages.IsValid() || !Data.IsValid())
+		{
+			return;
+		}
+		const TArray<TSharedPtr<FJsonValue>> DirtyPackages = DirtiedPackages->BuildNewlyDirtyPackages(Package);
+		Data->SetArrayField(TEXT("dirty_packages"), DirtyPackages);
+		if (!DirtyPackages.IsEmpty())
+		{
+			Data->SetStringField(TEXT("dirty_instruction"), FCortexBPDirtiedPackageTracker::DirtyInstruction());
+		}
+	};
 
 	if (!CaptureJournal(Blueprint, Spec, Journal))
 	{
@@ -1050,7 +987,9 @@ FCortexCommandResult FCortexBPGuardedRun::Execute(const FSpec& Spec)
 
 	State.FingerprintAfter = FCortexBPMigrationGuard::ComputeFingerprint(Blueprint);
 	State.bDirtyAfter = Package->IsDirty();
-	return FCortexCommandRouter::Success(ToOutcomeJson(State));
+	TSharedPtr<FJsonObject> Data = ToOutcomeJson(State);
+	AppendDirtyPackages(Data);
+	return FCortexCommandRouter::Success(Data);
 }
 
 bool FCortexBPGuardedRun::IsBlockClearableWithoutReload(const FCortexAssetBlockInfo& Info)

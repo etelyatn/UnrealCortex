@@ -2296,7 +2296,15 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 				if (bIsProperty)
 				{
 					UK2Node_Variable* VarNode = Cast<UK2Node_Variable>(Node);
-					if (VarNode && VarNode->VariableReference.GetMemberName() == SymbolFName)
+					// Matched by the member's resolved owner, never by name alone: a Blueprint's own same-named
+					// variable is not a usage of the queried class's variable (#338 item 2a).
+					const UClass* SelfContext = Blueprint->GeneratedClass
+						? Blueprint->GeneratedClass.Get()
+						: Blueprint->SkeletonGeneratedClass.Get();
+					const UClass* MemberOwner = (VarNode && VarNode->VariableReference.GetMemberName() == SymbolFName)
+						? CortexReflectNodeRefs::GetVariableMemberOwner(VarNode, SelfContext)
+						: nullptr;
+					if (MemberOwner && (MemberOwner->IsChildOf(AuthoritativeOwner) || AuthoritativeOwner->IsChildOf(MemberOwner)))
 					{
 						TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
 						RefObj->SetStringField(TEXT("context"), Graph->GetName());
@@ -2332,6 +2340,30 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 						RefObj->SetStringField(TEXT("type"), CallNode->IsA<UK2Node_Message>() ? TEXT("message") : TEXT("call"));
 						RefObj->SetStringField(TEXT("kind"), TEXT("member"));
 						RefObj->SetStringField(TEXT("node_class"), CortexReflectNodeRefs::GetNodeClassLabel(CallNode));
+						ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
+					}
+
+					// A property access path calls its segments like functions; the node is recognised by class name
+					// because its header belongs to an engine plugin (#338 item 2b).
+					bool bPropertyAccessUsage = false;
+					CortexReflectNodeRefs::ForEachPropertyAccessFunction(Node, [&](const UFunction* Function)
+					{
+						if (bPropertyAccessUsage || Function->GetFName() != SymbolFName)
+						{
+							return;
+						}
+						const UClass* FunctionOwner = Function->GetOwnerClass()
+							? Function->GetOwnerClass()->GetAuthoritativeClass()
+							: nullptr;
+						bPropertyAccessUsage = FunctionOwner
+							&& (FunctionOwner->IsChildOf(AuthoritativeOwner) || AuthoritativeOwner->IsChildOf(FunctionOwner));
+					});
+					if (bPropertyAccessUsage)
+					{
+						TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
+						RefObj->SetStringField(TEXT("context"), Graph->GetName());
+						RefObj->SetStringField(TEXT("type"), TEXT("property_access"));
+						RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_PropertyAccess"));
 						ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 					}
 				}

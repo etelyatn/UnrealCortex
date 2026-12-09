@@ -607,6 +607,40 @@ bool FCortexLevelOpenLevelWritableMountedRootTest::RunTest(const FString& Parame
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexLevelOpenLevelAssetPathAliasTest,
+	"Cortex.Level.Lifecycle.OpenLevel.AssetPathAlias",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #338 item 7: most asset commands take asset_path; open_level must accept it as an alias of path.
+bool FCortexLevelOpenLevelAssetPathAliasTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FString Root = TEXT("/CortexLifecycleAlias/");
+	const FString Dir = FPaths::ProjectSavedDir() / TEXT("CortexLifecycleAlias");
+	FScopedLifecycleTestMount Mount(Root, Dir, true);
+	if (!TestTrue(TEXT("Writable test mount fixture must be created"), Mount.IsValid()))
+	{
+		return false;
+	}
+
+	FCortexCommandRouter Router = CreateLifecycleRouter();
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), Root + TEXT("Maps/NoSuchLevel_XYZ"));
+
+	const FCortexCommandResult Result = Router.Execute(TEXT("level.open_level"), Params);
+	TestFalse(TEXT("A missing level addressed with asset_path must fail"), Result.bSuccess);
+	TestEqual(TEXT("asset_path reaches validation and lookup instead of INVALID_FIELD"),
+		Result.ErrorCode, FString(TEXT("ASSET_NOT_FOUND")));
+
+	// A request that names neither field still refuses before any lookup.
+	TSharedPtr<FJsonObject> Missing = MakeShared<FJsonObject>();
+	const FCortexCommandResult MissingResult = Router.Execute(TEXT("level.open_level"), Missing);
+	TestFalse(TEXT("A request without path or asset_path must fail"), MissingResult.bSuccess);
+	TestEqual(TEXT("A missing path is INVALID_FIELD"), MissingResult.ErrorCode, FString(TEXT("INVALID_FIELD")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexLevelOpenLevelRegisteredNonWritableRootTest,
 	"Cortex.Level.Lifecycle.OpenLevel.RegisteredNonWritableRoot",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

@@ -1005,3 +1005,73 @@ bool FCortexBPAdoptClassDefaultReadbackTest::RunTest(const FString& Parameters)
 	Discard(Blueprint);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPAdoptMemberDirtiedPackagesTest,
+	"Cortex.Blueprint.AdoptMember.Apply.ReportsDirtiedPackages",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #338 item 5: a compile/reinstancing may dirty other loaded packages (level maps, placed instances). The response
+// must say which ones so the caller can save or discard them deliberately.
+bool FCortexBPAdoptMemberDirtiedPackagesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexAdoptTest;
+
+	FStateAFixture Fixture = MakeStateA(TEXT("AdoptDirtiedPackages"), false, false, false);
+	if (!TestNotNull(TEXT("Fixture"), Fixture.Blueprint))
+	{
+		return false;
+	}
+
+	UBlueprint* Side = CortexAdoptTest::MakeBlueprint(TEXT("AdoptDirtySide"), AActor::StaticClass());
+	if (!TestNotNull(TEXT("Side Blueprint"), Side))
+	{
+		Discard(Fixture.Blueprint);
+		return false;
+	}
+	Side->GetOutermost()->SetDirtyFlag(false);
+
+	{
+		FPostApplyHookScope Hook([Side](UBlueprint*)
+		{
+			Side->GetOutermost()->MarkPackageDirty();
+		});
+		const FCortexCommandResult Result = FCortexBPAdoptMemberOps::Execute(
+			AdoptParams(Fixture.Blueprint, { Mapping(TEXT("bPowerOn"), TEXT("bPowerOn")) }));
+		if (!Result.bSuccess)
+		{
+			AddInfo(Explain(Result));
+		}
+		if (TestTrue(TEXT("Adoption succeeds"), Result.bSuccess) && Result.Data.IsValid())
+		{
+			const TArray<TSharedPtr<FJsonValue>>* DirtyPackages = nullptr;
+			if (TestTrue(TEXT("The response lists the packages the command dirtied"),
+				Result.Data->TryGetArrayField(TEXT("dirty_packages"), DirtyPackages) && DirtyPackages != nullptr))
+			{
+				bool bSideReported = false;
+				for (const TSharedPtr<FJsonValue>& Value : *DirtyPackages)
+				{
+					const TSharedPtr<FJsonObject> Entry = Value.IsValid() ? Value->AsObject() : nullptr;
+					FString PackageName;
+					if (Entry.IsValid() && Entry->TryGetStringField(TEXT("package"), PackageName))
+					{
+						TestTrue(TEXT("The target's own package is not listed as another dirtied package"),
+							PackageName != Fixture.Blueprint->GetOutermost()->GetName());
+						bSideReported |= PackageName == Side->GetOutermost()->GetName();
+					}
+				}
+				TestTrue(TEXT("The package marked dirty during the apply is reported"), bSideReported);
+			}
+
+			FString Instruction;
+			TestTrue(TEXT("The response explains what to do with the dirtied packages"),
+				Result.Data->TryGetStringField(TEXT("dirty_instruction"), Instruction) && !Instruction.IsEmpty());
+		}
+	}
+
+	Side->GetOutermost()->SetDirtyFlag(false);
+	Discard(Side);
+	Discard(Fixture.Blueprint);
+	return true;
+}
