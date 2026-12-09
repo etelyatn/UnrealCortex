@@ -6,19 +6,19 @@
 
 | Param | Meaning |
 |---|---|
-| `expand` | `exec`: add the downstream exec chain (output exec pins, followed forward). `data`: add the pure nodes (`UK2Node::IsNodePure`) feeding the data inputs of included nodes, transitively; an impure source is never added. `all`: both, so the exec chain's feeders are included too. Requires `node_id`/`node_ids`. |
+| `expand` | `exec`: add the downstream exec chain (output exec pins, followed forward). `data`: add the pure nodes (K2 nodes without an exec pin, so data-only macro instances and collapsed graphs count, although they do not override `IsNodePure`) feeding the data inputs of included nodes, transitively; an impure source is never added. `all`: both, so the exec chain's feeders are included too. Requires `node_id`/`node_ids`. |
 | `expand_depth` | Only with `expand`: maximum hops from the selection, default unlimited. |
 
 Expansion is a breadth-first walk from the selection, so each node keeps its shortest hop count. With `expand` set:
 
 - every node carries `included_by` (`selected`, `exec`, `data`), `via_node` (the node whose link added it; absent for selected nodes) and `depth` (hops from the selection);
-- the response carries `expand_truncated`: true when a node at `expand_depth` still links to a node left out;
+- the response carries `expand_truncated`: true when a node at `expand_depth` still has a link the walk would follow (exec downstream, or a pure feeder) to a node left out; the `out_path` summary carries it too;
 - a single `node_id` returns the container (`nodes`, `node_count`, ...), not the bare node object, because the result is a set;
 - `include_edges` returns the edges among all included nodes, as before.
 
 Output order: the selected nodes in graph order, then expanded nodes in walk order. Without `expand` the request and response are unchanged.
 
-Refusals (`INVALID_FIELD`): unknown `expand` mode, `expand` without a selection, `expand_depth` without `expand`, a negative or non-numeric `expand_depth`.
+Refusals (`INVALID_FIELD`): unknown `expand` mode, `expand` without a selection, `expand_depth` without `expand`, an `expand_depth` that is not a whole non-negative JSON number (strings, booleans and fractions are not coerced).
 
 Decision on the "depth" unit: one hop per followed link whatever its kind, so `expand_depth` means the same in every mode. A caller who wants the whole routine omits it.
 

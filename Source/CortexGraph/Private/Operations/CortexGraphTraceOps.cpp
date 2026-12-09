@@ -348,26 +348,42 @@ bool TryParseSubgraphExpand(const TSharedPtr<FJsonObject>& Params, FCortexSubgra
 
 	if (Params->HasField(TEXT("expand_depth")))
 	{
-		int32 Depth = 0;
 		if (!bHasExpand)
 		{
 			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("expand_depth requires expand"));
 			return false;
 		}
-		if (!Params->TryGetNumberField(TEXT("expand_depth"), Depth) || Depth < 0)
+		// Only a JSON number that is a whole, non-negative value: no string or boolean coercion, no rounding.
+		const TSharedPtr<FJsonValue> DepthValue = Params->TryGetField(TEXT("expand_depth"));
+		const double Depth = DepthValue.IsValid() && DepthValue->Type == EJson::Number ? DepthValue->AsNumber() : -1.0;
+		if (Depth < 0.0 || Depth > static_cast<double>(MAX_int32) || FMath::Frac(Depth) != 0.0)
 		{
 			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("expand_depth must be a non-negative integer"));
 			return false;
 		}
-		OutExpand.MaxDepth = Depth;
+		OutExpand.MaxDepth = static_cast<int32>(Depth);
 	}
 	return true;
 }
 
+/**
+ * A K2 node without exec pins. IsNodePure alone misses data-only macro instances and collapsed graphs, which never
+ * override it; an impure node always has an exec pin.
+ */
 bool IsPureNode(const UEdGraphNode* Node)
 {
-	const UK2Node* K2Node = Cast<UK2Node>(Node);
-	return K2Node && K2Node->IsNodePure();
+	if (!Cast<UK2Node>(Node))
+	{
+		return false;
+	}
+	for (const UEdGraphPin* Pin : Node->Pins)
+	{
+		if (Pin && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec)
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 /** Calls Visit for each node one expansion hop from Node: downstream exec targets and pure nodes feeding its data inputs. */
@@ -555,6 +571,11 @@ FCortexCommandResult FCortexGraphTraceOps::GetSubgraph(const TSharedPtr<FJsonObj
 		if (EdgeCount.IsSet())
 		{
 			Summary->SetNumberField(TEXT("edge_count"), EdgeCount.GetValue());
+		}
+		bool bTruncated = false;
+		if (Full->TryGetBoolField(TEXT("expand_truncated"), bTruncated))
+		{
+			Summary->SetBoolField(TEXT("expand_truncated"), bTruncated);
 		}
 		Summary->SetNumberField(TEXT("bytes"), static_cast<double>(WriteResult.BytesWritten));
 		return FCortexCommandRouter::Success(Summary);

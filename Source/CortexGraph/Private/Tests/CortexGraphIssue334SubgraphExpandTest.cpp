@@ -13,7 +13,11 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "GameFramework/Actor.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_Composite.h"
 #include "K2Node_CustomEvent.h"
+#include "K2Node_Tunnel.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetStringLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -29,6 +33,7 @@ namespace CortexGraphIssue334Test
  *   PrintA.InString <- ConvA <- AddA            (pure chain)
  *   PrintB.InString <- ConvB <- EntryB.Value    (pure node fed by an impure event)
  *   EntryB -then-> PrintC                       (another routine)
+ *   PrintC.InString <- Collapsed.Out            (collapsed graph with data pins only: pure, though IsNodePure is false)
  */
 struct FFixture
 {
@@ -43,7 +48,33 @@ struct FFixture
 	UK2Node_CallFunction* ConvA = nullptr;
 	UK2Node_CallFunction* AddA = nullptr;
 	UK2Node_CallFunction* ConvB = nullptr;
+	UK2Node_Composite* Collapsed = nullptr;
 };
+
+/** A collapsed graph whose only pin is a string output. */
+UK2Node_Composite* AddDataOnlyComposite(UEdGraph* Graph)
+{
+	UK2Node_Composite* Composite = NewObject<UK2Node_Composite>(Graph);
+	Composite->CreateNewGuid();
+	Graph->AddNode(Composite, false, false);
+	Composite->PostPlacedNewNode();
+	if (Composite->BoundGraph)
+	{
+		TArray<UK2Node_Tunnel*> Tunnels;
+		Composite->BoundGraph->GetNodesOfClass(Tunnels);
+		for (UK2Node_Tunnel* Tunnel : Tunnels)
+		{
+			if (Tunnel->bCanHaveInputs)
+			{
+				FEdGraphPinType StringType;
+				StringType.PinCategory = UEdGraphSchema_K2::PC_String;
+				Tunnel->CreateUserDefinedPin(TEXT("Out"), StringType, EGPD_Input);
+			}
+		}
+	}
+	Composite->AllocateDefaultPins();
+	return Composite;
+}
 
 UK2Node_CallFunction* AddCall(UEdGraph* Graph, UClass* Owner, const TCHAR* FunctionName)
 {
@@ -103,6 +134,14 @@ bool Build(FFixture& F)
 	Link(F.ConvB, TEXT("ReturnValue"), F.PrintB, TEXT("InString"));
 	Link(F.EntryB, TEXT("Value"), F.ConvB, TEXT("InInt"));
 	Link(F.EntryB, TEXT("then"), F.PrintC, TEXT("execute"));
+
+	F.Collapsed = AddDataOnlyComposite(F.Graph);
+	UEdGraphPin* CollapsedOut = F.Collapsed->FindPin(FName(TEXT("Out")), EGPD_Output);
+	if (!CollapsedOut)
+	{
+		return false;
+	}
+	CollapsedOut->MakeLinkTo(F.PrintC->FindPinChecked(FName(TEXT("InString")), EGPD_Input));
 	return true;
 }
 
@@ -271,6 +310,27 @@ bool FCortexGraphIssue334SubgraphExpandTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	// A collapsed graph with data pins only is a pure feeder.
+	{
+		const FCortexCommandResult R = Run(Params(F, { F.PrintC }, TEXT("data")));
+		if (TestTrue(TEXT("data expansion into a collapsed graph succeeds"), R.bSuccess))
+		{
+			TestTrue(TEXT("data: PrintC and the data-only collapsed graph"), SameSet(Ids(Nodes(R)), Ids({ F.PrintC, F.Collapsed })));
+		}
+	}
+
+	// Overlapping selection: a selected node stays selected at depth 0.
+	{
+		const FCortexCommandResult R = Run(Params(F, { F.EntryA, F.PrintA }, TEXT("exec")));
+		if (TestTrue(TEXT("overlapping selection succeeds"), R.bSuccess))
+		{
+			const TArray<TSharedPtr<FJsonObject>> N = Nodes(R);
+			TestTrue(TEXT("overlap: EntryA, PrintA, PrintB"), SameSet(Ids(N), Ids({ F.EntryA, F.PrintA, F.PrintB })));
+			ExpectReason(N, F.PrintA, TEXT("selected"), nullptr, 0);
+			ExpectReason(N, F.PrintB, TEXT("exec"), F.PrintA, 1);
+		}
+	}
+
 	// expand=all: one call returns the complete routine, with edges among the included nodes.
 	{
 		TSharedPtr<FJsonObject> P = Params(F, { F.EntryA }, TEXT("all"));
@@ -296,6 +356,46 @@ bool FCortexGraphIssue334SubgraphExpandTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("depth 1: EntryA and PrintA"), SameSet(Ids(Nodes(R)), Ids({ F.EntryA, F.PrintA })));
 			TestTrue(TEXT("depth 1: truncated"), R.Data->GetBoolField(TEXT("expand_truncated")));
+		}
+	}
+
+	// A depth that reaches the end of the chain is not truncated; depth 0 keeps the selection only.
+	{
+		TSharedPtr<FJsonObject> Enough = Params(F, { F.EntryA }, TEXT("exec"));
+		Enough->SetNumberField(TEXT("expand_depth"), 2);
+		const FCortexCommandResult R = Run(Enough);
+		if (TestTrue(TEXT("depth 2 exec succeeds"), R.bSuccess))
+		{
+			TestTrue(TEXT("depth 2: whole exec chain"), SameSet(Ids(Nodes(R)), Ids({ F.EntryA, F.PrintA, F.PrintB })));
+			TestFalse(TEXT("depth 2: not truncated"), R.Data->GetBoolField(TEXT("expand_truncated")));
+		}
+
+		TSharedPtr<FJsonObject> Zero = Params(F, { F.EntryA }, TEXT("exec"));
+		Zero->SetNumberField(TEXT("expand_depth"), 0);
+		const FCortexCommandResult RZero = Run(Zero);
+		if (TestTrue(TEXT("depth 0 succeeds"), RZero.bSuccess))
+		{
+			TestTrue(TEXT("depth 0: selection only"), SameSet(Ids(Nodes(RZero)), Ids({ F.EntryA })));
+			TestTrue(TEXT("depth 0: truncated"), RZero.Data->GetBoolField(TEXT("expand_truncated")));
+		}
+	}
+
+	// out_path: the summary carries expand_truncated.
+	{
+		TSharedPtr<FJsonObject> P = Params(F, { F.EntryA }, TEXT("all"));
+		P->SetNumberField(TEXT("expand_depth"), 1);
+		P->SetStringField(TEXT("out_path"), FPaths::Combine(TEXT("Saved"), TEXT("CortexIssue334"),
+			FString::Printf(TEXT("expand_%s.json"), *FGuid::NewGuid().ToString(EGuidFormats::Digits))));
+		const FCortexCommandResult R = Run(P);
+		if (TestTrue(FString::Printf(TEXT("out_path expansion succeeds: %s"), *R.ErrorMessage), R.bSuccess))
+		{
+			TestEqual(TEXT("out_path: node_count"), static_cast<int32>(R.Data->GetNumberField(TEXT("node_count"))), 2);
+			TestTrue(TEXT("out_path: summary reports truncation"), R.Data->HasField(TEXT("expand_truncated")) && R.Data->GetBoolField(TEXT("expand_truncated")));
+			FString Written;
+			if (R.Data->TryGetStringField(TEXT("out_path"), Written))
+			{
+				IFileManager::Get().Delete(*Written);
+			}
 		}
 	}
 
@@ -334,6 +434,18 @@ bool FCortexGraphIssue334SubgraphExpandTest::RunTest(const FString& Parameters)
 		TSharedPtr<FJsonObject> Negative = Params(F, { F.EntryA }, TEXT("exec"));
 		Negative->SetNumberField(TEXT("expand_depth"), -1);
 		TestEqual(TEXT("negative expand_depth refused"), Run(Negative).ErrorCode, CortexErrorCodes::InvalidField);
+
+		TSharedPtr<FJsonObject> Fraction = Params(F, { F.EntryA }, TEXT("exec"));
+		Fraction->SetNumberField(TEXT("expand_depth"), 1.5);
+		TestEqual(TEXT("fractional expand_depth refused"), Run(Fraction).ErrorCode, CortexErrorCodes::InvalidField);
+
+		TSharedPtr<FJsonObject> Text = Params(F, { F.EntryA }, TEXT("exec"));
+		Text->SetStringField(TEXT("expand_depth"), TEXT("3"));
+		TestEqual(TEXT("string expand_depth refused"), Run(Text).ErrorCode, CortexErrorCodes::InvalidField);
+
+		TSharedPtr<FJsonObject> NumericExpand = Params(F, { F.EntryA }, nullptr);
+		NumericExpand->SetNumberField(TEXT("expand"), 1);
+		TestEqual(TEXT("non-string expand refused"), Run(NumericExpand).ErrorCode, CortexErrorCodes::InvalidField);
 	}
 
 	Cleanup(F);
