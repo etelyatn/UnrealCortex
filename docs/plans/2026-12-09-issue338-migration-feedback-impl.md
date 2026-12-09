@@ -41,10 +41,10 @@ An independent review of the implementation found five reachable gaps, all fixed
 | Check | Result |
 |---|---|
 | Red runs (focused, before the fix) | each test failed on the reported behavior; logs in `Saved/Issue338/RedTestLogs` |
-| Focused green (each item plus the review cases) | `Saved/Issue338/GreenTestLogs` and the post-review runs |
-| `Cortex.Blueprint+` | 473/473 (post-review) |
-| `Cortex.Reflect+` | 118/118 |
-| `Cortex.Graph+` | 447/447 (post-review) |
-| `Cortex.Level+` | 83/83 (post-review) |
-| Python `not e2e/scenario/stress` | 1358 passed |
+| Focused green (each item plus the review cases) | rebased onto v0.4.58: all 9 focused tests pass |
+| `Cortex.Blueprint+` | 479/479 |
+| `Cortex.Reflect+` | 122/122 |
+| `Cortex.Graph+` | 452/452 |
+| `Cortex.Level+` | 83/83 |
+| Python `not e2e/scenario/stress` | 1361 passed |
 | `tests/test_capabilities.py` | 83 passed; `sync_fallback.py --from-fixture --check` OK |
