@@ -40,7 +40,7 @@ New automation files (one per owning module):
 | `CortexReflect/Private/Tests/CortexReflectIssue335Test.cpp` | `Cortex.Reflect.FindUsagesSchemaClassNameRequired`, `.FindUsagesTypeReferenceKind`, `.HierarchyUnloadedBlueprints` |
 | `CortexBlueprint/Private/Tests/CortexBPIssue335Test.cpp` | `Cortex.Blueprint.GraphMetricsRedirector`, `.TextIdentityReadback` |
 | `CortexGraph/Private/Tests/CortexGraphIssue335Test.cpp` | `Cortex.Graph.RemoveNodesRedirectorReferencer` |
-| `CortexCore/Private/Tests/CortexCoreIssue335Test.cpp` | `Cortex.Core.Serializer.TextIdentity`, `.OperationSchemaBatch` |
+| `CortexCore/Private/Tests/CortexCoreIssue335Test.cpp` | `Cortex.Core.Serializer.TextIdentity`, `Cortex.Core.OperationSchemaBatch` |
 | `CortexEditor/Private/Tests/CortexEditorIssue335Test.cpp` | `Cortex.Editor.PIEInput.EscapeEditorShortcut`, `.CoveredViewportClick`, `.ActionMappedKeys`, `.MappedEscapeGuard`, `.PlayWorldChordBinding` |
 
 The fixtures save and unload real packages where the Asset Registry must observe on-disk identity
@@ -53,10 +53,10 @@ See [docs/verification/2026-12-09-issue335.md](../verification/2026-12-09-issue3
 
 ## Limitations
 
-- `class_hierarchy` merges registry children under nodes that survive the loaded walk. A project Blueprint whose
-  only path to the root goes through an engine class pruned when `include_engine=false` is not promoted; the
-  response's `includes_unloaded_blueprints` only claims registry enrichment, not full promotion through pruned
-  engine branches.
+- `class_hierarchy` merges registry children under nodes that survive the loaded walk. When
+  `include_engine=false` prunes an engine intermediary, the record attaches under the nearest emitted
+  ancestor (resolving native super classes when needed); records that still cannot be placed are counted in
+  `unplaced_unloaded_blueprints` and noted instead of being silently dropped.
 - `delivery:mapped_keys` drives CommonUI's mechanism (keys mapped to the action) rather than a specific
   `UCommonButtonBase` instance; it uses the same `QueryKeysMappedToAction` query CommonUI uses.
 - `inject_mouse target:pie_window` is Slate-internal; the cursor guard restores the OS pointer after a reply,
