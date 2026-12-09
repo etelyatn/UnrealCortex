@@ -1128,6 +1128,26 @@ FCortexCommandResult FCortexBPAssetOps::List(const TSharedPtr<FJsonObject>& Para
 		}
 	}
 
+	// An empty or null 'name_filter' means "no name filter"; otherwise it is a case-insensitive substring of the asset
+	// name (issue 341: finding a Blueprint by name no longer needs a filesystem search or a loaded scope).
+	FString NameFilter;
+	if (Params.IsValid() && Params->HasField(TEXT("name_filter")))
+	{
+		const TSharedPtr<FJsonValue> NameFilterValue = Params->TryGetField(TEXT("name_filter"));
+		if (NameFilterValue.IsValid() && !NameFilterValue->IsNull())
+		{
+			// A number or boolean converts to text, so the declared type is checked rather than coerced.
+			if (NameFilterValue->Type != EJson::String)
+			{
+				Result.bSuccess = false;
+				Result.ErrorCode = CortexErrorCodes::InvalidField;
+				Result.ErrorMessage = TEXT("'name_filter' must be a string (case-insensitive substring of the Blueprint asset name)");
+				return Result;
+			}
+			NameFilter = NameFilterValue->AsString();
+		}
+	}
+
 	// Query AssetRegistry for all Blueprint assets
 	FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
 	IAssetRegistry& AssetRegistry = AssetRegistryModule.Get();
@@ -1168,6 +1188,10 @@ FCortexCommandResult FCortexBPAssetOps::List(const TSharedPtr<FJsonObject>& Para
 	{
 		const FBlueprintListRowInfo RowInfo = DescribeBlueprintAssetData(AssetData);
 		if ((!TypeFilter.IsEmpty() && RowInfo.Type != TypeFilter) || ExcludedTypes.Contains(RowInfo.Type))
+		{
+			continue;
+		}
+		if (!NameFilter.IsEmpty() && !AssetData.AssetName.ToString().Contains(NameFilter, ESearchCase::IgnoreCase))
 		{
 			continue;
 		}

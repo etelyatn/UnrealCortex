@@ -125,6 +125,84 @@ bool FCortexOperationSchemaTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("missing domain must fail"), BadParams.bSuccess);
 	TestEqual(TEXT("missing domain code"), BadParams.ErrorCode, CortexErrorCodes::InvalidField);
 
+	// Issue 341 item 5: the dotted name an error response reports back in `_command` is accepted directly.
+	TSharedPtr<FJsonObject> Dotted = MakeShared<FJsonObject>();
+	Dotted->SetStringField(TEXT("operation"), TEXT("graph.add_node"));
+	FCortexCommandResult DottedResult = Router.Execute(TEXT("core.get_operation_schema"), Dotted);
+	TestTrue(TEXT("a dotted operation must succeed"), DottedResult.bSuccess);
+	if (DottedResult.bSuccess && DottedResult.Data.IsValid())
+	{
+		TestEqual(TEXT("the dotted domain echoes"), DottedResult.Data->GetStringField(TEXT("domain")), FString(TEXT("graph")));
+		TestEqual(TEXT("the dotted command echoes"), DottedResult.Data->GetStringField(TEXT("command")), FString(TEXT("add_node")));
+	}
+
+	TSharedPtr<FJsonObject> DottedBatch = MakeShared<FJsonObject>();
+	TArray<TSharedPtr<FJsonValue>> DottedEntries;
+	{
+		TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+		Entry->SetStringField(TEXT("operation"), TEXT("graph.add_node"));
+		DottedEntries.Add(MakeShared<FJsonValueObject>(Entry));
+	}
+	{
+		TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+		Entry->SetStringField(TEXT("domain"), TEXT("core"));
+		Entry->SetStringField(TEXT("command"), TEXT("batch_query"));
+		DottedEntries.Add(MakeShared<FJsonValueObject>(Entry));
+	}
+	DottedBatch->SetArrayField(TEXT("operations"), DottedEntries);
+	const FCortexCommandResult DottedBatchResult = Router.Execute(TEXT("core.get_operation_schema"), DottedBatch);
+	TestTrue(TEXT("dotted and split batch entries mix"), DottedBatchResult.bSuccess);
+	if (DottedBatchResult.bSuccess && DottedBatchResult.Data.IsValid())
+	{
+		TestEqual(TEXT("both batch entries answer"),
+			static_cast<int32>(DottedBatchResult.Data->GetNumberField(TEXT("count"))), 2);
+	}
+
+	// One call shape per request: the dotted name and the split fields are alternatives, never merged.
+	{
+		TSharedPtr<FJsonObject> MixedFields = MakeShared<FJsonObject>();
+		MixedFields->SetStringField(TEXT("operation"), TEXT("graph.add_node"));
+		MixedFields->SetStringField(TEXT("domain"), TEXT("graph"));
+		const FCortexCommandResult Conflict = Router.Execute(TEXT("core.get_operation_schema"), MixedFields);
+		TestFalse(TEXT("operation is exclusive with domain"), Conflict.bSuccess);
+		TestEqual(TEXT("the conflict is INVALID_FIELD"), Conflict.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+	{
+		TSharedPtr<FJsonObject> MixedBatch = MakeShared<FJsonObject>();
+		MixedBatch->SetStringField(TEXT("operation"), TEXT("graph.add_node"));
+		MixedBatch->SetArrayField(TEXT("operations"), DottedEntries);
+		const FCortexCommandResult Conflict = Router.Execute(TEXT("core.get_operation_schema"), MixedBatch);
+		TestFalse(TEXT("operation is exclusive with operations"), Conflict.bSuccess);
+		TestEqual(TEXT("the batch conflict is INVALID_FIELD"), Conflict.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+	{
+		TSharedPtr<FJsonObject> UndottedParams = MakeShared<FJsonObject>();
+		UndottedParams->SetStringField(TEXT("operation"), TEXT("add_node"));
+		const FCortexCommandResult Undotted = Router.Execute(TEXT("core.get_operation_schema"), UndottedParams);
+		TestFalse(TEXT("a name without a domain separator is refused"), Undotted.bSuccess);
+		TestEqual(TEXT("the shape refusal is INVALID_FIELD"), Undotted.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+
+	// A non-string name is refused, not coerced to text and answered as an unknown command.
+	{
+		TSharedPtr<FJsonObject> NumericOperation = MakeShared<FJsonObject>();
+		NumericOperation->SetNumberField(TEXT("operation"), 1.5);
+		const FCortexCommandResult Numeric = Router.Execute(TEXT("core.get_operation_schema"), NumericOperation);
+		TestFalse(TEXT("a numeric operation is refused"), Numeric.bSuccess);
+		TestEqual(TEXT("the numeric operation refusal is INVALID_FIELD"), Numeric.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+	{
+		TSharedPtr<FJsonObject> NumericEntryParams = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> Entries;
+		TSharedPtr<FJsonObject> NumericEntry = MakeShared<FJsonObject>();
+		NumericEntry->SetNumberField(TEXT("operation"), 1.5);
+		Entries.Add(MakeShared<FJsonValueObject>(NumericEntry));
+		NumericEntryParams->SetArrayField(TEXT("operations"), Entries);
+		const FCortexCommandResult Numeric = Router.Execute(TEXT("core.get_operation_schema"), NumericEntryParams);
+		TestFalse(TEXT("a numeric batch operation is refused"), Numeric.bSuccess);
+		TestEqual(TEXT("the numeric batch operation refusal is INVALID_FIELD"), Numeric.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+
 	FCortexCommandResult Status = Router.Execute(TEXT("get_status"), MakeShared<FJsonObject>());
 	TestTrue(TEXT("get_status succeeds"), Status.bSuccess);
 	if (Status.bSuccess && Status.Data.IsValid())

@@ -346,7 +346,9 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("type"), TEXT("string"),
 			TEXT("Optional Blueprint type filter (case-insensitive): Interface, FunctionLibrary, MacroLibrary, AnimBlueprint, EditorUtility, Widget, Component, Actor, Object, Unknown"))
 		.Optional(TEXT("exclude_types"), TEXT("array"),
-			TEXT("Optional array of Blueprint types to omit (same vocabulary as type); combines with type")));
+			TEXT("Optional array of Blueprint types to omit (same vocabulary as type); combines with type"))
+		.Optional(TEXT("name_filter"), TEXT("string"),
+			TEXT("Optional case-insensitive substring of the Blueprint asset name; combines with path, type and exclude_types")));
 	Commands.Add(FCortexCommandInfo{TEXT("get_info"), TEXT("Get Blueprint info: variables, functions, graphs and interfaces (the interfaces this Blueprint itself implements: {name, path, is_blueprint, implementation_graphs}; interfaces inherited from the parent are not listed)")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
 		.Optional(TEXT("include_inherited"), TEXT("boolean"), TEXT("Include inherited C++ functions (default: false)"))

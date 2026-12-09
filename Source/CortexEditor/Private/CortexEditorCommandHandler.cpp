@@ -169,7 +169,7 @@ FCortexCommandResult FCortexEditorCommandHandler::Execute(
 TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() const
 {
 	return {
-		FCortexCommandInfo{ TEXT("start_pie"), TEXT("Start PIE session") }
+		FCortexCommandInfo{ TEXT("start_pie"), TEXT("Start PIE session. Refuses with COMPILE_FAILED while a loaded Blueprint has compile errors, because the engine's pre-play compile-errors prompt is modal and would stall the deferred response") }
 			.Optional(TEXT("mode"), TEXT("string"), TEXT("PIE launch mode: selected_viewport (default; plays inside the active level viewport) or new_window (plays in a separate floating window). Any other value is refused with INVALID_FIELD")),
 		FCortexCommandInfo{ TEXT("stop_pie"), TEXT("Stop PIE session") },
 		FCortexCommandInfo{ TEXT("pause_pie"), TEXT("Pause PIE") },
