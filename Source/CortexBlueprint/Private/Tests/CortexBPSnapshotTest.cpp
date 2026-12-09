@@ -18,6 +18,7 @@
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
 #include "K2Node_CustomEvent.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -530,5 +531,115 @@ bool FCortexBPExportSnapshotInheritedComponentsTest::RunTest(const FString& Para
 		Retire(Mid.Get());
 		Retire(Grand.Get());
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPSnapshotClassDefaultCompleteTest,
+	"Cortex.Blueprint.Snapshot.ClassDefaultComplete",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPSnapshotClassDefaultCompleteTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexBPSnapshotTestSupport;
+	(void)Parameters;
+	const FString Suffix = NewSuffix();
+	TStrongObjectPtr<UBlueprint> Actor(MakeBlueprint(FString::Printf(TEXT("CortexSnapshotClass_%s"), *Suffix), AActor::StaticClass()));
+	if (!TestNotNull(TEXT("actor Blueprint created"), Actor.Get()))
+	{
+		return false;
+	}
+
+	FEdGraphPinType ClassType;
+	ClassType.PinCategory = UEdGraphSchema_K2::PC_Class;
+	ClassType.PinSubCategoryObject = AActor::StaticClass();
+	if (!TestTrue(TEXT("class variable added"),
+		FBlueprintEditorUtils::AddMemberVariable(Actor.Get(), TEXT("SpawnClass"), ClassType)))
+	{
+		Retire(Actor.Get());
+		return false;
+	}
+	FKismetEditorUtilities::CompileBlueprint(Actor.Get());
+	UClass* GeneratedClass = Actor->GeneratedClass;
+	FClassProperty* SpawnProperty = GeneratedClass ? CastField<FClassProperty>(GeneratedClass->FindPropertyByName(TEXT("SpawnClass"))) : nullptr;
+	if (!TestNotNull(TEXT("compiled class carries SpawnClass"), SpawnProperty))
+	{
+		Retire(Actor.Get());
+		return false;
+	}
+	SpawnProperty->SetObjectPropertyValue_InContainer(GeneratedClass->GetDefaultObject(), AActor::StaticClass());
+
+	const FString BeforePath = OutputPath(TEXT("class_before"), Suffix);
+	const FCortexCommandResult Before = Export(Actor->GetPathName(), BeforePath);
+	if (!TestTrue(TEXT("first export succeeds"), Before.bSuccess))
+	{
+		Retire(Actor.Get());
+		return false;
+	}
+	const TSharedPtr<FJsonObject> Snapshot = ReadJsonFile(BeforePath);
+	if (TestTrue(TEXT("first snapshot parses"), Snapshot.IsValid()))
+	{
+		const TSharedPtr<FJsonObject> Variable = FindRecord(Snapshot, TEXT("variables"), TEXT("SpawnClass"));
+		if (TestTrue(TEXT("class variable record"), Variable.IsValid()))
+		{
+			TestFalse(TEXT("resolved class variable default is complete"), Variable->HasField(TEXT("default_incomplete")));
+			TestEqual(TEXT("class variable default"), Variable->GetStringField(TEXT("default")), AActor::StaticClass()->GetPathName());
+		}
+		const TSharedPtr<FJsonObject> Cdo = FindRecord(Snapshot, TEXT("cdo"), TEXT("SpawnClass"));
+		if (TestTrue(TEXT("class CDO record"), Cdo.IsValid()))
+		{
+			TestFalse(TEXT("resolved class CDO value is complete"), Cdo->HasField(TEXT("incomplete")));
+			TestEqual(TEXT("class CDO value"), Cdo->GetStringField(TEXT("value")), AActor::StaticClass()->GetPathName());
+		}
+	}
+
+	SpawnProperty->SetObjectPropertyValue_InContainer(GeneratedClass->GetDefaultObject(), APawn::StaticClass());
+	const FString AfterPath = OutputPath(TEXT("class_after"), Suffix);
+	if (!TestTrue(TEXT("second export succeeds"), Export(Actor->GetPathName(), AfterPath).bSuccess))
+	{
+		Retire(Actor.Get());
+		return false;
+	}
+
+	FCortexBPCommandHandler Handler;
+	TSharedPtr<FJsonObject> CompareParams = MakeShared<FJsonObject>();
+	CompareParams->SetStringField(TEXT("before"), BeforePath);
+	CompareParams->SetStringField(TEXT("after"), AfterPath);
+	const FCortexCommandResult Compared = Handler.Execute(TEXT("compare_snapshots"), CompareParams);
+	TestTrue(TEXT("compare_snapshots succeeds"), Compared.bSuccess);
+	if (Compared.bSuccess && Compared.Data.IsValid())
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Differences = nullptr;
+		if (TestTrue(TEXT("differences present"), Compared.Data->TryGetArrayField(TEXT("differences"), Differences)))
+		{
+			bool bVariableChanged = false;
+			bool bCdoChanged = false;
+			for (const TSharedPtr<FJsonValue>& Value : *Differences)
+			{
+				const TSharedPtr<FJsonObject> Difference = Value->AsObject();
+				FString Section;
+				FString Key;
+				if (!Difference.IsValid()
+					|| !Difference->TryGetStringField(TEXT("section"), Section)
+					|| !Difference->TryGetStringField(TEXT("key"), Key))
+				{
+					continue;
+				}
+				if (Section == TEXT("variables") && Key == TEXT("SpawnClass"))
+				{
+					bVariableChanged = true;
+					TestFalse(TEXT("changed class variable is not incomplete"), Difference->HasField(TEXT("incomplete")));
+				}
+				if (Section == TEXT("cdo") && Key == TEXT("SpawnClass"))
+				{
+					bCdoChanged = true;
+					TestFalse(TEXT("changed class CDO is not incomplete"), Difference->HasField(TEXT("incomplete")));
+				}
+			}
+			TestTrue(TEXT("class variable difference reported"), bVariableChanged);
+			TestTrue(TEXT("class CDO difference reported"), bCdoChanged);
+		}
+	}
+	Retire(Actor.Get());
 	return true;
 }

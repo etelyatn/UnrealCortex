@@ -2099,10 +2099,19 @@ TSharedRef<FJsonObject> FCortexGraphNodeOps::SerializePin(
 	{
 		const bool bIsConnected = Pin->LinkedTo.Num() > 0;
 
-		// In compact mode, omit false is_connected and empty default_value
-		if (!bCompact || !Pin->DefaultValue.IsEmpty())
+		// Object and class pins keep their selected value in DefaultObject; DefaultValue can still hold the
+		// stale literal "None". Publish the reference the compiler uses, matching default_descriptor.path.
+		FString EffectiveDefaultValue = Pin->DefaultValue;
+		if (Pin->DefaultObject != nullptr
+			&& (Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Object
+				|| Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Class))
 		{
-			PinEntry->SetStringField(TEXT("default_value"), Pin->DefaultValue);
+			EffectiveDefaultValue = Pin->DefaultObject->GetPathName();
+		}
+		// In compact mode, omit false is_connected and empty default_value
+		if (!bCompact || !EffectiveDefaultValue.IsEmpty())
+		{
+			PinEntry->SetStringField(TEXT("default_value"), EffectiveDefaultValue);
 		}
 		if (Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Text && !Pin->DefaultTextValue.IsEmpty())
 		{

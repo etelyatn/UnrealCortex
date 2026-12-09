@@ -169,12 +169,29 @@ namespace CortexBPSnapshotPrivate
 			&& !CastField<FMulticastDelegateProperty>(Property);
 	}
 
+	/**
+	 * A resolved object or class reference is a complete snapshot value: its identity is the whole
+	 * value, so the serializer's identity-only warning does not make the record incomplete. Every
+	 * other issue (a depth cut, unsupported text metadata, ...) still does.
+	 */
+	bool IsCompleteSnapshotValue(const FCortexPropertySerializationResult& Result)
+	{
+		for (const FCortexSerializationIssue& Issue : Result.Issues)
+		{
+			if (Issue.Code != TEXT("OBJECT_REFERENCE_IDENTITY_ONLY"))
+			{
+				return false;
+			}
+		}
+		return Result.Issues.Num() > 0 || !Result.bPartial;
+	}
+
 	TSharedPtr<FJsonValue> SerializeProperty(
 		const FProperty* Property, const void* Container, const FString& Name, bool& bOutIncomplete)
 	{
 		const FCortexPropertySerializationResult Result = FCortexSerializer::PropertyToJsonDeep(
 			Property, Property->ContainerPtrToValuePtr<void>(Container), FCortexSerializationPolicy(), Name);
-		bOutIncomplete = Result.Issues.Num() > 0 || Result.bPartial;
+		bOutIncomplete = !IsCompleteSnapshotValue(Result);
 		return Result.JsonValue.IsValid() ? Result.JsonValue : TSharedPtr<FJsonValue>(MakeShared<FJsonValueNull>());
 	}
 
