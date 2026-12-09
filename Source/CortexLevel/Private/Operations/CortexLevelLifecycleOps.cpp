@@ -315,7 +315,12 @@ FCortexCommandResult FCortexLevelLifecycleOps::OpenLevel(const TSharedPtr<FJsonO
 	}
 
 	FString Path;
-	if (!Params->TryGetStringField(TEXT("path"), Path) || Path.IsEmpty())
+	if (Params->TryGetStringField(TEXT("path"), Path))
+	{
+		// path wins whenever it is present, even empty: an empty canonical path is refused, never substituted
+		// by asset_path, so a conflicting request cannot discard unsaved changes under the alias.
+	}
+	else if (!Params->HasField(TEXT("path")))
 	{
 		// Most asset commands name the asset asset_path; accept it as an alias of path (#338 item 7).
 		Params->TryGetStringField(TEXT("asset_path"), Path);

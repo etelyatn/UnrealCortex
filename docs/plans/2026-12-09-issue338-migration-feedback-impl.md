@@ -26,6 +26,16 @@ Design: [2026-12-09-issue338-migration-feedback-design.md](2026-12-09-issue338-m
 3. **Schema:** `open_level` now declares `asset_path`; refresh the capabilities fixture's entry and regenerate `_fallback_generated.py` with `sync_fallback.py --from-fixture`.
 4. **Verify & ship:** focused tests, `Cortex.Blueprint+` / `Cortex.Reflect+` / `Cortex.Graph+` / `Cortex.Level+`, Python non-editor suite and capabilities tests, Clang syntax gate, review, version bump, PR, merge.
 
+## Review corrections
+
+An independent review of the implementation found five reachable gaps, all fixed and re-tested:
+
+- A post-mutation **save failure** now appends `dirty_packages` to the error details instead of returning before the report.
+- `dirty_packages[].file` is resolved extension-aware (`.umap` for level packages), matching `core.list_dirty_packages`.
+- The **`changed_only` no-properties view** of `get_class_defaults` admits instance-only references too; a delta test covers it.
+- `level.open_level` falls back to `asset_path` only when `path` is **absent**; an empty canonical `path` wins and is refused, so it cannot discard unsaved changes through the alias.
+- The shared dirty instruction names no fields that only some responses carry.
+
 ## Verification evidence
 
 | Check | Result |

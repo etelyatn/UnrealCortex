@@ -383,6 +383,15 @@ namespace
 			&& Property->HasAnyPropertyFlags(CPF_Edit | CPF_BlueprintVisible);
 	}
 
+	// get_class_defaults' inherited-delta view is an inventory read, not a settable list: it admits the same
+	// population as discovery (everything advertised except deprecated), instance-only references included.
+	static bool ShouldExposePropertyForDelta(const FProperty* Property)
+	{
+		return Property != nullptr
+			&& !Property->HasAnyPropertyFlags(CPF_Deprecated)
+			&& Property->HasAnyPropertyFlags(CPF_Edit | CPF_BlueprintVisible);
+	}
+
 	static bool IsSupportedDiscoveryProperty(const FProperty* Property)
 	{
 		return Property != nullptr
@@ -2086,7 +2095,7 @@ FCortexCommandResult FCortexBPClassDefaultsOps::GetClassDefaults(const TSharedPt
 			for (TFieldIterator<FProperty> It(GeneratedClass); It; ++It)
 			{
 				FProperty* Property = *It;
-				if (!ShouldExposePropertyForDiscovery(Property))
+				if (!ShouldExposePropertyForDelta(Property))
 				{
 					continue;
 				}

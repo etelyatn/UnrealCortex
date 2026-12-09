@@ -5,6 +5,8 @@
 #include "Dom/JsonValue.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
+#include "Misc/PackagePath.h"
+#include "Misc/Paths.h"
 #include "UObject/Package.h"
 
 /**
@@ -80,8 +82,8 @@ public:
 	/** The instruction that accompanies a non-empty dirty_packages array. */
 	static FString DirtyInstruction()
 	{
-		return TEXT("These other loaded packages became dirty during the command; the target's own package is reported "
-					"by dirty_before/dirty_after. Save or discard them deliberately; the command never clears a dirty flag.");
+		return TEXT("These other loaded packages became dirty during the command; the command's own package is excluded. "
+					"Save or discard them deliberately; the command never clears a dirty flag.");
 	}
 
 private:
@@ -94,13 +96,15 @@ private:
 
 	static FString PackageFile(const FString& PackageName)
 	{
-		FString File;
-		if (!FPackageName::TryConvertLongPackageNameToFilename(PackageName, File, FPackageName::GetAssetPackageExtension())
-			|| !IFileManager::Get().FileExists(*File))
+		// Extension-aware: a level package is a .umap, every other asset a .uasset (as core.list_dirty_packages does).
+		FPackagePath SourcePath;
+		FPackagePath ExistingPath;
+		if (FPackagePath::TryFromMountedName(PackageName, SourcePath)
+			&& FPackageName::DoesPackageExist(SourcePath, &ExistingPath))
 		{
-			File.Reset();
+			return FPaths::ConvertRelativePathToFull(ExistingPath.GetLocalFullPath());
 		}
-		return File;
+		return FString();
 	}
 
 	static TArray<TSharedPtr<FJsonValue>> SortEntries(TArray<TPair<FString, TSharedPtr<FJsonValue>>>& Entries)

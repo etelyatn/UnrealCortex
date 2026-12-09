@@ -979,9 +979,11 @@ FCortexCommandResult FCortexBPGuardedRun::Execute(const FSpec& Spec)
 		State.bDirtyAfter = Package->IsDirty();
 		if (!SaveResult.bSuccess)
 		{
+			TSharedPtr<FJsonObject> Details = ToOutcomeJson(State);
+			AppendDirtyPackages(Details);
 			return FCortexCommandRouter::Error(
 				SaveResult.ErrorCode.IsEmpty() ? CortexErrorCodes::SaveFailed : SaveResult.ErrorCode,
-				SaveResult.ErrorMessage, ToOutcomeJson(State));
+				SaveResult.ErrorMessage, Details);
 		}
 	}
 

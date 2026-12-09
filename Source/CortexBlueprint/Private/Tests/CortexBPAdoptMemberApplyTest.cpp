@@ -1075,3 +1075,68 @@ bool FCortexBPAdoptMemberDirtiedPackagesTest::RunTest(const FString& Parameters)
 	Discard(Fixture.Blueprint);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPAdoptMemberSaveFailureDirtyPackagesTest,
+	"Cortex.Blueprint.AdoptMember.Apply.SaveFailureReportsDirtiedPackages",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #338 item 5 review: a post-mutation save failure leaves the other dirtied packages in memory too; the failure
+// details must report them instead of losing the inventory behind the error.
+bool FCortexBPAdoptMemberSaveFailureDirtyPackagesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexAdoptTest;
+
+	FStateAFixture Fixture = MakeStateA(TEXT("AdoptSaveFailureDirty"), false, false, false);
+	if (!TestNotNull(TEXT("Fixture"), Fixture.Blueprint))
+	{
+		return false;
+	}
+	UBlueprint* Side = MakeBlueprint(TEXT("AdoptSaveFailureSide"), AActor::StaticClass());
+	if (!TestNotNull(TEXT("Side Blueprint"), Side))
+	{
+		Discard(Fixture.Blueprint);
+		return false;
+	}
+	Side->GetOutermost()->SetDirtyFlag(false);
+
+	{
+		FPostApplyHookScope Hook([Side](UBlueprint*)
+		{
+			Side->GetOutermost()->MarkPackageDirty();
+		});
+		FCortexBPGuardedRun::SetForceSaveFailureForTest(true);
+		TSharedPtr<FJsonObject> Params = AdoptParams(Fixture.Blueprint, { Mapping(TEXT("bPowerOn"), TEXT("bPowerOn")) });
+		Params->SetBoolField(TEXT("save"), true);
+		const FCortexCommandResult Result = FCortexBPAdoptMemberOps::Execute(Params);
+		FCortexBPGuardedRun::SetForceSaveFailureForTest(false);
+
+		TestFalse(TEXT("A forced save failure fails the command"), Result.bSuccess);
+		TestEqual(TEXT("The failure code is SAVE_FAILED"), Result.ErrorCode, CortexErrorCodes::SaveFailed);
+		if (Result.ErrorDetails.IsValid())
+		{
+			const TArray<TSharedPtr<FJsonValue>>* DirtyPackages = nullptr;
+			if (TestTrue(TEXT("The failure details list the packages the command dirtied"),
+				Result.ErrorDetails->TryGetArrayField(TEXT("dirty_packages"), DirtyPackages) && DirtyPackages != nullptr))
+			{
+				bool bSideReported = false;
+				for (const TSharedPtr<FJsonValue>& Value : *DirtyPackages)
+				{
+					const TSharedPtr<FJsonObject> Entry = Value.IsValid() ? Value->AsObject() : nullptr;
+					FString PackageName;
+					if (Entry.IsValid() && Entry->TryGetStringField(TEXT("package"), PackageName))
+					{
+						bSideReported |= PackageName == Side->GetOutermost()->GetName();
+					}
+				}
+				TestTrue(TEXT("The package dirtied before the failed save is reported"), bSideReported);
+			}
+		}
+	}
+
+	Side->GetOutermost()->SetDirtyFlag(false);
+	Discard(Side);
+	Discard(Fixture.Blueprint);
+	return true;
+}

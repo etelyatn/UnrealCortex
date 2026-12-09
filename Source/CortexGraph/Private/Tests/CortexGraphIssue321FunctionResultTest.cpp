@@ -208,7 +208,7 @@ bool FCortexGraphIssue321AddNodeFunctionResultTest::RunTest(const FString& Param
 	FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave);
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	CortexGraphIssue321Test::RegisterGraphDomain(Router);
 	const FString AssetPath = Blueprint->GetPathName();
 
 	// 1. User-created Blueprint function: adding a second result node copies the signature pins.
@@ -312,7 +312,7 @@ bool FCortexGraphIssue321ApplyPatchFunctionResultTest::RunTest(const FString& Pa
 	FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave);
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	CortexGraphIssue321Test::RegisterGraphDomain(Router);
 
 	auto BuildPatch = [&](UEdGraph* Graph, const TCHAR* GraphKind, const TCHAR* PatchId, bool bWithDefaults)
 	{
@@ -454,7 +454,7 @@ bool FCortexGraphIssue321RemoveNodesFunctionResultTest::RunTest(const FString& P
 	}
 
 	FCortexCommandRouter Router;
-	RegisterGraphDomain(Router);
+	CortexGraphIssue321Test::RegisterGraphDomain(Router);
 	const FString AssetPath = Blueprint->GetPathName();
 
 	auto AddSecondResult = [&](UEdGraph* Graph) -> FString

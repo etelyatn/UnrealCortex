@@ -503,6 +503,30 @@ bool FCortexBPDiscoveryInstanceOnlyReferenceTest::RunTest(const FString& Paramet
 		TestTrue(TEXT("The page covering the whole population is complete"), bComplete);
 	}
 
+	// The inherited-delta view is no-properties discovery too: it admits the same population (#338 review).
+	TSharedPtr<FJsonObject> DeltaParams = MakeShared<FJsonObject>();
+	DeltaParams->SetStringField(TEXT("asset_path"), BP->GetPathName());
+	DeltaParams->SetBoolField(TEXT("changed_only"), true);
+	DeltaParams->SetBoolField(TEXT("include_values"), true);
+	const FCortexCommandResult Delta = FCortexBPClassDefaultsOps::GetClassDefaults(DeltaParams);
+	if (TestTrue(TEXT("changed_only discovery succeeds"), Delta.bSuccess) && Delta.Data.IsValid())
+	{
+		const TSharedPtr<FJsonObject>* DeltaProperties = nullptr;
+		if (TestTrue(TEXT("changed_only discovery exposes properties"),
+			Delta.Data->TryGetObjectField(TEXT("properties"), DeltaProperties) && DeltaProperties != nullptr))
+		{
+			const TSharedPtr<FJsonObject>* DeltaEntry = nullptr;
+			if (TestTrue(TEXT("changed_only discovery lists the instance-only actor reference"),
+				(*DeltaProperties)->TryGetObjectField(TEXT("TargetActor"), DeltaEntry) && DeltaEntry != nullptr))
+			{
+				bool bEditableOnTemplate = true;
+				TestTrue(TEXT("The delta entry declares editable_on_template"),
+					(*DeltaEntry)->TryGetBoolField(TEXT("editable_on_template"), bEditableOnTemplate));
+				TestFalse(TEXT("The delta entry is not editable on templates"), bEditableOnTemplate);
+			}
+		}
+	}
+
 	BP->MarkAsGarbage();
 	return true;
 }

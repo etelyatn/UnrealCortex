@@ -13,7 +13,7 @@ The node-title branch matched only the displayed first line (`LeftInline` at the
 
 ## 3. `blueprint.get_class_defaults`: admit instance-only actor references
 
-Discovery (`properties` absent) dropped every property with `CPF_DisableEditOnTemplate`. Blueprint actor-reference variables get that flag from the engine, so a migration inventory hid exactly the variables that must be adopted while still claiming a complete population. Discovery now excludes only `CPF_Deprecated`; an admitted property carrying `CPF_DisableEditOnTemplate` reports `editable_on_template: false`. `total_properties`, the page window and `is_complete` describe the widened admitted population. Setting such a property on the CDO is still refused; `list_settable_defaults` / `list_inherited_properties` keep their settable-only admission.
+Discovery (`properties` absent) dropped every property with `CPF_DisableEditOnTemplate`. Blueprint actor-reference variables get that flag from the engine, so a migration inventory hid exactly the variables that must be adopted while still claiming a complete population. Both no-properties views of `get_class_defaults` (metadata/effective discovery and `changed_only` inherited delta) now exclude only `CPF_Deprecated`; an admitted property carrying `CPF_DisableEditOnTemplate` reports `editable_on_template: false`. `total_properties`, the page window and `is_complete` describe the widened admitted population. Setting such a property on the CDO is still refused; `list_settable_defaults` / `list_inherited_properties` keep their settable-only admission.
 
 ## 4. `graph.apply_patch`: call-output validation hash
 
@@ -21,7 +21,7 @@ Discovery (`properties` absent) dropped every property with `CPF_DisableEditOnTe
 
 ## 5. `blueprint.adopt_native_member`: report dirtied packages
 
-The guarded run already tracks every package it marks dirty. On success a report-enabled run now carries `dirty_packages`: other loaded packages that were clean before the first mark and are dirty now (`package`, `file`), sorted by package name, transient/script/PIE packages and the target's own package excluded (the target is covered by `dirty_before` / `dirty_after`). `dirty_instruction` explains that the caller can save or discard them deliberately. The command opts into the report; it never clears a dirty flag automatically, because a compile may have changed authored data. Adopting an already-engine-adopted variable whose values were equal still compiles and reinstances, so its level packages are reported instead of silently left dirty.
+The guarded run already tracks every package it marks dirty. On success a report-enabled run now carries `dirty_packages`: other loaded packages that were clean before the first mark and are dirty now (`package`, `file`), sorted by package name, transient/script/PIE packages and the target's own package excluded (the target is covered by `dirty_before` / `dirty_after`). `file` is resolved extension-aware, so a level package reports its `.umap` (the same lookup as `core.list_dirty_packages`). `dirty_instruction` explains that the caller can save or discard them deliberately. A post-mutation save failure carries the same array in its error details. The command opts into the report; it never clears a dirty flag automatically, because a compile may have changed authored data. Adopting an already-engine-adopted variable whose values were equal still compiles and reinstances, so its level packages are reported instead of silently left dirty.
 
 ## 6. `blueprint.recompile_dependents`: report dirtied packages
 
@@ -29,7 +29,7 @@ The tracker moves to a shared header. `recompile_dependents` starts it before th
 
 ## 7. `level.open_level`: `asset_path` alias
 
-`level.open_level` requires `path`; most asset commands use `asset_path`. Read `path` first and fall back to `asset_path`; when both are present `path` wins. Validation, report and refusal codes are unchanged. The declared capability keeps `path` as the required name, so the MCP fallback signature is unchanged.
+`level.open_level` requires `path`; most asset commands use `asset_path`. Read `path` first: when it is present (even empty) it wins and an empty one is refused; `asset_path` is read only when `path` is absent. Validation, report and refusal codes are unchanged. The declared capability keeps `path` as the canonical name (now optional, with `asset_path` declared as the alias), so the router accepts both and the MCP fallback signature lists both.
 
 ## Non-goals
 

@@ -637,6 +637,16 @@ bool FCortexLevelOpenLevelAssetPathAliasTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult MissingResult = Router.Execute(TEXT("level.open_level"), Missing);
 	TestFalse(TEXT("A request without path or asset_path must fail"), MissingResult.bSuccess);
 	TestEqual(TEXT("A missing path is INVALID_FIELD"), MissingResult.ErrorCode, FString(TEXT("INVALID_FIELD")));
+
+	// path wins whenever it is present: an empty canonical path is refused instead of falling back to the alias,
+	// so a conflicting request cannot discard unsaved changes through asset_path.
+	TSharedPtr<FJsonObject> Conflict = MakeShared<FJsonObject>();
+	Conflict->SetStringField(TEXT("path"), TEXT(""));
+	Conflict->SetStringField(TEXT("asset_path"), Root + TEXT("Maps/NoSuchLevel_XYZ"));
+	Conflict->SetBoolField(TEXT("force"), true);
+	const FCortexCommandResult ConflictResult = Router.Execute(TEXT("level.open_level"), Conflict);
+	TestFalse(TEXT("An empty path with a valid asset_path must fail"), ConflictResult.bSuccess);
+	TestEqual(TEXT("The empty path wins and is INVALID_FIELD"), ConflictResult.ErrorCode, FString(TEXT("INVALID_FIELD")));
 	return true;
 }
 
