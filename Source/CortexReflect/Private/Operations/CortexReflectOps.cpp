@@ -32,6 +32,17 @@
 
 namespace
 {
+/** SKEL_ and REINST_ classes are transient compiler products, never user-facing Blueprint children. */
+bool IsEditorInternalReflectClass(const UClass* Class)
+{
+	if (Class == nullptr)
+	{
+		return false;
+	}
+	const FString Name = Class->GetName();
+	return Name.StartsWith(TEXT("SKEL_")) || Name.StartsWith(TEXT("REINST_"));
+}
+
 TMap<FString, ECortexModuleOrigin> BuildPluginModuleOrigins()
 {
 	TMap<FString, ECortexModuleOrigin> ModuleOrigins;
@@ -1825,7 +1836,7 @@ FCortexCommandResult FCortexReflectOps::ClassDetail(const TSharedPtr<FJsonObject
 	int32 BPChildCount = 0;
 	for (UClass* Derived : DerivedClasses)
 	{
-		if (Cast<UBlueprintGeneratedClass>(Derived))
+		if (Cast<UBlueprintGeneratedClass>(Derived) && !IsEditorInternalReflectClass(Derived))
 		{
 			BPChildCount++;
 		}
@@ -2962,7 +2973,7 @@ FCortexCommandResult FCortexReflectOps::Search(const TSharedPtr<FJsonObject>& Pa
 		int32 BPChildCount = 0;
 		for (UClass* D : Derived)
 		{
-			if (Cast<UBlueprintGeneratedClass>(D))
+			if (Cast<UBlueprintGeneratedClass>(D) && !IsEditorInternalReflectClass(D))
 			{
 				BPChildCount++;
 			}

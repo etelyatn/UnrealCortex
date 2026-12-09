@@ -24,6 +24,22 @@ FString BuildPluginBuildId()
 	return FString::Printf(TEXT("%s-%u"),
 		*CortexPluginIdentity::GetVersionName(), FEngineVersion::Current().GetChangelist());
 }
+
+/**
+ * Splits a dotted `domain.command` name such as the `_command` an error response reports. Exactly one dot is
+ * required: no domain, no command, or a command that still contains a dot is not a name any router serves.
+ */
+bool SplitDottedOperationName(const FString& Operation, FString& OutDomain, FString& OutCommand)
+{
+	int32 DotIndex = INDEX_NONE;
+	if (!Operation.FindChar(TEXT('.'), DotIndex))
+	{
+		return false;
+	}
+	OutDomain = Operation.Left(DotIndex);
+	OutCommand = Operation.Mid(DotIndex + 1);
+	return !OutDomain.IsEmpty() && !OutCommand.IsEmpty() && !OutCommand.Contains(TEXT("."));
+}
 }
 
 FCortexCommandResult FCortexCoreCommandHandler::Execute(
@@ -221,14 +237,22 @@ FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSha
 	if (!Params.IsValid())
 	{
 		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-			TEXT("Missing required params: domain and command, or operations"));
+			TEXT("Missing required params: domain and command, operation, or operations"));
+	}
+
+	const bool bHasOperation = Params->HasField(TEXT("operation"));
+	const bool bHasSplitFields = Params->HasField(TEXT("domain")) || Params->HasField(TEXT("command"));
+	if (bHasOperation && bHasSplitFields)
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("'operation' is exclusive with domain/command"));
 	}
 
 	const bool bHasOperations = Params->HasField(TEXT("operations"));
-	if (bHasOperations && (Params->HasField(TEXT("domain")) || Params->HasField(TEXT("command"))))
+	if (bHasOperations && (bHasSplitFields || bHasOperation))
 	{
 		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-			TEXT("'operations' is exclusive with domain/command"));
+			TEXT("'operations' is exclusive with domain/command/operation"));
 	}
 
 	if (bHasOperations)
@@ -237,7 +261,7 @@ FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSha
 		if (!Params->TryGetArrayField(TEXT("operations"), Operations) || Operations == nullptr || Operations->IsEmpty())
 		{
 			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-				TEXT("'operations' must be a non-empty array of {domain, command} objects"));
+				TEXT("'operations' must be a non-empty array of {domain, command} or {operation} objects"));
 		}
 		if (Operations->Num() > FCortexCommandRouter::MaxBatchSize)
 		{
@@ -255,23 +279,45 @@ FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSha
 				|| Operation == nullptr || !(*Operation).IsValid())
 			{
 				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-					TEXT("'operations' entries must be objects with domain and command"));
+					TEXT("'operations' entries must be objects naming a command (operation, or domain and command)"));
 			}
 
 			const TSharedPtr<FJsonValue> DomainValue = (*Operation)->TryGetField(TEXT("domain"));
 			const TSharedPtr<FJsonValue> CommandValue = (*Operation)->TryGetField(TEXT("command"));
-			if (!DomainValue.IsValid() || DomainValue->Type != EJson::String
-				|| !CommandValue.IsValid() || CommandValue->Type != EJson::String)
+			const TSharedPtr<FJsonValue> EntryOperationValue = (*Operation)->TryGetField(TEXT("operation"));
+
+			FString EntryDomain;
+			FString EntryCommand;
+			if (EntryOperationValue.IsValid())
 			{
-				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-					TEXT("'operations' entries must have string domain and command"));
+				if (DomainValue.IsValid() || CommandValue.IsValid())
+				{
+					return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+						TEXT("'operations' entries take operation or domain/command, not both"));
+				}
+				const FString Dotted = EntryOperationValue->Type == EJson::String ? EntryOperationValue->AsString() : FString();
+				if (EntryOperationValue->Type != EJson::String
+					|| !SplitDottedOperationName(Dotted, EntryDomain, EntryCommand))
+				{
+					return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+						TEXT("'operations' entries must have a dotted operation 'domain.command'"));
+				}
 			}
-			const FString EntryDomain = DomainValue->AsString();
-			const FString EntryCommand = CommandValue->AsString();
-			if (EntryDomain.IsEmpty() || EntryCommand.IsEmpty())
+			else
 			{
-				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
-					TEXT("'operations' entries must have non-empty domain and command"));
+				if (!DomainValue.IsValid() || DomainValue->Type != EJson::String
+					|| !CommandValue.IsValid() || CommandValue->Type != EJson::String)
+				{
+					return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+						TEXT("'operations' entries must have string domain and command, or a dotted operation"));
+				}
+				EntryDomain = DomainValue->AsString();
+				EntryCommand = CommandValue->AsString();
+				if (EntryDomain.IsEmpty() || EntryCommand.IsEmpty())
+				{
+					return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+						TEXT("'operations' entries must have non-empty domain and command"));
+				}
 			}
 
 			const FCortexCommandResult EntryResult = BuildOperationSchema(EntryDomain, EntryCommand);
@@ -307,13 +353,26 @@ FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSha
 
 	FString Domain;
 	FString Command;
+	if (bHasOperation)
+	{
+		FString Dotted;
+		if (!Params->TryGetStringField(TEXT("operation"), Dotted)
+			|| !SplitDottedOperationName(Dotted, Domain, Command))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("'operation' must be a dotted 'domain.command' name, e.g. blueprint.search"));
+		}
+		return BuildOperationSchema(Domain, Command);
+	}
 	if (!Params->TryGetStringField(TEXT("domain"), Domain) || Domain.IsEmpty())
 	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: domain"));
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("Missing required param: domain (or a dotted operation)"));
 	}
 	if (!Params->TryGetStringField(TEXT("command"), Command) || Command.IsEmpty())
 	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: command"));
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("Missing required param: command (or a dotted operation)"));
 	}
 	return BuildOperationSchema(Domain, Command);
 }
@@ -365,10 +424,11 @@ bool FCortexCoreCommandHandler::CacheAdvertisesCommand(const FString& Domain, co
 TArray<FCortexCommandInfo> FCortexCoreCommandHandler::GetSupportedCommands() const
 {
 	return {
-		FCortexCommandInfo{ TEXT("get_operation_schema"), TEXT("Return the live editor's construction contract for one command or a batch of {domain, command} lookups") }
+		FCortexCommandInfo{ TEXT("get_operation_schema"), TEXT("Return the live editor's construction contract for one command or a batch of lookups. A command can be named as domain plus command or as one dotted operation name, e.g. the `_command` value an error response reports") }
 			.Optional(TEXT("domain"), TEXT("string"), TEXT("Domain namespace, e.g. graph (single lookup; with command)"))
 			.Optional(TEXT("command"), TEXT("string"), TEXT("Command name, e.g. add_node (single lookup; with domain)"))
-			.Optional(TEXT("operations"), TEXT("array"), TEXT("Batch form: [{domain, command}, ...] (max 200); exclusive with domain/command, per-entry errors returned inline")),
+			.Optional(TEXT("operation"), TEXT("string"), TEXT("Dotted domain.command name, e.g. blueprint.search (single lookup; exclusive with domain, command and operations)"))
+			.Optional(TEXT("operations"), TEXT("array"), TEXT("Batch form: [{domain, command} or {operation}, ...] (max 200); exclusive with domain/command/operation, per-entry errors returned inline")),
 		FCortexCommandInfo{ TEXT("save_asset"), TEXT("Save asset(s) to disk") }
 			.OptionalBatchItems(TEXT("Batch items with target, force, dry_run, expected_fingerprint"))
 			.OptionalExpectedFingerprint()

@@ -315,7 +315,10 @@ TArray<TSharedPtr<FJsonValue>> FCortexGraphOverrideEvents::Describe(UBlueprint* 
 		const UClass* Declaring = bDeclarationResolved ? Function->GetOwnerClass() : nullptr;
 		const UClass* DeclaringNormalized = NormalizeOverrideEventClass(Declaring);
 		const bool bNativeDeclaration = Declaring != nullptr && Declaring->HasAnyClassFlags(CLASS_Native);
-		bool bNativeDefault = bNativeDeclaration && Function->HasAnyFunctionFlags(FUNC_Native);
+		// Only a real Blueprint event can be overridden: a plain BlueprintCallable function has no `_Implementation`, so
+		// an event node that still references it overrides nothing and removing it falls back to nothing (issue 341).
+		const bool bOverridable = bDeclarationResolved && Function->HasAnyFunctionFlags(FUNC_BlueprintEvent);
+		bool bNativeDefault = bOverridable && bNativeDeclaration && Function->HasAnyFunctionFlags(FUNC_Native);
 		if (bNativeDefault && Declaring->HasAnyClassFlags(CLASS_Interface))
 		{
 			// An interface's generated Execute_ calls `_Implementation` only on a native implementation: a Blueprint-only
@@ -386,6 +389,7 @@ TArray<TSharedPtr<FJsonValue>> FCortexGraphOverrideEvents::Describe(UBlueprint* 
 		Entry->SetBoolField(TEXT("declaration_resolved"), bDeclarationResolved);
 		Entry->SetStringField(TEXT("declared_in"), DeclaringNormalized != nullptr ? DeclaringNormalized->GetPathName() : FString());
 		Entry->SetBoolField(TEXT("native_declaration"), bNativeDeclaration);
+		Entry->SetBoolField(TEXT("overridable"), bOverridable);
 		Entry->SetBoolField(TEXT("has_native_default"), bNativeDefault);
 		Entry->SetArrayField(TEXT("blueprint_callers"), CallerJson);
 		Entry->SetBoolField(TEXT("blueprint_callers_complete"), bCallersComplete);

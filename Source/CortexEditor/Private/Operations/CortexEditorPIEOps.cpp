@@ -5,11 +5,13 @@
 #include "CortexCommandRouter.h"
 #include "Editor.h"
 #include "Editor/EditorEngine.h"
+#include "Engine/Blueprint.h"
 #include "LevelEditor.h"
 #include "Containers/Ticker.h"
 #include "Settings/LevelEditorPlaySettings.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -58,6 +60,44 @@ bool TryReadLaunchMode(const TSharedPtr<FJsonObject>& Params, ECortexPIELaunchMo
 		CortexErrorCodes::InvalidField,
 		FString::Printf(TEXT("Invalid mode: %s (expected selected_viewport or new_window)"), *Mode));
 	return false;
+}
+
+/** One loaded Blueprint that would stop Play in Editor at a modal engine prompt. */
+struct FPIEPreflightBlueprint
+{
+	FString AssetPath;
+	FString Name;
+};
+
+/**
+ * The engine's pre-play pass opens a modal "Blueprints have compile errors" dialog for every loaded Blueprint in
+ * BS_Error (PlayLevel.cpp: ResolveDirtyBlueprints collects them, ShowCompilationErrorsDialog asks the user). A modal
+ * dialog runs a nested message loop on the game thread, so the queued play session never reaches its callback and the
+ * deferred response never arrives - the client times out and every later command stalls behind the same game thread.
+ * Collecting them first lets start_pie refuse instead of entering that state.
+ */
+void CollectPIEPreflightBlueprints(TArray<FPIEPreflightBlueprint>& OutBlueprints)
+{
+	OutBlueprints.Reset();
+	for (TObjectIterator<UBlueprint> It; It; ++It)
+	{
+		const UBlueprint* Blueprint = *It;
+		if (Blueprint == nullptr || !IsValid(Blueprint) || Blueprint->HasAnyFlags(RF_ClassDefaultObject))
+		{
+			continue;
+		}
+		if (Blueprint->Status != BS_Error)
+		{
+			continue;
+		}
+		FPIEPreflightBlueprint& Entry = OutBlueprints.AddDefaulted_GetRef();
+		Entry.AssetPath = Blueprint->GetPathName();
+		Entry.Name = Blueprint->GetName();
+	}
+	OutBlueprints.Sort([](const FPIEPreflightBlueprint& Left, const FPIEPreflightBlueprint& Right)
+	{
+		return Left.AssetPath < Right.AssetPath;
+	});
 }
 }
 
@@ -122,6 +162,44 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 	{
 		return MissingCallbackError(TEXT("start_pie"));
 	}
+
+	// Refuse before anything is queued or any callback is registered: the engine would otherwise stop at its modal
+	// compile-errors prompt inside PlayInEditor and never complete the deferred response.
+	TArray<FPIEPreflightBlueprint> ErroredBlueprints;
+	CollectPIEPreflightBlueprints(ErroredBlueprints);
+	if (ErroredBlueprints.Num() > 0)
+	{
+		constexpr int32 MaxNamedInMessage = 5;
+		TArray<FString> Named;
+		for (int32 Index = 0; Index < ErroredBlueprints.Num() && Index < MaxNamedInMessage; ++Index)
+		{
+			Named.Add(ErroredBlueprints[Index].AssetPath);
+		}
+
+		TArray<TSharedPtr<FJsonValue>> Entries;
+		Entries.Reserve(ErroredBlueprints.Num());
+		for (const FPIEPreflightBlueprint& Blueprint : ErroredBlueprints)
+		{
+			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("asset_path"), Blueprint.AssetPath);
+			Entry->SetStringField(TEXT("name"), Blueprint.Name);
+			Entries.Add(MakeShared<FJsonValueObject>(Entry));
+		}
+
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		Details->SetNumberField(TEXT("count"), ErroredBlueprints.Num());
+		Details->SetArrayField(TEXT("blueprints"), Entries);
+
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::CompileFailed,
+			FString::Printf(
+				TEXT("%d loaded Blueprint(s) have compile errors, and Play in Editor would stop at the engine's modal compile-errors prompt: %s%s. Compile or fix them (blueprint.compile) before start_pie."),
+				ErroredBlueprints.Num(),
+				*FString::Join(Named, TEXT(", ")),
+				ErroredBlueprints.Num() > MaxNamedInMessage ? TEXT(", ...") : TEXT("")),
+			Details);
+	}
+
 	// ID unused: PIE lifecycle completes all general callbacks via broadcast
 	const uint32 CallbackId = PIEState.RegisterPendingCallback(MoveTemp(DeferredCallback));
 	(void)CallbackId;
