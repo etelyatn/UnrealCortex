@@ -7,7 +7,7 @@
 
 | Surface | Change |
 |---|---|
-| `editor.start_pie` / `editor.restart_pie` | Refuse with `COMPILE_FAILED` when a loaded Blueprint is in `BS_Error`; `details.count` plus `details.blueprints[{asset_path, name}]`. Nothing is queued, no deferred callback is registered. |
+| `editor.start_pie` / `editor.restart_pie` | Refuse with `COMPILE_FAILED` when a loaded Blueprint is in `BS_Error`; `details.count` plus `details.blueprints[{asset_path, name}]`. Nothing is queued, no deferred callback is registered. `restart_pie` forwards a synchronous start refusal through its deferred callback (a copy is kept for the answer), so the client gets the refusal instead of a timeout. |
 | `graph.remove_nodes` | `override_events[]` gains `overridable` (the resolved declaration is a `FUNC_BlueprintEvent`); `has_native_default` is `true` only for an overridable native declaration. |
 | `reflect.search`, `reflect.class_detail` | `blueprint_children_count` excludes `SKEL_`/`REINST_` classes. |
 | `blueprint.list` | New optional `name_filter` (case-insensitive asset-name substring; strict string). |
@@ -17,7 +17,7 @@
 
 | Area | Files / symbols |
 |---|---|
-| PIE preflight | `CortexEditorPIEOps.cpp`: `FPIEPreflightBlueprint`, `CollectPIEPreflightBlueprints`, `StartPIE` (refusal after the callback check, before `RegisterPendingCallback`). |
+| PIE preflight | `CortexEditorPIEOps.cpp`: `FPIEPreflightBlueprint`, `CollectPIEPreflightBlueprints`, `StartPIE` (refusal after the callback check, before `RegisterPendingCallback`), `RestartPIE` (forwarded refusal). |
 | PIE schema text | `CortexEditorCommandHandler.cpp`: `start_pie` description. |
 | Override report | `CortexGraphOverrideEvents.cpp`: `bOverridable`/`bNativeDefault`; `CortexGraphOverrideEvents.h` contract comment. |
 | Reflect counts | `CortexReflectOps.cpp`: `IsEditorInternalReflectClass`, `ClassDetail`, `Search`. |
@@ -29,11 +29,11 @@
 
 | File | Tests | What failed before the change |
 |---|---|---|
-| `CortexEditor/Private/Tests/CortexEditorIssue341Test.cpp` | `Cortex.Editor.Issue341.StartPIE.RefusesCompileErrors` | `start_pie` returned a deferred result, requested the session and left PIE `starting`. |
+| `CortexEditor/Private/Tests/CortexEditorIssue341Test.cpp` | `Cortex.Editor.Issue341.StartPIE.RefusesCompileErrors`, `.RestartPIE.ForwardsCompileErrorRefusal` | `start_pie` returned a deferred result, requested the session and left PIE `starting`; a restart's synchronous start refusal never reached the callback. |
 | `CortexGraph/Private/Tests/CortexGraphIssue341Test.cpp` (+ `CortexGraphIssue341TestTypes.h`) | `Cortex.Graph.Issue341.RemoveNodes.DeadEventOverride` | `has_native_default` was `true` for a plain `BlueprintCallable`; `overridable` did not exist. |
 | `CortexReflect/Private/Tests/CortexReflectIssue341Test.cpp` (+ `CortexReflectIssue341TestTypes.h`) | `Cortex.Reflect.Issue341.Hierarchy.ExcludesEditorInternals` | `search` and `class_detail` counted 2 for one Blueprint child (generated class + `SKEL_`). |
 | `CortexBlueprint/Private/Tests/CortexBPIssue341ListNameFilterTest.cpp` | `Cortex.Blueprint.Issue341.List.NameFilter` | `name_filter` was an unknown param; every row came back and a numeric filter was accepted as text. |
-| `CortexCore/Private/Tests/CortexOperationSchemaTest.cpp` (extended) | `Cortex.Core.OperationSchema` | `operation` was rejected by param validation ("Unknown param 'operation'. Accepted params: domain, command, operations"). |
+| `CortexCore/Private/Tests/CortexOperationSchemaTest.cpp` (extended) | `Cortex.Core.OperationSchema` | `operation` was rejected by param validation ("Unknown param 'operation'. Accepted params: domain, command, operations"); a numeric `operation` was coerced and answered as an unknown command. |
 
 Fixtures: the reflect test creates a Blueprint under `UCortexReflectIssue341Root` and compiles it so the
 editor really holds a `SKEL_` class next to the generated class; the graph test uses a native fixture actor

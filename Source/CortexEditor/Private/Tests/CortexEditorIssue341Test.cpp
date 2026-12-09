@@ -1,7 +1,9 @@
 #include "Misc/AutomationTest.h"
+#include "Misc/Guid.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexEditorCommandHandler.h"
+#include "CortexEditorPIEState.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
@@ -9,6 +11,8 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "GameFramework/Actor.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Operations/CortexEditorPIEOps.h"
+#include "Tests/AutomationCommon.h"
 #include "UObject/Package.h"
 
 /**
@@ -34,19 +38,30 @@ namespace CortexEditorIssue341Test
 			UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
 	}
 
-	bool Build(FAutomationTestBase& Test, FFixture& Out)
+	bool Build(FAutomationTestBase& Test, FFixture& Out, bool bMarkErrored = true)
 	{
-		Out.ErroredPackage = CreatePackage(TEXT("/Game/Temp/CortexEditorIssue341Errored"));
-		Out.ErroredPackage->SetPackageFlags(PKG_PlayInEditor);
-		Out.Errored = CreateBlueprint(Out.ErroredPackage, TEXT("BP_Issue341Errored"));
+		// Unique per run: both editor cases build this fixture in one automation session, and a package (or Blueprint
+		// name) that a previous case left behind would trip CreateBlueprint's no-duplicate assertion.
+		const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+		const FString ErroredLeaf = FString::Printf(TEXT("BP_Issue341Errored_%s"), *Suffix);
+		const FString CleanLeaf = FString::Printf(TEXT("BP_Issue341Clean_%s"), *Suffix);
 
-		Out.CleanPackage = CreatePackage(TEXT("/Game/Temp/CortexEditorIssue341Clean"));
+		Out.ErroredPackage = CreatePackage(*FString::Printf(TEXT("/Game/Temp/CortexEditorIssue341Errored_%s"), *Suffix));
+		Out.ErroredPackage->SetPackageFlags(PKG_PlayInEditor);
+		Out.Errored = CreateBlueprint(Out.ErroredPackage, *ErroredLeaf);
+
+		Out.CleanPackage = CreatePackage(*FString::Printf(TEXT("/Game/Temp/CortexEditorIssue341Clean_%s"), *Suffix));
 		Out.CleanPackage->SetPackageFlags(PKG_PlayInEditor);
-		Out.Clean = CreateBlueprint(Out.CleanPackage, TEXT("BP_Issue341Clean"));
+		Out.Clean = CreateBlueprint(Out.CleanPackage, *CleanLeaf);
 
 		if (!Test.TestTrue(TEXT("fixture Blueprints created"), Out.Errored != nullptr && Out.Clean != nullptr))
 		{
 			return false;
+		}
+
+		if (!bMarkErrored)
+		{
+			return true;
 		}
 
 		// The editor's pre-play scan selects the errored Blueprints by status; the reported scenario left them failing
@@ -102,6 +117,92 @@ namespace CortexEditorIssue341Test
 		}
 		return Paths;
 	}
+
+	/** Shared state for the restart refusal test; the ticker and the test keep the tracked state alive. */
+	struct FRestartFixture
+	{
+		TSharedPtr<FCortexEditorPIEState> State;
+		FFixture Blueprints;
+		bool bAnswered = false;
+		bool bAnsweredDeferred = false;
+		FString ResultCode;
+		TSharedPtr<FJsonObject> ResultDetails;
+	};
+
+
+	/**
+	 * Completes the restart's stop phase by moving the tracked state to Stopped, then waits for the forwarded refusal.
+	 * The engine side of a real PIE stop is not exercised: the case under test is the restart ticker's answer when
+	 * StartPIE refuses synchronously, which used to be dropped into a client timeout (issue 341).
+	 */
+	class FRestartAwaitForwardedRefusalCommand : public IAutomationLatentCommand
+	{
+	public:
+		FRestartAwaitForwardedRefusalCommand(FAutomationTestBase* InTest, TSharedRef<FRestartFixture> InFixture)
+			: Test(InTest), Fixture(InFixture)
+		{
+		}
+
+		virtual bool Update() override
+		{
+			if (GEditor == nullptr)
+			{
+				Test->AddError(TEXT("GEditor is null while awaiting the restart refusal"));
+				return true;
+			}
+			if (!bStopped)
+			{
+				Fixture->State->SetState(ECortexPIEState::Stopped);
+				bStopped = true;
+				StartTime = FPlatformTime::Seconds();
+				return false;
+			}
+			if (!Fixture->bAnswered)
+			{
+				if ((FPlatformTime::Seconds() - StartTime) > TimeoutSeconds)
+				{
+					Test->AddError(TEXT("restart_pie never answered the compile-error refusal"));
+					Release(Fixture->Blueprints);
+					return true;
+				}
+				return false;
+			}
+
+			Test->TestEqual(TEXT("restart_pie answers with COMPILE_FAILED"),
+				Fixture->ResultCode, CortexErrorCodes::CompileFailed);
+			Test->TestFalse(TEXT("the refusal is a single immediate answer"), Fixture->bAnsweredDeferred);
+			bool bNamed = false;
+			const TArray<TSharedPtr<FJsonValue>>* Blueprints = nullptr;
+			if (Fixture->ResultDetails.IsValid()
+				&& Fixture->ResultDetails->TryGetArrayField(TEXT("blueprints"), Blueprints)
+				&& Blueprints != nullptr)
+			{
+				for (const TSharedPtr<FJsonValue>& Value : *Blueprints)
+				{
+					const TSharedPtr<FJsonObject>* Object = nullptr;
+					FString AssetPath;
+					if (Value.IsValid() && Value->TryGetObject(Object) && Object != nullptr
+						&& (*Object)->TryGetStringField(TEXT("asset_path"), AssetPath)
+						&& AssetPath == Fixture->Blueprints.Errored->GetPathName())
+					{
+						bNamed = true;
+					}
+				}
+			}
+			Test->TestTrue(TEXT("the errored Blueprint is named in the restart refusal"), bNamed);
+			Test->TestTrue(TEXT("the refused restart requested no PIE session"), GEditor->PlayWorld == nullptr);
+			Release(Fixture->Blueprints);
+			return true;
+		}
+
+	private:
+		static constexpr double TimeoutSeconds = 60.0;
+		FAutomationTestBase* Test;
+		TSharedRef<FRestartFixture> Fixture;
+		bool bStopped = false;
+		double StartTime = 0.0;
+	};
+
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -181,5 +282,49 @@ bool FCortexEditorIssue341StartPIERefusesCompileErrorsTest::RunTest(const FStrin
 	}
 
 	Release(Fixture);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorIssue341RestartPIERefusalTest,
+	"Cortex.Editor.Issue341.RestartPIE.ForwardsCompileErrorRefusal",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexEditorIssue341RestartPIERefusalTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexEditorIssue341Test;
+
+	if (GEditor == nullptr || GEditor->PlayWorld != nullptr || GEditor->IsPlaySessionInProgress())
+	{
+		AddError(TEXT("the restart refusal test requires an editor with no PIE session"));
+		return false;
+	}
+
+	TSharedRef<FRestartFixture> Fixture = MakeShared<FRestartFixture>();
+	Fixture->State = MakeShared<FCortexEditorPIEState>();
+	if (!Build(*this, Fixture->Blueprints))
+	{
+		Release(Fixture->Blueprints);
+		return false;
+	}
+
+	// A restart only starts once the tracked session is active. The stop phase is completed by the latent command,
+	// so the case under test is purely the synchronous StartPIE refusal inside the restart ticker.
+	Fixture->State->SetState(ECortexPIEState::Playing);
+	const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("mode"), TEXT("selected_viewport"));
+	const FCortexCommandResult Result = FCortexEditorPIEOps::RestartPIE(
+		*Fixture->State, Params,
+		[InFixture = Fixture](FCortexCommandResult CallbackResult)
+		{
+			InFixture->bAnswered = true;
+			InFixture->bAnsweredDeferred = CallbackResult.bIsDeferred;
+			InFixture->ResultCode = CallbackResult.ErrorCode;
+			InFixture->ResultDetails = CallbackResult.ErrorDetails;
+		});
+	TestTrue(FString::Printf(TEXT("restart_pie is deferred while PIE runs: %s"), *Result.ErrorCode), Result.bIsDeferred);
+
+	ADD_LATENT_AUTOMATION_COMMAND(FRestartAwaitForwardedRefusalCommand(this, Fixture));
 	return true;
 }

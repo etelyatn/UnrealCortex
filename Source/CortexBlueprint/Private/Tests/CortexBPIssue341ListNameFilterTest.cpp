@@ -27,11 +27,22 @@ bool FCortexBPIssue341ListNameFilterTest::RunTest(const FString& Parameters)
 	const FString Gamma = FString::Printf(TEXT("BP_Issue341Gamma_%s"), *Suffix);
 
 	FCortexBPCommandHandler Handler;
-	const bool bCreated = CreateBlueprint(Handler, Dir, Alpha, TEXT("Actor"), FString())
-		&& CreateBlueprint(Handler, Dir, Beta, TEXT("Actor"), FString())
-		&& CreateBlueprint(Handler, Dir, Gamma, TEXT("Actor"), FString());
-	if (!TestTrue(TEXT("the three fixture Blueprints were created"), bCreated))
+	TArray<FString> Created;
+	for (const FString& Name : { Alpha, Beta, Gamma })
 	{
+		if (CreateBlueprint(Handler, Dir, Name, TEXT("Actor"), FString()))
+		{
+			Created.Add(Name);
+		}
+	}
+	if (!TestEqual(TEXT("the three fixture Blueprints were created"), Created.Num(), 3))
+	{
+		// A partially created folder would contaminate the shared inventory for the tests that follow.
+		for (const FString& Name : Created)
+		{
+			DeleteBlueprint(Handler, Dir, Name);
+		}
+		RemoveTestDirectory(Dir);
 		return false;
 	}
 

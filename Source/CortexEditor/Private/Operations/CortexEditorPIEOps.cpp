@@ -373,10 +373,14 @@ FCortexCommandResult FCortexEditorPIEOps::RestartPIE(
 
 			if (PIEStatePtr->GetState() == ECortexPIEState::Stopped)
 			{
+				// StartPIE can refuse synchronously (compile errors, editor not ready, a PIE transition). The callback is
+				// moved into that call, so keep a copy to answer the refusal; otherwise it is dropped and the client waits
+				// for a response that never arrives (issue 341).
+				FDeferredResponseCallback RefusalCallback = Callback;
 				const FCortexCommandResult StartResult = FCortexEditorPIEOps::StartPIE(*PIEStatePtr, Params, MoveTemp(Callback));
-				if (!StartResult.bIsDeferred && Callback)
+				if (!StartResult.bIsDeferred && RefusalCallback)
 				{
-					Callback(StartResult);
+					RefusalCallback(StartResult);
 				}
 				return false;
 			}

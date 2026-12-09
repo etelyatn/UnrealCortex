@@ -183,6 +183,26 @@ bool FCortexOperationSchemaTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("the shape refusal is INVALID_FIELD"), Undotted.ErrorCode, CortexErrorCodes::InvalidField);
 	}
 
+	// A non-string name is refused, not coerced to text and answered as an unknown command.
+	{
+		TSharedPtr<FJsonObject> NumericOperation = MakeShared<FJsonObject>();
+		NumericOperation->SetNumberField(TEXT("operation"), 1.5);
+		const FCortexCommandResult Numeric = Router.Execute(TEXT("core.get_operation_schema"), NumericOperation);
+		TestFalse(TEXT("a numeric operation is refused"), Numeric.bSuccess);
+		TestEqual(TEXT("the numeric operation refusal is INVALID_FIELD"), Numeric.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+	{
+		TSharedPtr<FJsonObject> NumericEntryParams = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> Entries;
+		TSharedPtr<FJsonObject> NumericEntry = MakeShared<FJsonObject>();
+		NumericEntry->SetNumberField(TEXT("operation"), 1.5);
+		Entries.Add(MakeShared<FJsonValueObject>(NumericEntry));
+		NumericEntryParams->SetArrayField(TEXT("operations"), Entries);
+		const FCortexCommandResult Numeric = Router.Execute(TEXT("core.get_operation_schema"), NumericEntryParams);
+		TestFalse(TEXT("a numeric batch operation is refused"), Numeric.bSuccess);
+		TestEqual(TEXT("the numeric batch operation refusal is INVALID_FIELD"), Numeric.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+
 	FCortexCommandResult Status = Router.Execute(TEXT("get_status"), MakeShared<FJsonObject>());
 	TestTrue(TEXT("get_status succeeds"), Status.bSuccess);
 	if (Status.bSuccess && Status.Data.IsValid())

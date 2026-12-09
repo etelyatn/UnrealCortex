@@ -355,9 +355,13 @@ FCortexCommandResult FCortexCoreCommandHandler::HandleOperationSchema(const TSha
 	FString Command;
 	if (bHasOperation)
 	{
-		FString Dotted;
-		if (!Params->TryGetStringField(TEXT("operation"), Dotted)
-			|| !SplitDottedOperationName(Dotted, Domain, Command))
+		const TSharedPtr<FJsonValue> OperationValue = Params->TryGetField(TEXT("operation"));
+		if (!OperationValue.IsValid() || OperationValue->Type != EJson::String)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("'operation' must be a string dotted 'domain.command' name, e.g. blueprint.search"));
+		}
+		if (!SplitDottedOperationName(OperationValue->AsString(), Domain, Command))
 		{
 			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
 				TEXT("'operation' must be a dotted 'domain.command' name, e.g. blueprint.search"));
