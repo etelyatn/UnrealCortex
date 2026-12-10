@@ -513,6 +513,19 @@ FCortexCommandResult FCortexGraphTraceOps::GetSubgraph(const TSharedPtr<FJsonObj
 		return ExpandError;
 	}
 
+	// A supplied detail must name one of the two extraction modes; an unknown value is refused
+	// instead of silently falling back to the most expensive one.
+	FString Detail = TEXT("full");
+	Params->TryGetStringField(TEXT("detail"), Detail);
+	if (!Detail.Equals(TEXT("full"), ESearchCase::IgnoreCase)
+		&& !Detail.Equals(TEXT("summary"), ESearchCase::IgnoreCase))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			FString::Printf(TEXT("Invalid detail '%s'; expected 'summary' or 'full'"), *Detail));
+	}
+	const bool bSummary = Detail.Equals(TEXT("summary"), ESearchCase::IgnoreCase);
+
 	FCortexCommandResult LoadError;
 	UBlueprint* Blueprint = FCortexGraphNodeOps::LoadBlueprint(AssetPath, LoadError);
 	if (!Blueprint)
@@ -543,7 +556,8 @@ FCortexCommandResult FCortexGraphTraceOps::GetSubgraph(const TSharedPtr<FJsonObj
 		Params->TryGetStringField(TEXT("subgraph_path"), SubgraphPath);
 	}
 
-	bool bIncludeEdges = false;
+	// A summary is the lean topology: no pin arrays, and the edges that carry the links.
+	bool bIncludeEdges = bSummary;
 	Params->TryGetBoolField(TEXT("include_edges"), bIncludeEdges);
 	bool bCompact = true;
 	Params->TryGetBoolField(TEXT("compact"), bCompact);
@@ -631,7 +645,7 @@ FCortexCommandResult FCortexGraphTraceOps::GetSubgraph(const TSharedPtr<FJsonObj
 	for (const FCortexIncludedNode& Entry : Included)
 	{
 		IncludedNodeIds.Add(Entry.Node->GetName());
-		TSharedRef<FJsonObject> NodeJson = FCortexGraphNodeOps::SerializeNode(Entry.Node, true, bCompact);
+		TSharedRef<FJsonObject> NodeJson = FCortexGraphNodeOps::SerializeNode(Entry.Node, !bSummary, bCompact);
 		AddTraceResponseMetadata(NodeJson, Graph->GetName(), SubgraphPath);
 		if (Expand.IsSet())
 		{
@@ -692,6 +706,7 @@ FCortexCommandResult FCortexGraphTraceOps::GetSubgraph(const TSharedPtr<FJsonObj
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("asset_path"), AssetPath);
+	Data->SetStringField(TEXT("detail"), bSummary ? TEXT("summary") : TEXT("full"));
 	Data->SetStringField(TEXT("graph_name"), Graph->GetName());
 	if (bByIdentity)
 	{

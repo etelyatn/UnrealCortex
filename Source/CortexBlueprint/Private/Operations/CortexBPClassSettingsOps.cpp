@@ -32,9 +32,36 @@
 #include "UObject/SavePackage.h"
 #include "UObject/TopLevelAssetPath.h"
 #include "UObject/UnrealType.h"
+#include "UObject/UObjectHash.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
+	/**
+	 * The one Blueprint asset a package contains. A package path carries no object name, and a renamed
+	 * asset keeps its package name, so the asset is found in the package instead of guessed from the path.
+	 */
+	UBlueprint* FindBlueprintInPackage(const FString& PackageName)
+	{
+		UPackage* Package = FindPackage(nullptr, *PackageName);
+		if (Package == nullptr && FPackageName::DoesPackageExist(PackageName))
+		{
+			Package = LoadPackage(nullptr, *PackageName, LOAD_None);
+		}
+		UBlueprint* Found = nullptr;
+		if (Package)
+		{
+			ForEachObjectWithOuter(Package, [&Found](UObject* Object)
+			{
+				if (Found == nullptr)
+				{
+					Found = Cast<UBlueprint>(Object);
+				}
+			}, EGetObjectsFlags::None);
+		}
+		return Found;
+	}
+
 	void SetActorDefaultReplicates(AActor* ActorCDO, const bool bReplicates)
 	{
 		if (FBoolProperty* ReplicatesProperty =
@@ -61,7 +88,8 @@ UClass* FCortexBPClassSettingsOps::ResolveInterfaceClass(const FString& Interfac
 		return nullptr;
 	}
 
-	// Try as a Blueprint interface asset path first
+	// Try as a Blueprint interface asset path first: package path, Blueprint object path or the
+	// generated class path (the trailing _C names the same asset).
 	if (InterfacePath.StartsWith(TEXT("/")) || InterfacePath.Contains(TEXT(".")))
 	{
 		FString NormalizedPath = InterfacePath;
@@ -73,14 +101,32 @@ UClass* FCortexBPClassSettingsOps::ResolveInterfaceClass(const FString& Interfac
 		const FString PkgName = FPackageName::ObjectPathToPackageName(NormalizedPath);
 		if (FindPackage(nullptr, *PkgName) || FPackageName::DoesPackageExist(PkgName))
 		{
-			UBlueprint* InterfaceBP = LoadObject<UBlueprint>(nullptr, *NormalizedPath);
+			UBlueprint* InterfaceBP = nullptr;
+			if (NormalizedPath.Contains(TEXT(".")))
+			{
+				UPackage* Package = FindPackage(nullptr, *PkgName);
+				if (Package == nullptr && FPackageName::DoesPackageExist(PkgName))
+				{
+					Package = LoadPackage(nullptr, *PkgName, LOAD_None);
+				}
+				if (Package)
+				{
+					InterfaceBP = FindObject<UBlueprint>(Package, *FPackageName::GetShortName(NormalizedPath));
+				}
+			}
+			if (InterfaceBP == nullptr)
+			{
+				InterfaceBP = FindBlueprintInPackage(PkgName);
+			}
 			if (InterfaceBP && InterfaceBP->GeneratedClass)
 			{
 				if (InterfaceBP->GeneratedClass->HasAnyClassFlags(CLASS_Interface))
 				{
 					return InterfaceBP->GeneratedClass;
 				}
-				OutError = FString::Printf(TEXT("'%s' is not an interface Blueprint"), *InterfacePath);
+				OutError = FString::Printf(
+					TEXT("interface_path '%s' names Blueprint '%s', which is not an interface"),
+					*InterfacePath, *InterfaceBP->GetName());
 				return nullptr;
 			}
 		}
@@ -109,11 +155,15 @@ UClass* FCortexBPClassSettingsOps::ResolveInterfaceClass(const FString& Interfac
 		{
 			return FoundClass;
 		}
-		OutError = FString::Printf(TEXT("NOT_INTERFACE:Class '%s' exists but is not an interface"), *InterfacePath);
+		OutError = FString::Printf(
+			TEXT("NOT_INTERFACE:interface_path '%s' names class '%s', which is not an interface"),
+			*InterfacePath, *FoundClass->GetName());
 		return nullptr;
 	}
 
-	OutError = FString::Printf(TEXT("Could not resolve interface class '%s'"), *InterfacePath);
+	OutError = FString::Printf(
+		TEXT("Could not resolve interface_path '%s'; accepted forms are the package path (/Game/Dir/BPI_Foo), the Blueprint object path (/Game/Dir/BPI_Foo.BPI_Foo), the generated class path (/Game/Dir/BPI_Foo.BPI_Foo_C), a native interface name or an /Script path"),
+		*InterfacePath);
 	return nullptr;
 }
 

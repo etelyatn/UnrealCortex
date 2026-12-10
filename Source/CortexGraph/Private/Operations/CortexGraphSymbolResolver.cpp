@@ -7,6 +7,44 @@
 #include "UObject/Interface.h"
 #include "UObject/UObjectIterator.h"
 
+namespace
+{
+	/** Split an OwnerClass.MemberName selector; the owner is everything before the last dot. */
+	bool SplitCombinedMemberSelector(const FString& RawMember, FString& OutOwnerClass, FString& OutMemberName)
+	{
+		if (RawMember.StartsWith(TEXT("/")))
+		{
+			return RawMember.Split(TEXT("."), &OutOwnerClass, &OutMemberName, ESearchCase::IgnoreCase, ESearchDir::FromEnd)
+				&& !OutOwnerClass.IsEmpty() && !OutMemberName.IsEmpty();
+		}
+		TArray<FString> Parts;
+		RawMember.ParseIntoArray(Parts, TEXT("."));
+		if (Parts.Num() == 2 && !Parts[0].IsEmpty() && !Parts[1].IsEmpty())
+		{
+			OutOwnerClass = Parts[0];
+			OutMemberName = Parts[1];
+			return true;
+		}
+		return false;
+	}
+
+	/** Whether two owner identifiers name the same class, whether spelled alike or resolved alike. */
+	bool IsSameOwnerClass(const FString& First, const FString& Second)
+	{
+		if (First.Equals(Second, ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+		UClass* FirstClass = nullptr;
+		UClass* SecondClass = nullptr;
+		FCortexCommandResult FirstError;
+		FCortexCommandResult SecondError;
+		return FCortexGraphSymbolResolver::ResolveClass(First, FirstClass, FirstError)
+			&& FCortexGraphSymbolResolver::ResolveClass(Second, SecondClass, SecondError)
+			&& FirstClass == SecondClass;
+	}
+}
+
 TSharedRef<FJsonObject> FCortexResolvedSymbol::ToJson() const
 {
 	TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
@@ -249,19 +287,20 @@ bool FCortexGraphSymbolResolver::ParseMemberSelector(
 	FString DelegateClass;
 	const bool bHasDelegateClass = Params->TryGetStringField(TEXT("delegate_class"), DelegateClass) && !DelegateClass.IsEmpty();
 
-	// Check conflicts between owner_class and variable_class / delegate_class
-	if (bHasOwnerClass && bHasVarClass && OwnerClass != VariableClass)
+	// Check conflicts between owner_class and variable_class / delegate_class. Two spellings of the
+	// same class (path vs short name, object path vs generated class path) are not a conflict.
+	if (bHasOwnerClass && bHasVarClass && !IsSameOwnerClass(OwnerClass, VariableClass))
 	{
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidField,
-			FString::Printf(TEXT("Conflicting owner_class '%s' and variable_class '%s'"), *OwnerClass, *VariableClass));
+			FString::Printf(TEXT("Conflicting owner_class '%s' and variable_class '%s': they name different classes"), *OwnerClass, *VariableClass));
 		return false;
 	}
-	if (bHasOwnerClass && bHasDelegateClass && OwnerClass != DelegateClass)
+	if (bHasOwnerClass && bHasDelegateClass && !IsSameOwnerClass(OwnerClass, DelegateClass))
 	{
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidField,
-			FString::Printf(TEXT("Conflicting owner_class '%s' and delegate_class '%s'"), *OwnerClass, *DelegateClass));
+			FString::Printf(TEXT("Conflicting owner_class '%s' and delegate_class '%s': they name different classes"), *OwnerClass, *DelegateClass));
 		return false;
 	}
 
@@ -286,15 +325,31 @@ bool FCortexGraphSymbolResolver::ParseMemberSelector(
 		return false;
 	}
 
-	// If owner_class is explicitly provided, raw member must not contain dots
+	// An explicit owner plus a combined selector names the same member when both owners agree; only a
+	// disagreement is a conflict, and it names both fields.
 	if (!OwnerClass.IsEmpty())
 	{
 		if (RawMember.Contains(TEXT(".")))
 		{
-			OutError = FCortexCommandRouter::Error(
-				CortexErrorCodes::InvalidField,
-				FString::Printf(TEXT("Conflicting owner_class '%s' and combined selector '%s'"), *OwnerClass, *RawMember));
-			return false;
+			FString CombinedOwner;
+			FString CombinedMember;
+			if (!SplitCombinedMemberSelector(RawMember, CombinedOwner, CombinedMember))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("Malformed %s selector '%s': expected OwnerClass.MemberName or /Script/Module.Class.MemberName"), *MemberFieldName, *RawMember));
+				return false;
+			}
+			if (!IsSameOwnerClass(OwnerClass, CombinedOwner))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("Conflicting owner_class '%s' and %s combined selector '%s': they name different classes; pass owner_class with a bare member name, or the combined selector alone"), *OwnerClass, *MemberFieldName, *RawMember));
+				return false;
+			}
+			OutOwnerClass = OwnerClass;
+			OutMemberName = CombinedMember;
+			return true;
 		}
 		OutOwnerClass = OwnerClass;
 		OutMemberName = RawMember;
@@ -304,35 +359,14 @@ bool FCortexGraphSymbolResolver::ParseMemberSelector(
 	// No owner_class: check if raw member is a combined selector
 	if (RawMember.Contains(TEXT(".")))
 	{
-		if (RawMember.StartsWith(TEXT("/")))
+		if (!SplitCombinedMemberSelector(RawMember, OutOwnerClass, OutMemberName))
 		{
-			// Canonical path combined selector, e.g. /Script/Engine.KismetSystemLibrary.PrintString
-			// Split from end to preserve package.class
-			if (RawMember.Split(TEXT("."), &OutOwnerClass, &OutMemberName, ESearchCase::IgnoreCase, ESearchDir::FromEnd))
-			{
-				if (!OutOwnerClass.IsEmpty() && !OutMemberName.IsEmpty())
-				{
-					return true;
-				}
-			}
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("Malformed %s selector '%s': expected OwnerClass.MemberName or /Script/Module.Class.MemberName"), *MemberFieldName, *RawMember));
+			return false;
 		}
-		else
-		{
-			// Short combined selector, e.g. ClassName.MemberName
-			TArray<FString> Parts;
-			RawMember.ParseIntoArray(Parts, TEXT("."));
-			if (Parts.Num() == 2 && !Parts[0].IsEmpty() && !Parts[1].IsEmpty())
-			{
-				OutOwnerClass = Parts[0];
-				OutMemberName = Parts[1];
-				return true;
-			}
-		}
-
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField,
-			FString::Printf(TEXT("Malformed member selector '%s'"), *RawMember));
-		return false;
+		return true;
 	}
 
 	// Bare member name without owner_class (e.g. self-context variable or function)

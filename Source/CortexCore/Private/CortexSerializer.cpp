@@ -2571,7 +2571,9 @@ bool FCortexSerializer::JsonToProperty(const TSharedPtr<FJsonValue>& JsonValue, 
 			return false;
 		}
 
-		if (!ObjectPath.IsEmpty())
+		// The Editor's text export writes None for a null reference; accept it like an empty path.
+		const bool bClearsReference = ObjectPath.IsEmpty() || ObjectPath.Equals(TEXT("None"), ESearchCase::CaseSensitive);
+		if (!bClearsReference)
 		{
 			// Fast path: object already loaded (engine CDOs, /Script/ objects).
 			UObject* FoundObject = StaticFindObject(UObject::StaticClass(), nullptr, *ObjectPath);
@@ -2582,20 +2584,39 @@ bool FCortexSerializer::JsonToProperty(const TSharedPtr<FJsonValue>& JsonValue, 
 				if (!FPackageName::IsValidLongPackageName(PackageName)
 					|| (!FindPackage(nullptr, *PackageName) && !FPackageName::DoesPackageExist(PackageName)))
 				{
-					OutWarnings.Add(FString::Printf(TEXT("Package not found for soft object '%s'"), *ObjectPath));
+					OutWarnings.Add(FString::Printf(
+						TEXT("Package not found for soft object '%s' (property '%s'); accepted values are a full object path, an empty string, JSON null, or \"None\""),
+						*ObjectPath, *Property->GetName()));
 					return false;
 				}
 			}
 		}
 
 		FSoftObjectPtr* SoftPtr = reinterpret_cast<FSoftObjectPtr*>(ValuePtr);
-		*SoftPtr = FSoftObjectPath(ObjectPath);
+		*SoftPtr = bClearsReference ? FSoftObjectPtr() : FSoftObjectPtr(FSoftObjectPath(ObjectPath));
 		return true;
 	}
 
 	// Object property — instanced sub-object path
 	if (const FObjectProperty* ObjProp = CastField<FObjectProperty>(Property))
 	{
+		// A null reference is JSON null, the empty string or the Editor's own text form "None"; the
+		// last one also clears an instanced reference instead of failing the string type check.
+		if (JsonValue->Type == EJson::String)
+		{
+			FString ClearedPath;
+			JsonValue->TryGetString(ClearedPath);
+			if (ClearedPath.IsEmpty() || ClearedPath.Equals(TEXT("None"), ESearchCase::CaseSensitive))
+			{
+				if (Property->HasAllPropertyFlags(CPF_InstancedReference))
+				{
+					RetireOwnedSubObject(ObjProp->GetObjectPropertyValue(ValuePtr), Outer);
+				}
+				ObjProp->SetObjectPropertyValue(ValuePtr, nullptr);
+				return true;
+			}
+		}
+
 		if (Property->HasAllPropertyFlags(CPF_InstancedReference) && JsonValue->Type == EJson::Object)
 		{
 			return JsonToInstancedSubObject(JsonValue, ObjProp, ValuePtr, Outer, OutWarnings);
@@ -2608,12 +2629,6 @@ bool FCortexSerializer::JsonToProperty(const TSharedPtr<FJsonValue>& JsonValue, 
 		{
 			AddJsonTypeMismatchWarning(OutWarnings, Property, TEXT("String"), JsonValue);
 			return false;
-		}
-
-		if (ObjectPath.IsEmpty())
-		{
-			ObjProp->SetObjectPropertyValue(ValuePtr, nullptr);
-			return true;
 		}
 
 		// Fast path: object already loaded (engine CDOs, /Script/ objects)
@@ -2630,7 +2645,9 @@ bool FCortexSerializer::JsonToProperty(const TSharedPtr<FJsonValue>& JsonValue, 
 		if (!FPackageName::IsValidLongPackageName(PkgName)
 			|| (!FindPackage(nullptr, *PkgName) && !FPackageName::DoesPackageExist(PkgName)))
 		{
-			OutWarnings.Add(FString::Printf(TEXT("Package not found for object '%s'"), *ObjectPath));
+			OutWarnings.Add(FString::Printf(
+				TEXT("Package not found for object '%s' (property '%s'); accepted values are a full object path, an empty string, JSON null, or \"None\""),
+				*ObjectPath, *Property->GetName()));
 			return false;
 		}
 

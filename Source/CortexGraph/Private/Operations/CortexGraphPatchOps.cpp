@@ -401,6 +401,37 @@ FString CanonicalObject(const TSharedPtr<FJsonObject>& Object)
 }
 
 /**
+ * The validation hash of every apply_patch shell: the normalized edit and the live graph fingerprint,
+ * never execution policy. compile, allow_noop and save change how an edit runs, not what it is, so a
+ * preview taken under one policy authorizes the same edit under another.
+ */
+FString ComputePatchValidationHash(const TSharedPtr<FJsonObject>& Normalized, const TSharedPtr<FJsonObject>& FingerprintBefore)
+{
+	TSharedPtr<FJsonObject> IntentObject = MakeShared<FJsonObject>();
+	for (const auto& Pair : Normalized->Values)
+	{
+		const FString Key = CortexEngineCompat::JsonKeyToString(Pair.Key);
+		if (Key == TEXT("compile") || Key == TEXT("allow_noop") || Key == TEXT("save"))
+		{
+			continue;
+		}
+		IntentObject->SetField(Key, Pair.Value);
+	}
+
+	FString Intent = TEXT("graph_patch_v1|");
+	Intent += CanonicalObject(IntentObject);
+	Intent += TEXT("|fingerprint=");
+	if (FingerprintBefore.IsValid())
+	{
+		Intent += FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
+	}
+	Intent += TEXT("|engine=UE5.8|schema=K2");
+	FTCHARToUTF8 Utf8(*Intent);
+	const FIoHash Digest = FIoHash::HashBuffer(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+	return LexToString(Digest);
+}
+
+/**
  * The identity a pin signature carries independently of its type: name, direction and the
  * reference/const/container flags. Used for a planned pin the engine still reports as `wildcard`,
  * where the plan has no type claim to compare and the engine's normalized type is not something the
@@ -1584,16 +1615,7 @@ bool FCortexGraphPatchOps::Preflight(
 				Normalized->SetObjectField(TEXT("migration"), OutPrepared.RetargetPlan);
 				OutPrepared.NormalizedRequest = Normalized;
 
-				FString RetargetIntent;
-				RetargetIntent += TEXT("graph_patch_v1|");
-				RetargetIntent += CanonicalObject(Normalized);
-				RetargetIntent += TEXT("|fingerprint=");
-				RetargetIntent += OutPrepared.FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
-				RetargetIntent += TEXT("|engine=UE5.8|schema=K2");
-				FTCHARToUTF8 RetargetUtf8(*RetargetIntent);
-				const FIoHash RetargetDigest = FIoHash::HashBuffer(
-					reinterpret_cast<const uint8*>(RetargetUtf8.Get()), RetargetUtf8.Length());
-				OutPrepared.ValidationHash = LexToString(RetargetDigest);
+				OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 				// Whether the request carried the reviewed sites is not part of the intent the hash binds: the preview that
 				// publishes the inventory and the apply that echoes it must agree on one hash.
 				OutPrepared.RetargetPlan->SetBoolField(TEXT("awaiting_approval"), RetargetPlan.bAwaitingApproval);
@@ -1605,7 +1627,7 @@ bool FCortexGraphPatchOps::Preflight(
 					if (ExpectedToken != OutPrepared.ValidationHash)
 					{
 						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match current preflight intent"));
+							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
 						return false;
 					}
 				}
@@ -1666,16 +1688,7 @@ bool FCortexGraphPatchOps::Preflight(
 				Normalized->SetObjectField(TEXT("migration"), OutPrepared.InterfacePlan);
 				OutPrepared.NormalizedRequest = Normalized;
 
-				FString InterfaceIntent;
-				InterfaceIntent += TEXT("graph_patch_v1|");
-				InterfaceIntent += CanonicalObject(Normalized);
-				InterfaceIntent += TEXT("|fingerprint=");
-				InterfaceIntent += OutPrepared.FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
-				InterfaceIntent += TEXT("|engine=UE5.8|schema=K2");
-				FTCHARToUTF8 InterfaceUtf8(*InterfaceIntent);
-				const FIoHash InterfaceDigest = FIoHash::HashBuffer(
-					reinterpret_cast<const uint8*>(InterfaceUtf8.Get()), InterfaceUtf8.Length());
-				OutPrepared.ValidationHash = LexToString(InterfaceDigest);
+				OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
 				if (!bDryRun)
 				{
@@ -1684,7 +1697,7 @@ bool FCortexGraphPatchOps::Preflight(
 					if (ExpectedToken != OutPrepared.ValidationHash)
 					{
 						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match current preflight intent"));
+							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
 						return false;
 					}
 				}
@@ -1742,16 +1755,7 @@ bool FCortexGraphPatchOps::Preflight(
 				Normalized->SetObjectField(TEXT("target"), NormalizedTarget);
 				OutPrepared.NormalizedRequest = Normalized;
 
-				FString CallOutputIntent;
-				CallOutputIntent += TEXT("graph_patch_v1|");
-				CallOutputIntent += CanonicalObject(Normalized);
-				CallOutputIntent += TEXT("|fingerprint=");
-				CallOutputIntent += OutPrepared.FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
-				CallOutputIntent += TEXT("|engine=UE5.8|schema=K2");
-				FTCHARToUTF8 CallOutputUtf8(*CallOutputIntent);
-				const FIoHash CallOutputDigest = FIoHash::HashBuffer(
-					reinterpret_cast<const uint8*>(CallOutputUtf8.Get()), CallOutputUtf8.Length());
-				OutPrepared.ValidationHash = LexToString(CallOutputDigest);
+				OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
 				if (!bDryRun)
 				{
@@ -1760,7 +1764,7 @@ bool FCortexGraphPatchOps::Preflight(
 					if (ExpectedToken != OutPrepared.ValidationHash)
 					{
 						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match current preflight intent"));
+							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
 						return false;
 					}
 				}
@@ -1809,16 +1813,7 @@ bool FCortexGraphPatchOps::Preflight(
 				Normalized->SetObjectField(TEXT("target"), NormalizedTarget);
 				OutPrepared.NormalizedRequest = Normalized;
 
-				FString RetirementIntent;
-				RetirementIntent += TEXT("graph_patch_v1|");
-				RetirementIntent += CanonicalObject(Normalized);
-				RetirementIntent += TEXT("|fingerprint=");
-				RetirementIntent += OutPrepared.FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
-				RetirementIntent += TEXT("|engine=UE5.8|schema=K2");
-				FTCHARToUTF8 RetirementUtf8(*RetirementIntent);
-				const FIoHash RetirementDigest = FIoHash::HashBuffer(
-					reinterpret_cast<const uint8*>(RetirementUtf8.Get()), RetirementUtf8.Length());
-				OutPrepared.ValidationHash = LexToString(RetirementDigest);
+				OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
 				if (!bDryRun)
 				{
@@ -1827,7 +1822,7 @@ bool FCortexGraphPatchOps::Preflight(
 					if (ExpectedToken != OutPrepared.ValidationHash)
 					{
 						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match current preflight intent"));
+							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
 						return false;
 					}
 				}
@@ -1886,16 +1881,7 @@ bool FCortexGraphPatchOps::Preflight(
 				Normalized->SetObjectField(TEXT("target"), NormalizedTarget);
 				OutPrepared.NormalizedRequest = Normalized;
 
-				FString PruneIntent;
-				PruneIntent += TEXT("graph_patch_v1|");
-				PruneIntent += CanonicalObject(Normalized);
-				PruneIntent += TEXT("|fingerprint=");
-				PruneIntent += OutPrepared.FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
-				PruneIntent += TEXT("|engine=UE5.8|schema=K2");
-				FTCHARToUTF8 PruneUtf8(*PruneIntent);
-				const FIoHash PruneDigest = FIoHash::HashBuffer(
-					reinterpret_cast<const uint8*>(PruneUtf8.Get()), PruneUtf8.Length());
-				OutPrepared.ValidationHash = LexToString(PruneDigest);
+				OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
 				if (!bDryRun)
 				{
@@ -1904,7 +1890,7 @@ bool FCortexGraphPatchOps::Preflight(
 					if (ExpectedToken != OutPrepared.ValidationHash)
 					{
 						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match current preflight intent"));
+							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
 						return false;
 					}
 				}
@@ -1964,16 +1950,7 @@ bool FCortexGraphPatchOps::Preflight(
 			Normalized->SetObjectField(TEXT("target"), NormalizedTarget);
 			OutPrepared.NormalizedRequest = Normalized;
 
-			FString TransferIntent;
-			TransferIntent += TEXT("graph_patch_v1|");
-			TransferIntent += CanonicalObject(Normalized);
-			TransferIntent += TEXT("|fingerprint=");
-			TransferIntent += OutPrepared.FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
-			TransferIntent += TEXT("|engine=UE5.8|schema=K2");
-			FTCHARToUTF8 TransferUtf8(*TransferIntent);
-			const FIoHash TransferDigest = FIoHash::HashBuffer(
-				reinterpret_cast<const uint8*>(TransferUtf8.Get()), TransferUtf8.Length());
-			OutPrepared.ValidationHash = LexToString(TransferDigest);
+			OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
 			if (!bDryRun)
 			{
@@ -1982,7 +1959,7 @@ bool FCortexGraphPatchOps::Preflight(
 				if (ExpectedToken != OutPrepared.ValidationHash)
 				{
 					OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-						TEXT("expected_validation_hash does not match current preflight intent"));
+						TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
 					return false;
 				}
 			}
@@ -2082,16 +2059,7 @@ bool FCortexGraphPatchOps::Preflight(
 		OutPrepared.bChanged = !OutPrepared.bFullyReused;
 		OutPrepared.bReplayedWithAbsentSource = MigrationPlan.bReplayedWithAbsentSource;
 
-		FString MigrationIntent;
-		MigrationIntent += TEXT("graph_patch_v1|");
-		MigrationIntent += CanonicalObject(Normalized);
-		MigrationIntent += TEXT("|fingerprint=");
-		MigrationIntent += OutPrepared.FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
-		MigrationIntent += TEXT("|engine=UE5.8|schema=K2");
-		FTCHARToUTF8 MigrationUtf8(*MigrationIntent);
-		const FIoHash MigrationDigest = FIoHash::HashBuffer(
-			reinterpret_cast<const uint8*>(MigrationUtf8.Get()), MigrationUtf8.Length());
-		OutPrepared.ValidationHash = LexToString(MigrationDigest);
+		OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
 		if (!bDryRun)
 		{
@@ -2100,7 +2068,7 @@ bool FCortexGraphPatchOps::Preflight(
 			if (ExpectedToken != OutPrepared.ValidationHash)
 			{
 				OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-					TEXT("expected_validation_hash does not match current preflight intent"));
+					TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
 				return false;
 			}
 		}
@@ -2973,15 +2941,7 @@ bool FCortexGraphPatchOps::Preflight(
 		return false;
 	}
 
-	FString Intent;
-	Intent += TEXT("graph_patch_v1|");
-	Intent += CanonicalObject(Normalized);
-	Intent += TEXT("|fingerprint=");
-	Intent += OutPrepared.FingerprintBefore->GetStringField(TEXT("graph_authoring_hash"));
-	Intent += TEXT("|engine=UE5.8|schema=K2");
-	FTCHARToUTF8 Utf8(*Intent);
-	const FIoHash Digest = FIoHash::HashBuffer(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
-	OutPrepared.ValidationHash = LexToString(Digest);
+	OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
 	if (!bDryRun)
 	{
@@ -2989,7 +2949,7 @@ bool FCortexGraphPatchOps::Preflight(
 		Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
 		if (ExpectedToken != OutPrepared.ValidationHash)
 		{
-			OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition, TEXT("expected_validation_hash does not match current preflight intent"));
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition, TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
 			return false;
 		}
 	}
