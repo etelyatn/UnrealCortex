@@ -21,6 +21,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "Layout/Children.h"
+#include "Materials/MaterialInstance.h"
 #include "Misc/DateTime.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -514,6 +515,34 @@ FString ResourcePath(const FSlateBrush& Brush)
     return Resource ? Resource->GetPathName() : FString();
 }
 
+/**
+ * Parameter values overridden on the brush resource when it is a material instance (a MaterialInstanceConstant
+ * asset or a transient MaterialInstanceDynamic): scalar values as numbers, vectors as {r, g, b, a}. Inherited
+ * defaults are not listed. False when the resource is not a material instance.
+ */
+bool BuildBrushParametersJson(const FSlateBrush& Brush, TSharedPtr<FJsonObject>& OutParameters)
+{
+    const UMaterialInstance* Instance = Cast<UMaterialInstance>(Brush.GetResourceObject());
+    if (Instance == nullptr)
+    {
+        return false;
+    }
+    TSharedPtr<FJsonObject> Scalar = MakeShared<FJsonObject>();
+    for (const FScalarParameterValue& Parameter : Instance->ScalarParameterValues)
+    {
+        Scalar->SetNumberField(Parameter.ParameterInfo.Name.ToString(), Parameter.ParameterValue);
+    }
+    TSharedPtr<FJsonObject> Vector = MakeShared<FJsonObject>();
+    for (const FVectorParameterValue& Parameter : Instance->VectorParameterValues)
+    {
+        Vector->SetObjectField(Parameter.ParameterInfo.Name.ToString(), ColorJson(Parameter.ParameterValue));
+    }
+    OutParameters = MakeShared<FJsonObject>();
+    OutParameters->SetObjectField(TEXT("scalar"), Scalar);
+    OutParameters->SetObjectField(TEXT("vector"), Vector);
+    return true;
+}
+
 void AddFontAndColor(const TSharedPtr<FJsonObject>& Style, const FSlateFontInfo& Font, const FSlateColor& Color)
 {
     const UObject* FontObject = Font.FontObject.Get();
@@ -547,6 +576,11 @@ bool BuildStyleJson(const UWidget* Widget, TSharedPtr<FJsonObject>& OutStyle)
         Size->SetNumberField(TEXT("x"), Brush.ImageSize.X);
         Size->SetNumberField(TEXT("y"), Brush.ImageSize.Y);
         Style->SetStringField(TEXT("brush_resource"), ResourcePath(Brush));
+        TSharedPtr<FJsonObject> BrushParameters;
+        if (BuildBrushParametersJson(Brush, BrushParameters))
+        {
+            Style->SetObjectField(TEXT("brush_parameters"), BrushParameters);
+        }
         Style->SetObjectField(TEXT("image_size"), Size);
         Style->SetObjectField(TEXT("tint"), ColorJson(Image->GetColorAndOpacity()));
     }
@@ -560,6 +594,11 @@ bool BuildStyleJson(const UWidget* Widget, TSharedPtr<FJsonObject>& OutStyle)
     else if (const UBorder* Border = Cast<UBorder>(Widget))
     {
         Style->SetStringField(TEXT("brush_resource"), ResourcePath(Border->Background));
+        TSharedPtr<FJsonObject> BrushParameters;
+        if (BuildBrushParametersJson(Border->Background, BrushParameters))
+        {
+            Style->SetObjectField(TEXT("brush_parameters"), BrushParameters);
+        }
     }
     else
     {

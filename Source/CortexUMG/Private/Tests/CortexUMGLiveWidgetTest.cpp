@@ -28,8 +28,14 @@
 #include "Slate/SceneViewport.h"
 #include "Widgets/SWidget.h"
 #include "Components/PanelWidget.h"
+#include "Components/Border.h"
+#include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Blueprint/WidgetTree.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/PackageName.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace
 {
@@ -672,6 +678,158 @@ bool FCortexUMGLiveWidgetsDiffReportsChangedTextTest::RunTest(const FString& Par
 			Test.TestEqual(TEXT("difference key"), Difference->GetStringField(TEXT("key")), FString(TEXT("[0].widgets.Title.text")));
 			Test.TestEqual(TEXT("difference before"), Difference->GetStringField(TEXT("before")), FString(TEXT("Hello")));
 			Test.TestEqual(TEXT("difference after"), Difference->GetStringField(TEXT("after")), FString(TEXT("Bye")));
+		}
+	});
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveWidgetsMaterialBrushParametersTest,
+	"Cortex.UMG.LiveWidgets.MaterialBrushParameters",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** #294: a brush resource that is a material instance reports its overridden scalar and vector parameters. */
+bool FCortexUMGLiveWidgetsMaterialBrushParametersTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	RunInPIE(this, [](FAutomationTestBase& Test, FLiveWidgetTestState& State)
+	{
+		UUserWidget* Widget = SpawnLiveWidget(Test, State, UCortexUMGLiveMaterialTestWidget::StaticClass(), true);
+		if (Widget == nullptr || Widget->WidgetTree == nullptr)
+		{
+			Test.AddError(TEXT("Fixture widget or its widget tree is missing"));
+			return;
+		}
+		UImage* Icon = Cast<UImage>(Widget->WidgetTree->FindWidget(TEXT("Icon")));
+		UBorder* Bar = Cast<UBorder>(Widget->WidgetTree->FindWidget(TEXT("Bar")));
+		if (!Test.TestTrue(TEXT("fixture Icon is present"), Icon != nullptr)
+			|| !Test.TestTrue(TEXT("fixture Bar is present"), Bar != nullptr))
+		{
+			return;
+		}
+
+		const TCHAR* MaterialPackage = TEXT("/Game/Materials/MI_PulsatingBlue");
+		if (!Test.TestTrue(TEXT("material fixture package exists"), FPackageName::DoesPackageExist(MaterialPackage)))
+		{
+			return;
+		}
+		UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/MI_PulsatingBlue.MI_PulsatingBlue"));
+		if (!Test.TestTrue(TEXT("material fixture loads"), BaseMaterial != nullptr))
+		{
+			return;
+		}
+
+		UMaterialInstanceDynamic* IconMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, Widget);
+		UMaterialInstanceDynamic* BarMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, Widget);
+		if (!Test.TestTrue(TEXT("Icon material instance"), IconMaterial != nullptr)
+			|| !Test.TestTrue(TEXT("Bar material instance"), BarMaterial != nullptr))
+		{
+			return;
+		}
+		IconMaterial->SetScalarParameterValue(TEXT("Progress"), 0.42f);
+		IconMaterial->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.0f, 0.5f, 0.25f, 1.0f));
+		BarMaterial->SetScalarParameterValue(TEXT("Progress"), 0.25f);
+		Icon->SetBrushResourceObject(IconMaterial);
+		FSlateBrush BarBrush;
+		BarBrush.SetResourceObject(BarMaterial);
+		Bar->SetBrush(BarBrush);
+
+		TSharedPtr<FJsonObject> GetParams = MakeClassParams(TEXT("CortexUMGLiveMaterialTestWidget"));
+		GetParams->SetArrayField(TEXT("widgets"), {
+			MakeShared<FJsonValueString>(TEXT("Icon")),
+			MakeShared<FJsonValueString>(TEXT("Bar"))});
+		const FCortexCommandResult Get = RunUMG(TEXT("umg.get_live_widgets"), GetParams);
+		if (!ExpectSuccess(Test, TEXT("get_live_widgets with material brushes"), Get))
+		{
+			return;
+		}
+		const TSharedPtr<FJsonObject> Instance = InstanceAt(Get, 0);
+		if (!Test.TestTrue(TEXT("instance 0 present"), Instance.IsValid()))
+		{
+			return;
+		}
+
+		const TSharedPtr<FJsonObject> IconStyle = SubObject(ChildWidget(Instance, TEXT("Icon")), TEXT("style"));
+		const TSharedPtr<FJsonObject> BarStyle = SubObject(ChildWidget(Instance, TEXT("Bar")), TEXT("style"));
+		if (!Test.TestTrue(TEXT("Icon style present"), IconStyle.IsValid())
+			|| !Test.TestTrue(TEXT("Bar style present"), BarStyle.IsValid()))
+		{
+			return;
+		}
+		Test.TestEqual(TEXT("Icon brush_resource is the material instance"), IconStyle->GetStringField(TEXT("brush_resource")), IconMaterial->GetPathName());
+		Test.TestEqual(TEXT("Bar brush_resource is the material instance"), BarStyle->GetStringField(TEXT("brush_resource")), BarMaterial->GetPathName());
+
+		const TSharedPtr<FJsonObject> IconParameters = SubObject(IconStyle, TEXT("brush_parameters"));
+		const TSharedPtr<FJsonObject> BarParameters = SubObject(BarStyle, TEXT("brush_parameters"));
+		if (!Test.TestTrue(TEXT("Icon brush_parameters present"), IconParameters.IsValid())
+			|| !Test.TestTrue(TEXT("Bar brush_parameters present"), BarParameters.IsValid()))
+		{
+			return;
+		}
+
+		const TSharedPtr<FJsonObject> IconScalar = SubObject(IconParameters, TEXT("scalar"));
+		double IconProgress = 0.0;
+		if (Test.TestTrue(TEXT("Icon scalar parameters present"), IconScalar.IsValid())
+			&& Test.TestTrue(TEXT("Icon Progress reported"), IconScalar->TryGetNumberField(TEXT("Progress"), IconProgress)))
+		{
+			Test.TestEqual(TEXT("Icon Progress value"), static_cast<float>(IconProgress), 0.42f);
+		}
+		const TSharedPtr<FJsonObject> BarScalar = SubObject(BarParameters, TEXT("scalar"));
+		double BarProgress = 0.0;
+		if (Test.TestTrue(TEXT("Bar scalar parameters present"), BarScalar.IsValid())
+			&& Test.TestTrue(TEXT("Bar Progress reported"), BarScalar->TryGetNumberField(TEXT("Progress"), BarProgress)))
+		{
+			Test.TestEqual(TEXT("Bar Progress value"), static_cast<float>(BarProgress), 0.25f);
+		}
+
+		const TSharedPtr<FJsonObject> IconTint = SubObject(SubObject(IconParameters, TEXT("vector")), TEXT("Tint"));
+		if (Test.TestTrue(TEXT("Icon vector parameter Tint reported"), IconTint.IsValid()))
+		{
+			Test.TestEqual(TEXT("Icon Tint r"), static_cast<float>(IconTint->GetNumberField(TEXT("r"))), 1.0f);
+			Test.TestEqual(TEXT("Icon Tint g"), static_cast<float>(IconTint->GetNumberField(TEXT("g"))), 0.5f);
+			Test.TestEqual(TEXT("Icon Tint b"), static_cast<float>(IconTint->GetNumberField(TEXT("b"))), 0.25f);
+			Test.TestEqual(TEXT("Icon Tint a"), static_cast<float>(IconTint->GetNumberField(TEXT("a"))), 1.0f);
+		}
+
+		// The snapshot/diff pair must see the parameter change without any Python-side comparison.
+		const FString Label = NewLabel(TEXT("cortex_material_parameters"));
+		State.Labels.Add(Label);
+		TSharedPtr<FJsonObject> SnapshotParams = MakeSnapshotParams(Label, TEXT("CortexUMGLiveMaterialTestWidget"));
+		SnapshotParams->SetArrayField(TEXT("widgets"), {
+			MakeShared<FJsonValueString>(TEXT("Icon")),
+			MakeShared<FJsonValueString>(TEXT("Bar"))});
+		if (!ExpectSuccess(Test, TEXT("snapshot_live_widgets with material brushes"),
+			RunUMG(TEXT("umg.snapshot_live_widgets"), SnapshotParams)))
+		{
+			return;
+		}
+
+		IconMaterial->SetScalarParameterValue(TEXT("Progress"), 0.75f);
+
+		const FCortexCommandResult Diff = RunUMG(TEXT("umg.diff_live_widgets"), MakeLabelParams(Label));
+		if (!ExpectSuccess(Test, TEXT("diff_live_widgets with material brushes"), Diff))
+		{
+			return;
+		}
+		Test.TestEqual(TEXT("exactly one differing entry"), static_cast<int32>(Diff.Data->GetNumberField(TEXT("differing_entries"))), 1);
+		Test.TestFalse(TEXT("a changed material parameter is not identical"), Diff.Data->GetBoolField(TEXT("identical")));
+		Test.TestTrue(TEXT("both readbacks are complete"), Diff.Data->GetBoolField(TEXT("complete")));
+
+		const TArray<TSharedPtr<FJsonValue>>* Differences = nullptr;
+		if (Test.TestTrue(TEXT("differences array"), Diff.Data->TryGetArrayField(TEXT("differences"), Differences) && Differences != nullptr)
+			&& Test.TestEqual(TEXT("one difference listed"), Differences->Num(), 1))
+		{
+			const TSharedPtr<FJsonObject> Difference = (*Differences)[0]->AsObject();
+			Test.TestEqual(TEXT("difference key"), Difference->GetStringField(TEXT("key")),
+				FString(TEXT("[0].widgets.Icon.style.brush_parameters.scalar.Progress")));
+			double Before = 0.0;
+			double After = 0.0;
+			if (Test.TestTrue(TEXT("difference carries the old scalar"), Difference->TryGetNumberField(TEXT("before"), Before))
+				&& Test.TestTrue(TEXT("difference carries the new scalar"), Difference->TryGetNumberField(TEXT("after"), After)))
+			{
+				Test.TestEqual(TEXT("difference before"), static_cast<float>(Before), 0.42f);
+				Test.TestEqual(TEXT("difference after"), static_cast<float>(After), 0.75f);
+			}
 		}
 	});
 	return true;
