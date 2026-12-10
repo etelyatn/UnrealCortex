@@ -11,6 +11,8 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
+#include "EdGraphSchema_K2.h"
+#include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
@@ -422,6 +424,95 @@ bool FCortexBPDiscoveryMetadataOnlyTest::RunTest(const FString& Parameters)
 			}
 		}
 	}
+
+	BP->MarkAsGarbage();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPDiscoveryEditableOnTemplateTest,
+	"Cortex.Blueprint.Discovery.Defaults.EditableOnTemplateListed",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPDiscoveryEditableOnTemplateTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	UBlueprint* BP = CreateDiscoveryBlueprint(TEXT("BP_DiscoveryEditableOnTemplate"));
+	if (!TestNotNull(TEXT("Blueprint created"), BP))
+	{
+		return false;
+	}
+
+	// A Blueprint variable marked "not editable on instances" is still a class default. Discovery used to filter
+	// it out silently while claiming a complete population, hiding it from migration inventories.
+	FEdGraphPinType BoolPin;
+	BoolPin.PinCategory = UEdGraphSchema_K2::PC_Boolean;
+	if (!TestTrue(TEXT("template-only variable added"),
+			FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("TemplateOnly"), BoolPin))
+		|| !TestTrue(TEXT("ordinary variable added"),
+			FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("OrdinaryFlag"), BoolPin)))
+	{
+		return false;
+	}
+	for (FBPVariableDescription& Variable : BP->NewVariables)
+	{
+		if (Variable.VarName == FName(TEXT("TemplateOnly")))
+		{
+			Variable.PropertyFlags |= CPF_DisableEditOnTemplate;
+		}
+	}
+	FKismetEditorUtilities::CompileBlueprint(BP);
+
+	const FProperty* TemplateProperty = FindFProperty<FProperty>(BP->GeneratedClass, TEXT("TemplateOnly"));
+	if (!TestNotNull(TEXT("the generated class declares the template-only property"), TemplateProperty)
+		|| !TestTrue(TEXT("the fixture property carries DisableEditOnTemplate"),
+			TemplateProperty->HasAnyPropertyFlags(CPF_DisableEditOnTemplate)))
+	{
+		return false;
+	}
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), BP->GetPathName());
+	Params->SetBoolField(TEXT("include_values"), true);
+	const FCortexCommandResult Result = FCortexBPClassDefaultsOps::GetClassDefaults(Params);
+	if (!TestTrue(TEXT("get_class_defaults succeeds"), Result.bSuccess) || !Result.Data.IsValid())
+	{
+		return false;
+	}
+
+	const TSharedPtr<FJsonObject>* Properties = nullptr;
+	if (!TestTrue(TEXT("discovery exposes properties"),
+		Result.Data->TryGetObjectField(TEXT("properties"), Properties) && Properties != nullptr))
+	{
+		return false;
+	}
+
+	const TSharedPtr<FJsonObject>* TemplateEntry = nullptr;
+	if (TestTrue(TEXT("the template-only property is listed"),
+		(*Properties)->TryGetObjectField(TEXT("TemplateOnly"), TemplateEntry) && TemplateEntry != nullptr))
+	{
+		bool bEditableOnTemplate = true;
+		TestTrue(TEXT("the entry declares editable_on_template"),
+			(*TemplateEntry)->TryGetBoolField(TEXT("editable_on_template"), bEditableOnTemplate));
+		TestFalse(TEXT("the template-only property is flagged editable_on_template=false"), bEditableOnTemplate);
+		TestTrue(TEXT("its value is readable when values are requested"), (*TemplateEntry)->HasField(TEXT("value")));
+	}
+
+	const TSharedPtr<FJsonObject>* OrdinaryEntry = nullptr;
+	if (TestTrue(TEXT("the ordinary property is listed"),
+		(*Properties)->TryGetObjectField(TEXT("OrdinaryFlag"), OrdinaryEntry) && OrdinaryEntry != nullptr))
+	{
+		bool bEditableOnTemplate = false;
+		TestTrue(TEXT("the ordinary entry declares editable_on_template"),
+			(*OrdinaryEntry)->TryGetBoolField(TEXT("editable_on_template"), bEditableOnTemplate));
+		TestTrue(TEXT("the ordinary property is flagged editable_on_template=true"), bEditableOnTemplate);
+	}
+
+	double TotalProperties = -1.0;
+	TestTrue(TEXT("discovery declares its population"),
+		Result.Data->TryGetNumberField(TEXT("total_properties"), TotalProperties));
+	TestEqual(TEXT("the complete value read returns the whole population"),
+		static_cast<int32>(TotalProperties), (*Properties)->Values.Num());
 
 	BP->MarkAsGarbage();
 	return true;

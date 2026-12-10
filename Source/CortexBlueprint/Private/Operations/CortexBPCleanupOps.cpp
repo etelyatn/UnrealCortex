@@ -6,6 +6,7 @@
 #include "Operations/CortexBPReparentOps.h"
 #include "Operations/CortexBPSaveGameGuard.h"
 #include "Operations/CortexBPCommandParams.h"
+#include "Operations/CortexBPDirtyPackageReport.h"
 #include "Operations/CortexBPSCSDiagnostics.h"
 #include "CortexBlueprintModule.h"
 #include "CortexCommandRouter.h"
@@ -1532,6 +1533,9 @@ FCortexCommandResult FCortexBPCleanupOps::RecompileDependents(const TSharedPtr<F
 		}
 	}
 
+	// The dependents are compiled with SkipSave, so their packages stay dirty. Snapshot before the transaction
+	// and publish exactly the packages that became dirty; a package already dirty is not attributed to this run.
+	const FCortexBPDirtyPackageReport DirtyPackages;
 	FScopedTransaction Transaction(FText::FromString(
 		FString::Printf(TEXT("Cortex: Recompile Dependents of %s"), *TargetBlueprint->GetName())
 	));
@@ -1587,6 +1591,7 @@ FCortexCommandResult FCortexBPCleanupOps::RecompileDependents(const TSharedPtr<F
 	Data->SetNumberField(TEXT("dependent_count"), DependentBlueprints.Num());
 	Data->SetNumberField(TEXT("recompiled_count"), SuccessCount);
 	Data->SetArrayField(TEXT("results"), ResultsArray);
+	Data->SetArrayField(TEXT("dirty_packages"), CleanupJsonStrings(DirtyPackages.GetNewlyDirtyPackageNames()));
 
 	// Honest failure: a dependent that did not compile fails the command instead of a
 	// success envelope with an all-error results array (issue #224).
@@ -1596,6 +1601,7 @@ FCortexCommandResult FCortexBPCleanupOps::RecompileDependents(const TSharedPtr<F
 		Details->SetNumberField(TEXT("dependent_count"), DependentBlueprints.Num());
 		Details->SetNumberField(TEXT("recompiled_count"), SuccessCount);
 		Details->SetArrayField(TEXT("results"), ResultsArray);
+		Details->SetArrayField(TEXT("dirty_packages"), CleanupJsonStrings(DirtyPackages.GetNewlyDirtyPackageNames()));
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::CompileFailed,
 			FString::Printf(

@@ -315,9 +315,22 @@ FCortexCommandResult FCortexLevelLifecycleOps::OpenLevel(const TSharedPtr<FJsonO
 	}
 
 	FString Path;
-	if (!Params->TryGetStringField(TEXT("path"), Path) || Path.IsEmpty())
+	FString AssetPathAlias;
+	Params->TryGetStringField(TEXT("path"), Path);
+	Params->TryGetStringField(TEXT("asset_path"), AssetPathAlias);
+	if (!Path.IsEmpty() && !AssetPathAlias.IsEmpty() && Path != AssetPathAlias)
 	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required parameter: path"));
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("'path' and its alias 'asset_path' name different levels; pass only one"));
+	}
+	if (Path.IsEmpty())
+	{
+		Path = AssetPathAlias;
+	}
+	if (Path.IsEmpty())
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("Missing required parameter: path (or its alias asset_path)"));
 	}
 
 	FString ValidationError;

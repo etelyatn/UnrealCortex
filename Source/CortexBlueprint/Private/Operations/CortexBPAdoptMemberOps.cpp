@@ -22,6 +22,7 @@
 #include "Misc/SecureHash.h"
 #include "Operations/CortexBPAssetOps.h"
 #include "Operations/CortexBPCommandParams.h"
+#include "Operations/CortexBPDirtyPackageReport.h"
 #include "Operations/CortexBPGuardedRun.h"
 #include "Operations/CortexBPMigrationGuard.h"
 #include "Operations/CortexBPSCSSupport.h"
@@ -1600,6 +1601,9 @@ namespace
 			return bRestored;
 		};
 
+		// The compile and reinstancing can dirty placed-instance and map packages even when no carried value
+		// changed; report exactly the packages that became dirty so the caller can discard them deliberately.
+		const FCortexBPDirtyPackageReport DirtyPackages;
 		FCortexCommandResult Result = FCortexBPGuardedRun::Execute(Spec);
 		if (!Result.bSuccess)
 		{
@@ -1610,6 +1614,9 @@ namespace
 			FString Readback;
 			const bool bAdopted = Result.ErrorDetails->TryGetStringField(TEXT("readback_status"), Readback) && Readback == TEXT("matched");
 			Result.ErrorDetails->SetBoolField(TEXT("adopted"), bAdopted);
+			// A failed apply can still have dirtied packages (a failed persistence after a verified readback,
+			// or recovery compiles); the caller must be able to discard them deliberately too.
+			Result.ErrorDetails->SetArrayField(TEXT("dirty_packages"), ToJsonStrings(DirtyPackages.GetNewlyDirtyPackageNames()));
 			Plan->AppendTo(Result.ErrorDetails.ToSharedRef());
 			return Result;
 		}
@@ -1642,6 +1649,7 @@ namespace
 			Warnings.Append(Mapping.Warnings);
 		}
 		Data->SetArrayField(TEXT("warnings"), ToJsonStrings(Warnings));
+		Data->SetArrayField(TEXT("dirty_packages"), ToJsonStrings(DirtyPackages.GetNewlyDirtyPackageNames()));
 
 		UE_LOG(LogCortexBlueprint, Log, TEXT("Adopted %d native member(s) in %s"), Plan->Mappings.Num(), *AssetPath);
 		return Result;

@@ -354,6 +354,8 @@ bool FCortexBPAdoptMemberEngineAlreadyAdoptedTest::RunTest(const FString& Parame
 		TestEqual(TEXT("Refusal code"), Refused.ErrorCode, CortexErrorCodes::InvalidOperation);
 		TestTrue(TEXT("Nothing was adopted"), HasVariable(Fixture.Blueprint, TEXT("bPowerOn")) == false);
 	}
+	// Establish a clean baseline so the response's newly-dirtied list is attributable to the adoption.
+	Fixture.Blueprint->GetOutermost()->SetDirtyFlag(false);
 	const FCortexCommandResult Result = FCortexBPAdoptMemberOps::Execute(AdoptParams(Fixture.Blueprint, {PowerMapping}));
 	if (!Result.bSuccess)
 	{
@@ -365,6 +367,25 @@ bool FCortexBPAdoptMemberEngineAlreadyAdoptedTest::RunTest(const FString& Parame
 		const TSharedPtr<FJsonObject> Power = FindMapping(Result, TEXT("bPowerOn"));
 		TestEqual(TEXT("state"), StringOf(Power, TEXT("state")), FString(TEXT("engine_already_adopted")));
 		TestFalse(TEXT("No variable removal is reported for an already adopted member"), FindDifference(Result.Data, TEXT("variables"), TEXT("bPowerOn")).IsValid());
+
+		// The compile and reinstancing dirtied packages even though no carried value changed. The response must
+		// name them so the caller can discard them deliberately instead of leaving them for shutdown.
+		const TArray<TSharedPtr<FJsonValue>>* DirtyPackages = nullptr;
+		if (TestTrue(TEXT("adoption reports the packages it dirtied"),
+			Result.Data->TryGetArrayField(TEXT("dirty_packages"), DirtyPackages) && DirtyPackages != nullptr))
+		{
+			TArray<FString> DirtyNames;
+			for (const TSharedPtr<FJsonValue>& Value : *DirtyPackages)
+			{
+				if (Value.IsValid())
+				{
+					DirtyNames.Add(Value->AsString());
+				}
+			}
+			TestTrue(FString::Printf(TEXT("the adopted Blueprint package is reported dirty (listed: %s)"),
+				*FString::Join(DirtyNames, TEXT(", "))),
+				DirtyNames.Contains(Fixture.Blueprint->GetOutermost()->GetName()));
+		}
 	}
 	TestTrue(TEXT("No node was destroyed"), NodesBefore.Includes(NodeGuids(Fixture.Blueprint)) && NodeGuids(Fixture.Blueprint).Num() == NodesBefore.Num());
 	int32 Count = 0;
@@ -395,6 +416,8 @@ bool FCortexBPAdoptMemberEngineAlreadyAdoptedTest::RunTest(const FString& Parame
 		TestFalse(TEXT("A diverging CDO fails"), Failed.bSuccess);
 		TestEqual(TEXT("READBACK_MISMATCH"), Failed.ErrorCode, CortexErrorCodes::ReadbackMismatch);
 		TestEqual(TEXT("rollback restored"), StringOf(Failed.ErrorDetails, TEXT("rollback_status")), FString(TEXT("restored")));
+		TestTrue(TEXT("a failed apply reports the packages it dirtied"),
+			Failed.ErrorDetails.IsValid() && Failed.ErrorDetails->HasField(TEXT("dirty_packages")));
 		TestTrue(TEXT("Snapshot equal after the rollback"), SnapshotsEqual(Second.Blueprint, SnapshotBefore));
 		Discard(Second.Blueprint);
 	}

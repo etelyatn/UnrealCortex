@@ -129,11 +129,36 @@ bool FCortexBPRecompileDependentsTest::RunTest(const FString& Parameters)
 
 	FKismetEditorUtilities::CompileBlueprint(ChildBP);
 
+	// A clean baseline: the dependent compile below is what dirties these packages.
+	ParentBP->GetOutermost()->SetDirtyFlag(false);
+	ChildBP->GetOutermost()->SetDirtyFlag(false);
+
 	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 	Params->SetStringField(TEXT("asset_path"), ParentBP->GetPathName());
 	const FCortexCommandResult Result = FCortexBPCleanupOps::RecompileDependents(Params);
 	TestTrue(TEXT("recompile_dependents succeeded"), Result.bSuccess);
 	TestTrue(TEXT("Child blueprint up to date"), ChildBP->Status == BS_UpToDate || ChildBP->Status == BS_UpToDateWithWarnings);
+
+	if (Result.bSuccess && Result.Data.IsValid())
+	{
+		// The dependents are compiled with SkipSave, so their packages stay dirty. The response names them.
+		const TArray<TSharedPtr<FJsonValue>>* DirtyPackages = nullptr;
+		if (TestTrue(TEXT("recompile_dependents reports the packages it dirtied"),
+			Result.Data->TryGetArrayField(TEXT("dirty_packages"), DirtyPackages) && DirtyPackages != nullptr))
+		{
+			TArray<FString> DirtyNames;
+			for (const TSharedPtr<FJsonValue>& Value : *DirtyPackages)
+			{
+				if (Value.IsValid())
+				{
+					DirtyNames.Add(Value->AsString());
+				}
+			}
+			TestTrue(FString::Printf(TEXT("the recompiled dependent package is reported dirty (listed: %s)"),
+				*FString::Join(DirtyNames, TEXT(", "))),
+				DirtyNames.Contains(ChildBP->GetOutermost()->GetName()));
+		}
+	}
 
 	ChildBP->MarkAsGarbage();
 	ParentBP->MarkAsGarbage();

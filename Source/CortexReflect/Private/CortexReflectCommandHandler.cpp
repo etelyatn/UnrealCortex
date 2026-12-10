@@ -126,7 +126,7 @@ TArray<FCortexCommandInfo> ReflectCommandInfos()
 			.Optional(TEXT("depth"), TEXT("number"), TEXT("Inheritance depth to search"))
 			.Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum overrides to return"))
 			.Optional(TEXT("path_prefixes"), TEXT("array"), TEXT("Interface classes only: mounted content folders searched for implementing Blueprints (default /Game)")),
-		FCortexCommandInfo{ TEXT("find_usages"), TEXT("Find cross-references to a symbol") }
+		FCortexCommandInfo{ TEXT("find_usages"), TEXT("Find cross-references to a symbol. Variable and function references are matched by the member's resolved owning class, never by name alone; Property Access paths in Animation Blueprints are resolved and reported as call/read references with their path") }
 			.Required(TEXT("symbol"), TEXT("string"), TEXT("Symbol name to search for"))
 			.Required(TEXT("class_name"), TEXT("string"), TEXT("Owning class whose symbol is searched"))
 			.Optional(TEXT("scope"), TEXT("string"), TEXT("Search scope"))
