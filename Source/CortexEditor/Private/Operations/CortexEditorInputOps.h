@@ -13,9 +13,15 @@ public:
 	static FCortexCommandResult InjectKey(
 		TSharedPtr<FCortexEditorPIEState> PIEState,
 		const TSharedPtr<FJsonObject>& Params);
+	/**
+	 * bSequenceStep answers a click after its press instead of waiting for the release: only
+	 * inject_input_sequence passes it, because that caller owns the step timing and reports its own outcome.
+	 */
 	static FCortexCommandResult InjectMouse(
-		const FCortexEditorPIEState& PIEState,
-		const TSharedPtr<FJsonObject>& Params);
+		TSharedPtr<FCortexEditorPIEState> PIEState,
+		const TSharedPtr<FJsonObject>& Params,
+		FDeferredResponseCallback DeferredCallback = nullptr,
+		bool bSequenceStep = false);
 	static FCortexCommandResult InjectInputAction(
 		TSharedPtr<FCortexEditorPIEState> PIEState,
 		const TSharedPtr<FJsonObject>& Params);

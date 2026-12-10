@@ -10,7 +10,12 @@ class UEdGraphNode;
 class FCortexEditorViewportOps
 {
 public:
-	static FCortexCommandResult GetViewportInfo();
+	/**
+	 * editor.get_viewport_info: reports the viewport a caller is looking at. target auto (default) follows the running
+	 * PIE session exactly like capture_screenshot source=auto; editor reads the level editor viewport; pie is refused
+	 * without a running session. The reply names the source and, for PIE, the client-area origin in screen space.
+	 */
+	static FCortexCommandResult GetViewportInfo(const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult CaptureScreenshot(const TSharedPtr<FJsonObject>& Params);
 	/**
 	 * editor.capture_editor_panel: renders an Editor panel to a PNG through Slate (FSlateApplication::TakeScreenshot),

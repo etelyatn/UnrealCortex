@@ -469,9 +469,9 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
                 (Escape, F8, F10, pause/step) instead of refusing it. Default false.
 
         Returns:
-            Includes `dispatched` from Slate event handling. For `action="tap"`,
-            `dispatched` reflects whether the press event was consumed by a widget.
-            `false` means the event was dispatched but not handled.
+            `press_handled` for "press" and "tap" (`release_handled` only for "release"):
+            whether Slate handled the dispatched event. `false` means the event was
+            dispatched but not handled. A "tap" release lands later and is not reported.
         """
         try:
             response = connection.send_command(

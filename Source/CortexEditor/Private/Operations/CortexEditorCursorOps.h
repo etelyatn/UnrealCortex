@@ -49,6 +49,17 @@ public:
 	 */
 	static bool TryPlaceCursorAtScreenPosition(const FVector2D& ScreenPosition, FVector2D& OutPlacedPosition);
 
+	/**
+	 * Slate screen position of a PIE viewport pixel — the pixels `capture_screenshot` returns — using the inverse of
+	 * the conversion TryPlaceCursorAtScreenPosition applies (pixel -> viewport-local -> absolute, DPI scale included).
+	 * False without a running PIE session, before the viewport is laid out, or when the pixel is outside it.
+	 * Writes the viewport's pixel size into OutViewportSize when it can be resolved.
+	 */
+	static bool TryViewportPixelToScreenPosition(
+		const FVector2D& ViewportPixel,
+		FVector2D& OutScreenPosition,
+		FIntPoint* OutViewportSize = nullptr);
+
 	/** Inspects OS screen lock and PIE window visibility/frontmost state on the Game Thread. */
 	static FCortexPIEWindowDiagnostics InspectPIEWindowState();
 
