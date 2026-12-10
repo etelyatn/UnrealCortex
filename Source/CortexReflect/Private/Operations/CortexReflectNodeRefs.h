@@ -7,6 +7,7 @@ class UClass;
 class UEdGraph;
 class UEdGraphNode;
 class UK2Node_CallFunction;
+class UK2Node_Variable;
 
 /**
  * Class references carried by Blueprint graph nodes, shared by find_usages and export_dependency_graph so both
@@ -44,4 +45,12 @@ namespace CortexReflectNodeRefs
 	 * owner cannot be resolved. Matching by this owner, never by member name, is what keeps same-named members apart.
 	 */
 	const UClass* GetCallMemberOwner(const UK2Node_CallFunction* Node, const UClass* Context);
+
+	/**
+	 * The class a variable node's member belongs to, resolved in Context (a self-context variable resolves to Context).
+	 * A function-local variable is scoped to its function rather than a class and returns null, so a same-named class
+	 * property is never reported from its node. Matching by this owner, never by member name, keeps same-named
+	 * variables of unrelated Blueprints apart.
+	 */
+	const UClass* GetVariableMemberOwner(const UK2Node_Variable* Node, const UClass* Context);
 }
