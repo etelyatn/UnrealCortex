@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -72,5 +73,30 @@ public:
 		: Super(ObjectInitializer)
 	{
 		bBindTitleText = true;
+	}
+};
+
+/**
+ * Test-only native UserWidget whose material-capable children start without a brush: an Image "Icon" and a
+ * Border "Bar" in a VerticalBox "Root". The live readback test assigns material instances to them.
+ */
+UCLASS()
+class UCortexUMGLiveMaterialTestWidget : public UUserWidget
+{
+	GENERATED_BODY()
+
+public:
+	virtual bool Initialize() override
+	{
+		const bool bSuperInitialized = Super::Initialize();
+		if (bSuperInitialized && WidgetTree && !WidgetTree->RootWidget)
+		{
+			UVerticalBox* Root = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Root"));
+			WidgetTree->RootWidget = Root;
+
+			Root->AddChild(WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("Icon")));
+			Root->AddChild(WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Bar")));
+		}
+		return bSuperInitialized;
 	}
 };
