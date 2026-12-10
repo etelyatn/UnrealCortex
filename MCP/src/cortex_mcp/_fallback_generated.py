@@ -867,6 +867,7 @@ FALLBACK_COMMANDS: dict[str, list[dict]] = {   'blueprint': [   {   'name': 'cre
                                    {'name': 'graph_guid', 'required': False, 'type': 'string'},
                                    {'name': 'graph_path', 'required': False, 'type': 'string'},
                                    {'name': 'subgraph_path', 'required': False, 'type': 'string'},
+                                   {'name': 'detail', 'required': False, 'type': 'string'},
                                    {'name': 'node_id', 'required': False, 'type': 'string'},
                                    {'name': 'node_ids', 'required': False, 'type': 'array'},
                                    {'name': 'expand', 'required': False, 'type': 'string'},

@@ -74,8 +74,9 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
     ),
     "graph.get_subgraph": (
         "Pass 'out_path' to write the complete response to a file and get a summary (out_path, "
-        "node_count, edge_count with include_edges=true, bytes), select fewer 'node_ids' (a smaller subgraph never pages "
-        "the whole edge topology), or pass include_edges=false to read the node identities alone."
+        "node_count, edge_count with include_edges=true, bytes), pass detail='summary' to read node "
+        "identities and the edge list without pin arrays (add include_edges=false for identities "
+        "alone), or select fewer 'node_ids' (a smaller subgraph never pages the whole edge topology)."
     ),
     "blueprint.get_class_defaults": _PROPERTIES_DISCOVERY_SELECTOR,
     "blueprint.list_settable_defaults": _PROPERTIES_DISCOVERY_SELECTOR,

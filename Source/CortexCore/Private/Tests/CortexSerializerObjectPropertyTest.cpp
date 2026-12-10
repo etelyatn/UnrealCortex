@@ -6,6 +6,8 @@
 #include "Animation/NodeMappingContainer.h"
 #include "Components/ChildActorComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "EditorFramework/AssetImportData.h"
+#include "Engine/DataTable.h"
 
 namespace
 {
@@ -253,5 +255,110 @@ bool FCortexSerializerUnhandledPropertyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("PropertyToJson must return valid value for unhandled types"), Result.IsValid());
 
 	TestComp->MarkAsGarbage();
+	return true;
+}
+
+// ============================================================================
+// Test: the Editor's own "None" text clears object, class and soft references
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexSerializerObjectPropertyNoneTest,
+	"Cortex.Core.Serializer.ObjectPropertyNone",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexSerializerObjectPropertyNoneTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	// Hard object reference: StaticMesh on UStaticMeshComponent.
+	UStaticMeshComponent* MeshComp = NewObject<UStaticMeshComponent>();
+	FProperty* MeshProp = MeshComp->GetClass()->FindPropertyByName(TEXT("StaticMesh"));
+	if (TestNotNull(TEXT("Should find StaticMesh property"), MeshProp) && MeshProp != nullptr)
+	{
+		void* MeshPtr = MeshProp->ContainerPtrToValuePtr<void>(MeshComp);
+		TArray<FString> Warnings;
+
+		const bool bSetAsset = FCortexSerializer::JsonToProperty(
+			MakeShared<FJsonValueString>(TEXT("/Engine/BasicShapes/Cube.Cube")), MeshProp, MeshPtr, MeshComp, Warnings);
+		TestTrue(TEXT("A real object path still sets the reference"), bSetAsset);
+
+		Warnings.Reset();
+		const bool bCleared = FCortexSerializer::JsonToProperty(
+			MakeShared<FJsonValueString>(TEXT("None")), MeshProp, MeshPtr, MeshComp, Warnings);
+		TestTrue(TEXT("The string None clears the object reference"), bCleared);
+		TestEqual(TEXT("No warnings for None"), Warnings.Num(), 0);
+		const FObjectProperty* MeshObjectProp = CastField<FObjectProperty>(MeshProp);
+		TestNull(TEXT("The object reference is null after None"),
+			MeshObjectProp ? MeshObjectProp->GetObjectPropertyValue(MeshPtr) : nullptr);
+	}
+	MeshComp->MarkAsGarbage();
+
+	// Class reference: ChildActorClass on UChildActorComponent.
+	UChildActorComponent* ChildComp = NewObject<UChildActorComponent>();
+	FProperty* ClassProp = ChildComp->GetClass()->FindPropertyByName(TEXT("ChildActorClass"));
+	if (TestNotNull(TEXT("Should find ChildActorClass property"), ClassProp) && ClassProp != nullptr)
+	{
+		void* ClassPtr = ClassProp->ContainerPtrToValuePtr<void>(ChildComp);
+		TArray<FString> Warnings;
+
+		const bool bSetClass = FCortexSerializer::JsonToProperty(
+			MakeShared<FJsonValueString>(TEXT("/Script/Engine.Actor")), ClassProp, ClassPtr, ChildComp, Warnings);
+		TestTrue(TEXT("A class path still sets the class reference"), bSetClass);
+
+		Warnings.Reset();
+		const bool bCleared = FCortexSerializer::JsonToProperty(
+			MakeShared<FJsonValueString>(TEXT("None")), ClassProp, ClassPtr, ChildComp, Warnings);
+		TestTrue(TEXT("The string None clears the class reference"), bCleared);
+		TestEqual(TEXT("No warnings for None class"), Warnings.Num(), 0);
+		const FObjectProperty* ClassObjectProp = CastField<FObjectProperty>(ClassProp);
+		TestNull(TEXT("The class reference is null after None"),
+			ClassObjectProp ? ClassObjectProp->GetObjectPropertyValue(ClassPtr) : nullptr);
+	}
+	ChildComp->MarkAsGarbage();
+
+	// Soft object reference: SourceAsset on UNodeMappingContainer.
+	UNodeMappingContainer* Mapping = NewObject<UNodeMappingContainer>();
+	FSoftObjectProperty* SoftProp = FindSoftObjectTestProperty(Mapping);
+	if (TestNotNull(TEXT("Should find SourceAsset soft object property"), SoftProp) && SoftProp != nullptr)
+	{
+		void* SoftPtr = SoftProp->ContainerPtrToValuePtr<void>(Mapping);
+		TArray<FString> Warnings;
+
+		const bool bSetSoft = FCortexSerializer::JsonToProperty(
+			MakeShared<FJsonValueString>(TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial")),
+			SoftProp, SoftPtr, Mapping, Warnings);
+		TestTrue(TEXT("A real soft object path still sets the reference"), bSetSoft);
+
+		Warnings.Reset();
+		const bool bCleared = FCortexSerializer::JsonToProperty(
+			MakeShared<FJsonValueString>(TEXT("None")), SoftProp, SoftPtr, Mapping, Warnings);
+		TestTrue(TEXT("The string None clears the soft object reference"), bCleared);
+		TestEqual(TEXT("No warnings for None soft object"), Warnings.Num(), 0);
+		TestTrue(TEXT("The soft object path is empty after None"),
+			SoftProp->GetPropertyValue(SoftPtr).ToSoftObjectPath().IsNull());
+	}
+	Mapping->MarkAsGarbage();
+
+	// Instanced object reference: AssetImportData on UDataTable.
+	UDataTable* Table = NewObject<UDataTable>();
+	FProperty* ImportProp = Table->GetClass()->FindPropertyByName(TEXT("AssetImportData"));
+	if (TestNotNull(TEXT("Should find AssetImportData instanced property"), ImportProp) && ImportProp != nullptr)
+	{
+		const FObjectProperty* ImportObjectProp = CastField<FObjectProperty>(ImportProp);
+		void* ImportPtr = ImportProp->ContainerPtrToValuePtr<void>(Table);
+		UAssetImportData* ImportData = NewObject<UAssetImportData>(Table);
+		ImportObjectProp->SetObjectPropertyValue(ImportPtr, ImportData);
+		TArray<FString> Warnings;
+
+		const bool bClearedInstanced = FCortexSerializer::JsonToProperty(
+			MakeShared<FJsonValueString>(TEXT("None")), ImportProp, ImportPtr, Table, Warnings);
+		TestTrue(TEXT("The string None clears the instanced reference"), bClearedInstanced);
+		TestEqual(TEXT("No warnings for None instanced"), Warnings.Num(), 0);
+		TestNull(TEXT("The instanced reference is null after None"),
+			ImportObjectProp ? ImportObjectProp->GetObjectPropertyValue(ImportPtr) : nullptr);
+	}
+	Table->MarkAsGarbage();
+
 	return true;
 }

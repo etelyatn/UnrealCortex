@@ -540,6 +540,7 @@ class TestCompleteOrRefuseReadPolicies:
         assert payload["graph_name"] == "EventGraph"
         suggestion = payload["_suggestion"]
         assert "node_ids" in suggestion or "include_edges" in suggestion
+        assert "detail" in suggestion and "summary" in suggestion
         assert len(compact_json(payload)) <= MAX_RESPONSE_CHARS
 
         fitting = {
