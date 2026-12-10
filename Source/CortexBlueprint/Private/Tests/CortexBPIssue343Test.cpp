@@ -160,6 +160,18 @@ bool FCortexBPIssue343InterfacePathTest::RunTest(const FString& Parameters)
 	TestTrue(FString::Printf(TEXT("remove_interface accepts the Blueprint object path (code %s: %s)"),
 		*RemovedByObject.ErrorCode, *RemovedByObject.ErrorMessage), RemovedByObject.bSuccess);
 
+	// A wrong object name is refused instead of falling back to the package's only Blueprint.
+	const FCortexCommandResult WrongObjectName = Issue343AddInterface(PackageFormActor, PackagePath + TEXT(".Typo"));
+	TestFalse(TEXT("A wrong interface object name is refused"), WrongObjectName.bSuccess);
+	TestEqual(TEXT("The wrong interface object name is CLASS_NOT_FOUND"),
+		WrongObjectName.ErrorCode, FString(CortexErrorCodes::ClassNotFound));
+
+	// A resolved non-interface Blueprint maps to INVALID_OPERATION, not CLASS_NOT_FOUND.
+	const FCortexCommandResult NotAnInterface = Issue343AddInterface(PackageFormActor, PackageFormActor->GetPathName());
+	TestFalse(TEXT("A non-interface Blueprint is refused"), NotAnInterface.bSuccess);
+	TestEqual(TEXT("The non-interface Blueprint is INVALID_OPERATION"),
+		NotAnInterface.ErrorCode, FString(CortexErrorCodes::InvalidOperation));
+
 	Issue343Cleanup(Blueprints, Packages);
 	return true;
 }

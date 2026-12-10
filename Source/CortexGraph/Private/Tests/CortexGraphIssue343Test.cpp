@@ -249,6 +249,19 @@ bool FCortexGraphIssue343AddNodeSelectorTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The refusal names owner_class"), Disagreeing.ErrorMessage.Contains(TEXT("owner_class")));
 	TestTrue(TEXT("The refusal names function_name"), Disagreeing.ErrorMessage.Contains(TEXT("function_name")));
 
+	// An unresolvable owner keeps its own class not-found error instead of being reported as a conflict.
+	TSharedPtr<FJsonObject> MissingOwnerParams = MakeShared<FJsonObject>();
+	MissingOwnerParams->SetStringField(TEXT("function_name"), TEXT("KismetSystemLibrary.PrintString"));
+	MissingOwnerParams->SetStringField(TEXT("owner_class"), TEXT("NoSuchIssue343Class"));
+	TSharedPtr<FJsonObject> MissingOwnerAddParams = MakeShared<FJsonObject>();
+	MissingOwnerAddParams->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+	MissingOwnerAddParams->SetStringField(TEXT("node_class"), TEXT("K2Node_CallFunction"));
+	MissingOwnerAddParams->SetObjectField(TEXT("params"), MissingOwnerParams);
+	const FCortexCommandResult MissingOwner = Router.Execute(TEXT("graph.add_node"), MissingOwnerAddParams);
+	TestFalse(TEXT("An unresolvable owner_class is refused"), MissingOwner.bSuccess);
+	TestFalse(TEXT("The unresolvable-owner refusal is not reported as a conflict"), MissingOwner.ErrorMessage.Contains(TEXT("Conflicting")));
+	TestTrue(TEXT("The refusal names the unknown class"), MissingOwner.ErrorMessage.Contains(TEXT("NoSuchIssue343Class")));
+
 	Issue343Cleanup(Fixture);
 	return true;
 }

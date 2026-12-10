@@ -97,6 +97,14 @@ bool FCortexReflectIssue343ClassPathTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	// A wrong object name is refused instead of falling back to the package's only Blueprint.
+	TSharedPtr<FJsonObject> WrongNameParams = MakeShared<FJsonObject>();
+	WrongNameParams->SetStringField(TEXT("class_name"), ObjectPath + TEXT("Typo"));
+	const FCortexCommandResult WrongName = Handler.Execute(TEXT("class_detail"), WrongNameParams);
+	TestFalse(TEXT("A wrong Blueprint object name is refused"), WrongName.bSuccess);
+	TestEqual(TEXT("The wrong Blueprint object name is CLASS_NOT_FOUND"),
+		WrongName.ErrorCode, FString(CortexErrorCodes::ClassNotFound));
+
 	CortexReflectIssue343Test::Issue343CleanupBlueprint(Blueprint, Package);
 	return true;
 }
