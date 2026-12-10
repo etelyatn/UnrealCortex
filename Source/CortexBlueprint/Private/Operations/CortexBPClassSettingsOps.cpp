@@ -80,55 +80,71 @@ UClass* FCortexBPClassSettingsOps::ResolveInterfaceClass(const FString& Interfac
 	}
 
 	// Try as a Blueprint interface asset path first: package path, Blueprint object path or the
-	// generated class path (the trailing _C names the same asset). A /Script path is a native class
-	// and is left to the class lookup below.
+	// generated class path (the trailing _C names the same asset). The literal path is tried before
+	// the stripped form so an asset whose own name ends in _C still resolves; a /Script path is a
+	// native class and is left to the class lookup below.
 	if (!InterfacePath.StartsWith(TEXT("/Script/"))
 		&& (InterfacePath.StartsWith(TEXT("/")) || InterfacePath.Contains(TEXT("."))))
 	{
-		FString NormalizedPath = InterfacePath;
-		if (NormalizedPath.EndsWith(TEXT("_C")))
+		auto ResolveBlueprintAsset = [](const FString& AssetPath, FString& OutAssetError) -> UBlueprint*
 		{
-			NormalizedPath.LeftChopInline(2);
-		}
-
-		const FString PkgName = FPackageName::ObjectPathToPackageName(NormalizedPath);
-		if (FindPackage(nullptr, *PkgName) || FPackageName::DoesPackageExist(PkgName))
-		{
+			const FString PkgName = FPackageName::ObjectPathToPackageName(AssetPath);
 			UPackage* Package = FindPackage(nullptr, *PkgName);
 			if (Package == nullptr && FPackageName::DoesPackageExist(PkgName))
 			{
 				Package = LoadPackage(nullptr, *PkgName, LOAD_None);
 			}
-			UBlueprint* InterfaceBP = nullptr;
-			if (Package && NormalizedPath.Contains(TEXT(".")))
+			if (Package == nullptr)
 			{
-				// An object path names one asset: a wrong name is refused instead of falling back to
-				// whichever Blueprint the package happens to contain.
-				const FString ObjectName = FPackageName::ObjectPathToObjectName(NormalizedPath);
-				InterfaceBP = FindObject<UBlueprint>(Package, *ObjectName);
-				if (InterfaceBP == nullptr)
-				{
-					OutError = FString::Printf(
-						TEXT("interface_path '%s' names no Blueprint asset '%s' in package '%s'; pass the package path, the Blueprint object path or the generated class path"),
-						*InterfacePath, *ObjectName, *PkgName);
-					return nullptr;
-				}
-			}
-			else if (Package)
-			{
-				InterfaceBP = FindBlueprintInPackage(Package);
-			}
-			if (InterfaceBP && InterfaceBP->GeneratedClass)
-			{
-				if (InterfaceBP->GeneratedClass->HasAnyClassFlags(CLASS_Interface))
-				{
-					return InterfaceBP->GeneratedClass;
-				}
-				OutError = FString::Printf(
-					TEXT("NOT_INTERFACE:interface_path '%s' names Blueprint '%s', which is not an interface"),
-					*InterfacePath, *InterfaceBP->GetName());
 				return nullptr;
 			}
+
+			if (AssetPath.Contains(TEXT(".")))
+			{
+				const FString ObjectName = FPackageName::ObjectPathToObjectName(AssetPath);
+				// A generated-class path names a UClass; resolve its owning Blueprint.
+				if (UClass* ExactClass = FindObject<UClass>(Package, *ObjectName))
+				{
+					return Cast<UBlueprint>(ExactClass->ClassGeneratedBy.Get());
+				}
+				// An object path names one asset: a wrong name is refused instead of falling back
+				// to whichever Blueprint the package happens to contain.
+				UBlueprint* Blueprint = FindObject<UBlueprint>(Package, *ObjectName);
+				if (Blueprint == nullptr)
+				{
+					OutAssetError = FString::Printf(
+						TEXT("interface_path '%s' names no Blueprint asset '%s' in package '%s'; pass the package path, the Blueprint object path or the generated class path"),
+						*AssetPath, *ObjectName, *PkgName);
+				}
+				return Blueprint;
+			}
+			return FindBlueprintInPackage(Package);
+		};
+
+		FString AssetError;
+		UBlueprint* InterfaceBP = ResolveBlueprintAsset(InterfacePath, AssetError);
+		if (InterfaceBP == nullptr && InterfacePath.EndsWith(TEXT("_C")))
+		{
+			// The trailing _C is the generated-class convention: retry the same asset without it.
+			AssetError.Reset();
+			InterfaceBP = ResolveBlueprintAsset(InterfacePath.LeftChop(2), AssetError);
+		}
+
+		if (InterfaceBP && InterfaceBP->GeneratedClass)
+		{
+			if (InterfaceBP->GeneratedClass->HasAnyClassFlags(CLASS_Interface))
+			{
+				return InterfaceBP->GeneratedClass;
+			}
+			OutError = FString::Printf(
+				TEXT("NOT_INTERFACE:interface_path '%s' names Blueprint '%s', which is not an interface"),
+				*InterfacePath, *InterfaceBP->GetName());
+			return nullptr;
+		}
+		if (!AssetError.IsEmpty())
+		{
+			OutError = AssetError;
+			return nullptr;
 		}
 	}
 

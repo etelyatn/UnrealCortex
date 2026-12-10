@@ -38,6 +38,8 @@ This applies to `graph.add_node` params and to `apply_patch` node params, which 
 
 Reflect resolves a `_C` path as a `UClass`; both resolvers find the Blueprint asset inside the package for a package path (loading the package when it is on disk), so a renamed asset whose package name no longer matches still resolves without a warning. A Blueprint object path is resolved by its exact object name and a wrong name is refused instead of falling back to another asset in the package. Failure messages name the parameter and list the accepted forms (also satisfies item 6).
 
+**Follow-up (post-merge slow-model review, S-1):** the trailing `_C` is the generated-class convention only when the literal path does not name a Blueprint asset of its own. Both resolvers load the package and try the literal path first, then retry without `_C` only when that fails, so a Blueprint whose asset name ends in `_C` still resolves by its package or object path. The exact `_C` class lookup also loads the package first, so a path that names a Blueprint asset does not emit a `Failed to find object 'Class ...'` warning.
+
 ## 4. `"None"` is accepted as a null object/class value
 
 `FCortexSerializer::JsonToProperty` accepts JSON `null` and `""` for object references, but the string `"None"` — the Editor's own text-export form — fails with "package not found". `blueprint.set_class_defaults` surfaces that as `TYPE_MISMATCH`.
