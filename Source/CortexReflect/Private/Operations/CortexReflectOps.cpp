@@ -594,64 +594,55 @@ UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexComm
 	// 1. Try asset path (starts with /)
 	if (ClassName.StartsWith(TEXT("/")))
 	{
-		FString PkgName = FPackageName::ObjectPathToPackageName(ClassName);
-		if (!FindPackage(nullptr, *PkgName) && !FPackageName::DoesPackageExist(PkgName))
-		{
-			OutError = FCortexCommandRouter::Error(
-				CortexErrorCodes::ClassNotFound,
-				FString::Printf(
-					TEXT("class_name '%s': Blueprint asset not found at package '%s'; accepted forms are the package path (/Game/Dir/BP_Foo), the Blueprint object path (/Game/Dir/BP_Foo.BP_Foo) or the generated class path (/Game/Dir/BP_Foo.BP_Foo_C)"),
-					*ClassName, *PkgName)
-			);
-			return nullptr;
-		}
-
-		// A generated-class path names the UClass directly.
+		// A generated-class path names the UClass directly. Load the package first so the lookup is
+		// silent when the path instead names an asset whose own name ends in _C.
 		if (ClassName.EndsWith(TEXT("_C")))
 		{
-			UClass* GeneratedClass = FindObject<UClass>(nullptr, *ClassName);
-			if (GeneratedClass == nullptr)
+			const FString ExactPkgName = FPackageName::ObjectPathToPackageName(ClassName);
+			UPackage* ExactPackage = FindPackage(nullptr, *ExactPkgName);
+			if (ExactPackage == nullptr && FPackageName::DoesPackageExist(ExactPkgName))
 			{
-				GeneratedClass = LoadObject<UClass>(nullptr, *ClassName);
+				ExactPackage = LoadPackage(nullptr, *ExactPkgName, LOAD_None);
 			}
-			if (GeneratedClass)
+			if (ExactPackage)
 			{
-				return GeneratedClass;
+				const FString ExactObjectName = FPackageName::ObjectPathToObjectName(ClassName);
+				if (UClass* GeneratedClass = FindObject<UClass>(ExactPackage, *ExactObjectName))
+				{
+					return GeneratedClass;
+				}
 			}
-			OutError = FCortexCommandRouter::Error(
-				CortexErrorCodes::ClassNotFound,
-				FString::Printf(
-					TEXT("class_name '%s': generated class not found; pass the package path (/Game/Dir/BP_Foo), the Blueprint object path (/Game/Dir/BP_Foo.BP_Foo) or the generated class path (/Game/Dir/BP_Foo.BP_Foo_C)"),
-					*ClassName)
-			);
-			return nullptr;
 		}
 
-		// Package or Blueprint object path: resolve the Blueprint asset itself. Loading the package
-		// avoids guessing an object name from the package name (a renamed asset keeps its package).
-		UPackage* Package = FindPackage(nullptr, *PkgName);
-		if (Package == nullptr && FPackageName::DoesPackageExist(PkgName))
+		auto ResolveBlueprintAsset = [](const FString& AssetPath, FString& OutAssetError) -> UClass*
 		{
-			Package = LoadPackage(nullptr, *PkgName, LOAD_None);
-		}
-		UBlueprint* BP = nullptr;
-		if (Package)
-		{
-			if (ClassName.Contains(TEXT(".")))
+			const FString PkgName = FPackageName::ObjectPathToPackageName(AssetPath);
+			if (!FindPackage(nullptr, *PkgName) && !FPackageName::DoesPackageExist(PkgName))
 			{
-				// An object path names one asset: a wrong name is refused instead of falling back to
-				// whichever Blueprint the package happens to contain.
-				const FString ObjectName = FPackageName::ObjectPathToObjectName(ClassName);
+				return nullptr;
+			}
+			UPackage* Package = FindPackage(nullptr, *PkgName);
+			if (Package == nullptr && FPackageName::DoesPackageExist(PkgName))
+			{
+				Package = LoadPackage(nullptr, *PkgName, LOAD_None);
+			}
+			if (Package == nullptr)
+			{
+				return nullptr;
+			}
+
+			UBlueprint* BP = nullptr;
+			if (AssetPath.Contains(TEXT(".")))
+			{
+				// An object path names one asset: a wrong name is refused instead of falling back
+				// to whichever Blueprint the package happens to contain.
+				const FString ObjectName = FPackageName::ObjectPathToObjectName(AssetPath);
 				BP = FindObject<UBlueprint>(Package, *ObjectName);
 				if (BP == nullptr)
 				{
-					OutError = FCortexCommandRouter::Error(
-						CortexErrorCodes::ClassNotFound,
-						FString::Printf(
-							TEXT("class_name '%s': package '%s' contains no Blueprint named '%s'; pass the package path, the Blueprint object path or the generated class path"),
-							*ClassName, *PkgName, *ObjectName)
-					);
-					return nullptr;
+					OutAssetError = FString::Printf(
+						TEXT("class_name '%s': package '%s' contains no Blueprint named '%s'; pass the package path, the Blueprint object path or the generated class path"),
+						*AssetPath, *PkgName, *ObjectName);
 				}
 			}
 			else
@@ -665,10 +656,39 @@ UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexComm
 					return true;
 				}, /*bIncludeNestedObjects*/ false);
 			}
-		}
-		if (BP && BP->GeneratedClass)
+			if (BP && BP->GeneratedClass)
+			{
+				return BP->GeneratedClass;
+			}
+			return nullptr;
+		};
+
+		FString AssetError;
+		if (UClass* ByLiteral = ResolveBlueprintAsset(ClassName, AssetError))
 		{
-			return BP->GeneratedClass;
+			return ByLiteral;
+		}
+		if (ClassName.EndsWith(TEXT("_C")))
+		{
+			// The trailing _C is the generated-class convention: retry the same asset without it,
+			// unless the literal path named an asset of its own.
+			FString StrippedError;
+			if (UClass* ByStripped = ResolveBlueprintAsset(ClassName.LeftChop(2), StrippedError))
+			{
+				return ByStripped;
+			}
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::ClassNotFound,
+				FString::Printf(
+					TEXT("class_name '%s': generated class not found; pass the package path (/Game/Dir/BP_Foo), the Blueprint object path (/Game/Dir/BP_Foo.BP_Foo) or the generated class path (/Game/Dir/BP_Foo.BP_Foo_C)"),
+					*ClassName)
+			);
+			return nullptr;
+		}
+		if (!AssetError.IsEmpty())
+		{
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::ClassNotFound, AssetError);
+			return nullptr;
 		}
 
 		OutError = FCortexCommandRouter::Error(

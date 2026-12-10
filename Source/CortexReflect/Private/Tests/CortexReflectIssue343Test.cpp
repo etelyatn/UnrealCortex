@@ -109,4 +109,74 @@ bool FCortexReflectIssue343ClassPathTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Follow-up to issue 343 item 3: a Blueprint whose own asset name ends in _C must still resolve by
+// package and object path. The trailing _C is the generated-class convention only when the path
+// names a UClass; otherwise it is part of the asset name.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexReflectIssue343SuffixPathTest,
+	"Cortex.Reflect.Issue343.SuffixPathForms",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexReflectIssue343SuffixPathTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	UPackage* Package = CreatePackage(*FString::Printf(
+		TEXT("/Game/Temp/BP_Issue343Suffix_%s_C"), *Suffix));
+	UBlueprint* Blueprint = FKismetEditorUtilities::CreateBlueprint(
+		AActor::StaticClass(), Package, FName(TEXT("BP_Issue343Suffix_C")), BPTYPE_Normal,
+		UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+	if (!TestNotNull(TEXT("suffix fixture Blueprint created"), Blueprint))
+	{
+		CortexReflectIssue343Test::Issue343CleanupBlueprint(Blueprint, Package);
+		return false;
+	}
+
+	FEdGraphPinType IntType;
+	IntType.PinCategory = UEdGraphSchema_K2::PC_Int;
+	FBlueprintEditorUtils::AddMemberVariable(Blueprint, TEXT("Issue343SuffixMarker"), IntType);
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	if (!TestNotNull(TEXT("suffix generated class exists"), Blueprint->GeneratedClass.Get()))
+	{
+		CortexReflectIssue343Test::Issue343CleanupBlueprint(Blueprint, Package);
+		return false;
+	}
+
+	const FString PackagePath = Package->GetName();
+	const FString ObjectPath = Blueprint->GetPathName();
+	const FString ClassPath = Blueprint->GeneratedClass->GetPathName();
+	TestTrue(TEXT("the suffix package path ends in _C"), PackagePath.EndsWith(TEXT("_C")));
+	TestTrue(TEXT("the suffix object path ends in _C"), ObjectPath.EndsWith(TEXT("_C")));
+
+	FCortexReflectCommandHandler Handler;
+	const TArray<FString> Forms = { PackagePath, ObjectPath, ClassPath };
+	for (const FString& Form : Forms)
+	{
+		TSharedPtr<FJsonObject> UsageParams = MakeShared<FJsonObject>();
+		UsageParams->SetStringField(TEXT("symbol"), TEXT("Issue343SuffixMarker"));
+		UsageParams->SetStringField(TEXT("class_name"), Form);
+		UsageParams->SetStringField(TEXT("path_filter"), TEXT("/Game/Temp/"));
+		UsageParams->SetNumberField(TEXT("limit"), 5);
+		const FCortexCommandResult UsageResult = Handler.Execute(TEXT("find_usages"), UsageParams);
+		TestTrue(FString::Printf(TEXT("find_usages accepts suffix class_name '%s' (code %s: %s)"),
+			*Form, *UsageResult.ErrorCode, *UsageResult.ErrorMessage), UsageResult.bSuccess);
+
+		TSharedPtr<FJsonObject> DetailParams = MakeShared<FJsonObject>();
+		DetailParams->SetStringField(TEXT("class_name"), Form);
+		const FCortexCommandResult DetailResult = Handler.Execute(TEXT("class_detail"), DetailParams);
+		if (TestTrue(FString::Printf(TEXT("class_detail accepts suffix class_name '%s' (code %s: %s)"),
+			*Form, *DetailResult.ErrorCode, *DetailResult.ErrorMessage), DetailResult.bSuccess))
+		{
+			FString ResolvedAsset;
+			TestTrue(TEXT("class_detail reports the suffix Blueprint asset"),
+				DetailResult.Data.IsValid() && DetailResult.Data->TryGetStringField(TEXT("asset_path"), ResolvedAsset));
+			TestEqual(TEXT("class_detail resolves the same suffix Blueprint for every form"), ResolvedAsset, ObjectPath);
+		}
+	}
+
+	CortexReflectIssue343Test::Issue343CleanupBlueprint(Blueprint, Package);
+	return true;
+}
+
 #endif // WITH_EDITOR && WITH_AUTOMATION_TESTS

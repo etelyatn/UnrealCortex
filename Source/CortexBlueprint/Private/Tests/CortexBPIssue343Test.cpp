@@ -176,6 +176,66 @@ bool FCortexBPIssue343InterfacePathTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Follow-up to issue 343 item 3: an interface Blueprint whose own asset name ends in _C must resolve
+// by package and object path; the trailing _C is not stripped from a path that names the asset.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPIssue343SuffixPathTest,
+	"Cortex.Blueprint.Issue343.SuffixPathForms",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPIssue343SuffixPathTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexBPIssue343Test;
+
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	UPackage* InterfacePackage = CreatePackage(*FString::Printf(
+		TEXT("/Game/Temp/BPI_Issue343Suffix_%s_C"), *Suffix));
+	UBlueprint* Interface = FKismetEditorUtilities::CreateBlueprint(
+		UInterface::StaticClass(), InterfacePackage, FName(TEXT("BPI_Issue343Suffix_C")), BPTYPE_Interface,
+		UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+	if (Interface)
+	{
+		FKismetEditorUtilities::CompileBlueprint(Interface);
+	}
+	UBlueprint* PackageFormActor = Issue343MakeActor(TEXT("BP_Issue343SuffixPackagePath"));
+	UBlueprint* ObjectFormActor = Issue343MakeActor(TEXT("BP_Issue343SuffixObjectPath"));
+	TArray<UBlueprint*> Blueprints = { Interface, PackageFormActor, ObjectFormActor };
+	TArray<UPackage*> Packages = { InterfacePackage,
+		PackageFormActor ? PackageFormActor->GetOutermost() : nullptr,
+		ObjectFormActor ? ObjectFormActor->GetOutermost() : nullptr };
+	if (!TestTrue(TEXT("suffix fixtures created"),
+		Interface && Interface->GeneratedClass && PackageFormActor && ObjectFormActor))
+	{
+		Issue343Cleanup(Blueprints, Packages);
+		return false;
+	}
+
+	const FString PackagePath = InterfacePackage->GetName();
+	const FString ObjectPath = Interface->GetPathName();
+	TestTrue(TEXT("the suffix interface package path ends in _C"), PackagePath.EndsWith(TEXT("_C")));
+	TestTrue(TEXT("the suffix interface object path ends in _C"), ObjectPath.EndsWith(TEXT("_C")));
+
+	const FCortexCommandResult AddedByPackage = Issue343AddInterface(PackageFormActor, PackagePath);
+	TestTrue(FString::Printf(TEXT("add_interface accepts the suffix package path (code %s: %s)"),
+		*AddedByPackage.ErrorCode, *AddedByPackage.ErrorMessage), AddedByPackage.bSuccess);
+
+	const FCortexCommandResult AddedByObject = Issue343AddInterface(ObjectFormActor, ObjectPath);
+	TestTrue(FString::Printf(TEXT("add_interface accepts the suffix object path (code %s: %s)"),
+		*AddedByObject.ErrorCode, *AddedByObject.ErrorMessage), AddedByObject.bSuccess);
+
+	const FCortexCommandResult RemovedByPackage = Issue343RemoveInterfaceDryRun(PackageFormActor, PackagePath);
+	TestTrue(FString::Printf(TEXT("remove_interface accepts the suffix package path (code %s: %s)"),
+		*RemovedByPackage.ErrorCode, *RemovedByPackage.ErrorMessage), RemovedByPackage.bSuccess);
+
+	const FCortexCommandResult RemovedByObject = Issue343RemoveInterfaceDryRun(ObjectFormActor, ObjectPath);
+	TestTrue(FString::Printf(TEXT("remove_interface accepts the suffix object path (code %s: %s)"),
+		*RemovedByObject.ErrorCode, *RemovedByObject.ErrorMessage), RemovedByObject.bSuccess);
+
+	Issue343Cleanup(Blueprints, Packages);
+	return true;
+}
+
 // ============================================================================
 // set_class_defaults accepts "None" as the null object reference.
 // ============================================================================
