@@ -156,6 +156,10 @@ bool FCortexBPIssue343InterfacePathTest::RunTest(const FString& Parameters)
 	TestTrue(FString::Printf(TEXT("remove_interface accepts the package path (code %s: %s)"),
 		*RemovedByPackage.ErrorCode, *RemovedByPackage.ErrorMessage), RemovedByPackage.bSuccess);
 
+	const FCortexCommandResult RemovedByObject = Issue343RemoveInterfaceDryRun(ClassFormActor, Interface->GetPathName());
+	TestTrue(FString::Printf(TEXT("remove_interface accepts the Blueprint object path (code %s: %s)"),
+		*RemovedByObject.ErrorCode, *RemovedByObject.ErrorMessage), RemovedByObject.bSuccess);
+
 	Issue343Cleanup(Blueprints, Packages);
 	return true;
 }

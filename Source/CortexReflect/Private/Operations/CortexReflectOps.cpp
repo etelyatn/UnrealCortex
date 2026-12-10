@@ -3,7 +3,8 @@
 #include "Operations/CortexReflectNodeRefs.h"
 #include "HAL/FileManager.h"
 #include "CortexReflectModule.h"
-#include "UObject/UObjectHash.h"
+#include "CortexEngineCompat.h"
+
 #include "UObject/UObjectIterator.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
@@ -638,17 +639,31 @@ UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexComm
 		{
 			if (ClassName.Contains(TEXT(".")))
 			{
-				BP = FindObject<UBlueprint>(Package, *FPackageName::GetShortName(ClassName));
+				// An object path names one asset: a wrong name is refused instead of falling back to
+				// whichever Blueprint the package happens to contain.
+				const FString ObjectName = FPackageName::ObjectPathToObjectName(ClassName);
+				BP = FindObject<UBlueprint>(Package, *ObjectName);
+				if (BP == nullptr)
+				{
+					OutError = FCortexCommandRouter::Error(
+						CortexErrorCodes::ClassNotFound,
+						FString::Printf(
+							TEXT("class_name '%s': package '%s' contains no Blueprint named '%s'; pass the package path, the Blueprint object path or the generated class path"),
+							*ClassName, *PkgName, *ObjectName)
+					);
+					return nullptr;
+				}
 			}
-			if (BP == nullptr)
+			else
 			{
-				ForEachObjectWithOuter(Package, [&BP](UObject* Object)
+				CortexEngineCompat::ForEachObjectWithPackage(Package, [&BP](UObject* Object)
 				{
 					if (BP == nullptr)
 					{
 						BP = Cast<UBlueprint>(Object);
 					}
-				}, EGetObjectsFlags::None);
+					return true;
+				}, /*bIncludeNestedObjects*/ false);
 			}
 		}
 		if (BP && BP->GeneratedClass)

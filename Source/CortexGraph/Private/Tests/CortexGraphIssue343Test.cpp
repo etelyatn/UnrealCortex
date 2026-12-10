@@ -212,7 +212,31 @@ bool FCortexGraphIssue343AddNodeSelectorTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult Agreeing = Router.Execute(TEXT("graph.add_node"), AddParams);
 	TestTrue(FString::Printf(TEXT("owner_class + agreeing combined selector adds the node: %s"), *Agreeing.ErrorMessage), Agreeing.bSuccess);
 
-	// The combined selector may also name a Blueprint parent class the node inherits from.
+	// Equivalent spellings of the same owner class are not a conflict; the node resolves the property.
+	TSharedPtr<FJsonObject> VariableParams = MakeShared<FJsonObject>();
+	VariableParams->SetStringField(TEXT("variable_name"), TEXT("Tags"));
+	VariableParams->SetStringField(TEXT("owner_class"), TEXT("/Script/Engine.Actor"));
+	VariableParams->SetStringField(TEXT("variable_class"), TEXT("Actor"));
+	TSharedPtr<FJsonObject> VariableAddParams = MakeShared<FJsonObject>();
+	VariableAddParams->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+	VariableAddParams->SetStringField(TEXT("node_class"), TEXT("K2Node_VariableGet"));
+	VariableAddParams->SetObjectField(TEXT("params"), VariableParams);
+	const FCortexCommandResult VariableResult = Router.Execute(TEXT("graph.add_node"), VariableAddParams);
+	TestTrue(FString::Printf(TEXT("owner_class + an equivalent variable_class is not a conflict: %s"), *VariableResult.ErrorMessage), VariableResult.bSuccess);
+
+	// A malformed combined selector names the field that must change.
+	TSharedPtr<FJsonObject> MalformedParams = MakeShared<FJsonObject>();
+	MalformedParams->SetStringField(TEXT("function_name"), TEXT("Foo.Bar.Baz"));
+	TSharedPtr<FJsonObject> MalformedAddParams = MakeShared<FJsonObject>();
+	MalformedAddParams->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+	MalformedAddParams->SetStringField(TEXT("node_class"), TEXT("K2Node_CallFunction"));
+	MalformedAddParams->SetObjectField(TEXT("params"), MalformedParams);
+	const FCortexCommandResult Malformed = Router.Execute(TEXT("graph.add_node"), MalformedAddParams);
+	TestFalse(TEXT("A malformed combined selector is refused"), Malformed.bSuccess);
+	TestTrue(TEXT("The malformed-selector refusal names function_name"), Malformed.ErrorMessage.Contains(TEXT("function_name")));
+
+	// A selector whose owner differs from owner_class is still refused, and the refusal names both
+	// fields so the caller knows which one to change.
 	TSharedPtr<FJsonObject> DisagreeingParams = MakeShared<FJsonObject>();
 	DisagreeingParams->SetStringField(TEXT("function_name"), TEXT("KismetSystemLibrary.PrintString"));
 	DisagreeingParams->SetStringField(TEXT("owner_class"), TEXT("/Script/Engine.Actor"));

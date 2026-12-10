@@ -36,7 +36,7 @@ This applies to `graph.add_node` params and to `apply_patch` node params, which 
 | generated class path | `/Game/Blueprints/BP_Foo.BP_Foo_C` |
 | native class name | `AActor`, `/Script/Engine.Actor` |
 
-Reflect resolves a `_C` path as a `UClass`; both resolvers find the Blueprint asset inside the package for a package or object path (loading the package when it is on disk), so a renamed asset whose package name no longer matches still resolves without a warning. Failure messages name the parameter and list the accepted forms (also satisfies item 6).
+Reflect resolves a `_C` path as a `UClass`; both resolvers find the Blueprint asset inside the package for a package path (loading the package when it is on disk), so a renamed asset whose package name no longer matches still resolves without a warning. A Blueprint object path is resolved by its exact object name and a wrong name is refused instead of falling back to another asset in the package. Failure messages name the parameter and list the accepted forms (also satisfies item 6).
 
 ## 4. `"None"` is accepted as a null object/class value
 
@@ -48,7 +48,7 @@ Reflect resolves a `_C` path as a `UClass`; both resolvers find the Blueprint as
 
 A 70-node graph exceeds the MCP response budget because every node serializes every pin, including pin defaults. The complete-or-refuse policy then returns `RESPONSE_TOO_LARGE` and names `out_path`/`node_ids`, which is heavier than the read needs.
 
-**Decision:** add `detail: "full" | "summary"` (default `full`, current shape unchanged). `summary` serializes node identity/metadata without pin arrays and, because edges are the lean topology the request needs, includes edges unless the caller passes `include_edges: false`. The response echoes `detail`. Any other value is refused naming `detail` and the accepted values. The MCP refusal suggestion mentions `detail='summary'`.
+**Decision:** add `detail: "full" | "summary"` (default `full`, current shape unchanged). `summary` serializes node identity/metadata without pin arrays and, because edges are the lean topology the request needs, includes edges unless the caller passes `include_edges: false`. Container responses echo `detail`. Any other value is refused naming `detail` and the accepted values. The MCP refusal suggestion mentions `detail='summary'`.
 
 No native pagination: the summary form is bounded by the same node selection the caller already owns, and `out_path` remains the complete read.
 

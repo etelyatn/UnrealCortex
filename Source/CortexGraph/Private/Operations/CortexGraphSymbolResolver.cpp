@@ -28,20 +28,30 @@ namespace
 		return false;
 	}
 
-	/** Whether two owner identifiers name the same class, whether spelled alike or resolved alike. */
-	bool IsSameOwnerClass(const FString& First, const FString& Second)
+	/**
+	 * Whether two owner identifiers name the same class. Equal spellings short-circuit; otherwise both
+	 * are resolved, and a resolution failure (unknown or ambiguous class) is reported as-is instead of
+	 * being misreported as a conflict.
+	 */
+	bool ResolveSameOwnerClass(const FString& First, const FString& Second, bool& bSame, FCortexCommandResult& OutError)
 	{
 		if (First.Equals(Second, ESearchCase::IgnoreCase))
 		{
+			bSame = true;
 			return true;
 		}
 		UClass* FirstClass = nullptr;
+		if (!FCortexGraphSymbolResolver::ResolveClass(First, FirstClass, OutError))
+		{
+			return false;
+		}
 		UClass* SecondClass = nullptr;
-		FCortexCommandResult FirstError;
-		FCortexCommandResult SecondError;
-		return FCortexGraphSymbolResolver::ResolveClass(First, FirstClass, FirstError)
-			&& FCortexGraphSymbolResolver::ResolveClass(Second, SecondClass, SecondError)
-			&& FirstClass == SecondClass;
+		if (!FCortexGraphSymbolResolver::ResolveClass(Second, SecondClass, OutError))
+		{
+			return false;
+		}
+		bSame = (FirstClass == SecondClass);
+		return true;
 	}
 }
 
@@ -288,20 +298,37 @@ bool FCortexGraphSymbolResolver::ParseMemberSelector(
 	const bool bHasDelegateClass = Params->TryGetStringField(TEXT("delegate_class"), DelegateClass) && !DelegateClass.IsEmpty();
 
 	// Check conflicts between owner_class and variable_class / delegate_class. Two spellings of the
-	// same class (path vs short name, object path vs generated class path) are not a conflict.
-	if (bHasOwnerClass && bHasVarClass && !IsSameOwnerClass(OwnerClass, VariableClass))
+	// same class (path vs short name, object path vs generated class path) are not a conflict; an
+	// unresolvable class keeps its own not-found/ambiguous error.
+	if (bHasOwnerClass && bHasVarClass)
 	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField,
-			FString::Printf(TEXT("Conflicting owner_class '%s' and variable_class '%s': they name different classes"), *OwnerClass, *VariableClass));
-		return false;
+		bool bSameClass = false;
+		if (!ResolveSameOwnerClass(OwnerClass, VariableClass, bSameClass, OutError))
+		{
+			return false;
+		}
+		if (!bSameClass)
+		{
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("Conflicting owner_class '%s' and variable_class '%s': they name different classes"), *OwnerClass, *VariableClass));
+			return false;
+		}
 	}
-	if (bHasOwnerClass && bHasDelegateClass && !IsSameOwnerClass(OwnerClass, DelegateClass))
+	if (bHasOwnerClass && bHasDelegateClass)
 	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField,
-			FString::Printf(TEXT("Conflicting owner_class '%s' and delegate_class '%s': they name different classes"), *OwnerClass, *DelegateClass));
-		return false;
+		bool bSameClass = false;
+		if (!ResolveSameOwnerClass(OwnerClass, DelegateClass, bSameClass, OutError))
+		{
+			return false;
+		}
+		if (!bSameClass)
+		{
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("Conflicting owner_class '%s' and delegate_class '%s': they name different classes"), *OwnerClass, *DelegateClass));
+			return false;
+		}
 	}
 
 	if (!bHasOwnerClass)
@@ -340,7 +367,12 @@ bool FCortexGraphSymbolResolver::ParseMemberSelector(
 					FString::Printf(TEXT("Malformed %s selector '%s': expected OwnerClass.MemberName or /Script/Module.Class.MemberName"), *MemberFieldName, *RawMember));
 				return false;
 			}
-			if (!IsSameOwnerClass(OwnerClass, CombinedOwner))
+			bool bSameClass = false;
+			if (!ResolveSameOwnerClass(OwnerClass, CombinedOwner, bSameClass, OutError))
+			{
+				return false;
+			}
+			if (!bSameClass)
 			{
 				OutError = FCortexCommandRouter::Error(
 					CortexErrorCodes::InvalidField,

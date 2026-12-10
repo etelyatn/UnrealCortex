@@ -6,6 +6,8 @@
 #include "Animation/NodeMappingContainer.h"
 #include "Components/ChildActorComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "EditorFramework/AssetImportData.h"
+#include "Engine/DataTable.h"
 
 namespace
 {
@@ -337,6 +339,26 @@ bool FCortexSerializerObjectPropertyNoneTest::RunTest(const FString& Parameters)
 			SoftProp->GetPropertyValue(SoftPtr).ToSoftObjectPath().IsNull());
 	}
 	Mapping->MarkAsGarbage();
+
+	// Instanced object reference: AssetImportData on UDataTable.
+	UDataTable* Table = NewObject<UDataTable>();
+	FProperty* ImportProp = Table->GetClass()->FindPropertyByName(TEXT("AssetImportData"));
+	if (TestNotNull(TEXT("Should find AssetImportData instanced property"), ImportProp) && ImportProp != nullptr)
+	{
+		const FObjectProperty* ImportObjectProp = CastField<FObjectProperty>(ImportProp);
+		void* ImportPtr = ImportProp->ContainerPtrToValuePtr<void>(Table);
+		UAssetImportData* ImportData = NewObject<UAssetImportData>(Table);
+		ImportObjectProp->SetObjectPropertyValue(ImportPtr, ImportData);
+		TArray<FString> Warnings;
+
+		const bool bClearedInstanced = FCortexSerializer::JsonToProperty(
+			MakeShared<FJsonValueString>(TEXT("None")), ImportProp, ImportPtr, Table, Warnings);
+		TestTrue(TEXT("The string None clears the instanced reference"), bClearedInstanced);
+		TestEqual(TEXT("No warnings for None instanced"), Warnings.Num(), 0);
+		TestNull(TEXT("The instanced reference is null after None"),
+			ImportObjectProp ? ImportObjectProp->GetObjectPropertyValue(ImportPtr) : nullptr);
+	}
+	Table->MarkAsGarbage();
 
 	return true;
 }

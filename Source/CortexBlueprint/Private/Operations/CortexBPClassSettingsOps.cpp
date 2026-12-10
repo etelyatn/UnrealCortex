@@ -32,32 +32,23 @@
 #include "UObject/SavePackage.h"
 #include "UObject/TopLevelAssetPath.h"
 #include "UObject/UnrealType.h"
-#include "UObject/UObjectHash.h"
-#include "UObject/UObjectIterator.h"
 
 namespace
 {
-	/**
-	 * The one Blueprint asset a package contains. A package path carries no object name, and a renamed
-	 * asset keeps its package name, so the asset is found in the package instead of guessed from the path.
-	 */
-	UBlueprint* FindBlueprintInPackage(const FString& PackageName)
+	/** The first Blueprint asset directly inside a package (one asset per package is the norm). */
+	UBlueprint* FindBlueprintInPackage(UPackage* Package)
 	{
-		UPackage* Package = FindPackage(nullptr, *PackageName);
-		if (Package == nullptr && FPackageName::DoesPackageExist(PackageName))
-		{
-			Package = LoadPackage(nullptr, *PackageName, LOAD_None);
-		}
 		UBlueprint* Found = nullptr;
 		if (Package)
 		{
-			ForEachObjectWithOuter(Package, [&Found](UObject* Object)
+			CortexEngineCompat::ForEachObjectWithPackage(Package, [&Found](UObject* Object)
 			{
 				if (Found == nullptr)
 				{
 					Found = Cast<UBlueprint>(Object);
 				}
-			}, EGetObjectsFlags::None);
+				return true;
+			}, /*bIncludeNestedObjects*/ false);
 		}
 		return Found;
 	}
@@ -89,8 +80,10 @@ UClass* FCortexBPClassSettingsOps::ResolveInterfaceClass(const FString& Interfac
 	}
 
 	// Try as a Blueprint interface asset path first: package path, Blueprint object path or the
-	// generated class path (the trailing _C names the same asset).
-	if (InterfacePath.StartsWith(TEXT("/")) || InterfacePath.Contains(TEXT(".")))
+	// generated class path (the trailing _C names the same asset). A /Script path is a native class
+	// and is left to the class lookup below.
+	if (!InterfacePath.StartsWith(TEXT("/Script/"))
+		&& (InterfacePath.StartsWith(TEXT("/")) || InterfacePath.Contains(TEXT("."))))
 	{
 		FString NormalizedPath = InterfacePath;
 		if (NormalizedPath.EndsWith(TEXT("_C")))
@@ -101,22 +94,29 @@ UClass* FCortexBPClassSettingsOps::ResolveInterfaceClass(const FString& Interfac
 		const FString PkgName = FPackageName::ObjectPathToPackageName(NormalizedPath);
 		if (FindPackage(nullptr, *PkgName) || FPackageName::DoesPackageExist(PkgName))
 		{
-			UBlueprint* InterfaceBP = nullptr;
-			if (NormalizedPath.Contains(TEXT(".")))
+			UPackage* Package = FindPackage(nullptr, *PkgName);
+			if (Package == nullptr && FPackageName::DoesPackageExist(PkgName))
 			{
-				UPackage* Package = FindPackage(nullptr, *PkgName);
-				if (Package == nullptr && FPackageName::DoesPackageExist(PkgName))
+				Package = LoadPackage(nullptr, *PkgName, LOAD_None);
+			}
+			UBlueprint* InterfaceBP = nullptr;
+			if (Package && NormalizedPath.Contains(TEXT(".")))
+			{
+				// An object path names one asset: a wrong name is refused instead of falling back to
+				// whichever Blueprint the package happens to contain.
+				const FString ObjectName = FPackageName::ObjectPathToObjectName(NormalizedPath);
+				InterfaceBP = FindObject<UBlueprint>(Package, *ObjectName);
+				if (InterfaceBP == nullptr)
 				{
-					Package = LoadPackage(nullptr, *PkgName, LOAD_None);
-				}
-				if (Package)
-				{
-					InterfaceBP = FindObject<UBlueprint>(Package, *FPackageName::GetShortName(NormalizedPath));
+					OutError = FString::Printf(
+						TEXT("interface_path '%s' names no Blueprint asset '%s' in package '%s'; pass the package path, the Blueprint object path or the generated class path"),
+						*InterfacePath, *ObjectName, *PkgName);
+					return nullptr;
 				}
 			}
-			if (InterfaceBP == nullptr)
+			else if (Package)
 			{
-				InterfaceBP = FindBlueprintInPackage(PkgName);
+				InterfaceBP = FindBlueprintInPackage(Package);
 			}
 			if (InterfaceBP && InterfaceBP->GeneratedClass)
 			{
@@ -125,7 +125,7 @@ UClass* FCortexBPClassSettingsOps::ResolveInterfaceClass(const FString& Interfac
 					return InterfaceBP->GeneratedClass;
 				}
 				OutError = FString::Printf(
-					TEXT("interface_path '%s' names Blueprint '%s', which is not an interface"),
+					TEXT("NOT_INTERFACE:interface_path '%s' names Blueprint '%s', which is not an interface"),
 					*InterfacePath, *InterfaceBP->GetName());
 				return nullptr;
 			}

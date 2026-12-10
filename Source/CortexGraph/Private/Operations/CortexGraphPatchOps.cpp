@@ -432,6 +432,27 @@ FString ComputePatchValidationHash(const TSharedPtr<FJsonObject>& Normalized, co
 }
 
 /**
+ * An apply without the preview's exact hash is stale. The refusal names the parameter and states that
+ * execution flags are outside the hash, so a retry loop is not needed to discover either fact.
+ */
+bool VerifyExpectedPatchValidationHash(const TSharedPtr<FJsonObject>& Params, const FString& ActualHash, FCortexCommandResult& OutError)
+{
+	FString ExpectedToken;
+	if (Params.IsValid())
+	{
+		Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
+	}
+	if (ExpectedToken == ActualHash)
+	{
+		return true;
+	}
+	OutError = FCortexCommandRouter::Error(
+		CortexErrorCodes::StalePrecondition,
+		TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
+	return false;
+}
+
+/**
  * The identity a pin signature carries independently of its type: name, direction and the
  * reference/const/container flags. Used for a planned pin the engine still reports as `wildcard`,
  * where the plan has no type claim to compare and the engine's normalized type is not something the
@@ -1620,16 +1641,9 @@ bool FCortexGraphPatchOps::Preflight(
 				// publishes the inventory and the apply that echoes it must agree on one hash.
 				OutPrepared.RetargetPlan->SetBoolField(TEXT("awaiting_approval"), RetargetPlan.bAwaitingApproval);
 
-				if (!bDryRun)
+				if (!bDryRun && !VerifyExpectedPatchValidationHash(Params, OutPrepared.ValidationHash, OutError))
 				{
-					FString ExpectedToken;
-					Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
-					if (ExpectedToken != OutPrepared.ValidationHash)
-					{
-						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
-						return false;
-					}
+					return false;
 				}
 				return true;
 			}
@@ -1690,16 +1704,9 @@ bool FCortexGraphPatchOps::Preflight(
 
 				OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
-				if (!bDryRun)
+				if (!bDryRun && !VerifyExpectedPatchValidationHash(Params, OutPrepared.ValidationHash, OutError))
 				{
-					FString ExpectedToken;
-					Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
-					if (ExpectedToken != OutPrepared.ValidationHash)
-					{
-						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
-						return false;
-					}
+					return false;
 				}
 				return true;
 			}
@@ -1757,16 +1764,9 @@ bool FCortexGraphPatchOps::Preflight(
 
 				OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
-				if (!bDryRun)
+				if (!bDryRun && !VerifyExpectedPatchValidationHash(Params, OutPrepared.ValidationHash, OutError))
 				{
-					FString ExpectedToken;
-					Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
-					if (ExpectedToken != OutPrepared.ValidationHash)
-					{
-						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
-						return false;
-					}
+					return false;
 				}
 				return true;
 			}
@@ -1815,16 +1815,9 @@ bool FCortexGraphPatchOps::Preflight(
 
 				OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
-				if (!bDryRun)
+				if (!bDryRun && !VerifyExpectedPatchValidationHash(Params, OutPrepared.ValidationHash, OutError))
 				{
-					FString ExpectedToken;
-					Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
-					if (ExpectedToken != OutPrepared.ValidationHash)
-					{
-						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
-						return false;
-					}
+					return false;
 				}
 				return true;
 			}
@@ -1883,16 +1876,9 @@ bool FCortexGraphPatchOps::Preflight(
 
 				OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
-				if (!bDryRun)
+				if (!bDryRun && !VerifyExpectedPatchValidationHash(Params, OutPrepared.ValidationHash, OutError))
 				{
-					FString ExpectedToken;
-					Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
-					if (ExpectedToken != OutPrepared.ValidationHash)
-					{
-						OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-							TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
-						return false;
-					}
+					return false;
 				}
 				return true;
 			}
@@ -1952,16 +1938,9 @@ bool FCortexGraphPatchOps::Preflight(
 
 			OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
-			if (!bDryRun)
+			if (!bDryRun && !VerifyExpectedPatchValidationHash(Params, OutPrepared.ValidationHash, OutError))
 			{
-				FString ExpectedToken;
-				Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
-				if (ExpectedToken != OutPrepared.ValidationHash)
-				{
-					OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-						TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
-					return false;
-				}
+				return false;
 			}
 			return true;
 		}
@@ -2061,16 +2040,9 @@ bool FCortexGraphPatchOps::Preflight(
 
 		OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
-		if (!bDryRun)
+		if (!bDryRun && !VerifyExpectedPatchValidationHash(Params, OutPrepared.ValidationHash, OutError))
 		{
-			FString ExpectedToken;
-			Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
-			if (ExpectedToken != OutPrepared.ValidationHash)
-			{
-				OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition,
-					TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
-				return false;
-			}
+			return false;
 		}
 		return true;
 	}
@@ -2943,15 +2915,9 @@ bool FCortexGraphPatchOps::Preflight(
 
 	OutPrepared.ValidationHash = ComputePatchValidationHash(Normalized, OutPrepared.FingerprintBefore);
 
-	if (!bDryRun)
+	if (!bDryRun && !VerifyExpectedPatchValidationHash(Params, OutPrepared.ValidationHash, OutError))
 	{
-		FString ExpectedToken;
-		Params->TryGetStringField(TEXT("expected_validation_hash"), ExpectedToken);
-		if (ExpectedToken != OutPrepared.ValidationHash)
-		{
-			OutError = FCortexCommandRouter::Error(CortexErrorCodes::StalePrecondition, TEXT("expected_validation_hash does not match the current graph patch intent: re-run the preview (dry_run=true) after any edit or graph change and pass its validation_hash; compile, allow_noop and save are execution flags and are not part of the hash"));
-			return false;
-		}
+		return false;
 	}
 	return true;
 }
