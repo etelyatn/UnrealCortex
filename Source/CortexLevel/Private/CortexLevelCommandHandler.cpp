@@ -291,19 +291,21 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
         FCortexCommandInfo{ TEXT("list_actors"), TEXT("List actors with filters and pagination") }
             .Optional(TEXT("class"), TEXT("string"), TEXT("Actor class filter"))
             .Optional(TEXT("tags"), TEXT("array"), TEXT("Required actor tags"))
-            .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder"))
+            .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder filter (case-insensitive); includes its subfolders by default"))
+            .Optional(TEXT("recursive"), TEXT("boolean"), TEXT("Include subfolders of 'folder' (default true; false matches only that exact folder)"))
             .Optional(TEXT("region"), TEXT("object"), RegionParamDescription)
             .Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum actors to return"))
             .Optional(TEXT("offset"), TEXT("number"), TEXT("Pagination offset"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
-        FCortexCommandInfo{ TEXT("find_actors"), TEXT("Find actors by pattern (auto-wildcards plain keywords)") }
-            .Required(TEXT("pattern"), TEXT("string"), TEXT("Search pattern — plain keywords auto-wrapped as *keyword*"))
+        FCortexCommandInfo{ TEXT("find_actors"), TEXT("Find actors by label or internal name with wildcard matching (* and ?, case-insensitive; a pattern without wildcards is a substring). Returns matched_by and, on zero matches, a hint with a suggested substring pattern when one would match") }
+            .Required(TEXT("pattern"), TEXT("string"), TEXT("Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal — this is not a regex"))
             .Optional(TEXT("include_components"), TEXT("boolean"), TEXT("Include component list per match"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("get_bounds"), TEXT("Compute the world-space bounds union of filtered actors. Bounds come from each actor's GetComponentsBoundingBox (non-colliding components included, per-class overrides honored; an actor without a primitive component counts as a point at its location). include_actors adds the actors array with one entry per actor. Response carries scan_truncated=true when the 10,000-actor scan cap cut the scan") }
             .Optional(TEXT("class"), TEXT("string"), TEXT("Actor class filter"))
             .Optional(TEXT("tags"), TEXT("array"), TEXT("Required actor tags"))
-            .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder"))
+            .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder filter (case-insensitive); includes its subfolders by default"))
+            .Optional(TEXT("recursive"), TEXT("boolean"), TEXT("Include subfolders of 'folder' (default true; false matches only that exact folder)"))
             .Optional(TEXT("region"), TEXT("object"), RegionParamDescription)
             .Optional(TEXT("include_actors"), TEXT("boolean"), TEXT("Include one entry per matched actor: {name, label, class, min, max, extent} (default false)"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
