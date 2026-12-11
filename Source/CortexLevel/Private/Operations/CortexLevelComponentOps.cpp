@@ -264,13 +264,10 @@ namespace
                 TEXT("Missing required parameter: value"));
         }
 
-        UActorComponent* Component = FindComponentByName(Actor, ComponentName);
+        UActorComponent* Component = FCortexLevelUtils::ResolveComponent(Actor, ComponentName, Error);
         if (!Component)
         {
-            return FCortexBatchPreflightResult::Error(
-                CortexErrorCodes::ComponentNotFound,
-                FString::Printf(TEXT("Component not found: %s"), *ComponentName),
-                FCortexLevelUtils::CollectComponentSuggestions(Actor));
+            return FCortexBatchPreflightResult::Error(Error.ErrorCode, Error.ErrorMessage, Error.ErrorDetails);
         }
 
         FProperty* Property = Component->GetClass()->FindPropertyByName(FName(*PropertyName));
@@ -550,12 +547,10 @@ FCortexCommandResult FCortexLevelComponentOps::GetComponentProperty(const TShare
         return Error;
     }
 
-    UActorComponent* Component = FindComponentByName(Actor, ComponentName);
+    UActorComponent* Component = FCortexLevelUtils::ResolveComponent(Actor, ComponentName, Error);
     if (!Component)
     {
-        return FCortexCommandRouter::Error(CortexErrorCodes::ComponentNotFound,
-            FString::Printf(TEXT("Component not found: %s"), *ComponentName),
-            FCortexLevelUtils::CollectComponentSuggestions(Actor));
+        return Error;
     }
 
     FProperty* Property = Component->GetClass()->FindPropertyByName(FName(*PropertyName));
@@ -637,12 +632,10 @@ FCortexCommandResult FCortexLevelComponentOps::SetComponentProperty(const TShare
         return Error;
     }
 
-    UActorComponent* Component = FindComponentByName(Actor, ComponentName);
+    UActorComponent* Component = FCortexLevelUtils::ResolveComponent(Actor, ComponentName, Error);
     if (!Component)
     {
-        return FCortexCommandRouter::Error(CortexErrorCodes::ComponentNotFound,
-            FString::Printf(TEXT("Component not found: %s"), *ComponentName),
-            FCortexLevelUtils::CollectComponentSuggestions(Actor));
+        return Error;
     }
 
     // Check handler registry for custom write logic
@@ -661,45 +654,12 @@ FCortexCommandResult FCortexLevelComponentOps::SetComponentProperty(const TShare
     FScopedTransaction Transaction(
         FText::FromString(TEXT("Cortex: Set Component Property")),
         FCortexLevelUtils::ShouldTransact(World));
-    Component->Modify();
-
-    // PreEditChange before any write (mirrors Details Panel pattern)
-    if (Property)
-    {
-        Component->PreEditChange(Property);
-    }
 
     TArray<FString> Warnings;
-    bool bWriteSucceeded = false;
-    if (CustomHandler)
+    FCortexCommandResult WriteError;
+    if (!WriteComponentPropertyValue(Component, PropertyName, Property, JsonValue, Warnings, WriteError))
     {
-        bWriteSucceeded = (*CustomHandler)(Component, JsonValue, Warnings);
-    }
-    else
-    {
-        void* ValuePtr = Property->ContainerPtrToValuePtr<void>(Component);
-        bWriteSucceeded = FCortexSerializer::JsonToProperty(JsonValue, Property, ValuePtr, Component, Warnings);
-    }
-
-    // Always pair PostEditChangeProperty with PreEditChange — even if the write failed
-    // (transform hierarchy, visibility cascading, mobility re-registration, etc.)
-    if (Property)
-    {
-        FPropertyChangedEvent ChangedEvent(Property, EPropertyChangeType::ValueSet);
-        Component->PostEditChangeProperty(ChangedEvent);
-    }
-
-    if (!bWriteSucceeded)
-    {
-        return FCortexCommandRouter::Error(CortexErrorCodes::InvalidValue,
-            FString::Printf(TEXT("Failed to set property: %s"), *PropertyName));
-    }
-
-    // Belt-and-suspenders: mark render state dirty and refresh viewports
-    Component->MarkRenderStateDirty();
-    if (GEditor)
-    {
-        GEditor->RedrawAllViewports();
+        return WriteError;
     }
 
     // Build response — re-read the value after PECP (it may have been clamped/normalized)
@@ -718,6 +678,67 @@ FCortexCommandResult FCortexLevelComponentOps::SetComponentProperty(const TShare
     FCortexCommandResult Result = FCortexCommandRouter::Success(Data);
     Result.Warnings = MoveTemp(Warnings);
     return Result;
+}
+
+bool FCortexLevelComponentOps::WriteComponentPropertyValue(
+    UActorComponent* Component,
+    const FString& PropertyName,
+    FProperty* Property,
+    const TSharedPtr<FJsonValue>& JsonValue,
+    TArray<FString>& OutWarnings,
+    FCortexCommandResult& OutError)
+{
+    if (!Component)
+    {
+        OutError = FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidOperation, TEXT("Component is not available"));
+        return false;
+    }
+
+    const FPropertyWriteHandler* CustomHandler = GetWriteHandlers().Find(FName(*PropertyName));
+
+    Component->Modify();
+
+    // PreEditChange before any write (mirrors Details Panel pattern)
+    if (Property)
+    {
+        Component->PreEditChange(Property);
+    }
+
+    bool bWriteSucceeded = false;
+    if (CustomHandler)
+    {
+        bWriteSucceeded = (*CustomHandler)(Component, JsonValue, OutWarnings);
+    }
+    else if (Property)
+    {
+        void* ValuePtr = Property->ContainerPtrToValuePtr<void>(Component);
+        bWriteSucceeded = FCortexSerializer::JsonToProperty(JsonValue, Property, ValuePtr, Component, OutWarnings);
+    }
+
+    // Always pair PostEditChangeProperty with PreEditChange — even if the write failed
+    // (transform hierarchy, visibility cascading, mobility re-registration, etc.)
+    if (Property)
+    {
+        FPropertyChangedEvent ChangedEvent(Property, EPropertyChangeType::ValueSet);
+        Component->PostEditChangeProperty(ChangedEvent);
+    }
+
+    if (!bWriteSucceeded)
+    {
+        OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidValue,
+            FString::Printf(TEXT("Failed to set property: %s"), *PropertyName));
+        return false;
+    }
+
+    // Belt-and-suspenders: mark render state dirty and refresh viewports
+    Component->MarkRenderStateDirty();
+    if (GEditor)
+    {
+        GEditor->RedrawAllViewports();
+    }
+
+    return true;
 }
 
 const TMap<FName, FCortexLevelComponentOps::FPropertyWriteHandler>& FCortexLevelComponentOps::GetWriteHandlers()

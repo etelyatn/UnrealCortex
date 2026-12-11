@@ -5,6 +5,7 @@
 #include "CortexCommandRouter.h"
 
 class AActor;
+class UActorComponent;
 class UWorld;
 class UJsonObject;
 
@@ -66,6 +67,23 @@ public:
 
     /** Collect component names as suggestions for COMPONENT_NOT_FOUND errors. */
     static TSharedPtr<FJsonObject> CollectComponentSuggestions(AActor* Actor, int32 MaxSuggestions = 5);
+
+    /** Resolve a component identifier for property read/write: the exact instance name first,
+     *  otherwise a component class name with an optional U prefix when exactly one component has
+     *  that class. Ambiguous class matches refuse with AMBIGUOUS_COMPONENT and candidates. */
+    static UActorComponent* ResolveComponent(AActor* Actor, const FString& Identifier, FCortexCommandResult& OutError);
+
+    /** Resolve an actor property path. The actor UPROPERTY path is tried first. Only when its first
+     *  segment is not an actor property is that segment resolved as a component identifier and the
+     *  remaining single property name resolved on that component. */
+    static bool ResolveActorPropertyPath(
+        AActor* Actor,
+        const FString& PropertyPath,
+        FProperty*& OutProperty,
+        void*& OutValuePtr,
+        UActorComponent*& OutComponent,
+        FString& OutComponentPropertyName,
+        FCortexCommandResult& OutError);
 
     /** Parse an optional [X,Y,Z] JSON array field. Missing keeps DefaultValue; a present non-array, wrong length or non-numeric element is a refusal. */
     static bool TryParseVector(const TSharedPtr<FJsonObject>& Params, const TCHAR* FieldName, const FVector& DefaultValue, FVector& OutVector);

@@ -4,6 +4,7 @@
 #include "Components/SceneComponent.h"
 #include "CortexLevelUtils.h"
 #include "CortexPropertyUtils.h"
+#include "Operations/CortexLevelComponentOps.h"
 #include "CortexSerializer.h"
 #include "CortexTypes.h"
 #include "Dom/JsonValue.h"
@@ -212,12 +213,12 @@ FCortexCommandResult FCortexLevelTransformOps::SetActorProperty(const TSharedPtr
 
     FProperty* Property = nullptr;
     void* ValuePtr = nullptr;
-    if (!FCortexPropertyUtils::ResolvePropertyPath(Actor, PropertyPath, Property, ValuePtr))
+    UActorComponent* Component = nullptr;
+    FString ComponentPropertyName;
+    if (!FCortexLevelUtils::ResolveActorPropertyPath(
+            Actor, PropertyPath, Property, ValuePtr, Component, ComponentPropertyName, Error))
     {
-        return FCortexCommandRouter::Error(
-            CortexErrorCodes::PropertyNotFound,
-            FString::Printf(TEXT("Property path not found: %s"), *PropertyPath)
-        );
+        return Error;
     }
 
     TSharedPtr<FJsonValue> JsonValue = Params->TryGetField(TEXT("value"));
@@ -231,15 +232,29 @@ FCortexCommandResult FCortexLevelTransformOps::SetActorProperty(const TSharedPtr
     FScopedTransaction Transaction(
         FText::FromString(TEXT("Cortex: Set Actor Property")),
         FCortexLevelUtils::ShouldTransact(World));
-    Actor->Modify();
 
     TArray<FString> Warnings;
-    if (!FCortexSerializer::JsonToProperty(JsonValue, Property, ValuePtr, Actor, Warnings))
+    if (Component)
     {
-        return FCortexCommandRouter::Error(
-            CortexErrorCodes::InvalidValue,
-            FString::Printf(TEXT("Failed to set property: %s"), *PropertyPath)
-        );
+        FCortexCommandResult WriteError;
+        if (!FCortexLevelComponentOps::WriteComponentPropertyValue(
+                Component, ComponentPropertyName, Property, JsonValue, Warnings, WriteError))
+        {
+            return WriteError;
+        }
+
+        ValuePtr = Property->ContainerPtrToValuePtr<void>(Component);
+    }
+    else
+    {
+        Actor->Modify();
+        if (!FCortexSerializer::JsonToProperty(JsonValue, Property, ValuePtr, Actor, Warnings))
+        {
+            return FCortexCommandRouter::Error(
+                CortexErrorCodes::InvalidValue,
+                FString::Printf(TEXT("Failed to set property: %s"), *PropertyPath)
+            );
+        }
     }
 
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
@@ -286,12 +301,12 @@ FCortexCommandResult FCortexLevelTransformOps::GetActorProperty(const TSharedPtr
 
     FProperty* Property = nullptr;
     void* ValuePtr = nullptr;
-    if (!FCortexPropertyUtils::ResolvePropertyPath(Actor, PropertyPath, Property, ValuePtr))
+    UActorComponent* Component = nullptr;
+    FString ComponentPropertyName;
+    if (!FCortexLevelUtils::ResolveActorPropertyPath(
+            Actor, PropertyPath, Property, ValuePtr, Component, ComponentPropertyName, Error))
     {
-        return FCortexCommandRouter::Error(
-            CortexErrorCodes::PropertyNotFound,
-            FString::Printf(TEXT("Property path not found: %s"), *PropertyPath)
-        );
+        return Error;
     }
 
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();

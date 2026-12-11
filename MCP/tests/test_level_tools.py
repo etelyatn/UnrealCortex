@@ -82,7 +82,7 @@ class TestBatchCommandGenerationMigrated:
                     "op": "spawn",
                     "id": "a",
                     "class": "PointLight",
-                    "properties": {"PointLightComponent0.Intensity": 8000},
+                    "properties": {"PointLightComponent.Intensity": 8000},
                 }
             ],
             save=False,
