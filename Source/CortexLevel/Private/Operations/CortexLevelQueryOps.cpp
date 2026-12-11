@@ -10,6 +10,10 @@
 
 namespace
 {
+    const TCHAR* const InvalidRegionFilterMessage = TEXT(
+        "Invalid region filter; expected {\"type\":\"box\",\"center\":[x,y,z],\"extent\":[x,y,z]} "
+        "or {\"type\":\"sphere\",\"center\":[x,y,z],\"radius\":N}, with 3-element numeric vectors");
+
     struct FRegionFilter
     {
         bool bEnabled = false;
@@ -144,7 +148,7 @@ TArray<AActor*> FCortexLevelQueryOps::CollectFilteredActors(
     FRegionFilter Region;
     if (!ParseRegionFilter(Params, Region))
     {
-        OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidValue, TEXT("Invalid region filter"));
+        OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidValue, InvalidRegionFilterMessage);
         return {};
     }
 
@@ -331,20 +335,47 @@ FCortexCommandResult FCortexLevelQueryOps::GetBounds(const TSharedPtr<FJsonObjec
         return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, TEXT("No actors matched filters"));
     }
 
-    FVector Min = FVector(FLT_MAX);
-    FVector Max = FVector(-FLT_MAX);
+    bool bIncludeActors = false;
+    if (Params.IsValid())
+    {
+        Params->TryGetBoolField(TEXT("include_actors"), bIncludeActors);
+    }
+
+    FBox Union(ForceInit);
+    TArray<TSharedPtr<FJsonValue>> ActorBounds;
+    if (bIncludeActors)
+    {
+        ActorBounds.Reserve(Actors.Num());
+    }
 
     for (AActor* Actor : Actors)
     {
-        const FVector Location = Actor->GetActorLocation();
-        Min.X = FMath::Min(Min.X, Location.X);
-        Min.Y = FMath::Min(Min.Y, Location.Y);
-        Min.Z = FMath::Min(Min.Z, Location.Z);
+        // World-space geometry bounds: registered primitive components, non-colliding included,
+        // through the virtual so per-class overrides (e.g. ALevelBounds) are honored.
+        FBox ActorBox = Actor->GetComponentsBoundingBox(/*bNonColliding=*/true);
+        if (!ActorBox.IsValid)
+        {
+            const FVector Location = Actor->GetActorLocation();
+            ActorBox = FBox(Location, Location);
+        }
 
-        Max.X = FMath::Max(Max.X, Location.X);
-        Max.Y = FMath::Max(Max.Y, Location.Y);
-        Max.Z = FMath::Max(Max.Z, Location.Z);
+        Union += ActorBox;
+
+        if (bIncludeActors)
+        {
+            TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+            Entry->SetStringField(TEXT("name"), Actor->GetName());
+            Entry->SetStringField(TEXT("label"), Actor->GetActorLabel());
+            Entry->SetStringField(TEXT("class"), Actor->GetClass()->GetName());
+            FCortexLevelUtils::SetVectorArray(Entry, TEXT("min"), ActorBox.Min);
+            FCortexLevelUtils::SetVectorArray(Entry, TEXT("max"), ActorBox.Max);
+            FCortexLevelUtils::SetVectorArray(Entry, TEXT("extent"), ActorBox.GetExtent());
+            ActorBounds.Add(MakeShared<FJsonValueObject>(Entry));
+        }
     }
+
+    const FVector Min = Union.Min;
+    const FVector Max = Union.Max;
 
     const FVector Center = (Min + Max) * 0.5f;
     const FVector Extent = (Max - Min) * 0.5f;
@@ -356,6 +387,10 @@ FCortexCommandResult FCortexLevelQueryOps::GetBounds(const TSharedPtr<FJsonObjec
     FCortexLevelUtils::SetVectorArray(Data, TEXT("extent"), Extent);
     Data->SetNumberField(TEXT("actor_count"), Actors.Num());
     Data->SetBoolField(TEXT("scan_truncated"), bScanTruncated);
+    if (bIncludeActors)
+    {
+        Data->SetArrayField(TEXT("actors"), ActorBounds);
+    }
     return FCortexCommandRouter::Success(Data);
 }
 
