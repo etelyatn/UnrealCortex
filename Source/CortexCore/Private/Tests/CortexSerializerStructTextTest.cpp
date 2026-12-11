@@ -96,6 +96,39 @@ bool FCortexSerializerStructTextInvalidRefusedTest::RunTest(const FString& Param
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexSerializerStructTextScientificNotationTest,
+	"Cortex.Core.Serializer.StructText.ScientificNotation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexSerializerStructTextScientificNotationTest::RunTest(const FString& Parameters)
+{
+	FStructProperty* StructProp = FindLinearColorProperty();
+	if (StructProp == nullptr)
+	{
+		AddInfo(TEXT("MaterialExpressionVectorParameter.DefaultValue not found — skipping"));
+		return true;
+	}
+
+	FLinearColor Result = FLinearColor::Black;
+	TArray<FString> Warnings;
+	const bool bOk = FCortexSerializer::JsonToProperty(
+		MakeShared<FJsonValueString>(TEXT("(R=8e-1,G=2e-1,B=1e-1,A=1)")),
+		StructProp,
+		&Result,
+		nullptr,
+		Warnings);
+
+	TestTrue(TEXT("Scientific notation parses"), bOk);
+	TestEqual(TEXT("No warnings"), Warnings.Num(), 0);
+	TestTrue(TEXT("R ~= 0.8"), FMath::IsNearlyEqual(Result.R, 0.8f, 0.0001f));
+	TestTrue(TEXT("G ~= 0.2"), FMath::IsNearlyEqual(Result.G, 0.2f, 0.0001f));
+	TestTrue(TEXT("B ~= 0.1"), FMath::IsNearlyEqual(Result.B, 0.1f, 0.0001f));
+	TestTrue(TEXT("A ~= 1.0"), FMath::IsNearlyEqual(Result.A, 1.0f, 0.0001f));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexSerializerStructTextMalformedFieldRefusedTest,
 	"Cortex.Core.Serializer.StructText.MalformedFieldRefused",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

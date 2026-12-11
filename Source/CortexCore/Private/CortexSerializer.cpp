@@ -690,13 +690,20 @@ namespace
 				continue;
 			}
 
+			// Integer text stays a string so int64 values keep their precision; floating point text
+			// becomes a number because the JSON string numeric probe does not accept exponents.
+			TSharedPtr<FJsonValue> FieldJson;
+			if (NumericProperty->IsInteger())
+			{
+				FieldJson = MakeShared<FJsonValueString>(FieldText);
+			}
+			else
+			{
+				FieldJson = MakeShared<FJsonValueNumber>(FCString::Atod(*FieldText));
+			}
+
 			void* FieldPtr = FieldProperty->ContainerPtrToValuePtr<void>(StagedValue);
-			if (!FCortexSerializer::JsonToProperty(
-					MakeShared<FJsonValueString>(FieldText),
-					FieldProperty,
-					FieldPtr,
-					Outer,
-					OutWarnings))
+			if (!FCortexSerializer::JsonToProperty(FieldJson, FieldProperty, FieldPtr, Outer, OutWarnings))
 			{
 				bSuccess = false;
 			}
