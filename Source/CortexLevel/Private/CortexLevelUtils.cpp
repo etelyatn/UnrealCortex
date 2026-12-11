@@ -2,6 +2,7 @@
 
 #include "Components/ActorComponent.h"
 #include "CortexPIEUtils.h"
+#include "CortexPropertyUtils.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
@@ -425,6 +426,139 @@ TSharedPtr<FJsonObject> FCortexLevelUtils::CollectComponentSuggestions(AActor* A
 
     Details->SetArrayField(TEXT("suggestions"), Suggestions);
     return Details;
+}
+
+UActorComponent* FCortexLevelUtils::ResolveComponent(
+    AActor* Actor,
+    const FString& Identifier,
+    FCortexCommandResult& OutError)
+{
+    if (!Actor || Identifier.IsEmpty())
+    {
+        OutError = FCortexCommandRouter::Error(
+            CortexErrorCodes::ComponentNotFound,
+            FString::Printf(TEXT("Component not found: %s"), *Identifier));
+        return nullptr;
+    }
+
+    TArray<UActorComponent*> Components;
+    Actor->GetComponents(Components);
+
+    for (UActorComponent* Component : Components)
+    {
+        if (IsValid(Component) && Component->GetName() == Identifier)
+        {
+            return Component;
+        }
+    }
+
+    const FString ClassIdentifier = Identifier.StartsWith(TEXT("U")) ? Identifier.RightChop(1) : Identifier;
+    TArray<UActorComponent*> ClassMatches;
+    for (UActorComponent* Component : Components)
+    {
+        if (!IsValid(Component))
+        {
+            continue;
+        }
+
+        const FString ComponentClass = Component->GetClass()->GetName();
+        if (ComponentClass == Identifier || ComponentClass == ClassIdentifier)
+        {
+            ClassMatches.Add(Component);
+        }
+    }
+
+    if (ClassMatches.Num() == 1)
+    {
+        return ClassMatches[0];
+    }
+
+    if (ClassMatches.Num() > 1)
+    {
+        TArray<FString> CandidateNames;
+        CandidateNames.Reserve(ClassMatches.Num());
+        for (UActorComponent* Component : ClassMatches)
+        {
+            CandidateNames.Add(Component->GetName());
+        }
+
+        OutError = FCortexCommandRouter::Error(
+            CortexErrorCodes::AmbiguousComponent,
+            FString::Printf(
+                TEXT("Component identifier '%s' matches %d components on '%s'; pass an instance name"),
+                *Identifier, ClassMatches.Num(), *Actor->GetName()));
+        OutError.AddContext(TEXT("candidates"), CandidateNames);
+        return nullptr;
+    }
+
+    OutError = FCortexCommandRouter::Error(
+        CortexErrorCodes::ComponentNotFound,
+        FString::Printf(TEXT("Component not found: %s"), *Identifier),
+        CollectComponentSuggestions(Actor));
+    return nullptr;
+}
+
+bool FCortexLevelUtils::ResolveActorPropertyPath(
+    AActor* Actor,
+    const FString& PropertyPath,
+    FProperty*& OutProperty,
+    void*& OutValuePtr,
+    UActorComponent*& OutComponent,
+    FString& OutComponentPropertyName,
+    FCortexCommandResult& OutError)
+{
+    OutComponent = nullptr;
+    OutComponentPropertyName.Reset();
+
+    if (FCortexPropertyUtils::ResolvePropertyPath(Actor, PropertyPath, OutProperty, OutValuePtr))
+    {
+        return true;
+    }
+
+    FString ComponentIdentifier;
+    FString Remainder;
+    if (!PropertyPath.Split(TEXT("."), &ComponentIdentifier, &Remainder)
+        || ComponentIdentifier.IsEmpty()
+        || Remainder.IsEmpty())
+    {
+        OutError = FCortexCommandRouter::Error(
+            CortexErrorCodes::PropertyNotFound,
+            FString::Printf(TEXT("Property path not found: %s"), *PropertyPath));
+        return false;
+    }
+
+    // An actor property path that failed deeper keeps its property-not-found result instead of
+    // being reinterpreted as a component lookup.
+    if (Actor->GetClass()->FindPropertyByName(FName(*ComponentIdentifier)))
+    {
+        OutError = FCortexCommandRouter::Error(
+            CortexErrorCodes::PropertyNotFound,
+            FString::Printf(TEXT("Property path not found: %s"), *PropertyPath));
+        return false;
+    }
+
+    FCortexCommandResult ComponentError;
+    UActorComponent* Component = ResolveComponent(Actor, ComponentIdentifier, ComponentError);
+    if (!Component)
+    {
+        OutError = ComponentError;
+        return false;
+    }
+
+    FProperty* Property = Component->GetClass()->FindPropertyByName(FName(*Remainder));
+    if (!Property)
+    {
+        OutError = FCortexCommandRouter::Error(
+            CortexErrorCodes::PropertyNotFound,
+            FString::Printf(TEXT("Property path not found: %s"), *PropertyPath));
+        return false;
+    }
+
+    OutProperty = Property;
+    OutValuePtr = Property->ContainerPtrToValuePtr<void>(Component);
+    OutComponent = Component;
+    OutComponentPropertyName = Remainder;
+    return true;
 }
 
 namespace
