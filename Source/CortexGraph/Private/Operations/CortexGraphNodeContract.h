@@ -65,6 +65,16 @@ public:
 		UBlueprint* Blueprint,
 		const TSharedPtr<FJsonObject>& NodeParams,
 		FString& OutError);
+	/**
+	 * Refuses a second component-bound event for the same component property and delegate, the
+	 * engine's own duplicate rule (`FindBoundEventForComponent`, used by the UMG details route and
+	 * `UK2Node_ComponentBoundEvent::CanPasteHere`). Requests without both names are left to
+	 * `Validate`; this helper never mutates.
+	 */
+	static bool RejectDuplicateComponentBoundEvent(
+		UBlueprint* Blueprint,
+		const TSharedPtr<FJsonObject>& NodeParams,
+		FCortexCommandResult& OutError);
 	static UEdGraph* ResolveMacroGraph(
 		UBlueprint* Blueprint,
 		const FString& MacroPath);
