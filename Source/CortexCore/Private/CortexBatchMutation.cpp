@@ -191,6 +191,15 @@ FCortexCommandResult MakePreflightBlockedResult()
 		TEXT("Item was valid in preflight but was not committed because another batch item failed preflight"),
 		Details);
 }
+
+FString DescribeItemTarget(const FString& SingleTargetField)
+{
+	if (SingleTargetField.IsEmpty() || SingleTargetField == TEXT("target"))
+	{
+		return TEXT("\"target\"");
+	}
+	return FString::Printf(TEXT("\"target\" (or \"%s\")"), *SingleTargetField);
+}
 }
 
 bool FCortexBatchMutation::ParseRequest(
@@ -230,14 +239,69 @@ bool FCortexBatchMutation::ParseRequest(
 			const TSharedPtr<FJsonObject>* ItemObject = nullptr;
 			if (!ItemValue.IsValid() || !ItemValue->TryGetObject(ItemObject) || ItemObject == nullptr)
 			{
-				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Each batch item must be an object"));
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(
+						TEXT("Each batch item must be an object with a %s string; run core.get_operation_schema for the full item shape"),
+						*DescribeItemTarget(SingleTargetField)));
+				return false;
+			}
+
+			if ((*ItemObject)->HasField(TEXT("target"))
+				&& !(*ItemObject)->HasTypedField<EJson::String>(TEXT("target")))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					TEXT("Batch item \"target\" must be a string"));
+				return false;
+			}
+			if (!SingleTargetField.IsEmpty()
+				&& SingleTargetField != TEXT("target")
+				&& (*ItemObject)->HasField(SingleTargetField)
+				&& !(*ItemObject)->HasTypedField<EJson::String>(SingleTargetField))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("Batch item \"%s\" must be a string"), *SingleTargetField));
 				return false;
 			}
 
 			FCortexBatchMutationItem& Item = ParsedRequest.Items.AddDefaulted_GetRef();
-			if (!(*ItemObject)->TryGetStringField(TEXT("target"), Item.Target) || Item.Target.IsEmpty())
+			FString ExplicitTarget;
+			const bool bHasExplicitTarget =
+				(*ItemObject)->TryGetStringField(TEXT("target"), ExplicitTarget) && !ExplicitTarget.IsEmpty();
+			FString AliasTarget;
+			const bool bHasTargetAlias =
+				!SingleTargetField.IsEmpty()
+				&& SingleTargetField != TEXT("target")
+				&& (*ItemObject)->TryGetStringField(SingleTargetField, AliasTarget)
+				&& !AliasTarget.IsEmpty();
+
+			if (bHasExplicitTarget && bHasTargetAlias && ExplicitTarget != AliasTarget)
 			{
-				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Each batch item must include target"));
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(
+						TEXT("Each batch item must set only one of \"target\" and \"%s\""),
+						*SingleTargetField));
+				return false;
+			}
+
+			if (bHasExplicitTarget)
+			{
+				Item.Target = ExplicitTarget;
+			}
+			else if (bHasTargetAlias)
+			{
+				Item.Target = AliasTarget;
+			}
+			else
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(
+						TEXT("Each batch item must include a non-empty %s; run core.get_operation_schema for the full item shape"),
+						*DescribeItemTarget(SingleTargetField)));
 				return false;
 			}
 
@@ -256,7 +320,12 @@ bool FCortexBatchMutation::ParseRequest(
 				Item.ExpectedFingerprint = DeepCopyJsonObject(*ExpectedFingerprint);
 			}
 
-			Item.Params = BuildItemParams(*ItemObject, { TEXT("target"), TEXT("expected_fingerprint") });
+			TArray<FString> ExcludedItemFields{ TEXT("target"), TEXT("expected_fingerprint") };
+			if (!SingleTargetField.IsEmpty() && SingleTargetField != TEXT("target"))
+			{
+				ExcludedItemFields.Add(SingleTargetField);
+			}
+			Item.Params = BuildItemParams(*ItemObject, ExcludedItemFields);
 		}
 
 		OutRequest = MoveTemp(ParsedRequest);

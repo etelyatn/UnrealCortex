@@ -378,11 +378,11 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Required(TEXT("new_path"), TEXT("string"), TEXT("Destination content path")));
 	Commands.Add(FCortexCommandInfo{TEXT("compile"), TEXT("Compile a Blueprint, or a batch of Blueprints with items. Single-target mode requires asset_path; batch mode takes items[{target, expected_fingerprint?}] and no asset_path")}
 		.Optional(TEXT("asset_path"), TEXT("string"), TEXT("Single-target Blueprint asset path; required unless items is used"))
-		.OptionalBatchItems(TEXT("Batch items, each {target: Blueprint asset path, expected_fingerprint?: object}; mutually exclusive with single-target mode"))
+		.OptionalBatchItems(TEXT("Batch items, each {target: Blueprint asset path, expected_fingerprint?: object}; mutually exclusive with single-target mode"), TEXT("asset_path"))
 		.OptionalExpectedFingerprint());
 	Commands.Add(FCortexCommandInfo{TEXT("save"), TEXT("Save a Blueprint, or a batch of Blueprints with items. Single-target mode requires asset_path; batch mode takes items[{target, expected_fingerprint?}] and no asset_path")}
 		.Optional(TEXT("asset_path"), TEXT("string"), TEXT("Single-target Blueprint asset path; required unless items is used"))
-		.OptionalBatchItems(TEXT("Batch items, each {target: Blueprint asset path, expected_fingerprint?: object}; mutually exclusive with single-target mode"))
+		.OptionalBatchItems(TEXT("Batch items, each {target: Blueprint asset path, expected_fingerprint?: object}; mutually exclusive with single-target mode"), TEXT("asset_path"))
 		.OptionalExpectedFingerprint());
 	Commands.Add(FCortexCommandInfo{TEXT("rename"), TEXT("Rename/move a Blueprint asset")}
 		.Required(TEXT("source_path"), TEXT("string"), TEXT("Source Blueprint asset path"))
@@ -451,9 +451,17 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("discovery_limit"), TEXT("number"), TEXT("Metadata discovery page size; default 100, max 200"))
 		.Optional(TEXT("blueprint_path"), TEXT("string"), TEXT("Optional alternate Blueprint path")));
 	Commands.Add(FCortexCommandInfo{TEXT("set_class_defaults"), TEXT("Set default property values on a Blueprint CDO. On a Widget Blueprint the response lists embedded_instances: templates of this class embedded in other loaded Widget Blueprints that still hold the old default of a changed property (asset_path, widget_name, properties, resynced); resync_embedded=true copies the new default into exactly those templates (never into an intentional override) and marks the outer Blueprints modified, saving them when save is true")}
-		.OptionalBatchItems(TEXT("Batch items with target, properties, compile, save, echo, expected_fingerprint"))
+		.OptionalBatchItems(
+			TEXT("Batch items with target, properties, compile, save, echo, expected_fingerprint"),
+			TEXT("asset_path"),
+			{
+				{TEXT("properties"), TEXT("object"), true, TEXT("Class default values to set")},
+				{TEXT("compile"), TEXT("boolean"), false, TEXT("Compile after applying defaults (default true)")},
+				{TEXT("save"), TEXT("boolean"), false, TEXT("Save the package after applying defaults (default false: the change stays in memory and the package dirty). Every response reports saved (a batch per item); a refusal never saves and, after a verified rollback, leaves the package as it was")},
+				{TEXT("echo"), TEXT("string"), false, TEXT("Value echo mode: diff (default, changed leaves only) | full (complete previous/new) | none (outcome only)")}
+			})
 		.OptionalExpectedFingerprint()
-		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
+		.Optional(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path; required unless items is used"))
 		.Required(TEXT("properties"), TEXT("object"), TEXT("Class default values to set"))
 		.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after applying defaults (default true)"))
 		.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the package after applying defaults (default false: the change stays in memory and the package dirty). Every response reports saved (a batch per item); a refusal never saves and, after a verified rollback, leaves the package as it was"))
@@ -479,9 +487,17 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("retarget"), TEXT("boolean"), TEXT("Point the track at the new asset (default false)"))
 		.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the new asset and the retargeted Blueprint (default false)")));
 	Commands.Add(FCortexCommandInfo{TEXT("set_component_defaults"), TEXT("Set JSON-valued properties on an owned Blueprint SCS component template")}
-		.OptionalBatchItems(TEXT("Batch items with target, component_name, properties, compile, save, expected_fingerprint"))
+		.OptionalBatchItems(
+			TEXT("Batch items with target, component_name, properties, compile, save, expected_fingerprint"),
+			TEXT("asset_path"),
+			{
+				{TEXT("component_name"), TEXT("string"), true, TEXT("Owned SCS component template name from this Blueprint")},
+				{TEXT("properties"), TEXT("object"), true, TEXT("JSON property values. Supports StaticMesh object paths, OverrideMaterials[N], bools, numbers, enums, and structs such as RelativeLocation")},
+				{TEXT("compile"), TEXT("boolean"), false, TEXT("Compile after applying successful property writes, default true")},
+				{TEXT("save"), TEXT("boolean"), false, TEXT("Save after successful writes only when there are no partial failures, default false")}
+			})
 		.OptionalExpectedFingerprint()
-		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
+		.Optional(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path; required unless items is used"))
 		.Required(TEXT("component_name"), TEXT("string"), TEXT("Owned SCS component template name from this Blueprint"))
 		.Required(TEXT("properties"), TEXT("object"), TEXT("JSON property values. Supports StaticMesh object paths, OverrideMaterials[N], bools, numbers, enums, and structs such as RelativeLocation"))
 		.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after applying successful property writes, default true"))

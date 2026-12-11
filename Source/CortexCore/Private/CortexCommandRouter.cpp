@@ -130,12 +130,7 @@ TSharedPtr<FJsonObject> BuildCapabilitiesData(const TArray<FCortexRegisteredDoma
 
 				for (const FCortexParamInfo& ParamInfo : CmdInfo.Params)
 				{
-					TSharedPtr<FJsonObject> ParamObj = MakeShared<FJsonObject>();
-					ParamObj->SetStringField(TEXT("name"), ParamInfo.Name);
-					ParamObj->SetStringField(TEXT("type"), ParamInfo.Type);
-					ParamObj->SetBoolField(TEXT("required"), ParamInfo.bRequired);
-					ParamObj->SetStringField(TEXT("description"), ParamInfo.Description);
-					ParamsArray.Add(MakeShared<FJsonValueObject>(ParamObj));
+					ParamsArray.Add(MakeShared<FJsonValueObject>(CmdInfo.BuildParamJson(ParamInfo)));
 				}
 
 				CmdObj->SetArrayField(TEXT("params"), ParamsArray);
