@@ -4,11 +4,14 @@
 #include "Misc/Guid.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionSceneTexture.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
 #include "UObject/UnrealType.h"
 #include "CortexBatchScope.h"
 #include "CortexCommandRouter.h"
 #include "Operations/CortexMaterialGraphOps.h"
+#include "Operations/CortexMaterialGraphTarget.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexMaterialAddNodeTest,
@@ -1078,6 +1081,117 @@ bool FCortexMaterialSetNodePropertyTest::RunTest(const FString& Parameters)
 	SetIntParams->SetNumberField(TEXT("value"), 10);
 	FCortexCommandResult IntResult = Handler.Execute(TEXT("set_node_property"), SetIntParams);
 	TestTrue(TEXT("Should set FIntProperty (SortPriority)"), IntResult.bSuccess);
+
+	// Cleanup
+	UObject* LoadedAsset = LoadObject<UMaterial>(nullptr, *MatPath);
+	if (LoadedAsset) LoadedAsset->MarkAsGarbage();
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexMaterialSetNodePropertyStructTextTest,
+	"Cortex.Material.Graph.SetNodeProperty.StructText",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexMaterialSetNodePropertyStructTextTest::RunTest(const FString& Parameters)
+{
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	const FString MatName = FString::Printf(TEXT("M_TestStructText_%s"), *Suffix);
+	const FString MatDir = FString::Printf(TEXT("/Game/Temp/CortexMatTest_StructText_%s"), *Suffix);
+	const FString MatPath = FString::Printf(TEXT("%s/%s"), *MatDir, *MatName);
+
+	FCortexMaterialCommandHandler Handler;
+
+	TSharedPtr<FJsonObject> CreateParams = MakeShared<FJsonObject>();
+	CreateParams->SetStringField(TEXT("asset_path"), MatDir);
+	CreateParams->SetStringField(TEXT("name"), MatName);
+	TestTrue(TEXT("Material creation should succeed"), Handler.Execute(TEXT("create_material"), CreateParams).bSuccess);
+
+	FCortexMaterialGraphTarget Target;
+	FCortexCommandResult LoadError;
+	TestTrue(TEXT("Material should load"), FCortexMaterialGraphTarget::Load(MatPath, Target, LoadError));
+
+	// Constant3Vector.Constant accepts Unreal text form.
+	TSharedPtr<FJsonObject> AddConstantParams = MakeShared<FJsonObject>();
+	AddConstantParams->SetStringField(TEXT("asset_path"), MatPath);
+	AddConstantParams->SetStringField(TEXT("expression_class"), TEXT("MaterialExpressionConstant3Vector"));
+	const FCortexCommandResult AddConstantResult = Handler.Execute(TEXT("add_node"), AddConstantParams);
+	TestTrue(TEXT("add Constant3Vector should succeed"), AddConstantResult.bSuccess);
+
+	FString ConstantNodeId;
+	if (AddConstantResult.Data.IsValid())
+	{
+		AddConstantResult.Data->TryGetStringField(TEXT("node_id"), ConstantNodeId);
+	}
+
+	TSharedPtr<FJsonObject> SetConstantParams = MakeShared<FJsonObject>();
+	SetConstantParams->SetStringField(TEXT("asset_path"), MatPath);
+	SetConstantParams->SetStringField(TEXT("node_id"), ConstantNodeId);
+	SetConstantParams->SetStringField(TEXT("property_name"), TEXT("Constant"));
+	SetConstantParams->SetStringField(TEXT("value"), TEXT("(R=0.8,G=0.2,B=0.1,A=1)"));
+	const FCortexCommandResult SetConstantResult = Handler.Execute(TEXT("set_node_property"), SetConstantParams);
+	TestTrue(TEXT("Constant3Vector.Constant accepts text form"), SetConstantResult.bSuccess);
+
+	UMaterialExpressionConstant3Vector* ConstExpr =
+		Cast<UMaterialExpressionConstant3Vector>(Target.FindExpression(ConstantNodeId));
+	TestNotNull(TEXT("Constant3Vector expression is reachable"), ConstExpr);
+	if (ConstExpr)
+	{
+		TestTrue(TEXT("Constant.R ~= 0.8"), FMath::IsNearlyEqual(ConstExpr->Constant.R, 0.8f, 0.0001f));
+		TestTrue(TEXT("Constant.G ~= 0.2"), FMath::IsNearlyEqual(ConstExpr->Constant.G, 0.2f, 0.0001f));
+		TestTrue(TEXT("Constant.B ~= 0.1"), FMath::IsNearlyEqual(ConstExpr->Constant.B, 0.1f, 0.0001f));
+		TestTrue(TEXT("Constant.A ~= 1.0"), FMath::IsNearlyEqual(ConstExpr->Constant.A, 1.0f, 0.0001f));
+	}
+
+	// VectorParameter.DefaultValue accepts the same text form.
+	TSharedPtr<FJsonObject> AddVectorParams = MakeShared<FJsonObject>();
+	AddVectorParams->SetStringField(TEXT("asset_path"), MatPath);
+	AddVectorParams->SetStringField(TEXT("expression_class"), TEXT("MaterialExpressionVectorParameter"));
+	const FCortexCommandResult AddVectorResult = Handler.Execute(TEXT("add_node"), AddVectorParams);
+	TestTrue(TEXT("add VectorParameter should succeed"), AddVectorResult.bSuccess);
+
+	FString VectorNodeId;
+	if (AddVectorResult.Data.IsValid())
+	{
+		AddVectorResult.Data->TryGetStringField(TEXT("node_id"), VectorNodeId);
+	}
+
+	TSharedPtr<FJsonObject> SetVectorParams = MakeShared<FJsonObject>();
+	SetVectorParams->SetStringField(TEXT("asset_path"), MatPath);
+	SetVectorParams->SetStringField(TEXT("node_id"), VectorNodeId);
+	SetVectorParams->SetStringField(TEXT("property_name"), TEXT("DefaultValue"));
+	SetVectorParams->SetStringField(TEXT("value"), TEXT("(R=1,G=0.5,B=0.25,A=1)"));
+	const FCortexCommandResult SetVectorResult = Handler.Execute(TEXT("set_node_property"), SetVectorParams);
+	TestTrue(TEXT("VectorParameter.DefaultValue accepts text form"), SetVectorResult.bSuccess);
+
+	UMaterialExpressionVectorParameter* VectorExpr =
+		Cast<UMaterialExpressionVectorParameter>(Target.FindExpression(VectorNodeId));
+	TestNotNull(TEXT("VectorParameter expression is reachable"), VectorExpr);
+	if (VectorExpr)
+	{
+		TestTrue(TEXT("DefaultValue.R ~= 1.0"), FMath::IsNearlyEqual(VectorExpr->DefaultValue.R, 1.0f, 0.0001f));
+		TestTrue(TEXT("DefaultValue.G ~= 0.5"), FMath::IsNearlyEqual(VectorExpr->DefaultValue.G, 0.5f, 0.0001f));
+		TestTrue(TEXT("DefaultValue.B ~= 0.25"), FMath::IsNearlyEqual(VectorExpr->DefaultValue.B, 0.25f, 0.0001f));
+		TestTrue(TEXT("DefaultValue.A ~= 1.0"), FMath::IsNearlyEqual(VectorExpr->DefaultValue.A, 1.0f, 0.0001f));
+	}
+
+	// Invalid text is refused and leaves the previous value untouched.
+	TSharedPtr<FJsonObject> SetInvalidParams = MakeShared<FJsonObject>();
+	SetInvalidParams->SetStringField(TEXT("asset_path"), MatPath);
+	SetInvalidParams->SetStringField(TEXT("node_id"), ConstantNodeId);
+	SetInvalidParams->SetStringField(TEXT("property_name"), TEXT("Constant"));
+	SetInvalidParams->SetStringField(TEXT("value"), TEXT("(R=bad,G=0.2,B=0.1,A=1)"));
+	const FCortexCommandResult SetInvalidResult = Handler.Execute(TEXT("set_node_property"), SetInvalidParams);
+	TestFalse(TEXT("Invalid text is refused"), SetInvalidResult.bSuccess);
+	TestTrue(TEXT("Refusal names the object form"), SetInvalidResult.ErrorMessage.Contains(TEXT("object")));
+	TestTrue(TEXT("Refusal names the text form"), SetInvalidResult.ErrorMessage.Contains(TEXT("text")));
+	if (ConstExpr)
+	{
+		TestTrue(TEXT("Refused value leaves Constant.R unchanged"),
+			FMath::IsNearlyEqual(ConstExpr->Constant.R, 0.8f, 0.0001f));
+	}
 
 	// Cleanup
 	UObject* LoadedAsset = LoadObject<UMaterial>(nullptr, *MatPath);
