@@ -11,6 +11,7 @@ namespace CortexErrorCodes
 	static const FString TableNotFound = TEXT("TABLE_NOT_FOUND");
 	static const FString RowNotFound = TEXT("ROW_NOT_FOUND");
 	static const FString AssetNotFound = TEXT("ASSET_NOT_FOUND");
+	static const FString ObjectNotFound = TEXT("OBJECT_NOT_FOUND");
 	static const FString RowAlreadyExists = TEXT("ROW_ALREADY_EXISTS");
 	static const FString InvalidField = TEXT("INVALID_FIELD");
 	static const FString InvalidValue = TEXT("INVALID_VALUE");

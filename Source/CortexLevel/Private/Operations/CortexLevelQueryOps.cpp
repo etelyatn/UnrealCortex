@@ -109,6 +109,50 @@ namespace
     {
         return FCortexLevelUtils::SerializeActorSummary(Actor);
     }
+
+    /** Longest contiguous [A-Za-z0-9_] run in a pattern; the literal core a caller most likely meant. */
+    FString LongestLiteralRun(const FString& Pattern)
+    {
+        FString Best;
+        FString Run;
+        for (const TCHAR Character : Pattern)
+        {
+            if (FChar::IsAlnum(Character) || Character == TEXT('_'))
+            {
+                Run.AppendChar(Character);
+                continue;
+            }
+
+            if (Run.Len() > Best.Len())
+            {
+                Best = Run;
+            }
+            Run.Reset();
+        }
+
+        if (Run.Len() > Best.Len())
+        {
+            Best = Run;
+        }
+        return Best;
+    }
+
+    bool MatchesLiteralSubstring(AActor* Actor, const FString& Needle)
+    {
+        return Actor->GetActorLabel().Contains(Needle, ESearchCase::IgnoreCase)
+            || Actor->GetName().Contains(Needle, ESearchCase::IgnoreCase);
+    }
+
+    /** Trims trailing separators from a folder filter; component matching is case-insensitive. */
+    FString NormalizeFolderFilter(const FString& Folder)
+    {
+        FString Normalized = Folder;
+        while (Normalized.EndsWith(TEXT("/")))
+        {
+            Normalized.LeftChopInline(1);
+        }
+        return Normalized;
+    }
 }
 
 
@@ -144,6 +188,19 @@ TArray<AActor*> FCortexLevelQueryOps::CollectFilteredActors(
 
     FString FolderFilter;
     Params->TryGetStringField(TEXT("folder"), FolderFilter);
+    const bool bHasFolderFilter = !FolderFilter.IsEmpty();
+    FolderFilter = NormalizeFolderFilter(FolderFilter);
+    if (bHasFolderFilter && FolderFilter.IsEmpty())
+    {
+        OutError = FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidField,
+            TEXT("'folder' must name a World Outliner folder; a value of only '/' is not a folder"));
+        return {};
+    }
+
+    bool bRecursiveFolder = true;
+    Params->TryGetBoolField(TEXT("recursive"), bRecursiveFolder);
+    const FString FolderPrefix = FolderFilter.IsEmpty() ? FString() : FolderFilter + TEXT("/");
 
     FRegionFilter Region;
     if (!ParseRegionFilter(Params, Region))
@@ -177,9 +234,15 @@ TArray<AActor*> FCortexLevelQueryOps::CollectFilteredActors(
             continue;
         }
 
-        if (!FolderFilter.IsEmpty() && Actor->GetFolderPath().ToString() != FolderFilter)
+        if (!FolderFilter.IsEmpty())
         {
-            continue;
+            const FString ActorFolder = Actor->GetFolderPath().ToString();
+            const bool bFolderMatch = ActorFolder.Equals(FolderFilter, ESearchCase::IgnoreCase)
+                || (bRecursiveFolder && ActorFolder.StartsWith(FolderPrefix, ESearchCase::IgnoreCase));
+            if (!bFolderMatch)
+            {
+                continue;
+            }
         }
 
         if (!PassesRegionFilter(Actor, Region))
@@ -241,6 +304,15 @@ FCortexCommandResult FCortexLevelQueryOps::ListActors(const TSharedPtr<FJsonObje
     Data->SetNumberField(TEXT("total"), Total);
     Data->SetNumberField(TEXT("offset"), Offset);
     Data->SetNumberField(TEXT("limit"), Limit);
+
+    FString FolderFilter;
+    if (Params->TryGetStringField(TEXT("folder"), FolderFilter) && !FolderFilter.IsEmpty())
+    {
+        bool bRecursiveFolder = true;
+        Params->TryGetBoolField(TEXT("recursive"), bRecursiveFolder);
+        Data->SetStringField(TEXT("folder"), NormalizeFolderFilter(FolderFilter));
+        Data->SetBoolField(TEXT("recursive"), bRecursiveFolder);
+    }
     return FCortexCommandRouter::Success(Data);
 }
 
@@ -251,15 +323,18 @@ FCortexCommandResult FCortexLevelQueryOps::FindActors(const TSharedPtr<FJsonObje
         return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing params"));
     }
 
-    FString Pattern;
-    if (!Params->TryGetStringField(TEXT("pattern"), Pattern) || Pattern.IsEmpty())
+    FString RequestedPattern;
+    if (!Params->TryGetStringField(TEXT("pattern"), RequestedPattern) || RequestedPattern.IsEmpty())
     {
         return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required parameter: pattern"));
     }
 
-    if (!Pattern.Contains(TEXT("*")) && !Pattern.Contains(TEXT("?")))
+    const bool bExplicitWildcard =
+        RequestedPattern.Contains(TEXT("*")) || RequestedPattern.Contains(TEXT("?"));
+    FString Pattern = RequestedPattern;
+    if (!bExplicitWildcard)
     {
-        Pattern = FString::Printf(TEXT("*%s*"), *Pattern);
+        Pattern = FString::Printf(TEXT("*%s*"), *RequestedPattern);
     }
 
     bool bIncludeComponents = false;
@@ -298,6 +373,46 @@ FCortexCommandResult FCortexLevelQueryOps::FindActors(const TSharedPtr<FJsonObje
     Data->SetArrayField(TEXT("matches"), Matches);
     Data->SetNumberField(TEXT("count"), Matches.Num());
     Data->SetStringField(TEXT("pattern"), Pattern);
+    Data->SetStringField(TEXT("matched_by"), bExplicitWildcard ? TEXT("wildcard") : TEXT("substring"));
+
+    if (Matches.Num() == 0)
+    {
+        const TCHAR* const GenericHint = TEXT(
+            "No matches. Matching is wildcard-based (* and ?, case-insensitive) and a pattern without "
+            "wildcards is a substring; punctuation is literal, so this is not a regex. Check the spelling "
+            "or list the level with list_actors.");
+        FString Hint = GenericHint;
+
+        // A regex-style pattern commonly leaves a literal core that does match; offer the substring
+        // pattern a caller most likely meant instead of only an empty result.
+        const FString LiteralRun = LongestLiteralRun(RequestedPattern);
+        if (LiteralRun.Len() >= 2 && !LiteralRun.Equals(RequestedPattern, ESearchCase::IgnoreCase))
+        {
+            int32 SubstringMatches = 0;
+            for (TActorIterator<AActor> It(World); It; ++It)
+            {
+                if (IsValid(*It) && MatchesLiteralSubstring(*It, LiteralRun))
+                {
+                    ++SubstringMatches;
+                }
+            }
+
+            if (SubstringMatches > 0)
+            {
+                const FString SuggestedPattern = FString::Printf(TEXT("*%s*"), *LiteralRun);
+                Data->SetStringField(TEXT("suggested_pattern"), SuggestedPattern);
+                Hint = FString::Printf(
+                    TEXT("No matches. Matching is wildcard-based (* and ?, case-insensitive), not regex: "
+                         "punctuation in '%s' is literal. %d actor(s) match the substring '%s'; try pattern '%s'."),
+                    *RequestedPattern,
+                    SubstringMatches,
+                    *LiteralRun,
+                    *SuggestedPattern);
+            }
+        }
+
+        Data->SetStringField(TEXT("hint"), Hint);
+    }
     return FCortexCommandRouter::Success(Data);
 }
 
