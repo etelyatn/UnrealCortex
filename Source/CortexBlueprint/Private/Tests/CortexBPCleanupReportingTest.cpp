@@ -547,3 +547,87 @@ bool FCortexBPCleanupAdoptedRemovalAckConsistencyTest::RunTest(const FString& Pa
 
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPCleanupRemovedFunctionCollisionTest,
+	"Cortex.Blueprint.Cleanup.Reporting.RemovedFunctionCollision",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPCleanupRemovedFunctionCollisionTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexReparentTest;
+	using CortexRenameTest::AddFunctionGraph;
+	using CortexRenameTest::RetireBlueprint;
+
+	const FString Target = ACortexBPAdoptParent::StaticClass()->GetPathName();
+
+	UBlueprint* Blueprint = MakeActorBlueprint(TEXT("CleanupReportRemovedFunction"));
+	if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+	{
+		return false;
+	}
+	UEdGraph* Function = AddFunctionGraph(Blueprint, TEXT("NativeCall"));
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	if (!TestNotNull(TEXT("Clashing function graph"), Function))
+	{
+		RetireBlueprint(Blueprint);
+		return false;
+	}
+
+	// An unlisted function with a native name clash still blocks: only the planned removals are excluded.
+	TSharedPtr<FJsonObject> UnlistedParams = ReportParams(Blueprint);
+	UnlistedParams->SetStringField(TEXT("new_parent_class"), Target);
+	UnlistedParams->SetBoolField(TEXT("dry_run"), true);
+	const FCortexCommandResult Unlisted = FCortexBPCleanupOps::CleanupMigration(UnlistedParams);
+	if (TestTrue(TEXT("Unlisted dry run reports a plan"), Unlisted.bSuccess && Unlisted.Data.IsValid()))
+	{
+		TestFalse(TEXT("An unlisted clash cannot apply"), Unlisted.Data->GetBoolField(TEXT("can_apply")));
+		const TSharedPtr<FJsonObject> Collision = FindEntry(Unlisted.Data, TEXT("blockers"), TEXT("subject"), TEXT("function:NativeCall"));
+		if (TestTrue(TEXT("The unlisted clash is a blocker"), Collision.IsValid()))
+		{
+			TestEqual(TEXT("Blocker carries the apply error code"),
+				Collision->GetStringField(TEXT("error_code")), CortexErrorCodes::NameCollision);
+		}
+	}
+
+	// Issue 374: the function this call removes is gone before the reparent compile, so its native name clash
+	// is not a blocker and the dry run reports a plan that can apply in one call.
+	TSharedPtr<FJsonObject> DryParams = ReportParams(Blueprint);
+	DryParams->SetStringField(TEXT("new_parent_class"), Target);
+	DryParams->SetBoolField(TEXT("dry_run"), true);
+	SetStrings(DryParams, TEXT("remove_functions"), {TEXT("NativeCall")});
+	const FCortexCommandResult Dry = FCortexBPCleanupOps::CleanupMigration(DryParams);
+	if (TestTrue(TEXT("Dry run reports a plan"), Dry.bSuccess && Dry.Data.IsValid()))
+	{
+		TestTrue(TEXT("Can apply"), Dry.Data->GetBoolField(TEXT("can_apply")));
+		TestEqual(TEXT("No blocker"), CountEntries(Dry.Data, TEXT("blockers")), 0);
+		const TSharedPtr<FJsonObject>* ReparentPlan = nullptr;
+		if (TestTrue(TEXT("Dry run carries reparent_plan"),
+			Dry.Data->TryGetObjectField(TEXT("reparent_plan"), ReparentPlan)
+				&& ReparentPlan != nullptr && (*ReparentPlan).IsValid()))
+		{
+			TestFalse(TEXT("The removed function is not blocking"),
+				ReadStrings(*ReparentPlan, TEXT("blocking")).Contains(TEXT("function:NativeCall")));
+		}
+	}
+
+	// The same call applies: the function graph goes first, then the parent assignment compiles once.
+	TSharedPtr<FJsonObject> Params = ReportParams(Blueprint);
+	Params->SetStringField(TEXT("new_parent_class"), Target);
+	SetStrings(Params, TEXT("remove_functions"), {TEXT("NativeCall")});
+	const FCortexCommandResult Applied = FCortexBPCleanupOps::CleanupMigration(Params);
+	TestTrue(TEXT("One call removes the function and reparents"), Applied.bSuccess);
+	if (TestTrue(TEXT("Apply reports data"), Applied.Data.IsValid()))
+	{
+		TestEqual(TEXT("Function reported removed"),
+			ReadStrings(Applied.Data, TEXT("removed_functions")), TArray<FString>{TEXT("NativeCall")});
+	}
+	TestTrue(TEXT("Parent changed"), Blueprint->ParentClass == ACortexBPAdoptParent::StaticClass());
+	TestFalse(TEXT("Function removed"), Blueprint->FunctionGraphs.ContainsByPredicate(
+		[](const UEdGraph* Graph) { return Graph != nullptr && Graph->GetName() == TEXT("NativeCall"); }));
+	TestTrue(TEXT("Compiled clean"), Blueprint->Status == BS_UpToDate);
+
+	RetireBlueprint(Blueprint);
+	return true;
+}
