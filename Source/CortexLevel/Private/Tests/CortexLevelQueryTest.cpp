@@ -21,11 +21,19 @@ namespace
         return Router;
     }
 
-    FString SpawnPointLightQuery(FCortexCommandRouter& Router, const FString& Label, const FVector& Location)
+    FString SpawnPointLightQuery(
+        FCortexCommandRouter& Router,
+        const FString& Label,
+        const FVector& Location,
+        const FString& Folder = FString())
     {
         TSharedPtr<FJsonObject> SpawnParams = MakeShared<FJsonObject>();
         SpawnParams->SetStringField(TEXT("class_name"), TEXT("PointLight"));
         SpawnParams->SetStringField(TEXT("label"), Label);
+        if (!Folder.IsEmpty())
+        {
+            SpawnParams->SetStringField(TEXT("folder"), Folder);
+        }
 
         TArray<TSharedPtr<FJsonValue>> Loc;
         Loc.Add(MakeShared<FJsonValueNumber>(Location.X));
@@ -367,6 +375,16 @@ bool FCortexLevelFindActorsAutoWildcardTest::RunTest(const FString& Parameters)
         int32 Count = 0;
         Result.Data->TryGetNumberField(TEXT("count"), Count);
         TestTrue(TEXT("Should match at least 2 actors with substring"), Count >= 2);
+
+        FString MatchedBy;
+        Result.Data->TryGetStringField(TEXT("matched_by"), MatchedBy);
+        TestEqual(
+            TEXT("a plain keyword reports substring matching"),
+            MatchedBy,
+            FString(TEXT("substring")));
+        TestFalse(
+            TEXT("a matched query carries no zero-match hint"),
+            Result.Data->HasField(TEXT("hint")));
     }
 
     DeleteActorsQuery(Router, Spawned);
@@ -412,6 +430,102 @@ bool FCortexLevelFindActorsExplicitWildcardTest::RunTest(const FString& Paramete
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexLevelFindActorsRegexHintTest,
+    "Cortex.Level.Query.FindActorsRegexHint",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexLevelFindActorsRegexHintTest::RunTest(const FString& Parameters)
+{
+    if (!GEditor)
+    {
+        AddInfo(TEXT("No editor - skipping"));
+        return true;
+    }
+
+    FCortexCommandRouter Router = CreateLevelRouterQuery();
+    TArray<FString> Spawned = {
+        SpawnPointLightQuery(Router, TEXT("HintTest_One"), FVector(0, 0, 0)),
+        SpawnPointLightQuery(Router, TEXT("HintTest_Two"), FVector(100, 0, 0))
+    };
+    bool bAllSpawned = true;
+    for (const FString& Name : Spawned)
+    {
+        bAllSpawned = bAllSpawned && !Name.IsEmpty();
+    }
+    if (!TestTrue(TEXT("hint fixtures spawned"), bAllSpawned))
+    {
+        DeleteActorsQuery(Router, Spawned);
+        return true;
+    }
+
+    // Regex syntax: '.' is literal in wildcard matching, so this matches no label.
+    TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+    Params->SetStringField(TEXT("pattern"), TEXT("HintTest_.*"));
+    FCortexCommandResult Result = Router.Execute(TEXT("level.find_actors"), Params);
+    TestTrue(TEXT("find_actors should succeed"), Result.bSuccess);
+
+    FString SuggestedPattern;
+    if (Result.bSuccess && Result.Data.IsValid())
+    {
+        int32 Count = -1;
+        Result.Data->TryGetNumberField(TEXT("count"), Count);
+        TestEqual(TEXT("regex-style pattern matches nothing"), Count, 0);
+
+        FString MatchedBy;
+        Result.Data->TryGetStringField(TEXT("matched_by"), MatchedBy);
+        TestEqual(
+            TEXT("an explicit wildcard reports wildcard matching"),
+            MatchedBy,
+            FString(TEXT("wildcard")));
+
+        FString Hint;
+        Result.Data->TryGetStringField(TEXT("hint"), Hint);
+        TestFalse(TEXT("zero matches carry a hint"), Hint.IsEmpty());
+        TestTrue(TEXT("the hint names the matcher family"), Hint.Contains(TEXT("wildcard")));
+        TestTrue(TEXT("the hint says matching is not regex"), Hint.Contains(TEXT("regex")));
+
+        Result.Data->TryGetStringField(TEXT("suggested_pattern"), SuggestedPattern);
+        TestEqual(
+            TEXT("the suggestion is the auto-substring of the literal run"),
+            SuggestedPattern,
+            FString(TEXT("*HintTest_*")));
+    }
+
+    // Following the suggestion must find the fixture actors.
+    if (!SuggestedPattern.IsEmpty())
+    {
+        TSharedPtr<FJsonObject> RetryParams = MakeShared<FJsonObject>();
+        RetryParams->SetStringField(TEXT("pattern"), SuggestedPattern);
+        FCortexCommandResult Retry = Router.Execute(TEXT("level.find_actors"), RetryParams);
+        int32 RetryCount = -1;
+        if (Retry.bSuccess && Retry.Data.IsValid())
+        {
+            Retry.Data->TryGetNumberField(TEXT("count"), RetryCount);
+        }
+        TestTrue(TEXT("the suggested pattern finds the fixture actors"), RetryCount >= 2);
+    }
+
+    // No substring candidate: the zero-match hint still declares the matching semantics.
+    TSharedPtr<FJsonObject> MissingParams = MakeShared<FJsonObject>();
+    MissingParams->SetStringField(TEXT("pattern"), TEXT("Cortex369_NoSuchActor"));
+    FCortexCommandResult Missing = Router.Execute(TEXT("level.find_actors"), MissingParams);
+    TestTrue(TEXT("find_actors should succeed for a missing pattern"), Missing.bSuccess);
+    if (Missing.bSuccess && Missing.Data.IsValid())
+    {
+        FString MissingHint;
+        Missing.Data->TryGetStringField(TEXT("hint"), MissingHint);
+        TestFalse(TEXT("a zero-match plain keyword still carries the hint"), MissingHint.IsEmpty());
+        TestFalse(
+            TEXT("no suggestion is offered when no substring matches"),
+            Missing.Data->HasField(TEXT("suggested_pattern")));
+    }
+
+    DeleteActorsQuery(Router, Spawned);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexLevelFindActorsIncludeComponentsTest,
     "Cortex.Level.Query.FindActorsIncludeComponents",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
@@ -450,6 +564,143 @@ bool FCortexLevelFindActorsIncludeComponentsTest::RunTest(const FString& Paramet
             AddError(TEXT("Expected at least one match"));
         }
     }
+
+    DeleteActorsQuery(Router, Spawned);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexLevelListActorsFolderRecursiveTest,
+    "Cortex.Level.Query.ListActorsFolderRecursive",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexLevelListActorsFolderRecursiveTest::RunTest(const FString& Parameters)
+{
+    if (!GEditor)
+    {
+        AddInfo(TEXT("No editor - skipping"));
+        return true;
+    }
+
+    FCortexCommandRouter Router = CreateLevelRouterQuery();
+    TArray<FString> Spawned = {
+        SpawnPointLightQuery(Router, TEXT("C369_Folder_Root"), FVector(0, 0, 0), TEXT("C369Bench")),
+        SpawnPointLightQuery(Router, TEXT("C369_Folder_Nested"), FVector(100, 0, 0), TEXT("C369Bench/Batch")),
+        SpawnPointLightQuery(Router, TEXT("C369_Folder_Neighbor"), FVector(200, 0, 0), TEXT("C369Benchmark"))
+    };
+    bool bAllSpawned = true;
+    for (const FString& Name : Spawned)
+    {
+        bAllSpawned = bAllSpawned && !Name.IsEmpty();
+    }
+    if (!TestTrue(TEXT("folder fixtures spawned"), bAllSpawned))
+    {
+        DeleteActorsQuery(Router, Spawned);
+        return true;
+    }
+
+    auto CountListed = [&Router](
+        const FString& Folder,
+        const bool bSendRecursive,
+        const bool bRecursive,
+        FCortexCommandResult& OutResult)
+    {
+        TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+        Params->SetStringField(TEXT("folder"), Folder);
+        Params->SetStringField(TEXT("class"), TEXT("PointLight"));
+        if (bSendRecursive)
+        {
+            Params->SetBoolField(TEXT("recursive"), bRecursive);
+        }
+        OutResult = Router.Execute(TEXT("level.list_actors"), Params);
+        int32 Total = -1;
+        if (OutResult.bSuccess && OutResult.Data.IsValid())
+        {
+            OutResult.Data->TryGetNumberField(TEXT("total"), Total);
+        }
+        return Total;
+    };
+
+    FCortexCommandResult RecursiveResult;
+    TestEqual(
+        TEXT("the folder filter includes subfolders by default"),
+        CountListed(TEXT("C369Bench"), false, true, RecursiveResult),
+        2);
+    if (RecursiveResult.bSuccess && RecursiveResult.Data.IsValid())
+    {
+        FString EchoedFolder;
+        RecursiveResult.Data->TryGetStringField(TEXT("folder"), EchoedFolder);
+        TestEqual(TEXT("the applied folder filter is echoed"), EchoedFolder, FString(TEXT("C369Bench")));
+
+        bool bEchoedRecursive = false;
+        TestTrue(
+            TEXT("the recursive flag is echoed"),
+            RecursiveResult.Data->TryGetBoolField(TEXT("recursive"), bEchoedRecursive));
+        TestTrue(TEXT("recursive is the applied default"), bEchoedRecursive);
+    }
+
+    FCortexCommandResult ExactResult;
+    TestEqual(
+        TEXT("recursive=false matches only the exact folder"),
+        CountListed(TEXT("C369Bench"), true, false, ExactResult),
+        1);
+
+    FCortexCommandResult TrailingSlashResult;
+    TestEqual(
+        TEXT("a trailing slash is ignored"),
+        CountListed(TEXT("C369Bench/"), false, true, TrailingSlashResult),
+        2);
+    if (TrailingSlashResult.bSuccess && TrailingSlashResult.Data.IsValid())
+    {
+        FString EchoedFolder;
+        TrailingSlashResult.Data->TryGetStringField(TEXT("folder"), EchoedFolder);
+        TestEqual(
+            TEXT("the echoed folder is normalized"),
+            EchoedFolder,
+            FString(TEXT("C369Bench")));
+    }
+
+    FCortexCommandResult LowerCaseResult;
+    TestEqual(
+        TEXT("folder matching is case-insensitive"),
+        CountListed(TEXT("c369bench"), false, true, LowerCaseResult),
+        2);
+
+    FCortexCommandResult LowerCaseExactResult;
+    TestEqual(
+        TEXT("case-insensitive exact matching with recursive=false"),
+        CountListed(TEXT("c369bench"), true, false, LowerCaseExactResult),
+        1);
+
+    TSharedPtr<FJsonObject> SlashParams = MakeShared<FJsonObject>();
+    SlashParams->SetStringField(TEXT("folder"), TEXT("/"));
+    const FCortexCommandResult SlashResult = Router.Execute(TEXT("level.list_actors"), SlashParams);
+    TestFalse(TEXT("a slash-only folder filter is refused"), SlashResult.bSuccess);
+    TestEqual(
+        TEXT("slash-only refusal is INVALID_FIELD"),
+        SlashResult.ErrorCode,
+        FString(TEXT("INVALID_FIELD")));
+
+    // get_bounds shares the scan: the recursive filter covers the subtree by default.
+    auto CountBoundsActors = [&Router](const bool bRecursive)
+    {
+        TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+        Params->SetStringField(TEXT("folder"), TEXT("C369Bench"));
+        Params->SetStringField(TEXT("class"), TEXT("PointLight"));
+        Params->SetBoolField(TEXT("recursive"), bRecursive);
+        Params->SetBoolField(TEXT("include_actors"), true);
+        const FCortexCommandResult Result = Router.Execute(TEXT("level.get_bounds"), Params);
+        int32 ActorCount = -1;
+        if (Result.bSuccess && Result.Data.IsValid())
+        {
+            Result.Data->TryGetNumberField(TEXT("actor_count"), ActorCount);
+        }
+        return ActorCount;
+    };
+
+    TestEqual(TEXT("get_bounds applies the recursive folder filter"), CountBoundsActors(true), 2);
+    TestEqual(TEXT("get_bounds honors recursive=false"), CountBoundsActors(false), 1);
 
     DeleteActorsQuery(Router, Spawned);
     return true;

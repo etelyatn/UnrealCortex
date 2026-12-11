@@ -606,7 +606,14 @@ bool FCortexDataAssetSearchCountOnlyTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult Result = Router.Execute(TEXT("data.search_assets"), Params);
 	TestTrue(TEXT("count_only succeeds"), Result.bSuccess);
 	TestEqual(TEXT("count_only reports the exact filtered total"), GetSearchNumberOrDefault(Result, TEXT("total_matches")), 2.0);
-	TestEqual(TEXT("count_only returns no rows"), static_cast<int32>(GetSearchNumberOrDefault(Result, TEXT("count"))), 0);
+	TestEqual(
+		TEXT("count_only count equals the filtered total"),
+		static_cast<int32>(GetSearchNumberOrDefault(Result, TEXT("count"))),
+		2);
+	TestEqual(
+		TEXT("count_only next_offset ends the population"),
+		GetSearchNumberOrDefault(Result, TEXT("next_offset")),
+		2.0);
 
 	const TArray<TSharedPtr<FJsonValue>>* Assets = GetSearchAssetsArray(Result);
 	TestNotNull(TEXT("count_only assets array present"), Assets);

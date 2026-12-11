@@ -286,9 +286,10 @@ class TestAssetSearch:
 
         count = self._search(tcp_connection, {"path_prefixes": [folder], "count_only": True})
         population = count["total_matches"]
-        assert count["count"] == 0
+        assert count["count"] == population
         assert count["assets"] == []
         assert count["offset"] == 0
+        assert count["next_offset"] == population
         assert count["is_complete"] is True
 
         complete = self._search(
