@@ -131,16 +131,63 @@ bool FCortexGraphIssue388ExecInputMultipleLinksTest::RunTest(const FString& Para
 	{
 		Request->SetBoolField(TEXT("dry_run"), false);
 		Request->SetStringField(TEXT("expected_validation_hash"), Preview.ValidationHash);
-		FCortexGraphPreparedPatch Prepared;
-		const bool bPrepared = FCortexGraphPatchOps::Preflight(Blueprint, Request, Prepared, Error);
-		TestTrue(FString::Printf(TEXT("the exec-input patch preflights for apply: %s"), *Error.ErrorMessage), bPrepared);
-		if (bPrepared)
-		{
-			TestTrue(FString::Printf(TEXT("the exec-input patch applies: %s"), *Error.ErrorMessage),
-				FCortexGraphPatchOps::Apply(Blueprint, Prepared, Error));
-			TestEqual(TEXT("apply keeps the existing link and adds the second"), ExistingLinkTarget->LinkedTo.Num(), 2);
-		}
+		FCortexGraphPatchOutcome Outcome;
+		const bool bExecuted = FCortexGraphPatchOps::Execute(Blueprint, Request, Outcome, Error);
+		TestTrue(FString::Printf(TEXT("the exec-input patch applies through the command route: %s"), *Error.ErrorMessage), bExecuted);
+		TestEqual(TEXT("the command route reports applied"), Outcome.ApplyStatus, FString(TEXT("applied")));
+		TestEqual(TEXT("the command route readback matches the fan-in"), Outcome.ReadbackStatus, FString(TEXT("matched")));
+		TestEqual(TEXT("apply keeps the existing link and adds the second"), ExistingLinkTarget->LinkedTo.Num(), 2);
 	}
+
+	CortexGraphIssue388Test::Cleanup(Package, Blueprint);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphIssue388DuplicateEdgeRefusedTest,
+	"Cortex.Graph.Issue388.DuplicateEdgeRefused",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphIssue388DuplicateEdgeRefusedTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	UPackage* Package = nullptr;
+	UBlueprint* Blueprint = CortexGraphIssue388Test::MakeBlueprint(Package, TEXT("BP_Issue388_DuplicateEdge"));
+	TestNotNull(TEXT("fixture Blueprint created"), Blueprint);
+	if (!Blueprint || Blueprint->UbergraphPages.Num() == 0) return false;
+	UEdGraph* Graph = Blueprint->UbergraphPages[0];
+
+	UK2Node_IfThenElse* Target = CortexGraphIssue388Test::AddBranch(Graph);
+	UEdGraphPin* TargetPin = Target->FindPin(TEXT("execute"));
+	TestNotNull(TEXT("target exec pin"), TargetPin);
+	if (!TargetPin) return false;
+
+	TSharedPtr<FJsonObject> Request = CortexGraphIssue388Test::MakeRequest(Blueprint, TEXT("00000000-0000-0000-0000-000000000389"));
+	TSharedPtr<FJsonObject> AddedNode = MakeShared<FJsonObject>();
+	AddedNode->SetStringField(TEXT("client_id"), TEXT("added"));
+	AddedNode->SetStringField(TEXT("node_class"), TEXT("UK2Node_CallFunction"));
+	TSharedPtr<FJsonObject> NodeParams = MakeShared<FJsonObject>();
+	NodeParams->SetStringField(TEXT("function_name"), TEXT("KismetSystemLibrary.PrintString"));
+	AddedNode->SetObjectField(TEXT("params"), NodeParams);
+	Request->SetArrayField(TEXT("nodes"), { MakeShared<FJsonValueObject>(AddedNode) });
+	TSharedPtr<FJsonObject> Connection = MakeShared<FJsonObject>();
+	TSharedPtr<FJsonObject> From = MakeShared<FJsonObject>();
+	From->SetStringField(TEXT("client_id"), TEXT("added"));
+	From->SetStringField(TEXT("pin"), TEXT("then"));
+	TSharedPtr<FJsonObject> To = MakeShared<FJsonObject>();
+	To->SetStringField(TEXT("node_guid"), Target->NodeGuid.ToString());
+	To->SetStringField(TEXT("pin"), TEXT("execute"));
+	Connection->SetObjectField(TEXT("from"), From);
+	Connection->SetObjectField(TEXT("to"), To);
+	Request->SetArrayField(TEXT("connections"), { MakeShared<FJsonValueObject>(Connection), MakeShared<FJsonValueObject>(Connection) });
+
+	FCortexGraphPreparedPatch Prepared;
+	FCortexCommandResult Error;
+	TestFalse(TEXT("a repeated identical exec edge is refused"), FCortexGraphPatchOps::Preflight(Blueprint, Request, Prepared, Error));
+	TestEqual(TEXT("the duplicate edge refusal is INVALID_OPERATION"), Error.ErrorCode, FString(CortexErrorCodes::InvalidOperation));
+	TestTrue(FString::Printf(TEXT("the duplicate edge refusal is the schema refusal: %s"), *Error.ErrorMessage),
+		Error.ErrorMessage.Contains(TEXT("Schema rejected connection")));
+	TestEqual(TEXT("the refused duplicate edge connects nothing in the live graph"), TargetPin->LinkedTo.Num(), 0);
 
 	CortexGraphIssue388Test::Cleanup(Package, Blueprint);
 	return true;

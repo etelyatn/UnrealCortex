@@ -35,6 +35,14 @@ Two defects reported from one authoring session:
    descriptions name both identifier forms, and the `apply_patch` `connections`
    description states that exec inputs keep existing links and accept several sources
    while data inputs are exclusive.
+4. **The authoritative readback agrees with the fan-in.** `ComparePlannedEdges` must
+   require the planned edge to exist on the target pin; the single-link requirement stays
+   for data inputs only. Without this the command route would preview and apply a fan-in
+   and then roll it back as `VERIFICATION_FAILED`. The implementation parent-call
+   terminal is not fanned in: the normalizer keeps the competing-input refusal for an
+   already-linked exec input of `UK2Node_CallParentFunction` (a splice disconnects the
+   entry link first, so that path still passes), and `CompareImplementationParentCall`
+   stays strict. Preview and readback therefore cannot disagree.
 
 ## Out of scope
 

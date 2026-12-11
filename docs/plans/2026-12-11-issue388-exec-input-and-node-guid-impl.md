@@ -33,8 +33,14 @@ connection loop):
   - a repeated identical edge is refused (the exec output is already linked, schema
     answers `BREAK_OTHERS_A`), reported as `Schema rejected connection`;
   - linked data inputs and connected defaults are refused as before.
+- An exec input of a `UK2Node_CallParentFunction` keeps the competing-input refusal: the
+  implementation terminal is single-link, and a splice (disconnect entry -> parent call,
+  then connect the new predecessor) still passes because disconnects run first.
 - The applied patch journals and verifies the created link through the existing
-  `Journal.Links` entry; no new verification path is needed.
+  `Journal.Links` entry. `ComparePlannedEdges` (authoritative readback, reached by
+  `FCortexGraphPatchOps::Execute`) now requires the planned edge on the target pin and
+  applies the `LinkedTo.Num() == 1` rule only to data inputs, so a fan-in is not reported
+  as `VERIFICATION_FAILED` and rolled back.
 - The `connections` parameter description now states the exec/data distinction.
 
 ## Tests
@@ -42,8 +48,13 @@ connection loop):
 `Source/CortexGraph/Private/Tests/CortexGraphIssue388Test.cpp`:
 
 - `Cortex.Graph.Issue388.ExecInputMultipleLinks` builds a native exec link into a Branch
-  `execute` pin, previews and applies a patch that adds a second link from a new
-  `PrintString` `then` pin to that input, and asserts both links survive the apply.
+  `execute` pin, then applies a patch that adds a second link from a new `PrintString`
+  `then` pin to that input through `FCortexGraphPatchOps::Execute` (the command route,
+  including the authoritative readback); it asserts `applied`, `readback_status=matched`
+  and both links on the live pin.
+- `Cortex.Graph.Issue388.DuplicateEdgeRefused` sends the same exec edge twice and asserts
+  the schema refusal (`INVALID_OPERATION`, "Schema rejected connection") with nothing
+  connected in the live graph.
 - `Cortex.Graph.Issue388.ConnectByNodeGuid` creates two Branch nodes, connects them with
   `source_node`/`target_node` as node GUIDs, and asserts an unknown GUID still returns
   `NODE_NOT_FOUND`.
@@ -53,6 +64,7 @@ Both tests failed before the change with the exact reported messages
 
 ## Verification
 
-- `Cortex.Graph+` automation suite (includes the two new tests).
+- `Cortex.Graph+` automation suite (includes the three new tests and the issue-274
+  parent-call splice test, which must stay green).
 - `graph.connect` declaration text is description-only; the MCP fallback signature is
   unchanged (`uv run python scripts/sync_fallback.py --from-fixture --check`).
