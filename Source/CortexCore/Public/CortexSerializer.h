@@ -95,14 +95,18 @@ public:
 	/** Serialize FText to JSON with optional string table source metadata. */
 	static TSharedPtr<FJsonObject> TextToJson(const FText& Text);
 
-	/** Normalize string, historical {value,string_table}, or canonical {type,source_kind,value,string_table} FText JSON. */
+	/** Normalize string, historical {value,string_table}, or canonical
+	 *  {type,source_kind,value,string_table} FText JSON. A bare string that spells LOCTABLE(...) or
+	 *  NSLOCTEXT(...) is imported as Unreal export text; a string_table descriptor may omit `value`,
+	 *  which is filled from the reference. */
 	static bool NormalizeTextDescriptor(
 		const TSharedPtr<FJsonValue>& JsonValue,
 		TSharedPtr<FJsonObject>& OutDescriptor,
 		FText* OutText,
 		TArray<FString>& OutErrors);
 
-	/** Deserialize FText from a string or {value, string_table:{table_id,key}} object. */
+	/** Deserialize FText from a string (a literal, or LOCTABLE/NSLOCTEXT export text) or a
+	 *  {value, string_table:{table_id,key}} object whose value may be omitted. */
 	static bool TextFromJson(const TSharedPtr<FJsonValue>& JsonValue, FText& OutText, TArray<FString>& OutWarnings);
 
 	/** Return true when two FText JSON payloads normalize to the same canonical descriptor. */
