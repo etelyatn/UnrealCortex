@@ -518,7 +518,8 @@ namespace
 		void* Value = nullptr;
 	};
 
-	/** True when every field of the struct (including inherited ones) is a scalar numeric property. */
+	/** True when every field of the struct (including inherited ones) is a scalar numeric property
+	 *  kind that JsonToProperty can write. */
 	bool IsNumericStructType(const UScriptStruct* StructType)
 	{
 		if (StructType == nullptr)
@@ -530,7 +531,20 @@ namespace
 		for (TFieldIterator<FProperty> It(StructType); It; ++It)
 		{
 			bHasFields = true;
-			if (CastField<FNumericProperty>(*It) == nullptr)
+
+			const FProperty* Prop = *It;
+			bool bSupported =
+				Prop->IsA<FFloatProperty>() ||
+				Prop->IsA<FDoubleProperty>() ||
+				Prop->IsA<FIntProperty>() ||
+				Prop->IsA<FInt64Property>();
+			if (!bSupported)
+			{
+				const FByteProperty* ByteProp = CastField<FByteProperty>(Prop);
+				bSupported = ByteProp != nullptr && ByteProp->GetIntPropertyEnum() == nullptr;
+			}
+
+			if (!bSupported)
 			{
 				return false;
 			}
