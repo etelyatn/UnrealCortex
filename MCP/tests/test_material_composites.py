@@ -12,8 +12,8 @@ import json
 tools_dir = Path(__file__).parent.parent / "tools"
 sys.path.insert(0, str(tools_dir))
 
+from cortex_mcp.material_expressions import resolve_expression_class
 from material.composites import (
-    _resolve_class_name,
     _validate_spec,
     _build_batch_commands,
     _validate_instance_spec,
@@ -39,28 +39,28 @@ def _extract_tools(connection):
 
 
 class TestClassNameResolution:
-    """Test _resolve_class_name() function."""
+    """Test resolve_expression_class() function."""
 
     def test_short_name_to_full(self):
         """Short name maps to full UE class name."""
-        assert _resolve_class_name("TextureSample") == "MaterialExpressionTextureSample"
-        assert _resolve_class_name("ScalarParameter") == "MaterialExpressionScalarParameter"
-        assert _resolve_class_name("Multiply") == "MaterialExpressionMultiply"
+        assert resolve_expression_class("TextureSample") == "MaterialExpressionTextureSample"
+        assert resolve_expression_class("ScalarParameter") == "MaterialExpressionScalarParameter"
+        assert resolve_expression_class("Multiply") == "MaterialExpressionMultiply"
 
     def test_full_name_passthrough(self):
         """Full class name passes through unchanged."""
-        assert _resolve_class_name("MaterialExpressionCustom") == "MaterialExpressionCustom"
-        assert _resolve_class_name("MaterialExpressionTextureSample") == "MaterialExpressionTextureSample"
+        assert resolve_expression_class("MaterialExpressionCustom") == "MaterialExpressionCustom"
+        assert resolve_expression_class("MaterialExpressionTextureSample") == "MaterialExpressionTextureSample"
 
     def test_unknown_gets_prefix(self):
         """Unknown class name gets MaterialExpression prefix."""
-        assert _resolve_class_name("MyCustomNode") == "MaterialExpressionMyCustomNode"
-        assert _resolve_class_name("FooBar") == "MaterialExpressionFooBar"
+        assert resolve_expression_class("MyCustomNode") == "MaterialExpressionMyCustomNode"
+        assert resolve_expression_class("FooBar") == "MaterialExpressionFooBar"
 
     def test_special_mapping(self):
         """Special mappings like Lerp → LinearInterpolate."""
-        assert _resolve_class_name("Lerp") == "MaterialExpressionLinearInterpolate"
-        assert _resolve_class_name("Desaturation") == "MaterialExpressionDesaturation"
+        assert resolve_expression_class("Lerp") == "MaterialExpressionLinearInterpolate"
+        assert resolve_expression_class("Desaturation") == "MaterialExpressionDesaturation"
 
 
 class TestParamTypeInference:
@@ -1487,6 +1487,39 @@ class TestMaterialVerificationIntegration:
 
         assert result["success"] is True
         assert result["verification"]["verified"] is True
+
+    def test_alias_class_verifies_against_canonical_readback(self):
+        mock_connection = MagicMock()
+        mock_connection.send_command.side_effect = [
+            {
+                "data": {
+                    "results": [
+                        {"index": 0, "success": True, "data": {"asset_path": "/Game/M_Test"}},
+                        {"index": 1, "success": True, "data": {"node_id": "Expr_0"}},
+                    ],
+                    "total_timing_ms": 50,
+                }
+            },
+            {"data": {"success": True}},
+            {"data": {"node_count": 1, "blend_mode": "Opaque", "shading_model": "DefaultLit"}},
+            {"data": {"nodes": [
+                {"expression_class": "MaterialExpressionLinearInterpolate"},
+            ]}},
+            {"data": {"connections": []}},
+        ]
+
+        tool = _extract_tools(mock_connection)["create_material_graph"]
+        result = json.loads(tool(
+            name="M_Test",
+            path="/Game/",
+            nodes=[{"name": "Mix", "class": "Lerp"}],
+            connections=[],
+        ))
+
+        assert result["success"] is True
+        assert result["verification"]["verified"] is True
+        assert result["verification"]["checks"]["node_count:LinearInterpolate"]["pass"] is True
+        assert "warning" not in result
 
     def test_readback_failure_degrades_gracefully(self):
         mock_connection = MagicMock()

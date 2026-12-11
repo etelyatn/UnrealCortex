@@ -75,6 +75,10 @@ class RestartHarness:
         self.conn.host = "127.0.0.1"
         self.conn.send_command.side_effect = self._send_command
         self.conn.retarget.side_effect = self._retarget
+        self.conn.refresh_target.return_value = False
+        self.conn.drop_target.side_effect = self._drop_target
+        # One entry per drop: how many editors had been launched when the target was forgotten.
+        self.drop_calls = []
         # What the shared connection would answer if a transport failure made it rediscover another editor.
         self.rediscovered_status = None
         self.status_pid = None
@@ -107,6 +111,24 @@ class RestartHarness:
         self.conn._pid = pid
         if pin:
             self.conn._explicit_port = True
+
+    def _drop_target(self):
+        self.drop_calls.append(len(self.launched))
+        self.conn._pid = None
+        self.conn._project_path = None
+        self.conn._explicit_port = False
+        self.conn._needs_rediscovery = True
+
+    def refresh_to(self, pid=NEW_PID, port=8743, project_path=PROJECT_PATH):
+        """Side effect for refresh_target: discovery resolves the given live editor."""
+
+        def refresh():
+            self.conn._pid = pid
+            self.conn._project_path = project_path
+            self.conn.port = port
+            return True
+
+        return refresh
 
     def _open_probe(self, host, port):
         self.probe_ports.append(port)
@@ -234,6 +256,7 @@ class TestRestartEditor:
                 payload = json.loads(mcp.tools["restart_editor"](timeout=30))
 
         assert payload["message"] == "Editor restarted successfully"
+        assert payload["state"] == "ready"
         assert payload["port"] == 8743
         assert payload["old_pid"] == OLD_PID
         assert payload["new_pid"] == NEW_PID
@@ -246,6 +269,8 @@ class TestRestartEditor:
         harness.probes[0].send_command.assert_called_once_with("get_status")
         harness.probes[0].disconnect.assert_called_once()
         assert harness.probe_ports == [8743]
+        harness.conn.drop_target.assert_called_once()
+        assert harness.drop_calls == [0]
         harness.conn.retarget.assert_called_once_with(8743, NEW_PID, "Test", pin=False)
         assert harness.conn._project_path == PROJECT_PATH
         harness.conn.disconnect.assert_called_once()
@@ -292,6 +317,7 @@ class TestRestartEditor:
         conn._pid = None
         conn._project_path = None
         conn.port = 0
+        conn.refresh_target.return_value = False
 
         with patch.dict(os.environ, {"CORTEX_PROJECT_DIR": str(tmp_path)}, clear=False):
             mcp = MockMCP()
@@ -300,7 +326,9 @@ class TestRestartEditor:
             payload = json.loads(result)
             assert payload["success"] is False
             assert payload["_error"] == "INVALID_OPERATION"
-            assert "uproject" in payload["_message"]
+            assert "no connection pid is known" in payload["_message"]
+            assert payload["relaunch_attempted"] is False
+            assert payload["saved_dir"] == str(tmp_path / "Saved")
 
     def test_restart_discovers_pid_from_port_file_of_connected_port(self, tmp_path):
         """An explicit-port connection has no pid; it is read from the port file for that port."""
@@ -440,20 +468,97 @@ class TestRestartEditor:
         assert len(harness.launched) == 2
         harness.conn.retarget.assert_not_called()
 
-    def test_restart_reports_still_running_editor_on_timeout_without_second_launch(self, tmp_path):
+    def test_restart_reports_starting_editor_on_timeout_without_second_launch(self, tmp_path):
         harness = RestartHarness(tmp_path)
         harness.launch_plan = [{"pid": 4321, "writes_file": False}]
 
         result = harness.run(timeout=0)
 
-        assert result["success"] is False
-        assert result["launch"] == "timeout"
-        assert result["relaunch_attempted"] is True
-        assert result["launch_attempts"] == 1
-        assert result["editor_running"] is True
+        assert "_error" not in result
+        assert result["state"] == "starting"
+        assert result["old_pid"] == OLD_PID
         assert result["editor_pid"] == 4321
-        assert "still running" in result["_message"]
+        assert result["editor_running"] is True
+        assert result["port_file"] == str(harness.saved_dir / "CortexPort-4321.txt")
+        assert result["project"] == "Test"
+        assert result["engine_path"] == RUNNING_ENGINE_ROOT
+        assert result["launch_attempts"] == 1
+        assert "still starting" in result["message"]
+        assert "CortexPort-4321.txt" in result["message"]
         assert len(harness.launched) == 1
+        # The dead editor is forgotten before the relaunch, and the starting result never retargets.
+        assert harness.drop_calls == [0]
+        harness.conn.retarget.assert_not_called()
+
+    def test_second_restart_during_boot_refuses_instead_of_launching_again(self, tmp_path):
+        harness = RestartHarness(tmp_path)
+        harness.launch_plan = [{"pid": 4321, "writes_file": False}]
+
+        first = harness.run(timeout=0)
+        second = harness.run(timeout=5)
+
+        assert first["state"] == "starting"
+        assert second["success"] is False
+        assert second["_error"] == "INVALID_OPERATION"
+        assert "wait for the new editor's port file" in second["_message"]
+        assert second["relaunch_attempted"] is False
+        assert len(harness.launched) == 1
+
+    def test_restart_reports_starting_when_the_launched_editor_does_not_answer_yet(self, tmp_path):
+        harness = RestartHarness(tmp_path)
+        harness.probe_error = ConnectionError("Connection refused at 127.0.0.1:8743")
+
+        result = harness.run(timeout=30)
+
+        assert "_error" not in result
+        assert result["state"] == "starting"
+        assert result["port"] == 8743
+        assert result["editor_pid"] == NEW_PID
+        assert result["editor_running"] is True
+        assert result["port_file"] == str(harness.saved_dir / f"CortexPort-{NEW_PID}.txt")
+        assert "Connection refused" in result["message"]
+        harness.conn.retarget.assert_not_called()
+
+    def test_restart_keeps_a_structured_probe_answer_a_failure(self, tmp_path):
+        harness = RestartHarness(tmp_path)
+        harness.probe_error = UECommandError("get_status", "EDITOR_NOT_READY", "not ready")
+
+        result = harness.run(timeout=30)
+
+        assert result["success"] is False
+        assert result["_error"] == "CONNECTION_ERROR"
+        assert result["editor_running"] is True
+
+    def test_restart_refuses_instead_of_launching_beside_a_live_editor_after_the_pid_died(self, tmp_path):
+        """A remembered pid whose process is gone must not start a second editor."""
+        harness = RestartHarness(tmp_path)
+        harness.alive.clear()
+
+        result = harness.run(timeout=30)
+
+        assert result["success"] is False
+        assert result["_error"] == "INVALID_OPERATION"
+        assert result["relaunch_attempted"] is False
+        assert "wait for the new editor's port file" in result["_message"]
+        harness.conn.send_command.assert_not_called()
+        assert harness.launched == []
+
+    def test_restart_follows_the_live_editor_when_the_remembered_pid_is_dead(self, tmp_path):
+        harness = RestartHarness(tmp_path)
+        harness.alive.clear()
+        harness.alive.add(NEW_PID)
+        harness.old_pid = NEW_PID
+        harness.launch_pid = 7777
+        (harness.saved_dir / f"CortexPort-{NEW_PID}.txt").write_text(_port_file_text(NEW_PID, 8743))
+        harness.conn.refresh_target.side_effect = harness.refresh_to()
+
+        result = harness.run(timeout=30)
+
+        assert result["message"] == "Editor restarted successfully"
+        assert result["old_pid"] == NEW_PID
+        assert result["new_pid"] == 7777
+        assert len(harness.launched) == 1
+        harness.conn.send_command.assert_any_call("core.shutdown", {"force": False})
 
     def test_restart_reports_process_state_when_verification_fails(self, tmp_path):
         harness = RestartHarness(tmp_path)
@@ -563,6 +668,7 @@ class TestDoRestartEditor:
         conn._pid = None
         conn._project_path = None
         conn.port = 0
+        conn.refresh_target.return_value = False
 
         with patch.dict(os.environ, {"CORTEX_PROJECT_DIR": str(tmp_path)}, clear=False):
             result = do_restart_editor(conn, timeout=10)
@@ -570,7 +676,7 @@ class TestDoRestartEditor:
         assert isinstance(result, dict)
         assert result["success"] is False
         assert result["_error"] == "INVALID_OPERATION"
-        assert "uproject" in result["_message"]
+        assert "wait for the new editor's port file" in result["_message"]
 
     def test_returns_success_dict_on_full_flow(self, tmp_path):
         harness = RestartHarness(tmp_path)
