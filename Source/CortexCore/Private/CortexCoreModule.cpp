@@ -3,6 +3,7 @@
 #include "CortexCoreCommandHandler.h"
 #include "CortexTcpServer.h"
 #include "CortexSettings.h"
+#include "CortexObjectCommandHandler.h"
 
 DEFINE_LOG_CATEGORY(LogCortex);
 
@@ -35,6 +36,13 @@ void FCortexCoreModule::StartupModule()
         TEXT("Cortex Core"),
         TEXT("1.0.1"),
         MakeShared<FCortexCoreCommandHandler>(CommandRouter.Get())
+    );
+
+    CommandRouter->RegisterDomain(
+        TEXT("object"),
+        TEXT("Cortex Object"),
+        TEXT("1.0.0"),
+        MakeShared<FCortexObjectCommandHandler>()
     );
 }
 

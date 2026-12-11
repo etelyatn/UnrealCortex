@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 CORE_DOMAINS = (
     "core",
+    "object",
     "data",
     "blueprint",
     "graph",
@@ -91,6 +92,13 @@ _COMPOSITE_HINTS: dict[str, str] = {
         "run_python is a high-trust escape hatch for trusted local editor automation; "
         "prefer structured Cortex commands first because run_python can mutate assets/files "
         "and bypass normal safeguards.\n"
+    ),
+    "object": (
+        "For long-tail reflected properties, use object_cmd instead of editor_cmd run_python: "
+        "describe enumerates property paths with types, values, categories and editability; "
+        "get reads one path; set writes one path with one undo step, dry_run and an explicit "
+        "force escape for EditConst/Transient/Deprecated fields. Composites and domain setters "
+        "remain the preferred route where they exist.\n"
     ),
     "material": "For creating a full material graph from scratch, use material_compose instead of chaining material_cmd calls.\n",
     "blueprint": "For creating or updating a full Blueprint, use blueprint_compose instead of chaining blueprint_cmd calls.\n",
@@ -256,7 +264,7 @@ _REFLECT_STANDALONE_TOOLS = frozenset({
 # ui: core/data/blueprint/graph/umg/editor routers; blueprint_compose, widget_compose;
 # profile_operation_schema, schema_generate, editor_restart.
 _UI_TOOLSET = frozenset({
-    "core_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "umg_cmd", "editor_cmd",
+    "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "umg_cmd", "editor_cmd",
     "blueprint_compose", "widget_compose",
     "profile_operation_schema", "schema_generate", "editor_restart",
 })
@@ -265,14 +273,14 @@ _UI_TOOLSET = frozenset({
 # standalone tools (the thin wrappers over reflect_cmd commands were removed in issue #225);
 # profile_operation_schema, schema_generate, editor_restart.
 _BLUEPRINT_TOOLSET = frozenset({
-    "core_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "editor_cmd", "reflect_cmd",
+    "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "editor_cmd", "reflect_cmd",
     "blueprint_compose",
     "profile_operation_schema", "schema_generate", "editor_restart",
 }) | _REFLECT_STANDALONE_TOOLS
 
 # data: core/data/editor routers; apply_import_ops_json, schema_generate, editor_restart.
 _DATA_TOOLSET = frozenset({
-    "core_cmd", "data_cmd", "editor_cmd",
+    "core_cmd", "object_cmd", "data_cmd", "editor_cmd",
     "apply_import_ops_json", "schema_generate", "editor_restart",
 })
 

@@ -4,15 +4,10 @@ from __future__ import annotations
 
 from collections import Counter
 
+from ..material_expressions import resolve_expression_class
 from . import CheckResult, VerificationResult, check_eq, check_exists, check_gte
 
 _CLASS_PREFIX = "MaterialExpression"
-
-
-def _normalize_class(name: str) -> str:
-    if name.startswith(_CLASS_PREFIX):
-        return name
-    return f"{_CLASS_PREFIX}{name}"
 
 
 def verify_material(spec: dict, readback: dict) -> VerificationResult:
@@ -46,10 +41,14 @@ def verify_material(spec: dict, readback: dict) -> VerificationResult:
         checks[name] = check
 
     expected_class_counts = Counter(
-        _normalize_class(node.get("class", "")) for node in spec_nodes if node.get("class", "")
+        resolve_expression_class(node.get("class", ""))
+        for node in spec_nodes
+        if node.get("class", "")
     )
     actual_class_counts = Counter(
-        node.get("expression_class", "") for node in readback.get("nodes", []) if node.get("expression_class", "")
+        resolve_expression_class(node.get("expression_class", ""))
+        for node in readback.get("nodes", [])
+        if node.get("expression_class", "")
     )
     for full_class, expected_count in expected_class_counts.items():
         short_class = full_class[len(_CLASS_PREFIX):] if full_class.startswith(_CLASS_PREFIX) else full_class
