@@ -2416,6 +2416,17 @@ bool FCortexGraphPatchOps::Preflight(
 					*ClientId, *DerivedGuid.ToString(), OwningGraphs[0] ? *OwningGraphs[0]->GetName() : TEXT("<unknown>")));
 			return false;
 		}
+		if (!ExistingNode && PlannedNode->IsA<UK2Node_ComponentBoundEvent>())
+		{
+			// The engine's duplicate rule applies to a new deterministic identity; a replay of the
+			// same patch reuses its existing node entirely above this check.
+			FCortexCommandResult DuplicateError;
+			if (!FCortexGraphNodeContract::RejectDuplicateComponentBoundEvent(Blueprint, NodeParams, DuplicateError))
+			{
+				OutError = DuplicateError;
+				return false;
+			}
+		}
 		if (!ExistingNode && !PlannedNode->CanPasteHere(CompatibilityGraph))
 		{
 			if (const UK2Node_Event* EventNode = Cast<UK2Node_Event>(PlannedNode);
@@ -4211,6 +4222,24 @@ bool CompareNodeSymbol(
 		OutActual = bOwnerDeclared
 			? FString::Printf(TEXT("%s|%s"), *NativeName, *NativeOwner)
 			: (bNativeSelf ? NativeName : FString::Printf(TEXT("%s|external"), *NativeName));
+		return true;
+	}
+
+	if (const UK2Node_ComponentBoundEvent* BoundEvent = Cast<UK2Node_ComponentBoundEvent>(Live))
+	{
+		FString ComponentName;
+		FString DelegateName;
+		if (!Params.IsValid()
+			|| !Params->TryGetStringField(TEXT("component_name"), ComponentName)
+			|| !Params->TryGetStringField(TEXT("delegate_name"), DelegateName))
+		{
+			// The family requires both selectors; a planned identity without them can never match.
+			OutFailure = TEXT("planned component-bound event declares no component/delegate");
+			return false;
+		}
+		OutExpected = FString::Printf(TEXT("%s|%s"), *ComponentName, *DelegateName);
+		OutActual = FString::Printf(TEXT("%s|%s"),
+			*BoundEvent->ComponentPropertyName.ToString(), *BoundEvent->DelegatePropertyName.ToString());
 		return true;
 	}
 

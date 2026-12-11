@@ -7,6 +7,8 @@
 #include "K2Node_VariableSet.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_Event.h"
+#include "K2Node_ComponentBoundEvent.h"
+#include "K2Node_ActorBoundEvent.h"
 #include "K2Node_ExecutionSequence.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_Self.h"
@@ -28,6 +30,7 @@
 #include "K2Node_BaseMCDelegate.h"
 #include "K2Node_CreateDelegate.h"
 #include "UObject/UnrealType.h"
+#include "CortexEngineCompat.h"
 #include "WidgetBlueprint.h"
 #include "Components/Widget.h"
 #include "Blueprint/WidgetTree.h"
@@ -92,6 +95,130 @@ bool IsConstructObjectClassAllowed(const UClass* ObjectClass)
 	return bCanSpawnObject;
 }
 
+enum class ECortexComponentBoundEventField : uint8
+{
+	Component,
+	Delegate
+};
+
+/**
+ * Resolves the object property and the BlueprintAssignable delegate a component-bound event binds.
+ * The property lookup walks the class hierarchy (as the engine's IsDelegateValid and UMG
+ * BindToEventProperty do) and requires Blueprint visibility; the delegate must be a multicast
+ * delegate with a signature function. `OutField` attributes the failure to the request field.
+ */
+bool ResolveComponentBoundEventTarget(
+	UBlueprint* Blueprint,
+	const FString& ComponentName,
+	const FString& DelegateName,
+	FObjectProperty*& OutComponentProperty,
+	FMulticastDelegateProperty*& OutDelegateProperty,
+	ECortexComponentBoundEventField& OutField,
+	FString& OutError)
+{
+	OutComponentProperty = nullptr;
+	OutDelegateProperty = nullptr;
+	OutField = ECortexComponentBoundEventField::Component;
+	OutError.Reset();
+
+	if (Blueprint == nullptr)
+	{
+		OutError = TEXT("ComponentBoundEvent requires a Blueprint context");
+		return false;
+	}
+
+	UClass* SelfClass = Blueprint->SkeletonGeneratedClass
+		? Blueprint->SkeletonGeneratedClass
+		: Blueprint->GeneratedClass;
+	if (SelfClass == nullptr)
+	{
+		OutError = FString::Printf(
+			TEXT("Blueprint '%s' has no generated class; compile it before binding a component event"),
+			*Blueprint->GetName());
+		return false;
+	}
+
+	const FName ComponentFName(*ComponentName);
+	FObjectProperty* ComponentProperty = FindFProperty<FObjectProperty>(SelfClass, ComponentFName);
+	if (ComponentProperty == nullptr)
+	{
+		// A designer widget exists in the tree before its generated variable property exists: the
+		// property appears only after is_variable and the skeleton compile it triggers.
+		if (const UWidgetBlueprint* WidgetBlueprint = Cast<UWidgetBlueprint>(Blueprint))
+		{
+			if (const UWidget* Widget = WidgetBlueprint->WidgetTree
+				? WidgetBlueprint->WidgetTree->FindWidget(ComponentFName)
+				: nullptr)
+			{
+				OutError = Widget->bIsVariable
+					? FString::Printf(
+						TEXT("Designer widget '%s' is a variable but its generated property is not on the Blueprint's compiled class yet; compile the Blueprint and retry."),
+						*ComponentName)
+					: FString::Printf(
+						TEXT("Designer widget '%s' has is_variable=false and cannot be bound; call umg.set_widget_variable first."),
+						*ComponentName);
+				return false;
+			}
+		}
+
+		if (FindFProperty<FProperty>(SelfClass, ComponentFName) != nullptr)
+		{
+			OutError = FString::Printf(
+				TEXT("Property '%s' on class '%s' is not an object property; a component-bound event binds a Blueprint-visible object property"),
+				*ComponentName, *SelfClass->GetName());
+			return false;
+		}
+
+		OutError = FString::Printf(
+			TEXT("Component property '%s' was not found on class '%s'; a component-bound event binds a Blueprint-visible object property of the Blueprint's class (a Blueprint variable, a designer widget with is_variable=true, an SCS component, or an inherited component property)"),
+			*ComponentName, *SelfClass->GetName());
+		return false;
+	}
+
+	if (!ComponentProperty->HasAnyPropertyFlags(CPF_BlueprintVisible))
+	{
+		OutError = FString::Printf(
+			TEXT("Component property '%s' on class '%s' is not Blueprint-visible"),
+			*ComponentName, *SelfClass->GetName());
+		return false;
+	}
+
+	UClass* ComponentClass = ComponentProperty->PropertyClass;
+	FMulticastDelegateProperty* DelegateProperty = ComponentClass
+		? FindFProperty<FMulticastDelegateProperty>(ComponentClass, FName(*DelegateName))
+		: nullptr;
+	if (DelegateProperty == nullptr)
+	{
+		OutField = ECortexComponentBoundEventField::Delegate;
+		OutError = FString::Printf(
+			TEXT("Multicast delegate '%s' was not found on component class '%s' (component '%s')"),
+			*DelegateName, ComponentClass ? *ComponentClass->GetName() : TEXT("<unknown>"), *ComponentName);
+		return false;
+	}
+
+	if (!DelegateProperty->HasAnyPropertyFlags(CPF_BlueprintAssignable))
+	{
+		OutField = ECortexComponentBoundEventField::Delegate;
+		OutError = FString::Printf(
+			TEXT("Delegate '%s' on class '%s' is not BlueprintAssignable"),
+			*DelegateName, *ComponentClass->GetName());
+		return false;
+	}
+
+	if (DelegateProperty->SignatureFunction == nullptr)
+	{
+		OutField = ECortexComponentBoundEventField::Delegate;
+		OutError = FString::Printf(
+			TEXT("Delegate '%s' on class '%s' has no signature function; the event node cannot allocate its pins"),
+			*DelegateName, *ComponentClass->GetName());
+		return false;
+	}
+
+	OutComponentProperty = ComponentProperty;
+	OutDelegateProperty = DelegateProperty;
+	return true;
+}
+
 struct FCortexFamilyMapping
 {
 	FName FamilyName;
@@ -144,6 +271,12 @@ bool FCortexGraphNodeContract::ResolveFamily(
 			TEXT("K2Node_Event"),
 			[]() -> UClass* { return UK2Node_Event::StaticClass(); },
 			{ TEXT("Event"), TEXT("UK2Node_Event"), TEXT("K2Node_Event"), TEXT("/Script/BlueprintGraph.K2Node_Event") }
+		},
+		{
+			FName("ComponentBoundEvent"),
+			TEXT("K2Node_ComponentBoundEvent"),
+			[]() -> UClass* { return UK2Node_ComponentBoundEvent::StaticClass(); },
+			{ TEXT("ComponentBoundEvent"), TEXT("UK2Node_ComponentBoundEvent"), TEXT("K2Node_ComponentBoundEvent"), TEXT("/Script/BlueprintGraph.K2Node_ComponentBoundEvent") }
 		},
 		{
 			FName("ExecutionSequence"),
@@ -415,6 +548,14 @@ FCortexNodeConstructionContract FCortexGraphNodeContract::Describe(const FString
 		Contract.OptionalParams.Add({ TEXT("owner_class"), TEXT("string"), false, TEXT("Canonical owner class path, e.g. /Script/Engine.Actor") });
 		Contract.NonRetryableErrors = TEXT("INVALID_FIELD");
 	}
+	else if (FamilyName == FName("ComponentBoundEvent"))
+	{
+		Set(TEXT("K2Node_ComponentBoundEvent"));
+		Contract.RequiredParams.Add({ TEXT("component_name"), TEXT("string"), true, TEXT("Blueprint-visible object property the event binds to: a Blueprint variable, a designer widget with is_variable=true, an SCS component, or an inherited component property") });
+		Contract.RequiredParams.Add({ TEXT("delegate_name"), TEXT("string"), true, TEXT("BlueprintAssignable multicast delegate on the component property's class, e.g. OnClicked for a UButton") });
+		Contract.Prerequisites = TEXT("A designer widget must be exposed with umg.set_widget_variable before it has a bindable property. The component must be a Blueprint-visible object property of the Blueprint's class and the delegate a BlueprintAssignable multicast delegate of that property's class; the event is refused when the same component/delegate binding already exists.");
+		Contract.NonRetryableErrors = TEXT("INVALID_FIELD, INVALID_OPERATION");
+	}
 	else if (FamilyName == FName("ExecutionSequence"))
 	{
 		Set(TEXT("K2Node_ExecutionSequence"));
@@ -504,6 +645,15 @@ FCortexNodeConstructionContract FCortexGraphNodeContract::Describe(const FString
 		Contract.Prerequisites = TEXT("Animation Blueprints only (not child Anim Blueprints). The path is resolved from the Blueprint's class; compile the Blueprint after adding new member variables the path reads.");
 		Contract.NonRetryableErrors = TEXT("INVALID_FIELD, INVALID_OPERATION");
 	}
+	else if (NodeClass != nullptr && NodeClass->IsChildOf<UK2Node_ActorBoundEvent>())
+	{
+		// An actor-bound event binds a live level actor in its level script graph. graph.add_node
+		// addresses a Blueprint asset by path and has no actor/level-package contract, so the
+		// generic class-path fallback must not mint an unconfigured "None (None)" node.
+		Contract.Prerequisites = TEXT("Actor-bound events bind a live level actor in its level script graph and cannot be addressed by graph.add_node; create the event in the Editor (TD-GRAPH-012).");
+		Contract.bSupported = false;
+		return Contract;
+	}
 	else
 	{
 		Set(NodeClass ? NodeClass->GetName() : NodeClassName);
@@ -521,9 +671,14 @@ bool FCortexGraphNodeContract::Validate(
 	const FCortexNodeConstructionContract Contract = Describe(NodeClassName);
 	if (!Contract.bSupported)
 	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField,
-			FString::Printf(TEXT("Node class not supported: %s"), *NodeClassName));
+		const FString Message = Contract.Prerequisites.IsEmpty()
+			? FString::Printf(TEXT("Node class not supported: %s"), *NodeClassName)
+			: FString::Printf(TEXT("Node class not supported: %s. %s"), *NodeClassName, *Contract.Prerequisites);
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		Details->SetStringField(TEXT("field"), TEXT("node_class"));
+		Details->SetStringField(TEXT("message"), Message);
+		Details->SetObjectField(TEXT("describe_node"), Contract.ToJson());
+		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, Message, Details);
 		return false;
 	}
 
@@ -743,6 +898,50 @@ bool FCortexGraphNodeContract::Validate(
 			}
 		}
 	}
+	else if (FamilyName == FName("ComponentBoundEvent"))
+	{
+		if (!NodeParams.IsValid())
+		{
+			return Fail(TEXT("params.component_name"), TEXT("ComponentBoundEvent requires params.component_name"));
+		}
+
+		// The family is initializer-driven: every field is applied by
+		// InitializeComponentBoundEventParams, so an extra field (notably function_name, which the
+		// generic event branch would apply) is refused instead of silently ignored.
+		for (const auto& Pair : NodeParams->Values)
+		{
+			const FString Name = CortexEngineCompat::JsonKeyToString(Pair.Key);
+			if (Name != TEXT("component_name") && Name != TEXT("delegate_name"))
+			{
+				return Fail(
+					FString::Printf(TEXT("params.%s"), *Name),
+					FString::Printf(TEXT("ComponentBoundEvent accepts only params.component_name and params.delegate_name; '%s' is not a construction parameter for this node"), *Name));
+			}
+		}
+
+		FString ComponentName;
+		FString DelegateName;
+		if (!NodeParams->TryGetStringField(TEXT("component_name"), ComponentName) || ComponentName.IsEmpty())
+		{
+			return Fail(TEXT("params.component_name"), TEXT("ComponentBoundEvent requires params.component_name"));
+		}
+		if (!NodeParams->TryGetStringField(TEXT("delegate_name"), DelegateName) || DelegateName.IsEmpty())
+		{
+			return Fail(TEXT("params.delegate_name"), TEXT("ComponentBoundEvent requires params.delegate_name"));
+		}
+
+		FObjectProperty* ComponentProperty = nullptr;
+		FMulticastDelegateProperty* DelegateProperty = nullptr;
+		ECortexComponentBoundEventField Field = ECortexComponentBoundEventField::Component;
+		FString ResolveError;
+		if (!ResolveComponentBoundEventTarget(Blueprint, ComponentName, DelegateName,
+			ComponentProperty, DelegateProperty, Field, ResolveError))
+		{
+			return Fail(
+				Field == ECortexComponentBoundEventField::Component ? TEXT("params.component_name") : TEXT("params.delegate_name"),
+				ResolveError);
+		}
+	}
 	else if (FamilyName == FName("PropertyAccess"))
 	{
 		if (!FCortexGraphPropertyAccess::ValidateBlueprint(Blueprint, OutError))
@@ -793,6 +992,36 @@ bool FCortexGraphNodeContract::ApplyNodeConstructionParams(
 	(void)Graph;
 	if (!NodeParams.IsValid())
 	{
+		return true;
+	}
+
+	if (UK2Node_ComponentBoundEvent* BoundEventNode = Cast<UK2Node_ComponentBoundEvent>(NewNode))
+	{
+		// The engine's editor spawner path: resolve the component property and its delegate, then
+		// let InitializeComponentBoundEventParams name the binding and wire the event reference.
+		// This returns here because a component-bound event is an event subclass and the generic
+		// event branch below must never overwrite the binding with function_name/bOverrideFunction.
+		FString ComponentName;
+		FString DelegateName;
+		if (!NodeParams->TryGetStringField(TEXT("component_name"), ComponentName) || ComponentName.IsEmpty()
+			|| !NodeParams->TryGetStringField(TEXT("delegate_name"), DelegateName) || DelegateName.IsEmpty())
+		{
+			OutError = TEXT("ComponentBoundEvent requires params.component_name and params.delegate_name");
+			return false;
+		}
+
+		FObjectProperty* ComponentProperty = nullptr;
+		FMulticastDelegateProperty* DelegateProperty = nullptr;
+		ECortexComponentBoundEventField Field = ECortexComponentBoundEventField::Component;
+		FString ResolveError;
+		if (!ResolveComponentBoundEventTarget(Blueprint, ComponentName, DelegateName,
+			ComponentProperty, DelegateProperty, Field, ResolveError))
+		{
+			OutError = ResolveError;
+			return false;
+		}
+
+		BoundEventNode->InitializeComponentBoundEventParams(ComponentProperty, DelegateProperty);
 		return true;
 	}
 
@@ -1095,3 +1324,44 @@ UEdGraph* FCortexGraphNodeContract::ResolveMacroGraph(
 	return nullptr;
 }
 
+
+bool FCortexGraphNodeContract::RejectDuplicateComponentBoundEvent(
+	UBlueprint* Blueprint,
+	const TSharedPtr<FJsonObject>& NodeParams,
+	FCortexCommandResult& OutError)
+{
+	if (Blueprint == nullptr || !NodeParams.IsValid())
+	{
+		return true;
+	}
+
+	FString ComponentName;
+	FString DelegateName;
+	if (!NodeParams->TryGetStringField(TEXT("component_name"), ComponentName) || ComponentName.IsEmpty()
+		|| !NodeParams->TryGetStringField(TEXT("delegate_name"), DelegateName) || DelegateName.IsEmpty())
+	{
+		// A missing selector belongs to Validate's field errors; nothing to compare yet.
+		return true;
+	}
+
+	const UK2Node_ComponentBoundEvent* Existing = FKismetEditorUtilities::FindBoundEventForComponent(
+		Blueprint, FName(*DelegateName), FName(*ComponentName));
+	if (Existing == nullptr)
+	{
+		return true;
+	}
+
+	TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+	Details->SetStringField(TEXT("field"), TEXT("params.component_name"));
+	Details->SetStringField(TEXT("component_name"), ComponentName);
+	Details->SetStringField(TEXT("delegate_name"), DelegateName);
+	Details->SetStringField(TEXT("existing_node_id"), Existing->GetName());
+	Details->SetStringField(TEXT("existing_node_guid"), Existing->NodeGuid.ToString());
+	OutError = FCortexCommandRouter::Error(
+		CortexErrorCodes::InvalidOperation,
+		FString::Printf(
+			TEXT("Component '%s' already binds delegate '%s' in this Blueprint (node '%s', %s); remove or reuse that event"),
+			*ComponentName, *DelegateName, *Existing->GetName(), *Existing->NodeGuid.ToString()),
+		Details);
+	return false;
+}
