@@ -47,6 +47,13 @@ namespace CortexReflectNodeRefs
 	const UClass* GetCallMemberOwner(const UK2Node_CallFunction* Node, const UClass* Context);
 
 	/**
+	 * The class a multicast-delegate node's delegate property belongs to, resolved in Context (a self-context
+	 * dispatcher resolves to Context) and normalised to the authoritative class. Covers Bind/Assign, Unbind,
+	 * Clear and Call delegate nodes; null for any other node.
+	 */
+	const UClass* GetDelegateMemberOwner(const UEdGraphNode* Node, const UClass* Context);
+
+	/**
 	 * The class a variable node's member belongs to, resolved in Context (a self-context variable resolves to Context).
 	 * A function-local variable is scoped to its function rather than a class and returns null, so a same-named class
 	 * property is never reported from its node. Matching by this owner, never by member name, keeps same-named

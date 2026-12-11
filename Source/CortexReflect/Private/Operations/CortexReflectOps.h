@@ -17,6 +17,16 @@ struct FCortexBlueprintCatalogClassPaths
 	FTopLevelAssetPath NativeParentClassPath;
 };
 
+/** How one class-name input resolved. `MatchedBy` is script_path, generated_class_path, asset_path,
+ *  exact_class_name, native_prefix or interface_cpp_name. */
+struct FCortexReflectClassResolution
+{
+	FString Requested;
+	FString Resolved;
+	FString ClassPath;
+	FString MatchedBy;
+};
+
 class FCortexReflectOps
 {
 public:
@@ -40,6 +50,9 @@ public:
 	static FCortexCommandResult GetDependencies(const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult GetReferencers(const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult FindBrokenConfigPaths(const TSharedPtr<FJsonObject>& Params);
+	/** Additive `class_resolution` object for responses whose class input was resolved by FindClassByName. */
+	static void AddClassResolution(
+		const TSharedPtr<FJsonObject>& Data, const FCortexReflectClassResolution& Resolution);
 	static bool WriteReflectCache(
 		const TSharedPtr<FJsonObject>& HierarchyData,
 		const TSharedPtr<FJsonObject>& Params = nullptr
@@ -53,7 +66,10 @@ public:
 private:
 	friend class FCortexReflectProjectPluginBlueprintClassificationTest;
 	friend class FCortexReflectInterfaceOps;
-	static UClass* FindClassByName(const FString& ClassName, FCortexCommandResult& OutError);
+	static UClass* FindClassByName(
+		const FString& ClassName,
+		FCortexCommandResult& OutError,
+		FCortexReflectClassResolution* OutResolution = nullptr);
 	static bool IsProjectClass(const UClass* Class);
 	static FString GetCppClassName(const UClass* Class);
 	static void BuildHierarchyTree(

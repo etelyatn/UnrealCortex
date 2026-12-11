@@ -1,7 +1,10 @@
 #include "Misc/AutomationTest.h"
 #include "CortexCommandRouter.h"
 #include "CortexDataCommandHandler.h"
+#include "Curves/CurveFloat.h"
+#include "Misc/Guid.h"
 #include "Misc/OutputDevice.h"
+#include "UObject/Package.h"
 
 namespace
 {
@@ -120,5 +123,73 @@ bool FCortexStringTableMissingNoSkipPackageWarningTest::RunTest(const FString& P
 	TestFalse(TEXT("get_translations should fail for missing string table"), Result.bSuccess);
 	TestEqual(TEXT("Error should be ASSET_NOT_FOUND"), Result.ErrorCode, CortexErrorCodes::AssetNotFound);
 	TestEqual(TEXT("Missing string table should not emit SkipPackage warnings"), Capture.SkipPackageWarnings, 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexCurveAssetMissingNoSkipPackageWarningTest,
+	"Cortex.Data.Guards.CurveAssetMissing.NoSkipPackageWarning",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexCurveAssetMissingNoSkipPackageWarningTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexCommandRouter Router = CreateDataRouter();
+
+	FCortexSkipPackageWarningCapture Capture;
+	GLog->AddOutputDevice(&Capture);
+
+	TSharedPtr<FJsonObject> ParamsObject = MakeShared<FJsonObject>();
+	ParamsObject->SetStringField(
+		TEXT("asset_path"),
+		TEXT("/Game/NoSuchPath/Curve_DoesNotExist.Curve_DoesNotExist"));
+	const FCortexCommandResult Result = Router.Execute(TEXT("data.get_curve"), ParamsObject);
+
+	GLog->RemoveOutputDevice(&Capture);
+
+	TestFalse(TEXT("get_curve should fail for a missing asset"), Result.bSuccess);
+	TestEqual(TEXT("Error should be ASSET_NOT_FOUND"), Result.ErrorCode, CortexErrorCodes::AssetNotFound);
+	TestEqual(TEXT("Missing curve asset should not emit SkipPackage warnings"), Capture.SkipPackageWarnings, 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexCurveAssetWrongObjectNoSkipPackageWarningTest,
+	"Cortex.Data.Guards.CurveAssetWrongObject.NoSkipPackageWarning",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexCurveAssetWrongObjectNoSkipPackageWarningTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	const FString PackageName = FString::Printf(TEXT("/Game/Temp/CortexCurveGuard_%s"), *Suffix);
+	UPackage* Package = CreatePackage(*PackageName);
+	UCurveFloat* Curve = NewObject<UCurveFloat>(Package, TEXT("Curve_Real"), RF_Public | RF_Standalone);
+	if (!TestNotNull(TEXT("curve asset"), Curve))
+	{
+		return false;
+	}
+
+	FCortexCommandRouter Router = CreateDataRouter();
+	FCortexSkipPackageWarningCapture Capture;
+	GLog->AddOutputDevice(&Capture);
+
+	TSharedPtr<FJsonObject> ParamsObject = MakeShared<FJsonObject>();
+	ParamsObject->SetStringField(TEXT("asset_path"), FString::Printf(TEXT("%s.Curve_Missing"), *PackageName));
+	const FCortexCommandResult Result = Router.Execute(TEXT("data.get_curve"), ParamsObject);
+
+	GLog->RemoveOutputDevice(&Capture);
+
+	TestFalse(TEXT("a wrong object name is refused"), Result.bSuccess);
+	TestEqual(TEXT("Wrong object error is ASSET_NOT_FOUND"), Result.ErrorCode, CortexErrorCodes::AssetNotFound);
+	TestEqual(TEXT("Wrong object name should not emit SkipPackage warnings"), Capture.SkipPackageWarnings, 0);
+
+	Curve->GetOutermost()->ClearDirtyFlag();
+	Curve->ClearFlags(RF_Public | RF_Standalone);
+	Curve->MarkAsGarbage();
+	Package->MarkAsGarbage();
+	CollectGarbage(RF_NoFlags);
 	return true;
 }

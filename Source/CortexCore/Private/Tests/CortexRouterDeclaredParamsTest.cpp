@@ -21,7 +21,8 @@ namespace CortexRouterDeclaredParamsTest
 			(void)Params;
 			(void)DeferredCallback;
 			++ExecuteCount;
-			if (Command == TEXT("probe") || Command == TEXT("bare") || Command == TEXT("loose") || Command == TEXT("strict"))
+			if (Command == TEXT("probe") || Command == TEXT("bare") || Command == TEXT("loose") || Command == TEXT("strict")
+				|| Command == TEXT("strict_multi"))
 			{
 				return FCortexCommandRouter::Success(MakeShared<FJsonObject>());
 			}
@@ -38,6 +39,10 @@ namespace CortexRouterDeclaredParamsTest
 					.Required(TEXT("id"), TEXT("string"), TEXT("Id")),
 				FCortexCommandInfo{ TEXT("strict"), TEXT("Required param, opted in") }
 					.Required(TEXT("id"), TEXT("string"), TEXT("Id"))
+					.StrictParams(),
+				FCortexCommandInfo{ TEXT("strict_multi"), TEXT("Two required params, opted in") }
+					.Required(TEXT("symbol"), TEXT("string"), TEXT("Symbol"))
+					.Required(TEXT("class_name"), TEXT("string"), TEXT("Owning class"))
 					.StrictParams(),
 			};
 		}
@@ -186,5 +191,34 @@ bool FCortexRouterDeclaredParamsBatchTest::RunTest(const FString& Parameters)
 		FString(CortexErrorCodes::InvalidField));
 	TestTrue(TEXT("The sibling step with declared params succeeds"), (*Results)[1]->AsObject()->GetBoolField(TEXT("success")));
 	TestEqual(TEXT("Only the valid step reached the handler"), Handler->ExecuteCount, 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexRouterDeclaredParamsAggregateTest,
+	"Cortex.Core.Router.DeclaredParams.AggregatesMissingRequired",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexRouterDeclaredParamsAggregateTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexRouterDeclaredParamsTest;
+
+	FCortexCommandRouter Router;
+	const TSharedPtr<FProbeHandler> Handler = MakeShared<FProbeHandler>();
+	Router.RegisterDomain(TEXT("probe"), TEXT("Probe"), TEXT("1.0.0"), Handler);
+
+	const FCortexCommandResult Missing = Router.Execute(TEXT("probe.strict_multi"), MakeParams({}));
+	TestFalse(TEXT("A StrictParams command with two missing fields is refused"), Missing.bSuccess);
+	TestEqual(TEXT("Aggregate refusal uses INVALID_FIELD"), Missing.ErrorCode, FString(CortexErrorCodes::InvalidField));
+	TestTrue(TEXT("The refusal names symbol"), Missing.ErrorMessage.Contains(TEXT("symbol (string)")));
+	TestTrue(TEXT("The refusal names class_name in the same call"), Missing.ErrorMessage.Contains(TEXT("class_name (string)")));
+	TestTrue(TEXT("The refusal is plural"), Missing.ErrorMessage.Contains(TEXT("Missing required params:")));
+	TestEqual(TEXT("A refused call with missing fields never reaches the handler"), Handler->ExecuteCount, 0);
+
+	const FCortexCommandResult Present = Router.Execute(
+		TEXT("probe.strict_multi"), MakeParams({ TEXT("symbol"), TEXT("class_name") }));
+	TestTrue(TEXT("Both fields present reaches the handler"), Present.bSuccess);
+	TestEqual(TEXT("The valid call reaches the handler"), Handler->ExecuteCount, 1);
 	return true;
 }

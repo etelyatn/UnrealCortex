@@ -143,6 +143,14 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
     "reflect.class_hierarchy": (
         "Re-run with a smaller 'max_results' or a narrower 'root'; the hierarchy is never paged."
     ),
+    "data.get_curve": (
+        "Pass 'curve' to read one channel and 'max_keys' to bound the keys per curve; "
+        "the full key data is never silently truncated."
+    ),
+    "blueprint.get_timeline": (
+        "Pass 'timeline_name' to read one timeline and 'max_keys' to bound the keys per curve; "
+        "the full key data is never silently truncated."
+    ),
     # Counts, `truncated`, `summary` and `differences_truncated` describe the whole native result.
     "umg.get_live_widgets": (
         "Request fewer 'widgets', set include_properties=false, or lower 'max_instances'."
