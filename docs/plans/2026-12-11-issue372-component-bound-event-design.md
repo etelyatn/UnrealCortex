@@ -50,7 +50,10 @@ a `BlueprintImplementableEvent`, which needs a build.
    both use it). The family refuses a second binding for the same component property + delegate with
    `INVALID_OPERATION`, naming the existing node. `graph.apply_patch` applies the same check only for
    a **new** deterministic identity; a replay of a successful patch is reconciled by its existing
-   node GUID before that check, so idempotent replay keeps working.
+   node GUID before that check, so idempotent replay keeps working. Because planned nodes live only
+   in the transient planning graph, one patch also refuses two new nodes that name the same
+   component/delegate pair. The pair is part of the planned identity, so a replay that changes it is
+   refused by the readback comparison instead of silently reusing the old binding.
 4. **Delegate resolution.** The delegate must be an `FMulticastDelegateProperty` on the component
    property's class (`PropertyClass`), carry `CPF_BlueprintAssignable`, and have a signature
    function. This matches the editor spawner's binding compatibility rule without re-implementing

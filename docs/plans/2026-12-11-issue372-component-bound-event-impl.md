@@ -54,19 +54,22 @@ No command name or parameter signature changes, so the MCP fallback (`_fallback_
 | Function graph target | `INVALID_OPERATION`, unchanged graph |
 | `graph.apply_patch` preview + apply | configured node created, readback `matched` |
 | Same patch replayed | reused / `unchanged`, no second node, readback matched |
+| Same `patch_id` replay with a different delegate | refused by the symbol comparison; no reuse, no mutation |
+| Two new nodes in one patch binding the same component/delegate | `INVALID_OPERATION` naming the pair; no mutation |
 | `graph.apply_patch` duplicate with a different `patch_id` | `INVALID_OPERATION` naming the existing binding, no mutation |
 | `graph.apply_patch` with a bad delegate | refused at preview, fingerprint/node set unchanged |
 
 ## Verification record
 
-Candidate: `feat/issue372-component-bound-event`, merged base `origin/main` at `a833edbf` (plugin
-0.4.76), UE 5.8.2 / Win64, patch bump 0.4.77 / MCP 0.2.70.
+Candidate: `feat/issue372-component-bound-event`, merged base `origin/main` at `d8f55837` (plugin
+0.4.77), UE 5.8.2 / Win64, patch bump 0.4.78 / MCP 0.2.71.
 
 | Check | Evidence |
 |---|---|
 | TDD red | Before implementation, `Cortex.Graph.ComponentBoundEvent` failed: the family had no required params, `K2Node_ActorBoundEvent` was authorable, the add_node response had no `component_name`, and the event reference was unconfigured. Log `AutomationTest_2026-12-11_230805.log`. |
-| Focused green | Final `Cortex.Graph.ComponentBoundEvent` on the merged candidate: 1/1 passed (`AutomationTest_2026-12-11_232726.log`). Covers the widget and native positive routes, describe contracts, add_node response and search readback, apply_patch create/readback/replay/duplicate refusal, and every refusal path with an unchanged graph. |
-| Graph module regression | `Cortex.Graph+` on the merged candidate: 460/460 passed, 0 failed (`AutomationTest_2026-12-11_232756.log`). |
+| Focused green | Final `Cortex.Graph.ComponentBoundEvent` on the merged candidate: 1/1 passed (`AutomationTest_2026-12-11_235005.log`). Covers the widget and native positive routes, describe contracts, add_node response and search readback, apply_patch create/readback/replay/duplicate refusal, and every refusal path with an unchanged graph. |
+| Graph module regression | `Cortex.Graph+` on the merged candidate: 460/460 passed, 0 failed (`AutomationTest_2026-12-11_235029.log`). |
+| Candidate review | Findings folded in: one patch refuses two new nodes binding the same component/delegate (planned-binding set), the function-graph refusal test uses an unbound pair and asserts the ubergraph message, and a retargeted same-`patch_id` replay is pinned to the symbol comparison. |
 | Build | UBT `CortexSandboxEditor Win64 Development` succeeded with zero warnings on the merged candidate. |
 | Clang syntax gate | Merged candidate: 123/123 translation units passed, 0 errors, 0 warnings (`Saved/ClangSyntaxCheck/units`). |
 | Python capability fixture | `tests/test_capabilities.py`: 86 passed. |
