@@ -2736,6 +2736,10 @@ bool FCortexGraphPatchOps::Preflight(
 			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Connections must be output-to-input"));
 			return false;
 		}
+		// Exec inputs accept any number of links (K2 models execution as many-to-one); only data
+		// inputs are exclusive. The schema check below still refuses a duplicate edge because an
+		// exec output that is already linked answers BREAK_OTHERS rather than MAKE.
+		const bool bExecInput = UEdGraphSchema_K2::IsExecPin(*TargetPin);
 		const FString InputKey = ToId + TEXT(".") + TargetPin->PinName.ToString();
 		bool bHasPlannedDefault = false;
 		for (const FString& DefaultPin : DefaultPins.FindRef(ToId))
@@ -2746,7 +2750,7 @@ bool FCortexGraphPatchOps::Preflight(
 				break;
 			}
 		}
-		if (ConnectedInputs.Contains(InputKey) || ExistingDefaultInputs.Contains(InputKey) || bHasPlannedDefault)
+		if (!bExecInput && (ConnectedInputs.Contains(InputKey) || ExistingDefaultInputs.Contains(InputKey) || bHasPlannedDefault))
 		{
 			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, FString::Printf(TEXT("Input '%s' has competing connection/default"), *InputKey));
 			return false;
@@ -2776,7 +2780,7 @@ bool FCortexGraphPatchOps::Preflight(
 					return false;
 				}
 			}
-			if (TargetPin->LinkedTo.Num() > 0)
+			if (!bExecInput && TargetPin->LinkedTo.Num() > 0)
 			{
 				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, FString::Printf(TEXT("Input '%s' has competing connection/default"), *InputKey));
 				return false;
