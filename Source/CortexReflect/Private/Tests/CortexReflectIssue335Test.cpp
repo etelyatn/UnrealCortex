@@ -331,7 +331,7 @@ bool FCortexReflectHierarchyUnloadedBlueprintsTest::RunTest(const FString& Param
 		return false;
 	}
 	TestEqual(TEXT("the unloaded Blueprint child keeps its generated class name"),
-		Node->GetStringField(TEXT("name")), FString(TEXT("ABP_Issue335Hierarchy_C")));
+		Node->GetStringField(TEXT("name")), FString(TEXT("BP_Issue335Hierarchy_C")));
 	TestEqual(TEXT("the unloaded Blueprint child is typed as a blueprint"),
 		Node->GetStringField(TEXT("type")), FString(TEXT("blueprint")));
 	bool bLoaded = true;

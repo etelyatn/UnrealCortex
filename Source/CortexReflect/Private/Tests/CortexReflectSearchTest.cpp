@@ -565,13 +565,11 @@ namespace CortexReflectProjectPluginBlueprintTest
 			return Blueprint ? Blueprint->GeneratedClass : nullptr;
 		}
 
-		/** Generated class name exactly as the Reflect responses render it (<CPP prefix><name>). */
+		/** Generated class name exactly as the Reflect responses render it (the real UClass name). */
 		FString GetGeneratedClassName() const
 		{
 			UClass* GeneratedClass = GetGeneratedClass();
-			return GeneratedClass
-				? FString(GeneratedClass->GetPrefixCPP()) + GeneratedClass->GetName()
-				: FString();
+			return GeneratedClass ? GeneratedClass->GetName() : FString();
 		}
 
 		/** Full asset path of the fixture Blueprint, e.g. /Mount/BP_X.BP_X. */

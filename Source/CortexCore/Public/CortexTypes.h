@@ -61,6 +61,7 @@ namespace CortexErrorCodes
 	static const FString AnimationNotFound = TEXT("ANIMATION_NOT_FOUND");
 	static const FString AnimationExists = TEXT("ANIMATION_EXISTS");
 	static const FString TrackNotFound = TEXT("TRACK_NOT_FOUND");
+	static const FString TimelineNotFound = TEXT("TIMELINE_NOT_FOUND");
 	static const FString AnimationBindingNotFound = TEXT("ANIMATION_BINDING_NOT_FOUND");
 	static const FString AnimationBindingAmbiguous = TEXT("ANIMATION_BINDING_AMBIGUOUS");
 	static const FString AnimationBindingUnsupported = TEXT("ANIMATION_BINDING_UNSUPPORTED");

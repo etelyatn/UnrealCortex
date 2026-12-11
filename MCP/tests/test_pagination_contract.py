@@ -1266,3 +1266,68 @@ class TestNewReflectReadsCompleteOrRefuse:
 
         assert payload["_error"] == "RESPONSE_TOO_LARGE"
         assert "out_path" in payload["_suggestion"]
+
+    @pytest.mark.parametrize(
+        ("domain", "command", "params", "data", "array_key"),
+        [
+            (
+                "data",
+                "get_curve",
+                {"asset_path": "/Game/Curves/C_Test"},
+                {
+                    "asset_path": "/Game/Curves/C_Test",
+                    "curve_count": 1,
+                    "curves": [
+                        {
+                            "name": "Float",
+                            "key_count": 500,
+                            "returned_keys": 500,
+                            "keys_truncated": False,
+                            "keys": [{"time": i, "value": i, "blob": "x" * 200} for i in range(500)],
+                        }
+                    ],
+                },
+                "curves",
+            ),
+            (
+                "blueprint",
+                "get_timeline",
+                {"asset_path": "/Game/BP_Test"},
+                {
+                    "asset_path": "/Game/BP_Test",
+                    "timeline_count": 1,
+                    "timelines": [
+                        {
+                            "name": "Bounce",
+                            "tracks": [
+                                {
+                                    "name": "Z",
+                                    "curves": [
+                                        {
+                                            "name": "Float",
+                                            "key_count": 500,
+                                            "returned_keys": 500,
+                                            "keys_truncated": False,
+                                            "keys": [{"time": i, "value": i, "blob": "x" * 200} for i in range(500)],
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                },
+                "timelines",
+            ),
+        ],
+    )
+    def test_curve_reads_are_complete_or_refuse(self, domain, command, params, data, array_key):
+        """Full key data is never silently sliced; the refusal names the narrowing selectors."""
+        router, _ = _router(domain, data)
+
+        payload = json.loads(router(command, params))
+
+        assert payload["_error"] == "RESPONSE_TOO_LARGE"
+        assert "_truncated" not in payload
+        assert array_key not in payload
+        assert "max_keys" in payload["_suggestion"]
+        assert len(compact_json(payload)) <= MAX_RESPONSE_CHARS

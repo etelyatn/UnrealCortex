@@ -126,7 +126,7 @@ TArray<FCortexCommandInfo> ReflectCommandInfos()
 			.Optional(TEXT("depth"), TEXT("number"), TEXT("Inheritance depth to search"))
 			.Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum overrides to return"))
 			.Optional(TEXT("path_prefixes"), TEXT("array"), TEXT("Interface classes only: mounted content folders searched for implementing Blueprints (default /Game)")),
-		FCortexCommandInfo{ TEXT("find_usages"), TEXT("Find cross-references to a symbol. Variable and function references are matched by the member's resolved owning class, never by name alone; Property Access paths in Animation Blueprints are resolved and reported as call/read references with their path") }
+		FCortexCommandInfo{ TEXT("find_usages"), TEXT("Find cross-references to a symbol. Variable, function and multicast-delegate references are matched by the member's resolved owning class, never by name alone; Property Access paths in Animation Blueprints are resolved and reported as call/read references with their path. Delegate nodes report bind/unbind/clear/call member usages; usage_counts separates member usages from cast/spawn/SCS type references, which include_type_references=false excludes") }
 			.Required(TEXT("symbol"), TEXT("string"), TEXT("Symbol name to search for"))
 			.Required(TEXT("class_name"), TEXT("string"), TEXT("Owning class whose symbol is searched"))
 			.Optional(TEXT("scope"), TEXT("string"), TEXT("Search scope"))
@@ -134,7 +134,9 @@ TArray<FCortexCommandInfo> ReflectCommandInfos()
 			.Optional(TEXT("path_filter"), TEXT("string"), TEXT("Restrict matches to a path prefix"))
 			.Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum usage results to return"))
 			.Optional(TEXT("max_blueprints"), TEXT("number"), TEXT("Maximum candidate Blueprints to inspect in any scan mode (default 50); unscanned candidates are reported in not_scanned"))
-			.Optional(TEXT("not_scanned_limit"), TEXT("number"), TEXT("Maximum unscanned asset paths to list in not_scanned.paths (default 20; not_scanned.count is always the full number)")),
+			.Optional(TEXT("not_scanned_limit"), TEXT("number"), TEXT("Maximum unscanned asset paths to list in not_scanned.paths (default 20; not_scanned.count is always the full number)"))
+			.Optional(TEXT("include_type_references"), TEXT("boolean"), TEXT("Include cast, spawn and SCS-component type references (default true); usage_counts always separates member usages from type references"))
+			.StrictParams(),
 		FCortexCommandInfo{ TEXT("search"), TEXT("Search classes by pattern") }
 			.Required(TEXT("pattern"), TEXT("string"), TEXT("Class-name pattern to search for"))
 			.Optional(TEXT("query"), TEXT("string"), TEXT("Alias for pattern"))

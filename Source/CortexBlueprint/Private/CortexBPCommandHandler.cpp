@@ -81,7 +81,8 @@ FCortexCommandResult FCortexBPCommandHandler::Execute(
 		|| Command == TEXT("list_settable_defaults") || Command == TEXT("list_scs_components")
 		|| Command == TEXT("analyze_for_migration") || Command == TEXT("compare_blueprints")
 		|| Command == TEXT("search") || Command == TEXT("find_variable_references") || Command == TEXT("graph_metrics") || Command == TEXT("export_text_inventory")
-		|| Command == TEXT("export_snapshot") || Command == TEXT("compare_snapshots");
+		|| Command == TEXT("export_snapshot") || Command == TEXT("compare_snapshots")
+		|| Command == TEXT("get_timeline");
 	// clear_recovery_block is the one mutating command allowed on a blocked asset: it re-verifies the recorded
 	// pre-call state before lifting the block and refuses on any difference.
 	const bool bBlockExempt = bReadOnly || Command == TEXT("clear_recovery_block");
@@ -183,6 +184,16 @@ FCortexCommandResult FCortexBPCommandHandler::Execute(
 	if (Command == TEXT("configure_timeline"))
 	{
 		return FCortexBPTimelineOps::ConfigureTimeline(Params);
+	}
+
+	if (Command == TEXT("get_timeline"))
+	{
+		return FCortexBPTimelineOps::GetTimeline(Params);
+	}
+
+	if (Command == TEXT("extract_timeline_curve"))
+	{
+		return FCortexBPTimelineOps::ExtractTimelineCurve(Params);
 	}
 
 	if (Command == TEXT("set_component_defaults"))
@@ -449,12 +460,24 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("resync_embedded"), TEXT("boolean"), TEXT("Widget Blueprints only: copy the new class default into the embedded templates in other loaded Widget Blueprints that still followed the old default (default false; the response always lists them as embedded_instances). Covers the properties umg.get_embedded_widget_diff shows: editable properties declared below UserWidget (UserWidget/Widget members are excluded)"))
 		.Optional(TEXT("echo"), TEXT("string"), TEXT("Value echo mode: diff (default, changed leaves only) | full (complete previous/new) | none (outcome only)"))
 		.Optional(TEXT("blueprint_path"), TEXT("string"), TEXT("Optional alternate Blueprint path")));
-	Commands.Add(FCortexCommandInfo{TEXT("configure_timeline"), TEXT("Configure a Timeline node's tracks and keyframes")}
+	Commands.Add(FCortexCommandInfo{TEXT("configure_timeline"), TEXT("Configure a Timeline node's tracks and keyframes. Float track keys accept the full rich-curve fields: time, value, interp_mode, tangent_mode, tangent_weight_mode, arrive_tangent, leave_tangent, arrive_tangent_weight, leave_tangent_weight; a float track also accepts default_value, pre_infinity_extrap and post_infinity_extrap. Omitted key modes default to RCIM_Cubic/RCTM_Auto, so time+value-only keys keep the previous behavior. SetKeys re-derives RCTM_Auto tangents; use RCTM_User or RCTM_Break to author tangents. Vector keys keep time/x/y/z")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
 		.Required(TEXT("timeline_name"), TEXT("string"), TEXT("Timeline variable name"))
-		.Required(TEXT("length"), TEXT("number"), TEXT("Timeline length in seconds"))
+		.Optional(TEXT("length"), TEXT("number"), TEXT("Timeline length in seconds"))
 		.Optional(TEXT("loop"), TEXT("boolean"), TEXT("Loop the timeline"))
 		.Optional(TEXT("tracks"), TEXT("array"), TEXT("Track and keyframe definitions")));
+	Commands.Add(FCortexCommandInfo{TEXT("get_timeline"), TEXT("Read Timeline templates with full curve key data (interp/tangent modes, tangents, weights), default value and extrapolation for every float, vector, linear-color and event track. max_keys > 0 emits the first N keys of each curve and reports key_count, returned_keys and keys_truncated; 0 emits every key. Read-only")}
+		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
+		.Optional(TEXT("timeline_name"), TEXT("string"), TEXT("Timeline variable name; omitted reads every timeline"))
+		.Optional(TEXT("max_keys"), TEXT("number"), TEXT("Maximum keys emitted per curve (default 0 = every key)"))
+		.StrictParams());
+	Commands.Add(FCortexCommandInfo{TEXT("extract_timeline_curve"), TEXT("Create a standalone curve asset from a Timeline track, copying every key plus default value and extrapolation. dest_path must be a new asset under a writable mounted root. retarget=true points the track at the new asset and compiles the Blueprint; save=true saves the new asset (and the Blueprint when retargeted) and is false by default")}
+		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Source Blueprint asset path"))
+		.Required(TEXT("timeline_name"), TEXT("string"), TEXT("Timeline variable name"))
+		.Required(TEXT("track_name"), TEXT("string"), TEXT("Track name on the timeline"))
+		.Required(TEXT("dest_path"), TEXT("string"), TEXT("New curve asset path, e.g. /Game/Curves/Curve_Bounce"))
+		.Optional(TEXT("retarget"), TEXT("boolean"), TEXT("Point the track at the new asset (default false)"))
+		.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the new asset and the retargeted Blueprint (default false)")));
 	Commands.Add(FCortexCommandInfo{TEXT("set_component_defaults"), TEXT("Set JSON-valued properties on an owned Blueprint SCS component template")}
 		.OptionalBatchItems(TEXT("Batch items with target, component_name, properties, compile, save, expected_fingerprint"))
 		.OptionalExpectedFingerprint()
@@ -524,7 +547,7 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
 		.Optional(TEXT("graph_name"), TEXT("string"), TEXT("Optional graph name"))
 		.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after cleanup")));
-	Commands.Add(FCortexCommandInfo{TEXT("search"), TEXT("Search a Blueprint for values across graphs (including graphs nested below them; a match inside a nested graph carries graph_guid), node names/titles, class defaults, and widget tree. search_in areas: pins (pin defaults), nodes (variable get/set member name, call function name, macro/composite graph name, and the node title as node_title (the full title, so the 'Target is <Interface>' context line matches); one match per node, member before title), cdo, widgets; default all four. searched lists the areas actually inspected, so 0 is scoped. Node matches carry location = <graph>/<node>, node_id, graph_name and graph_guid for nested graphs")}
+	Commands.Add(FCortexCommandInfo{TEXT("search"), TEXT("Search a Blueprint for values across graphs (including graphs nested below them; a match inside a nested graph carries graph_guid), node names/titles, class defaults, and widget tree. search_in areas: pins (pin defaults), nodes (variable get/set member name, call function name, multicast-delegate member name (add/assign/remove/clear/call delegate node types), macro/composite graph name, and the node title as node_title (the full title, so the 'Target is <Interface>' context line matches); one match per node, member before title), cdo, widgets; default all four. searched lists the areas actually inspected, so 0 is scoped. Node matches carry location = <graph>/<node>, node_id, graph_name and graph_guid for nested graphs")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
 		.Required(TEXT("query"), TEXT("string"), TEXT("Search text"))
 		.Optional(TEXT("search_in"), TEXT("array"), TEXT("Search areas: pins, nodes, cdo, widgets (default all)"))

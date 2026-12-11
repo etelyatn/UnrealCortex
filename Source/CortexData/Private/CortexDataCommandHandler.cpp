@@ -6,6 +6,7 @@
 #include "Operations/CortexLocalizationOps.h"
 #include "Operations/CortexAssetSearchOps.h"
 #include "Operations/CortexCurveTableOps.h"
+#include "Operations/CortexDataCurveAssetOps.h"
 #include "Operations/CortexDataExportOps.h"
 #include "Operations/CortexDataSchemaExportOps.h"
 #include "Operations/CortexDataImportQueueOps.h"
@@ -157,6 +158,14 @@ FCortexCommandResult FCortexDataCommandHandler::Execute(
     if (Command == TEXT("update_curve_table_row"))
     {
         return FCortexDataCurveTableOps::UpdateCurveTableRow(Params);
+    }
+    if (Command == TEXT("get_curve"))
+    {
+        return FCortexDataCurveAssetOps::GetCurve(Params);
+    }
+    if (Command == TEXT("set_curve_keys"))
+    {
+        return FCortexDataCurveAssetOps::SetCurveKeys(Params);
     }
 
     // Raw JSON export operations
@@ -338,6 +347,18 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Required(TEXT("table_path"), TEXT("string"), TEXT("CurveTable asset path"))
             .Required(TEXT("row_name"), TEXT("string"), TEXT("Curve row identifier"))
             .Required(TEXT("keys"), TEXT("array"), TEXT("Curve keys to apply: array of {time, value} objects")),
+        FCortexCommandInfo{ TEXT("get_curve"), TEXT("Read a standalone UCurveFloat/UCurveVector/UCurveLinearColor asset with full key data (interp/tangent modes, tangents, weights), default value and extrapolation. curve filters one channel (Float; X/Y/Z; R/G/B/A); max_keys > 0 emits the first N keys per curve and reports key_count, returned_keys and keys_truncated") }
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("Curve asset path"))
+            .Optional(TEXT("curve"), TEXT("string"), TEXT("Channel filter: Float; X, Y, Z; R, G, B, A"))
+            .Optional(TEXT("max_keys"), TEXT("number"), TEXT("Maximum keys emitted per curve (default 0 = every key)"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("set_curve_keys"), TEXT("Replace one standalone curve channel's keys with full rich-curve key fields. times must be finite, unique and strictly increasing; omitted modes default to RCIM_Cubic/RCTM_Auto. Optional default_value/pre_infinity_extrap/post_infinity_extrap are applied when present; the package is marked dirty and never saved") }
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("Curve asset path"))
+            .Required(TEXT("keys"), TEXT("array"), TEXT("Keys: {time, value, interp_mode, tangent_mode, tangent_weight_mode, arrive_tangent, leave_tangent, arrive_tangent_weight, leave_tangent_weight}"))
+            .Optional(TEXT("curve"), TEXT("string"), TEXT("Channel to replace; required for vector/color assets"))
+            .Optional(TEXT("default_value"), TEXT("number"), TEXT("Curve default value"))
+            .Optional(TEXT("pre_infinity_extrap"), TEXT("string"), TEXT("Pre-infinity extrapolation"))
+            .Optional(TEXT("post_infinity_extrap"), TEXT("string"), TEXT("Post-infinity extrapolation")),
         FCortexCommandInfo{ TEXT("export_datatable_json"), TEXT("Export DataTable rows to a JSON file and return a compact summary") }
             .Required(TEXT("table_path"), TEXT("string"), TEXT("DataTable or CompositeDataTable asset path"))
             .Required(TEXT("out_path"), TEXT("string"), TEXT("Output JSON file path"))

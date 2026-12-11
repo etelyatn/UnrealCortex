@@ -3,6 +3,7 @@
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphPin.h"
 #include "Engine/Blueprint.h"
+#include "K2Node_BaseMCDelegate.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_Composite.h"
 #include "K2Node_ConstructObjectFromClass.h"
@@ -119,6 +120,21 @@ const UClass* GetCallMemberOwner(const UK2Node_CallFunction* Node, const UClass*
 		const UFunction* Function = Node->GetTargetFunction();
 		Owner = Function ? Function->GetOwnerClass() : nullptr;
 	}
+	return Owner ? Owner->GetAuthoritativeClass() : nullptr;
+}
+
+const UClass* GetDelegateMemberOwner(const UEdGraphNode* Node, const UClass* Context)
+{
+	if (!Node || !Context)
+	{
+		return nullptr;
+	}
+	const UK2Node_BaseMCDelegate* DelegateNode = Cast<UK2Node_BaseMCDelegate>(Node);
+	if (!DelegateNode)
+	{
+		return nullptr;
+	}
+	const UClass* Owner = DelegateNode->DelegateReference.GetMemberParentClass(const_cast<UClass*>(Context));
 	return Owner ? Owner->GetAuthoritativeClass() : nullptr;
 }
 
