@@ -206,7 +206,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
 )
 
-/** #363: an item that names both target and its alias is ambiguous and refused. */
+/** #363: a dual target+alias item is refused when the values differ and accepted when equal; an empty target falls through to the alias. */
 bool FCortexIssue363BatchItemConflictTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
@@ -224,6 +224,42 @@ bool FCortexIssue363BatchItemConflictTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("conflict uses INVALID_FIELD"), Error.ErrorCode, CortexErrorCodes::InvalidField);
 	TestTrue(TEXT("conflict message names target"), Error.ErrorMessage.Contains(TEXT("target")));
 	TestTrue(TEXT("conflict message names actor"), Error.ErrorMessage.Contains(TEXT("actor")));
+
+	{
+		FCortexBatchMutationRequest EqualRequest;
+		FCortexCommandResult EqualError;
+		TArray<TSharedPtr<FJsonValue>> EqualItems;
+		EqualItems.Add(MakeShared<FJsonValueObject>(Issue363Item({
+			{ TEXT("target"), TEXT("Bench_A") },
+			{ TEXT("actor"), TEXT("Bench_A") }
+		})));
+
+		TestTrue(TEXT("equal target and actor are accepted"),
+			FCortexBatchMutation::ParseRequest(Issue363BatchParams(EqualItems), TEXT("actor"), EqualRequest, EqualError));
+		TestEqual(TEXT("equal values resolve to one item"), EqualRequest.Items.Num(), 1);
+		if (EqualRequest.Items.Num() == 1)
+		{
+			TestEqual(TEXT("equal values keep the shared target"), EqualRequest.Items[0].Target, TEXT("Bench_A"));
+		}
+	}
+
+	{
+		FCortexBatchMutationRequest EmptyRequest;
+		FCortexCommandResult EmptyError;
+		TArray<TSharedPtr<FJsonValue>> EmptyItems;
+		EmptyItems.Add(MakeShared<FJsonValueObject>(Issue363Item({
+			{ TEXT("target"), TEXT("") },
+			{ TEXT("actor"), TEXT("Bench_B") }
+		})));
+
+		TestTrue(TEXT("an empty target falls through to the actor alias"),
+			FCortexBatchMutation::ParseRequest(Issue363BatchParams(EmptyItems), TEXT("actor"), EmptyRequest, EmptyError));
+		TestEqual(TEXT("empty target produces one item"), EmptyRequest.Items.Num(), 1);
+		if (EmptyRequest.Items.Num() == 1)
+		{
+			TestEqual(TEXT("empty target does not mask the alias"), EmptyRequest.Items[0].Target, TEXT("Bench_B"));
+		}
+	}
 
 	return true;
 }

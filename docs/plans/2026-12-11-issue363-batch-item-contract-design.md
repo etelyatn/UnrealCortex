@@ -39,8 +39,11 @@ failed with `Each batch item must include target`.
    in the declaration is metadata; no `StrictParams()` command is affected.
 5. **Item field requiredness is per item.** Required fields are the ones the single-target
    handler requires for that object (e.g. `label` for `rename_actor`, `parent` for
-   `attach_actor`); optional fields mirror the single-target defaults. Top-level-only
-   params (`world`, `blueprint_path`, `resync_embedded`) are not advertised as item fields.
+   `attach_actor`); optional fields mirror the single-target defaults. `world` and
+   `resync_embedded` are honored from an item's params by the existing batch handlers but are
+   deliberately not advertised as item fields; `blueprint_path` is overwritten by the item
+   target and is top-level-only. The item schema lists only the fields a batch caller sets
+   alongside the target.
 
 ## Out of scope
 
