@@ -11,6 +11,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Editor.h"
+#include "Engine/Blueprint.h"
 #include "Engine/PointLight.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -653,6 +654,66 @@ bool FCortexObjectSetUndoTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("value after undo"), Asset->Scalar, 1);
 
 	GEditor->ResetTransaction(FText::FromString(TEXT("Cortex Object Undo Test Cleanup")));
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexObjectSetBlueprintCDOTest,
+	"Cortex.Core.Object.Set.BlueprintCDO",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexObjectSetBlueprintCDOTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	const FString BlueprintPath = TEXT("/Game/Blueprints/BP_SimpleActor.BP_SimpleActor");
+	const FString BlueprintPackage = FPackageName::ObjectPathToPackageName(BlueprintPath);
+	if (FindPackage(nullptr, *BlueprintPackage) == nullptr && !FPackageName::DoesPackageExist(BlueprintPackage))
+	{
+		AddInfo(TEXT("Blueprint CDO test asset is unavailable - skipping"));
+		return true;
+	}
+
+	UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *BlueprintPath);
+	if (Blueprint == nullptr || Blueprint->GeneratedClass == nullptr)
+	{
+		AddInfo(TEXT("Blueprint CDO test asset did not load - skipping"));
+		return true;
+	}
+
+	AActor* CDO = Cast<AActor>(Blueprint->GeneratedClass->GetDefaultObject());
+	if (CDO == nullptr)
+	{
+		AddInfo(TEXT("Blueprint CDO is not an Actor - skipping"));
+		return true;
+	}
+
+	UPackage* Package = Blueprint->GetOutermost();
+	const bool bWasDirty = Package->IsDirty();
+	const TArray<FName> OldTags = CDO->Tags;
+
+	TArray<TSharedPtr<FJsonValue>> NewTags;
+	NewTags.Add(MakeShared<FJsonValueString>(TEXT("CortexObjectCDOTest")));
+
+	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
+	const FCortexCommandResult Result = ExecuteObjectCommand(
+		*Router, TEXT("set"),
+		MakeSetParams(CDO, TEXT("Tags"), MakeShared<FJsonValueArray>(NewTags)));
+	TestTrue(TEXT("Blueprint CDO set succeeds"), Result.bSuccess);
+	if (!Result.bSuccess)
+	{
+		AddError(FString::Printf(TEXT("Blueprint CDO set failed: %s"), *Result.ErrorMessage));
+	}
+	TestEqual(TEXT("Blueprint CDO tag count"), CDO->Tags.Num(), 1);
+	if (CDO->Tags.Num() == 1)
+	{
+		TestEqual(TEXT("Blueprint CDO live value"), CDO->Tags[0], FName(TEXT("CortexObjectCDOTest")));
+	}
+	TestTrue(TEXT("Blueprint CDO write dirties its package"), Package->IsDirty());
+
+	CDO->Tags = OldTags;
+	Package->SetDirtyFlag(bWasDirty);
 	return true;
 }
 

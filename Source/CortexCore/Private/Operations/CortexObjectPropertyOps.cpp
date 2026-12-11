@@ -99,8 +99,9 @@ namespace
 
 	bool IsPropertyEditable(const FProperty* Property)
 	{
+		// "Editable" is the setter's writability oracle: CPF_Edit describes the Details panel,
+		// while this accessor also writes programmatic properties that have no CPF_Edit.
 		return Property != nullptr
-			&& Property->HasAnyPropertyFlags(CPF_Edit)
 			&& !Property->HasAnyPropertyFlags(CPF_EditConst | CPF_Transient | CPF_Deprecated);
 	}
 
@@ -113,10 +114,6 @@ namespace
 		}
 		else
 		{
-			if (!Property->HasAnyPropertyFlags(CPF_Edit))
-			{
-				Reasons.Add(TEXT("no CPF_Edit"));
-			}
 			if (Property->HasAnyPropertyFlags(CPF_EditConst))
 			{
 				Reasons.Add(TEXT("EditConst"));
@@ -134,25 +131,33 @@ namespace
 	}
 
 
-	FString BuildWriteBlockReason(const FProperty* Property)
+	FString BuildWriteBlockReason(const FCortexResolvedPropertyPath& Resolved)
 	{
-		TArray<FString> Reasons;
-		if (Property != nullptr)
+		auto BlockReasonFor = [](const FProperty* Property) -> const TCHAR*
 		{
 			if (Property->HasAnyPropertyFlags(CPF_EditConst))
 			{
-				Reasons.Add(TEXT("EditConst"));
+				return TEXT("EditConst");
 			}
 			if (Property->HasAnyPropertyFlags(CPF_Transient))
 			{
-				Reasons.Add(TEXT("Transient"));
+				return TEXT("Transient");
 			}
 			if (Property->HasAnyPropertyFlags(CPF_Deprecated))
 			{
-				Reasons.Add(TEXT("Deprecated"));
+				return TEXT("Deprecated");
+			}
+			return nullptr;
+		};
+
+		for (const FProperty* Candidate : Resolved.Chain)
+		{
+			if (const TCHAR* FlagReason = BlockReasonFor(Candidate))
+			{
+				return FString::Printf(TEXT("%s on '%s'"), FlagReason, *Candidate->GetName());
 			}
 		}
-		return FString::Join(Reasons, TEXT(", "));
+		return FString();
 	}
 
 	FString ExportPropertyText(const FProperty* Property, const void* ValuePtr, UObject* Parent)
@@ -165,18 +170,31 @@ namespace
 		return Text;
 	}
 
+	struct FIntParamBounds
+	{
+		int32 DefaultValue = 0;
+		int32 MinValue = 0;
+		int32 MaxValue = 0;
+	};
+
+	struct FIntParamResult
+	{
+		bool bOk = false;
+		int32 Value = 0;
+		FCortexCommandResult Error;
+	};
+
 	bool TryReadBoundedInt(
 		const TSharedPtr<FJsonObject>& Params,
 		const TCHAR* Field,
-		int32 DefaultValue,
-		int32 MinValue,
-		int32 MaxValue,
-		int32& OutValue,
-		FCortexCommandResult& OutError)
+		const FIntParamBounds& Bounds,
+		FIntParamResult& OutResult)
 	{
-		OutValue = DefaultValue;
+		OutResult = FIntParamResult();
+		OutResult.Value = Bounds.DefaultValue;
 		if (!Params.IsValid() || !Params->HasField(Field))
 		{
+			OutResult.bOk = true;
 			return true;
 		}
 
@@ -184,15 +202,18 @@ namespace
 		const TSharedPtr<FJsonValue> Value = Params->TryGetField(Field);
 		if (!Value.IsValid() || Value->Type != EJson::Number || !Value->TryGetNumber(Number)
 			|| Number != FMath::FloorToDouble(Number)
-			|| Number < static_cast<double>(MinValue) || Number > static_cast<double>(MaxValue))
+			|| Number < static_cast<double>(Bounds.MinValue)
+			|| Number > static_cast<double>(Bounds.MaxValue))
 		{
-			OutError = FCortexCommandRouter::Error(
+			OutResult.Error = FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidField,
-				FString::Printf(TEXT("'%s' must be an integer between %d and %d"), Field, MinValue, MaxValue));
+				FString::Printf(TEXT("'%s' must be an integer between %d and %d"),
+					Field, Bounds.MinValue, Bounds.MaxValue));
 			return false;
 		}
 
-		OutValue = static_cast<int32>(Number);
+		OutResult.Value = static_cast<int32>(Number);
+		OutResult.bOk = true;
 		return true;
 	}
 
@@ -311,20 +332,20 @@ namespace
 			return;
 		}
 
-		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
-		Row->SetStringField(TEXT("path"), DescribeRow.Path);
-		Row->SetStringField(TEXT("type"), DescribeRow.Property->GetCPPType());
-		Row->SetStringField(TEXT("value"),
+		TSharedPtr<FJsonObject> JsonRow = MakeShared<FJsonObject>();
+		JsonRow->SetStringField(TEXT("path"), DescribeRow.Path);
+		JsonRow->SetStringField(TEXT("type"), DescribeRow.Property->GetCPPType());
+		JsonRow->SetStringField(TEXT("value"),
 			ExportPropertyText(DescribeRow.Property, DescribeRow.ValuePtr, Context.RootObject));
 
 		const bool bEditable = IsPropertyEditable(DescribeRow.Property);
-		Row->SetBoolField(TEXT("editable"), bEditable);
+		JsonRow->SetBoolField(TEXT("editable"), bEditable);
 		if (!bEditable)
 		{
-			Row->SetStringField(TEXT("reason"), BuildNotEditableReason(DescribeRow.Property));
+			JsonRow->SetStringField(TEXT("reason"), BuildNotEditableReason(DescribeRow.Property));
 		}
-		Row->SetStringField(TEXT("category"), DescribeRow.Category);
-		Context.Rows->Add(MakeShared<FJsonValueObject>(Row));
+		JsonRow->SetStringField(TEXT("category"), DescribeRow.Category);
+		Context.Rows->Add(MakeShared<FJsonValueObject>(JsonRow));
 	}
 
 	void DescribeProperties(const FDescribeNode& Node, FDescribeContext& Context)
@@ -472,14 +493,28 @@ namespace
 		void* Value;
 	};
 
-	bool ImportValue(
-		const TSharedPtr<FJsonValue>& JsonValue,
-		const FProperty* Property,
-		void* ValuePtr,
-		UObject* OwnerObject,
-		FString& OutError,
-		TArray<FString>& OutWarnings)
+	struct FPropertyImportRequest
 	{
+		TSharedPtr<FJsonValue> JsonValue;
+		const FProperty* Property = nullptr;
+		void* ValuePtr = nullptr;
+		UObject* OwnerObject = nullptr;
+	};
+
+	struct FPropertyImportResult
+	{
+		bool bOk = false;
+		FString Error;
+		TArray<FString> Warnings;
+	};
+
+	bool ImportValue(const FPropertyImportRequest& Request, FPropertyImportResult& OutResult)
+	{
+		const TSharedPtr<FJsonValue>& JsonValue = Request.JsonValue;
+		const FProperty* Property = Request.Property;
+		void* ValuePtr = Request.ValuePtr;
+		UObject* OwnerObject = Request.OwnerObject;
+
 		if (JsonValue->Type == EJson::String)
 		{
 			FStringOutputDevice ImportErrors;
@@ -487,7 +522,7 @@ namespace
 				*JsonValue->AsString(), ValuePtr, OwnerObject, PPF_None, &ImportErrors);
 			if (End == nullptr)
 			{
-				OutError = ImportErrors.IsEmpty()
+				OutResult.Error = ImportErrors.IsEmpty()
 					? FString::Printf(TEXT("Could not import a %s value"), *Property->GetCPPType())
 					: ImportErrors;
 				return false;
@@ -496,28 +531,30 @@ namespace
 			const FString Remaining(End);
 			if (!Remaining.TrimStartAndEnd().IsEmpty())
 			{
-				OutError = FString::Printf(TEXT("Unexpected trailing text after the value: %s"), *Remaining);
+				OutResult.Error = FString::Printf(TEXT("Unexpected trailing text after the value: %s"), *Remaining);
 				return false;
 			}
+			OutResult.bOk = true;
 			return true;
 		}
 
-		if (!FCortexSerializer::JsonToProperty(JsonValue, Property, ValuePtr, OwnerObject, OutWarnings))
+		if (!FCortexSerializer::JsonToProperty(JsonValue, Property, ValuePtr, OwnerObject, OutResult.Warnings))
 		{
-			OutError = OutWarnings.Num() > 0
-				? FString::Join(OutWarnings, TEXT("; "))
+			OutResult.Error = OutResult.Warnings.Num() > 0
+				? FString::Join(OutResult.Warnings, TEXT("; "))
 				: FString::Printf(TEXT("Could not import a %s value"), *Property->GetCPPType());
 			return false;
 		}
 
-		if (OutWarnings.Num() > 0)
+		if (OutResult.Warnings.Num() > 0)
 		{
 			// A partially applied value must not be reported as applied: for a struct whose fields
 			// are not reflected (FVector is the common case) the serializer only warns.
-			OutError = FString::Join(OutWarnings, TEXT("; "));
+			OutResult.Error = FString::Join(OutResult.Warnings, TEXT("; "));
 			return false;
 		}
 
+		OutResult.bOk = true;
 		return true;
 	}
 }
@@ -539,17 +576,25 @@ FCortexCommandResult FCortexObjectPropertyOps::Describe(const TSharedPtr<FJsonOb
 		return FCortexCommandRouter::Error(CortexErrorCodes::ObjectNotFound, ResolveError);
 	}
 
-	int32 Depth = DefaultDescribeDepth;
-	int32 MaxProperties = DefaultMaxProperties;
-	FCortexCommandResult ParamError;
-	if (!TryReadBoundedInt(Params, TEXT("depth"), DefaultDescribeDepth, MinDescribeDepth, MaxDescribeDepth, Depth, ParamError))
+	FIntParamResult DepthResult;
+	if (!TryReadBoundedInt(
+		Params, TEXT("depth"),
+		FIntParamBounds{DefaultDescribeDepth, MinDescribeDepth, MaxDescribeDepth},
+		DepthResult))
 	{
-		return ParamError;
+		return DepthResult.Error;
 	}
-	if (!TryReadBoundedInt(Params, TEXT("max_properties"), DefaultMaxProperties, MinMaxProperties, MaxMaxProperties, MaxProperties, ParamError))
+	const int32 Depth = DepthResult.Value;
+
+	FIntParamResult MaxPropertiesResult;
+	if (!TryReadBoundedInt(
+		Params, TEXT("max_properties"),
+		FIntParamBounds{DefaultMaxProperties, MinMaxProperties, MaxMaxProperties},
+		MaxPropertiesResult))
 	{
-		return ParamError;
+		return MaxPropertiesResult.Error;
 	}
+	const int32 MaxProperties = MaxPropertiesResult.Value;
 
 	FString Filter;
 	Params->TryGetStringField(TEXT("filter"), Filter);
@@ -600,10 +645,11 @@ FCortexCommandResult FCortexObjectPropertyOps::Get(const TSharedPtr<FJsonObject>
 	Data->SetStringField(TEXT("type"), Resolved.Property->GetCPPType());
 	Data->SetStringField(TEXT("value"),
 		ExportPropertyText(Resolved.Property, Resolved.ValuePtr, Resolved.OwnerObject));
-	Data->SetBoolField(TEXT("editable"), IsPropertyEditable(Resolved.Property));
-	if (!IsPropertyEditable(Resolved.Property))
+	const FString PathBlockReason = BuildWriteBlockReason(Resolved);
+	Data->SetBoolField(TEXT("editable"), PathBlockReason.IsEmpty());
+	if (!PathBlockReason.IsEmpty())
 	{
-		Data->SetStringField(TEXT("reason"), BuildNotEditableReason(Resolved.Property));
+		Data->SetStringField(TEXT("reason"), PathBlockReason);
 	}
 	Data->SetStringField(TEXT("category"), Resolved.Property->GetMetaData(TEXT("Category")));
 	return FCortexCommandRouter::Success(Data);
@@ -641,8 +687,8 @@ FCortexCommandResult FCortexObjectPropertyOps::Set(const TSharedPtr<FJsonObject>
 			CortexErrorCodes::InvalidField, TEXT("'force' must be a boolean"));
 	}
 
-	const FString BlockReason = BuildWriteBlockReason(Resolved.Property);
-	const bool bForced = !BlockReason.IsEmpty() && bForce;
+	const FString BlockReason = BuildWriteBlockReason(Resolved);
+	const bool bForced = !BlockReason.IsEmpty() && bForce && !bDryRun;
 	if (!BlockReason.IsEmpty() && !bForce)
 	{
 		TSharedPtr<FJsonObject> Details = MakePropertyErrorDetails(Object, PropertyPath, TEXT("reason"), BlockReason);
@@ -657,18 +703,23 @@ FCortexCommandResult FCortexObjectPropertyOps::Set(const TSharedPtr<FJsonObject>
 	Resolved.Property->InitializeValue(TemporaryValue);
 	FScopedPropertyValue TemporaryGuard(Resolved.Property, TemporaryValue);
 
-	FString ImportError;
-	TArray<FString> ImportWarnings;
-	if (!ImportValue(Value, Resolved.Property, TemporaryValue, Resolved.OwnerObject, ImportError, ImportWarnings))
+	FPropertyImportRequest ImportRequest;
+	ImportRequest.JsonValue = Value;
+	ImportRequest.Property = Resolved.Property;
+	ImportRequest.ValuePtr = TemporaryValue;
+	ImportRequest.OwnerObject = Resolved.OwnerObject;
+
+	FPropertyImportResult ImportResult;
+	if (!ImportValue(ImportRequest, ImportResult))
 	{
 		TSharedPtr<FJsonObject> Details = MakePropertyErrorDetails(Object, PropertyPath, TEXT("expected_type"),
 			Resolved.Property->GetCPPType());
-		Details->SetStringField(TEXT("value_error"), ImportError);
-		if (ImportWarnings.Num() > 0)
+		Details->SetStringField(TEXT("value_error"), ImportResult.Error);
+		if (ImportResult.Warnings.Num() > 0)
 		{
 			TArray<TSharedPtr<FJsonValue>> WarningValues;
-			WarningValues.Reserve(ImportWarnings.Num());
-			for (const FString& Warning : ImportWarnings)
+			WarningValues.Reserve(ImportResult.Warnings.Num());
+			for (const FString& Warning : ImportResult.Warnings)
 			{
 				WarningValues.Add(MakeShared<FJsonValueString>(Warning));
 			}
@@ -676,7 +727,7 @@ FCortexCommandResult FCortexObjectPropertyOps::Set(const TSharedPtr<FJsonObject>
 		}
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidPropertyValue,
-			FString::Printf(TEXT("Failed to set property '%s': %s"), *PropertyPath, *ImportError),
+			FString::Printf(TEXT("Failed to set property '%s': %s"), *PropertyPath, *ImportResult.Error),
 			Details);
 	}
 
@@ -685,7 +736,10 @@ FCortexCommandResult FCortexObjectPropertyOps::Set(const TSharedPtr<FJsonObject>
 
 	if (!bDryRun)
 	{
-		const bool bTransactional = !Resolved.OwnerObject->HasAnyFlags(RF_ClassDefaultObject);
+		// Script-package CDOs (native settings) are not transactional and cannot be persisted by
+		// saving a package; content-package CDOs (Blueprint class defaults) can be dirtied and saved.
+		const bool bTransactional =
+			!Resolved.OwnerObject->GetOutermost()->HasAnyPackageFlags(PKG_ContainsScript | PKG_CompiledIn);
 		TUniquePtr<FScopedTransaction> Transaction;
 		if (bTransactional)
 		{
