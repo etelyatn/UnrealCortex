@@ -16,10 +16,11 @@ Issue: https://github.com/etelyatn/UnrealCortex/issues/387
 
 - RED: `Cortex.Graph.Authoring.Migration.Replace.LoadedPackageBudget` failed with the reported
   `LIMIT_EXCEEDED` declaration inventory message (`Saved/TestLogs/AutomationTest_2026-12-11_215206.log`).
-- GREEN: the same test passed after the change
-  (`Saved/TestLogs/AutomationTest_2026-12-11_215330.log`).
-- Regression: `Cortex.Graph+` passed 459/459 with no warnings
-  (`Saved/TestLogs/AutomationTest_2026-12-11_215359.log`).
+- GREEN (final head): the same test passed after the change
+  (`Saved/TestLogs/AutomationTest_2026-12-11_220559.log`).
+- Regression (final head): `Cortex.Graph+` passed 459/459 with no warnings
+  (`Saved/TestLogs/AutomationTest_2026-12-11_220624.log`).
+- Clang syntax gate (final head): both changed translation units pass with 0 errors and 0 warnings.
 
 The test's 600 transient Blueprints are held with `TStrongObjectPtr` so an editor GC during the
 fixture compile cannot collect them before the scan; cleanup marks and releases them.
