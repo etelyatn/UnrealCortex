@@ -8,6 +8,7 @@ class FJsonObject;
 class UBlueprint;
 class UClass;
 class UFunction;
+struct FCortexReflectClassResolution;
 
 /** How one Blueprint implements one function of an interface. */
 struct FCortexInterfaceFunctionImplementation
@@ -114,7 +115,8 @@ public:
 		TArray<FString>& OutLoadFailures);
 
 	/** Resolves a BPI asset path, a /Script/ class path or a class name (U or I spelling); a class that is no interface is INVALID_OPERATION. */
-	static UClass* ResolveInterface(const FString& Name, FCortexCommandResult& OutError);
+	static UClass* ResolveInterface(
+		const FString& Name, FCortexCommandResult& OutError, FCortexReflectClassResolution* OutResolution = nullptr);
 
 	/** `find_interface_implementers`. */
 	static FCortexCommandResult FindInterfaceImplementers(const TSharedPtr<FJsonObject>& Params);

@@ -9,8 +9,14 @@
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
+#include "K2Node_AddDelegate.h"
+#include "K2Node_AssignDelegate.h"
+#include "K2Node_BaseMCDelegate.h"
+#include "K2Node_CallDelegate.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_ClearDelegate.h"
 #include "K2Node_Composite.h"
+#include "K2Node_RemoveDelegate.h"
 #include "K2Node_MacroInstance.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
@@ -268,6 +274,31 @@ void FCortexBPSearchOps::SearchGraphContents(
 					{
 						MemberName = Composite->BoundGraph->GetName();
 						MemberType = TEXT("composite");
+					}
+				}
+				else if (const UK2Node_BaseMCDelegate* Delegate = Cast<UK2Node_BaseMCDelegate>(Node))
+				{
+					// Match the delegate member itself, not the spaced node title ("Bind Event to On Done").
+					MemberName = Delegate->GetPropertyName().ToString();
+					if (Delegate->IsA<UK2Node_AssignDelegate>())
+					{
+						MemberType = TEXT("assign_delegate");
+					}
+					else if (Delegate->IsA<UK2Node_AddDelegate>())
+					{
+						MemberType = TEXT("add_delegate");
+					}
+					else if (Delegate->IsA<UK2Node_RemoveDelegate>())
+					{
+						MemberType = TEXT("remove_delegate");
+					}
+					else if (Delegate->IsA<UK2Node_ClearDelegate>())
+					{
+						MemberType = TEXT("clear_delegate");
+					}
+					else
+					{
+						MemberType = TEXT("call_delegate");
 					}
 				}
 

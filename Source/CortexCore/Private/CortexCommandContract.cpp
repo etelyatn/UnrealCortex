@@ -63,20 +63,29 @@ bool FCortexCommandContract::ValidateParams(
 		return true;
 	}
 
+	// Presence, not non-null: an explicit null is a meaningful value for commands that clear state.
+	TArray<FString> Missing;
 	for (const FCortexParamInfo& Param : Info.Params)
 	{
-		if (!Param.bRequired)
+		if (Param.bRequired && (!Params.IsValid() || !Params->HasField(Param.Name)))
 		{
-			continue;
+			Missing.Add(FString::Printf(TEXT("%s (%s)"), *Param.Name, *Param.Type));
 		}
-		// Presence, not non-null: an explicit null is a meaningful value for commands that clear state.
-		if (!Params.IsValid() || !Params->HasField(Param.Name))
-		{
-			OutError = FCortexCommandRouter::Error(
-				CortexErrorCodes::InvalidField,
-				FString::Printf(TEXT("Missing required param: %s (%s)"), *Param.Name, *Param.Type));
-			return false;
-		}
+	}
+
+	if (Missing.Num() == 1)
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			FString::Printf(TEXT("Missing required param: %s"), *Missing[0]));
+		return false;
+	}
+	if (Missing.Num() > 1)
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			FString::Printf(TEXT("Missing required params: %s"), *FString::Join(Missing, TEXT(", "))));
+		return false;
 	}
 
 	return true;

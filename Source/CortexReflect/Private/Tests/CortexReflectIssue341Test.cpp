@@ -128,7 +128,7 @@ bool FCortexReflectIssue341HierarchyExcludesEditorInternalsTest::RunTest(const F
 	}
 
 	TSharedPtr<FJsonObject> HierarchyParams = MakeShared<FJsonObject>();
-	HierarchyParams->SetStringField(TEXT("root"), TEXT("ACortexReflectIssue341Root"));
+	HierarchyParams->SetStringField(TEXT("root"), TEXT("UCortexReflectIssue341Root"));
 	HierarchyParams->SetNumberField(TEXT("depth"), 1);
 	HierarchyParams->SetBoolField(TEXT("include_blueprint"), true);
 	HierarchyParams->SetBoolField(TEXT("include_engine"), false);

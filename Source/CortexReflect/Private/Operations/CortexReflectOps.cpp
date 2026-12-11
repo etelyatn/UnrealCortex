@@ -17,6 +17,10 @@
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_BaseMCDelegate.h"
+#include "K2Node_RemoveDelegate.h"
+#include "K2Node_ClearDelegate.h"
+#include "K2Node_CallDelegate.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Blueprint/BlueprintSupport.h"
@@ -34,6 +38,12 @@
 
 namespace
 {
+/** True for a loaded package or a package file on disk; a made-up path is neither. */
+bool ReflectAssetPackageExists(const FString& PackageName)
+{
+	return FindPackage(nullptr, *PackageName) != nullptr || FPackageName::DoesPackageExist(PackageName);
+}
+
 /** SKEL_ and REINST_ classes are transient compiler products, never user-facing Blueprint children. */
 bool IsEditorInternalReflectClass(const UClass* Class)
 {
@@ -181,24 +191,13 @@ FCortexHierarchyRegistryMaps BuildHierarchyRegistryMaps(UClass* Root)
 			continue;
 		}
 
-		// The class-name prefix of a generated class follows its native hierarchy (ABP_ for actors, UBP_ otherwise).
-		UClass* NativeParent = ClassPaths.NativeParentClassPath.IsValid()
-			? FindObject<UClass>(nullptr, *ClassPaths.NativeParentClassPath.ToString())
-			: nullptr;
-		if (NativeParent == nullptr && ClassPaths.ParentClassPath.IsValid())
-		{
-			NativeParent = FindObject<UClass>(nullptr, *ClassPaths.ParentClassPath.ToString());
-		}
-		const TCHAR* Prefix = NativeParent != nullptr && NativeParent->IsChildOf(AActor::StaticClass())
-			? TEXT("A")
-			: TEXT("U");
-
 		FCortexHierarchyRegistryRecord& Record = Maps.ChildrenByParent.FindOrAdd(ClassPaths.ParentClassPath.ToString()).AddDefaulted_GetRef();
 		Record.GeneratedClassPath = ClassPaths.GeneratedClassPath.ToString();
 		Record.ParentClassPath = ClassPaths.ParentClassPath.ToString();
 		Record.PackageName = Asset.PackageName.ToString();
 		Record.AssetPath = Record.PackageName + TEXT(".") + Asset.AssetName.ToString();
-		Record.Name = FString(Prefix) + GeneratedName;
+		// The generated class name is the real class name; it never carries a fabricated A/U prefix.
+		Record.Name = GeneratedName;
 		Record.bProject = IsPackageUnderProjectDir(Record.PackageName);
 		Maps.ParentByClassPath.Add(Record.GeneratedClassPath, Record.ParentClassPath);
 		Maps.ProjectByClassPath.Add(Record.GeneratedClassPath, Record.bProject);
@@ -555,18 +554,40 @@ void AttachUnplacedRegistryRecords(
 
 }
 
-// Returns the full C++ name of a class (e.g. "AActor" not "Actor").
-// UClass::GetName() strips the A/U prefix; GetPrefixCPP() gives it back.
+// Returns the full C++ name of a native class (e.g. "AActor" not "Actor"). A generated class has no
+// C++ prefix: its real name is the generated class name ("BP_Foo_C"), never "ABP_Foo_C".
 FString FCortexReflectOps::GetCppClassName(const UClass* Class)
 {
 	if (!Class)
 	{
 		return FString();
 	}
+	if (!Class->IsNative())
+	{
+		return Class->GetName();
+	}
 	return FString(Class->GetPrefixCPP()) + Class->GetName();
 }
 
-UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexCommandResult& OutError)
+void FCortexReflectOps::AddClassResolution(
+	const TSharedPtr<FJsonObject>& Data, const FCortexReflectClassResolution& Resolution)
+{
+	if (!Data.IsValid())
+	{
+		return;
+	}
+	TSharedPtr<FJsonObject> Object = MakeShared<FJsonObject>();
+	Object->SetStringField(TEXT("requested"), Resolution.Requested);
+	Object->SetStringField(TEXT("resolved"), Resolution.Resolved);
+	Object->SetStringField(TEXT("class_path"), Resolution.ClassPath);
+	Object->SetStringField(TEXT("matched_by"), Resolution.MatchedBy);
+	Data->SetObjectField(TEXT("class_resolution"), Object);
+}
+
+UClass* FCortexReflectOps::FindClassByName(
+	const FString& ClassName,
+	FCortexCommandResult& OutError,
+	FCortexReflectClassResolution* OutResolution)
 {
 	if (ClassName.IsEmpty())
 	{
@@ -577,12 +598,47 @@ UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexComm
 		return nullptr;
 	}
 
+	FCortexReflectClassResolution Resolution;
+	Resolution.Requested = ClassName;
+
+	auto Resolve = [&Resolution, OutResolution](UClass* Class, const TCHAR* MatchedBy) -> UClass*
+	{
+		Resolution.Resolved = FCortexReflectOps::GetCppClassName(Class);
+		Resolution.ClassPath = Class->GetPathName();
+		Resolution.MatchedBy = MatchedBy;
+		if (OutResolution != nullptr)
+		{
+			*OutResolution = Resolution;
+		}
+		return Class;
+	};
+
+	auto RefuseAmbiguous = [&ClassName, &OutError](TArray<UClass*> Candidates, const TCHAR* Kind) -> UClass*
+	{
+		Candidates.Sort([](const UClass& A, const UClass& B) { return A.GetPathName() < B.GetPathName(); });
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> Paths;
+		Paths.Reserve(Candidates.Num());
+		for (const UClass* Candidate : Candidates)
+		{
+			Paths.Add(MakeShared<FJsonValueString>(Candidate->GetPathName()));
+		}
+		Details->SetArrayField(TEXT("candidates"), Paths);
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::AmbiguousClass,
+			FString::Printf(
+				TEXT("class_name '%s' matches %d %s classes; pass a full class path or Blueprint asset path"),
+				*ClassName, Candidates.Num(), Kind),
+			Details);
+		return nullptr;
+	};
+
 	// A /Script/Module.Class path names a native class directly.
 	if (ClassName.StartsWith(TEXT("/Script/")))
 	{
 		if (UClass* NativeClass = FindObject<UClass>(nullptr, *ClassName))
 		{
-			return NativeClass;
+			return Resolve(NativeClass, TEXT("script_path"));
 		}
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::ClassNotFound,
@@ -609,7 +665,7 @@ UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexComm
 				const FString ExactObjectName = FPackageName::ObjectPathToObjectName(ClassName);
 				if (UClass* GeneratedClass = FindObject<UClass>(ExactPackage, *ExactObjectName))
 				{
-					return GeneratedClass;
+					return Resolve(GeneratedClass, TEXT("generated_class_path"));
 				}
 			}
 		}
@@ -666,7 +722,7 @@ UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexComm
 		FString AssetError;
 		if (UClass* ByLiteral = ResolveBlueprintAsset(ClassName, AssetError))
 		{
-			return ByLiteral;
+			return Resolve(ByLiteral, TEXT("asset_path"));
 		}
 		if (ClassName.EndsWith(TEXT("_C")))
 		{
@@ -675,7 +731,7 @@ UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexComm
 			FString StrippedError;
 			if (UClass* ByStripped = ResolveBlueprintAsset(ClassName.LeftChop(2), StrippedError))
 			{
-				return ByStripped;
+				return Resolve(ByStripped, TEXT("asset_path"));
 			}
 			OutError = FCortexCommandRouter::Error(
 				CortexErrorCodes::ClassNotFound,
@@ -700,61 +756,44 @@ UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexComm
 		return nullptr;
 	}
 
-	// 2. Resolve by name using TObjectIterator<UClass>.
-	//
-	//    UClass::GetName() returns the stripped name (e.g. "Actor" for AActor,
-	//    "Character" for ACharacter, "Object" for UObject).
-	//    GetPrefixCPP() returns the single-char prefix ("A" or "U").
-	//
-	//    We build a list of stripped names to try, in priority order:
-	//      - If input starts with "A" or "U" (C++ prefix), strip it and try the stripped name first.
-	//      - Always fall back to the input as-is (for classes that use the prefix in their actual name).
-	//    NOTE: F-prefixed types are UStruct, never UClass — intentionally excluded.
-
-	TArray<FString> StrippedCandidates;  // short names to compare against GetName()
-
-	static const TCHAR* KnownPrefixes[] = { TEXT("A"), TEXT("U") };
-	for (const TCHAR* Prefix : KnownPrefixes)
-	{
-		if (ClassName.StartsWith(Prefix) && ClassName.Len() > 1)
-		{
-			FString Stripped = ClassName.Mid(1);
-			StrippedCandidates.Add(Stripped);
-			break;
-		}
-	}
-
-	// The bare name is always a candidate (either the already-stripped form or the original)
-	StrippedCandidates.Add(ClassName);
-
-	// Single pass through all registered UClasses
-	TMap<FString, UClass*> Found;
+	// 2. Resolve a bare name: the exact class name wins. UClass::GetName() is the real class name
+	//    ("Actor" for AActor, "BP_Foo_C" for a generated class); a leading A/U is never stripped from
+	//    a generated class. The C++ spelling (AActor/UObject) is a native-only fallback.
+	TArray<UClass*> ExactMatches;
+	TArray<UClass*> NativeMatches;
 	for (TObjectIterator<UClass> It; It; ++It)
 	{
 		UClass* Candidate = *It;
-		if (!IsValid(Candidate))
+		if (!IsValid(Candidate) || Candidate->HasAnyClassFlags(CLASS_NewerVersionExists))
 		{
 			continue;
 		}
 
-		const FString& ShortName = Candidate->GetName();
-		if (StrippedCandidates.Contains(ShortName) && !Found.Contains(ShortName))
+		if (Candidate->GetName() == ClassName)
 		{
-			Found.Add(ShortName, Candidate);
-			if (Found.Num() == StrippedCandidates.Num())
-			{
-				break;
-			}
+			ExactMatches.AddUnique(Candidate);
+		}
+		if (Candidate->IsNative() && GetCppClassName(Candidate) == ClassName)
+		{
+			NativeMatches.AddUnique(Candidate);
 		}
 	}
 
-	// Return first match in priority order
-	for (const FString& Name : StrippedCandidates)
+	if (ExactMatches.Num() == 1)
 	{
-		if (UClass** Result = Found.Find(Name))
-		{
-			return *Result;
-		}
+		return Resolve(ExactMatches[0], TEXT("exact_class_name"));
+	}
+	if (ExactMatches.Num() > 1)
+	{
+		return RefuseAmbiguous(MoveTemp(ExactMatches), TEXT("exact-name"));
+	}
+	if (NativeMatches.Num() == 1)
+	{
+		return Resolve(NativeMatches[0], TEXT("native_prefix"));
+	}
+	if (NativeMatches.Num() > 1)
+	{
+		return RefuseAmbiguous(MoveTemp(NativeMatches), TEXT("native"));
 	}
 
 	// The C++ spelling of an interface (IRipX) names the native interface class URipX; only an interface class matches it.
@@ -766,7 +805,7 @@ UClass* FCortexReflectOps::FindClassByName(const FString& ClassName, FCortexComm
 			UClass* Candidate = *It;
 			if (IsValid(Candidate) && Candidate->HasAnyClassFlags(CLASS_Interface) && Candidate->GetName() == InterfaceName)
 			{
-				return Candidate;
+				return Resolve(Candidate, TEXT("interface_cpp_name"));
 			}
 		}
 	}
@@ -1210,7 +1249,8 @@ FCortexCommandResult FCortexReflectOps::ClassHierarchy(const TSharedPtr<FJsonObj
 	}
 
 	FCortexCommandResult FindError;
-	UClass* RootClass = FindClassByName(RootName, FindError);
+	FCortexReflectClassResolution Resolution;
+	UClass* RootClass = FindClassByName(RootName, FindError, &Resolution);
 	if (!RootClass)
 	{
 		return FindError;
@@ -1389,6 +1429,7 @@ FCortexCommandResult FCortexReflectOps::ClassHierarchy(const TSharedPtr<FJsonObj
 	CacheParams->SetNumberField(TEXT("max_results"), MaxResults);
 	CacheParams->SetBoolField(TEXT("include_engine"), bIncludeEngine);
 	CacheParams->SetBoolField(TEXT("include_flat_classes"), bIncludeFlatClasses);
+	AddClassResolution(TreeNode, Resolution);
 	WriteReflectCache(TreeNode, CacheParams);
 
 	return FCortexCommandRouter::Success(TreeNode);
@@ -1484,18 +1525,29 @@ FCortexCommandResult FCortexReflectOps::BlueprintCatalog(const TSharedPtr<FJsonO
 	// This read-only query accepts native classes only. Resolving a Blueprint
 	// asset path here would load that asset and defeat the purpose of the catalog.
 	UClass* RootClass = nullptr;
+	FCortexReflectClassResolution Resolution;
+	bool bHasResolution = false;
 	if (RootName.StartsWith(TEXT("/Script/")))
 	{
 		RootClass = FindObject<UClass>(nullptr, *RootName);
+		if (RootClass)
+		{
+			Resolution.Requested = RootName;
+			Resolution.Resolved = GetCppClassName(RootClass);
+			Resolution.ClassPath = RootClass->GetPathName();
+			Resolution.MatchedBy = TEXT("script_path");
+			bHasResolution = true;
+		}
 	}
 	else if (!RootName.StartsWith(TEXT("/")))
 	{
 		FCortexCommandResult FindError;
-		RootClass = FindClassByName(RootName, FindError);
+		RootClass = FindClassByName(RootName, FindError, &Resolution);
 		if (!RootClass)
 		{
 			return FindError;
 		}
+		bHasResolution = true;
 	}
 
 	if (!RootClass || Cast<UBlueprintGeneratedClass>(RootClass))
@@ -1682,6 +1734,10 @@ FCortexCommandResult FCortexReflectOps::BlueprintCatalog(const TSharedPtr<FJsonO
 	Data->SetArrayField(TEXT("classes"), Classes);
 	Data->SetArrayField(TEXT("diagnostics"), Diagnostics);
 	Data->SetNumberField(TEXT("blueprint_count"), Records.Num());
+	if (bHasResolution)
+	{
+		AddClassResolution(Data, Resolution);
+	}
 	return FCortexCommandRouter::Success(Data);
 }
 
@@ -1772,7 +1828,8 @@ FCortexCommandResult FCortexReflectOps::ClassDetail(const TSharedPtr<FJsonObject
 	const bool bSummaryOnly = DetailLevel.Equals(TEXT("summary"), ESearchCase::IgnoreCase);
 
 	FCortexCommandResult FindError;
-	UClass* Class = FindClassByName(ClassName, FindError);
+	FCortexReflectClassResolution Resolution;
+	UClass* Class = FindClassByName(ClassName, FindError, &Resolution);
 	if (!Class)
 	{
 		return FindError;
@@ -1919,6 +1976,7 @@ FCortexCommandResult FCortexReflectOps::ClassDetail(const TSharedPtr<FJsonObject
 		}
 	}
 	Result->SetNumberField(TEXT("blueprint_children_count"), BPChildCount);
+	AddClassResolution(Result, Resolution);
 
 	return FCortexCommandRouter::Success(Result);
 }
@@ -1937,7 +1995,8 @@ FCortexCommandResult FCortexReflectOps::FindOverrides(const TSharedPtr<FJsonObje
 	}
 
 	FCortexCommandResult FindError;
-	UClass* ParentClass = FindClassByName(ClassName, FindError);
+	FCortexReflectClassResolution Resolution;
+	UClass* ParentClass = FindClassByName(ClassName, FindError, &Resolution);
 	if (!ParentClass)
 	{
 		return FindError;
@@ -2093,6 +2152,7 @@ FCortexCommandResult FCortexReflectOps::FindOverrides(const TSharedPtr<FJsonObje
 	{
 		Result->SetStringField(TEXT("most_overridden"), MostOverridden);
 	}
+	AddClassResolution(Result, Resolution);
 
 	return FCortexCommandRouter::Success(Result);
 }
@@ -2212,25 +2272,32 @@ namespace
 FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>& Params)
 {
 	FString SymbolName;
-	if (!Params.IsValid() || !Params->TryGetStringField(TEXT("symbol"), SymbolName))
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField,
-			TEXT("symbol parameter is required")
-		);
-	}
-
 	FString ClassName;
-	if (!Params->TryGetStringField(TEXT("class_name"), ClassName))
+	TArray<FString> MissingParams;
+	if (!Params.IsValid() || !Params->TryGetStringField(TEXT("symbol"), SymbolName) || SymbolName.IsEmpty())
+	{
+		MissingParams.Add(TEXT("symbol (string)"));
+	}
+	if (!Params.IsValid() || !Params->TryGetStringField(TEXT("class_name"), ClassName) || ClassName.IsEmpty())
+	{
+		MissingParams.Add(TEXT("class_name (string)"));
+	}
+	if (MissingParams.Num() == 1)
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidField,
-			TEXT("class_name parameter is required")
-		);
+			FString::Printf(TEXT("Missing required param: %s"), *MissingParams[0]));
+	}
+	if (MissingParams.Num() > 1)
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			FString::Printf(TEXT("Missing required params: %s"), *FString::Join(MissingParams, TEXT(", "))));
 	}
 
 	FCortexCommandResult FindError;
-	UClass* OwnerClass = FindClassByName(ClassName, FindError);
+	FCortexReflectClassResolution Resolution;
+	UClass* OwnerClass = FindClassByName(ClassName, FindError, &Resolution);
 	if (!OwnerClass)
 	{
 		return FindError;
@@ -2260,6 +2327,15 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 
 	bool bDeepScan = false;
 	Params->TryGetBoolField(TEXT("deep_scan"), bDeepScan);
+
+	bool bIncludeTypeReferences = true;
+	if (Params->HasField(TEXT("include_type_references"))
+		&& !Params->TryGetBoolField(TEXT("include_type_references"), bIncludeTypeReferences))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			TEXT("include_type_references must be a boolean"));
+	}
 
 	FString PathFilter;
 	Params->TryGetStringField(TEXT("path_filter"), PathFilter);
@@ -2440,6 +2516,8 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 
 	TArray<TSharedPtr<FJsonValue>> UsagesArray;
 	int32 TotalUsages = 0;
+	int32 TotalMemberUsages = 0;
+	int32 TotalTypeReferences = 0;
 	int32 BlueprintsScanned = 0;
 	TSet<FString> NotScannedPathSet;
 
@@ -2456,6 +2534,7 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 		AuthoritativeOwner,
 		bIsProperty,
 		bIsFunction,
+		bIncludeTypeReferences,
 		SymbolFName
 	](UBlueprint* Blueprint)
 	{
@@ -2514,6 +2593,42 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 							ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 						}
 					}
+
+					// A multicast-delegate node names the delegate property itself. Bind/Unbind/Clear/Call
+					// nodes are member usages of a dispatcher; missing them under-reports a removal scan.
+					const UK2Node_BaseMCDelegate* DelegateNode = Cast<UK2Node_BaseMCDelegate>(Node);
+					if (DelegateNode
+						&& DelegateNode->GetPropertyName() == SymbolFName
+						&& IsSymbolOwnerMatch(
+							CortexReflectNodeRefs::GetDelegateMemberOwner(DelegateNode, SelfScope),
+							AuthoritativeOwner))
+					{
+						FString DelegateUsageType;
+						if (DelegateNode->IsA<UK2Node_RemoveDelegate>())
+						{
+							DelegateUsageType = TEXT("unbind");
+						}
+						else if (DelegateNode->IsA<UK2Node_ClearDelegate>())
+						{
+							DelegateUsageType = TEXT("clear");
+						}
+						else if (DelegateNode->IsA<UK2Node_CallDelegate>())
+						{
+							DelegateUsageType = TEXT("call");
+						}
+						else
+						{
+							// UK2Node_AddDelegate and its UK2Node_AssignDelegate subclass.
+							DelegateUsageType = TEXT("bind");
+						}
+
+						TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
+						RefObj->SetStringField(TEXT("context"), Graph->GetName());
+						RefObj->SetStringField(TEXT("type"), DelegateUsageType);
+						RefObj->SetStringField(TEXT("kind"), TEXT("member"));
+						RefObj->SetStringField(TEXT("node_class"), CortexReflectNodeRefs::GetNodeClassLabel(DelegateNode));
+						ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
+					}
 				}
 
 				if (bIsFunction)
@@ -2567,33 +2682,38 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 					}
 				}
 
-				const UClass* CastTarget = CortexReflectNodeRefs::GetCastTargetClass(Node);
-				if (CastTarget && CastTarget->IsChildOf(OwnerClass))
+				if (bIncludeTypeReferences)
 				{
-					TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
-					RefObj->SetStringField(TEXT("context"), Graph->GetName());
-					RefObj->SetStringField(TEXT("type"), TEXT("cast"));
-					RefObj->SetStringField(TEXT("kind"), TEXT("type"));
-					RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_DynamicCast"));
-					ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
-				}
+					const UClass* CastTarget = CortexReflectNodeRefs::GetCastTargetClass(Node);
+					if (CastTarget && CastTarget->IsChildOf(OwnerClass))
+					{
+						TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
+						RefObj->SetStringField(TEXT("context"), Graph->GetName());
+						RefObj->SetStringField(TEXT("type"), TEXT("cast"));
+						RefObj->SetStringField(TEXT("kind"), TEXT("type"));
+						RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_DynamicCast"));
+						ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
+					}
 
-				const UClass* SpawnClass = CortexReflectNodeRefs::GetSpawnedClass(Node);
-				if (SpawnClass && SpawnClass->IsChildOf(OwnerClass))
-				{
-					TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
-					RefObj->SetStringField(TEXT("context"), Graph->GetName());
-					RefObj->SetStringField(TEXT("type"), TEXT("spawn"));
-					RefObj->SetStringField(TEXT("kind"), TEXT("type"));
-					RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_SpawnActorFromClass"));
-					ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
+					const UClass* SpawnClass = CortexReflectNodeRefs::GetSpawnedClass(Node);
+					if (SpawnClass && SpawnClass->IsChildOf(OwnerClass))
+					{
+						TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
+						RefObj->SetStringField(TEXT("context"), Graph->GetName());
+						RefObj->SetStringField(TEXT("type"), TEXT("spawn"));
+						RefObj->SetStringField(TEXT("kind"), TEXT("type"));
+						RefObj->SetStringField(TEXT("node_class"), TEXT("UK2Node_SpawnActorFromClass"));
+						ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
+					}
 				}
 			}
 		}
 
-		if (USimpleConstructionScript* SCS = Blueprint->SimpleConstructionScript)
+		if (bIncludeTypeReferences)
 		{
-			for (USCS_Node* SCSNode : SCS->GetAllNodes())
+			if (USimpleConstructionScript* SCS = Blueprint->SimpleConstructionScript)
+			{
+				for (USCS_Node* SCSNode : SCS->GetAllNodes())
 			{
 				if (!SCSNode || !SCSNode->ComponentClass)
 				{
@@ -2609,6 +2729,7 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 					RefObj->SetStringField(TEXT("node_class"), TEXT("USCS_Node"));
 					ReferenceResults.Add(MakeShared<FJsonValueObject>(RefObj));
 				}
+			}
 			}
 		}
 
@@ -2721,6 +2842,19 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 			UsageObj->SetNumberField(TEXT("total_count"), ReferencesArray.Num());
 			UsagesArray.Add(MakeShared<FJsonValueObject>(UsageObj));
 			TotalUsages += ReferencesArray.Num();
+			for (const TSharedPtr<FJsonValue>& ReferenceValue : ReferencesArray)
+			{
+				FString Kind;
+				const TSharedPtr<FJsonObject> Reference = ReferenceValue.IsValid() ? ReferenceValue->AsObject() : nullptr;
+				if (Reference.IsValid() && Reference->TryGetStringField(TEXT("kind"), Kind) && Kind == TEXT("type"))
+				{
+					++TotalTypeReferences;
+				}
+				else
+				{
+					++TotalMemberUsages;
+				}
+			}
 		}
 	}
 
@@ -2799,6 +2933,12 @@ FCortexCommandResult FCortexReflectOps::FindUsages(const TSharedPtr<FJsonObject>
 	Result->SetArrayField(TEXT("usages"), UsagesArray);
 	Result->SetNumberField(TEXT("total_usages"), TotalUsages);
 	Result->SetNumberField(TEXT("total_classes"), UsagesArray.Num());
+	Result->SetBoolField(TEXT("include_type_references"), bIncludeTypeReferences);
+	TSharedPtr<FJsonObject> UsageCounts = MakeShared<FJsonObject>();
+	UsageCounts->SetNumberField(TEXT("member"), TotalMemberUsages);
+	UsageCounts->SetNumberField(TEXT("type"), TotalTypeReferences);
+	Result->SetObjectField(TEXT("usage_counts"), UsageCounts);
+	AddClassResolution(Result, Resolution);
 	if (bOwnerIsInterface)
 	{
 		Result->SetStringField(TEXT("interface_hint"),
@@ -2820,6 +2960,13 @@ FCortexCommandResult FCortexReflectOps::GetDependencies(const TSharedPtr<FJsonOb
 	}
 
 	AssetPath = FPackageName::ObjectPathToPackageName(AssetPath);
+
+	if (!ReflectAssetPackageExists(AssetPath))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::AssetNotFound,
+			FString::Printf(TEXT("Asset not found: %s"), *AssetPath));
+	}
 
 	FString CategoryStr;
 	Params->TryGetStringField(TEXT("category"), CategoryStr);
@@ -2911,6 +3058,13 @@ FCortexCommandResult FCortexReflectOps::GetReferencers(const TSharedPtr<FJsonObj
 	}
 
 	AssetPath = FPackageName::ObjectPathToPackageName(AssetPath);
+
+	if (!ReflectAssetPackageExists(AssetPath))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::AssetNotFound,
+			FString::Printf(TEXT("Asset not found: %s"), *AssetPath));
+	}
 
 	FString CategoryStr;
 	Params->TryGetStringField(TEXT("category"), CategoryStr);
@@ -3116,14 +3270,17 @@ FCortexCommandResult FCortexReflectOps::Search(const TSharedPtr<FJsonObject>& Pa
 	Params->TryGetNumberField(TEXT("limit"), Limit);
 
 	UClass* TypeFilterClass = nullptr;
+	FCortexReflectClassResolution TypeResolution;
+	bool bHasTypeResolution = false;
 	if (!TypeFilter.IsEmpty())
 	{
 		FCortexCommandResult FindError;
-		TypeFilterClass = FindClassByName(TypeFilter, FindError);
+		TypeFilterClass = FindClassByName(TypeFilter, FindError, &TypeResolution);
 		if (!TypeFilterClass)
 		{
 			return FindError;
 		}
+		bHasTypeResolution = true;
 	}
 
 	TArray<TSharedPtr<FJsonValue>> ResultsArray;
@@ -3219,6 +3376,10 @@ FCortexCommandResult FCortexReflectOps::Search(const TSharedPtr<FJsonObject>& Pa
 	Result->SetNumberField(TEXT("returned"), ResultsArray.Num());
 	Result->SetNumberField(TEXT("total_matches"), TotalMatches);
 	Result->SetBoolField(TEXT("truncated"), TotalMatches > ResultsArray.Num());
+	if (bHasTypeResolution)
+	{
+		AddClassResolution(Result, TypeResolution);
+	}
 
 	return FCortexCommandRouter::Success(Result);
 }

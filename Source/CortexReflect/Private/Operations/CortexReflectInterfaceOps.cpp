@@ -682,9 +682,10 @@ namespace CortexReflectInterfacePrivate
 	}
 }
 
-UClass* FCortexReflectInterfaceOps::ResolveInterface(const FString& Name, FCortexCommandResult& OutError)
+UClass* FCortexReflectInterfaceOps::ResolveInterface(
+	const FString& Name, FCortexCommandResult& OutError, FCortexReflectClassResolution* OutResolution)
 {
-	UClass* Class = FCortexReflectOps::FindClassByName(Name, OutError);
+	UClass* Class = FCortexReflectOps::FindClassByName(Name, OutError, OutResolution);
 	if (!Class)
 	{
 		return nullptr;
@@ -738,7 +739,8 @@ FCortexCommandResult FCortexReflectInterfaceOps::FindInterfaceImplementers(const
 		return RequestError;
 	}
 
-	UClass* Interface = ResolveInterface(InterfaceName, RequestError);
+	FCortexReflectClassResolution InterfaceResolution;
+	UClass* Interface = ResolveInterface(InterfaceName, RequestError, &InterfaceResolution);
 	if (!Interface)
 	{
 		return RequestError;
@@ -931,8 +933,13 @@ FCortexCommandResult FCortexReflectInterfaceOps::FindInterfaceImplementers(const
 		{
 			Written.Data->SetObjectField(TEXT("referencers"), Counts);
 		}
+		if (Written.bSuccess && Written.Data.IsValid())
+		{
+			FCortexReflectOps::AddClassResolution(Written.Data, InterfaceResolution);
+		}
 		return Written;
 	}
+	FCortexReflectOps::AddClassResolution(Result, InterfaceResolution);
 	return FCortexCommandRouter::Success(Result);
 }
 
@@ -957,7 +964,7 @@ FCortexCommandResult FCortexReflectInterfaceOps::FindOverridesOfInterface(const 
 	CollectImplementers(Interface, Enumeration.Assets, Implementers, LoadFailures);
 
 	TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
-	Result->SetStringField(TEXT("class_name"), FString(Interface->GetPrefixCPP()) + Interface->GetName());
+	Result->SetStringField(TEXT("class_name"), FCortexReflectOps::GetCppClassName(Interface));
 	Result->SetArrayField(TEXT("children"), TArray<TSharedPtr<FJsonValue>>());
 	Result->SetNumberField(TEXT("total_overrides"), 0);
 	Result->SetArrayField(TEXT("implementers"), ImplementerValues(Implementers, FString()));
