@@ -751,6 +751,18 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 	// removal nor need a node removal of their own.
 	const TSet<const UEdGraph*> GraphsRemovedByCall = CleanupGraphsRemovedBy(Blueprint, RemoveFunctions);
 
+	// A function this call removes is gone before the reparent compile, so a native-name clash with the new parent
+	// is not a blocker (issue 374): the planned removals are treated exactly like the variables listed below.
+	const auto IsListedFunctionKey = [&Blueprint, &GraphsRemovedByCall](const FString& Key)
+	{
+		if (!Key.StartsWith(TEXT("function:")))
+		{
+			return false;
+		}
+		const UEdGraph* Graph = CleanupFindFunctionGraph(Blueprint, Key.RightChop(9));
+		return Graph != nullptr && GraphsRemovedByCall.Contains(Graph);
+	};
+
 	TArray<FCleanupVariableWork> Work;
 	for (const FString& Name : RemoveVariables)
 	{
@@ -879,8 +891,10 @@ FCortexCommandResult FCortexBPCleanupOps::CleanupMigration(const TSharedPtr<FJso
 	};
 	TArray<FString> RequiredCollisions = Plan.RequiredAcknowledgment;
 	RequiredCollisions.RemoveAll(IsListedVariableKey);
+	RequiredCollisions.RemoveAll(IsListedFunctionKey);
 	TArray<FString> Blocking = Plan.Blocking;
 	Blocking.RemoveAll(IsListedVariableKey);
+	Blocking.RemoveAll(IsListedFunctionKey);
 	Blocking = CleanupSortedUnique(Blocking);
 
 	// A full compile moves each variable's DefaultValue into the CDO and clears it, so a removed variable's value only
