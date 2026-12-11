@@ -59,16 +59,17 @@ No command name or parameter signature changes, so the MCP fallback (`_fallback_
 
 ## Verification record
 
-Candidate: `feat/issue372-component-bound-event`, base `origin/main` (`20b95ff3`, plugin 0.4.70),
-UE 5.8.2 / Win64, patch bump 0.4.71 / MCP 0.2.64.
+Candidate: `feat/issue372-component-bound-event`, merged base `origin/main` at `a833edbf` (plugin
+0.4.76), UE 5.8.2 / Win64, patch bump 0.4.77 / MCP 0.2.70.
 
 | Check | Evidence |
 |---|---|
 | TDD red | Before implementation, `Cortex.Graph.ComponentBoundEvent` failed: the family had no required params, `K2Node_ActorBoundEvent` was authorable, the add_node response had no `component_name`, and the event reference was unconfigured. Log `AutomationTest_2026-12-11_230805.log`. |
-| Focused green | Final `Cortex.Graph.ComponentBoundEvent`: 1/1 passed (`AutomationTest_2026-12-11_231353.log`). Covers the widget and native positive routes, describe contracts, add_node response and search readback, apply_patch create/readback/replay/duplicate refusal, and every refusal path with an unchanged graph. |
-| Graph module regression | `Cortex.Graph+`: 456/456 passed, 0 failed (`AutomationTest_2026-12-11_231232.log`). |
-| Build | UBT `CortexSandboxEditor Win64 Development` succeeded with zero warnings. |
-| Clang syntax gate | 122/122 translation units passed, 0 errors, 0 warnings (`Saved/ClangSyntaxCheck/units`). |
+| Focused green | Final `Cortex.Graph.ComponentBoundEvent` on the merged candidate: 1/1 passed (`AutomationTest_2026-12-11_232726.log`). Covers the widget and native positive routes, describe contracts, add_node response and search readback, apply_patch create/readback/replay/duplicate refusal, and every refusal path with an unchanged graph. |
+| Graph module regression | `Cortex.Graph+` on the merged candidate: 460/460 passed, 0 failed (`AutomationTest_2026-12-11_232756.log`). |
+| Build | UBT `CortexSandboxEditor Win64 Development` succeeded with zero warnings on the merged candidate. |
+| Clang syntax gate | Merged candidate: 123/123 translation units passed, 0 errors, 0 warnings (`Saved/ClangSyntaxCheck/units`). |
+| Python capability fixture | `tests/test_capabilities.py`: 86 passed. |
 | Live MCP route | Connected editor 0.4.70: `graph.describe_node` on a fresh WBP refused the widget property before compile with "compile the Blueprint and retry"; `blueprint.compile` then `graph_cmd add_node` returned `K2Node_ComponentBoundEvent_0`, display `On Clicked (MenuButton)`, `component_name: MenuButton`, `delegate_name: OnClicked`; `graph.search_nodes` read the same fields; a duplicate add returned `INVALID_OPERATION` naming the existing node; the disposable `/Game/Temp/WBP_Issue372Live` was deleted and the editor shut down. |
 | MCP fallback | No command or parameter signature change; `sync_fallback.py`/pinned surface untouched. |
 | Docs | `docs/systems/cortex-graph.md` (CortexSandbox) and TD-GRAPH-012 added; cortex-toolkit family table/tool reference updated on a local branch (publication is a separate repository decision). |
