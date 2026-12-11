@@ -41,7 +41,9 @@ connection loop):
   `FCortexGraphPatchOps::Execute`) now requires the planned edge on the target pin and
   applies the `LinkedTo.Num() == 1` rule only to data inputs, so a fan-in is not reported
   as `VERIFICATION_FAILED` and rolled back.
-- The `connections` parameter description now states the exec/data distinction.
+- The `connections` parameter description now states the exec/data distinction and the
+  implementation parent-call exception (its exec terminal stays single-link; splice it by
+  disconnecting the entry link first).
 
 ## Tests
 
