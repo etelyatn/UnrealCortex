@@ -203,6 +203,11 @@ FCortexCommandResult FCortexLevelCommandHandler::Execute(
 
 TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() const
 {
+    const TCHAR* const RegionParamDescription = TEXT(
+        "World-space region filter, matched against actor origins: "
+        "{\"type\":\"box\",\"center\":[x,y,z],\"extent\":[x,y,z]} or "
+        "{\"type\":\"sphere\",\"center\":[x,y,z],\"radius\":N}; vectors are 3-element number arrays");
+
     return {
         FCortexCommandInfo{ TEXT("spawn_actor"), TEXT("Spawn actor by class or Blueprint path") }
             .Required(TEXT("class_name"), TEXT("string"), TEXT("Actor class or Blueprint asset path"))
@@ -287,7 +292,7 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Optional(TEXT("class"), TEXT("string"), TEXT("Actor class filter"))
             .Optional(TEXT("tags"), TEXT("array"), TEXT("Required actor tags"))
             .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder"))
-            .Optional(TEXT("region"), TEXT("object"), TEXT("World-space region filter"))
+            .Optional(TEXT("region"), TEXT("object"), RegionParamDescription)
             .Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum actors to return"))
             .Optional(TEXT("offset"), TEXT("number"), TEXT("Pagination offset"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
@@ -295,11 +300,12 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Required(TEXT("pattern"), TEXT("string"), TEXT("Search pattern — plain keywords auto-wrapped as *keyword*"))
             .Optional(TEXT("include_components"), TEXT("boolean"), TEXT("Include component list per match"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
-        FCortexCommandInfo{ TEXT("get_bounds"), TEXT("Compute bounds for filtered actors; response carries scan_truncated=true when the 10,000-actor scan cap cut the scan") }
+        FCortexCommandInfo{ TEXT("get_bounds"), TEXT("Compute the world-space bounds union of filtered actors. Bounds come from each actor's GetComponentsBoundingBox (non-colliding components included, per-class overrides honored; an actor without a primitive component counts as a point at its location). include_actors adds the actors array with one entry per actor. Response carries scan_truncated=true when the 10,000-actor scan cap cut the scan") }
             .Optional(TEXT("class"), TEXT("string"), TEXT("Actor class filter"))
             .Optional(TEXT("tags"), TEXT("array"), TEXT("Required actor tags"))
             .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder"))
-            .Optional(TEXT("region"), TEXT("object"), TEXT("World-space region filter"))
+            .Optional(TEXT("region"), TEXT("object"), RegionParamDescription)
+            .Optional(TEXT("include_actors"), TEXT("boolean"), TEXT("Include one entry per matched actor: {name, label, class, min, max, extent} (default false)"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("select_actors"), TEXT("Select actors in editor") }
             .Required(TEXT("actors"), TEXT("array"), TEXT("Actors to select"))
