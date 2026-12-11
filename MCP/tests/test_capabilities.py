@@ -59,7 +59,7 @@ def test_capabilities_fixture_reports_current_plugin_version():
     fixture = json.loads(
         (FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8")
     )
-    assert fixture["plugin_version"] == "0.4.66"
+    assert fixture["plugin_version"] == "0.4.70"
 
 
 def test_load_capabilities_cache_reads_saved_cortex_file(tmp_path):
@@ -865,7 +865,7 @@ REMOVED_REFLECT_WRAPPERS = frozenset({
 # ui: core/data/blueprint/graph/umg/editor routers; blueprint_compose, widget_compose;
 # profile_operation_schema, schema_generate, editor_restart.
 UI_TOOLSET = frozenset({
-    "core_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "umg_cmd", "editor_cmd",
+    "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "umg_cmd", "editor_cmd",
     "blueprint_compose", "widget_compose",
     "profile_operation_schema", "schema_generate", "editor_restart",
 })
@@ -873,14 +873,14 @@ UI_TOOLSET = frozenset({
 # blueprint: core/data/blueprint/graph/editor/reflect routers; blueprint_compose; all 11
 # Reflect standalone tools; profile_operation_schema, schema_generate, editor_restart.
 BLUEPRINT_TOOLSET = frozenset({
-    "core_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "editor_cmd", "reflect_cmd",
+    "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "editor_cmd", "reflect_cmd",
     "blueprint_compose",
     "profile_operation_schema", "schema_generate", "editor_restart",
 }) | REFLECT_STANDALONE_TOOL_NAMES
 
 # data: core/data/editor routers; apply_import_ops_json, schema_generate, editor_restart.
 DATA_TOOLSET = frozenset({
-    "core_cmd", "data_cmd", "editor_cmd",
+    "core_cmd", "object_cmd", "data_cmd", "editor_cmd",
     "apply_import_ops_json", "schema_generate", "editor_restart",
 })
 
