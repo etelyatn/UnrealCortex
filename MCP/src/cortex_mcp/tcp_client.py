@@ -280,6 +280,26 @@ def _find_saved_dir() -> pathlib.Path | None:
     return resolve_saved_dir()
 
 
+def _no_editor_error() -> ConnectionError:
+    """The one error for "no live Cortex editor of this project", naming what was searched."""
+    saved_dir = _find_saved_dir()
+    project_dir_env = os.environ.get("CORTEX_PROJECT_DIR", "(not set)")
+    lines = [
+        "No running Unreal Editor found.",
+        f"  CORTEX_PROJECT_DIR: {project_dir_env}",
+        f"  Searched for port files in: {saved_dir or '(directory not found)'}",
+        "  Is the editor running with UnrealCortex plugin enabled?",
+    ]
+    pinned_pid = os.environ.get("CORTEX_EDITOR_PID")
+    if pinned_pid:
+        lines.append(f"  CORTEX_EDITOR_PID is set to {pinned_pid}; discovery only accepts that process.")
+    lines.append(
+        "  If the editor was just relaunched it may still be starting: its "
+        "Saved/CortexPort-<pid>.txt appears once the Cortex TCP server binds."
+    )
+    return ConnectionError("\n".join(lines))
+
+
 def _discover_all_editors() -> list[EditorConnection]:
     """Discover all live Unreal Editor instances from port files.
 
@@ -461,7 +481,7 @@ class UEConnection:
     def connected(self) -> bool:
         return self._socket is not None
 
-    def _refresh_discovered_target(self) -> bool:
+    def refresh_target(self) -> bool:
         """Update port/pid/project from port-file discovery when not explicitly pinned.
 
         Returns True when discovery produced a live target; leaves the current target
@@ -531,17 +551,14 @@ class UEConnection:
                 return
 
         if not self._explicit_port and (self.port == 0 or self._needs_rediscovery):
-            self._needs_rediscovery = not self._refresh_discovered_target()
+            self._needs_rediscovery = not self.refresh_target()
+            if self._needs_rediscovery:
+                # The recorded target is gone and no live port file of this project replaced it. Dialing
+                # the old port could attach to whatever editor holds it now (another workspace instance).
+                raise _no_editor_error()
 
         if self.port == 0:
-            saved_dir = _find_saved_dir()
-            project_dir_env = os.environ.get("CORTEX_PROJECT_DIR", "(not set)")
-            raise ConnectionError(
-                f"No running Unreal Editor found.\n"
-                f"  CORTEX_PROJECT_DIR: {project_dir_env}\n"
-                f"  Searched for port files in: {saved_dir or '(directory not found)'}\n"
-                f"  Is the editor running with UnrealCortex plugin enabled?"
-            )
+            raise _no_editor_error()
 
         logger.debug("Connecting to Unreal Editor at %s:%d", self.host, self.port)
         try:
@@ -633,6 +650,26 @@ class UEConnection:
             self._needs_rediscovery = False
             self._target_generation += 1
 
+    def drop_target(self) -> None:
+        """Forget the editor this connection points at so the next command re-resolves one.
+
+        Used when the editor behind the target was shut down: its port is free and may already belong
+        to another editor (a different workspace instance, say), so the address must not be reused.
+        The explicit port or ``switch_editor`` pin dies with the editor it named. The expected project
+        stays enforced for whatever editor discovery finds next.
+        """
+        with self._socket_lock:
+            self.disconnect()
+            self._pid = None
+            self._project_path = None
+            self._explicit_port = False
+            self._needs_rediscovery = True
+            self._target_generation += 1
+            if not self._expected_project:
+                self._expected_project = _get_expected_project()
+            if not self._expected_project_path:
+                self._expected_project_path = _get_expected_project_path()
+
     def _invalidate_cached_reads(self) -> None:
         """Drop cached reads that a write may have made stale."""
         for prefix in _INVALIDATE_ON_WRITE_PREFIXES:
@@ -703,7 +740,7 @@ class UEConnection:
                             )
                         # Re-discover port in case editor restarted on a different port.
                         # An explicit port (CORTEX_PORT or switch_editor) skips rediscovery.
-                        self._needs_rediscovery = not self._refresh_discovered_target()
+                        self._needs_rediscovery = not self.refresh_target()
                 time.sleep(_RECONNECT_DELAY)
 
             raise last_error
@@ -1078,13 +1115,15 @@ class UEConnection:
             self.disconnect()
             raise _ProjectMismatchError(
                 f"Connected to the editor of '{actual_path}' but this server is configured for "
-                f"'{self._expected_project_path}' (port {self.port}). Same project name, different "
-                f"workspace instance: check for port files copied from another instance."
+                f"'{self._expected_project_path}' (port {self.port}). Another Unreal Editor instance "
+                f"(for example another workspace copy of the same project) is listening on this port; "
+                f"this MCP server only talks to its own project."
             )
         if actual_project and self._expected_project and actual_project != self._expected_project:
             self.disconnect()
             raise _ProjectMismatchError(
                 f"Connected to editor for '{actual_project}' but expected "
                 f"'{self._expected_project}' on port {self.port}. "
-                f"Wrong editor instance — check for stale port files in Saved/."
+                f"Another editor is listening on this port — check for a second editor instance "
+                f"or a stale port file in Saved/."
             )

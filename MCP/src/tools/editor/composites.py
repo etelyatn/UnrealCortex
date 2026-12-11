@@ -135,6 +135,40 @@ def _process_state(process: subprocess.Popen) -> dict:
     return state
 
 
+def _starting_result(
+    *,
+    process: subprocess.Popen,
+    old_pid: int,
+    project: str,
+    engine_root: pathlib.Path,
+    port_file: pathlib.Path,
+    launch_attempts: int,
+    elapsed: float,
+    message: str,
+    port: int | None = None,
+) -> dict:
+    """A relaunch that is alive but not verified yet: a positive result with the poll handle.
+
+    ``port_file`` is the launched process's own ``Saved/CortexPort-{pid}.txt`` — the exact file the
+    caller waits for. No ``_error``: the restart has not failed, the editor is still starting.
+    """
+    result = {
+        "message": message,
+        "state": "starting",
+        "old_pid": old_pid,
+        "editor_pid": process.pid,
+        "editor_running": True,
+        "project": project,
+        "engine_path": str(engine_root),
+        "port_file": str(port_file),
+        "launch_attempts": launch_attempts,
+        "restart_time_seconds": round(elapsed, 1),
+    }
+    if port is not None:
+        result["port"] = port
+    return result
+
+
 def _open_probe(host: str, port: int) -> UEConnection:
     """A connection pinned to one port (an explicit port is never rediscovered)."""
     return UEConnection(host=host, port=port)
@@ -193,9 +227,12 @@ def do_restart_editor(
     """Restart the Unreal Editor: shutdown, relaunch, and verify MCP.
 
     The relaunched editor is the engine of the running one (its executable), falling back to
-    the .uproject EngineAssociation. Success requires the old editor to have exited, the
-    launched process to be alive, a port file written by that very process, and ``get_status``
-    to report the project.
+    the .uproject EngineAssociation. A verified restart (``state: "ready"``) requires the old
+    editor to have exited, the launched process to be alive, a port file written by that very
+    process, and ``get_status`` to report the project. A relaunched process that is alive but not
+    verified yet — no port file within ``timeout``, or a port file whose editor does not answer
+    during boot — is a positive ``state: "starting"`` result carrying ``editor_pid`` and
+    ``port_file`` so the caller can poll instead of starting another editor.
 
     Args:
         connection: Active UEConnection to the editor.
@@ -222,11 +259,21 @@ def do_restart_editor(
 
     old_pid, project_path = _locate_running_editor(connection, saved_dir)
 
-    if not project_path:
+    if old_pid and not psutil.pid_exists(old_pid):
+        # The connection remembers an editor that is gone (restarted outside Cortex, or shut down by
+        # an earlier restart). Resolve the live editor of this project instead of launching beside it.
+        old_pid, project_path = None, None
+    if not old_pid and not project_path and connection.refresh_target():
+        old_pid, project_path = _locate_running_editor(connection, saved_dir)
+
+    if not old_pid and not project_path:
         return canonical_failure(
             "INVALID_OPERATION",
-            "Cannot determine .uproject path. "
-            "Ensure editor was started with enhanced port file.",
+            "No live Cortex editor could be resolved: no connection pid is known and no "
+            "Saved/CortexPort-*.txt names a running editor for the recorded target. Nothing was "
+            "shut down or launched. If a restart was just initiated, wait for the new editor's "
+            "port file instead of starting another.",
+            {"shutdown": "not_attempted", "relaunch_attempted": False, "saved_dir": str(saved_dir)},
         )
 
     if not old_pid:
@@ -235,6 +282,13 @@ def do_restart_editor(
             "Cannot determine the running editor's pid (no connection pid and no "
             "Saved/CortexPort-*.txt file for the connected port). Nothing was shut down or launched.",
             {"shutdown": "not_attempted", "relaunch_attempted": False},
+        )
+
+    if not project_path:
+        return canonical_failure(
+            "INVALID_OPERATION",
+            "Cannot determine .uproject path. "
+            "Ensure editor was started with enhanced port file.",
         )
 
     engine = _engine_from_running_editor(old_pid) or _engine_from_association(project_path)
@@ -247,6 +301,7 @@ def do_restart_editor(
             {"project_path": project_path, "shutdown": "not_attempted", "relaunch_attempted": False},
         )
     editor_exe, engine_root = engine
+    expected_project = pathlib.Path(project_path).stem
 
     try:
         lock_file.parent.mkdir(parents=True, exist_ok=True)
@@ -284,6 +339,9 @@ def do_restart_editor(
             (saved_dir / f"CortexPort-{old_pid}.txt").unlink(missing_ok=True)
         except OSError:
             pass
+        # The editor this connection pointed at is gone; its port is free and may already belong to
+        # another editor. Resolve a fresh target after the relaunch instead of reusing the address.
+        connection.drop_target()
         # Phase 2: launch the editor and wait for its own port file. If the launched process exits before it reports
         # a port, relaunch once; a process that is still running is never launched twice. Other editors of the
         # project publish port files into the same Saved/; only the launched process's own file counts.
@@ -335,24 +393,34 @@ def do_restart_editor(
 
         if new_port is None:
             state = _process_state(process)
-            running = state["editor_running"]
-            details = {
-                "launch": "timeout" if running else "exited",
-                "relaunch_attempted": True,
-                "launch_attempts": launch_attempts,
-                **state,
-            }
-            if running:
-                message = (
-                    f"Relaunched editor (pid {process.pid}) did not report a Cortex port within {timeout}s; "
-                    "it is still running and may still be starting."
+            port_file = saved_dir / f"CortexPort-{process.pid}.txt"
+            if state["editor_running"]:
+                return _starting_result(
+                    process=process,
+                    old_pid=old_pid,
+                    project=expected_project,
+                    engine_root=engine_root,
+                    port_file=port_file,
+                    launch_attempts=launch_attempts,
+                    elapsed=time.monotonic() - start_time,
+                    message=(
+                        f"Relaunched editor (pid {process.pid}) has not published its Cortex port within "
+                        f"{timeout}s; it is still starting. Wait for '{port_file}' and poll with any Cortex "
+                        "command instead of starting another editor; a port file that never appears means "
+                        "the Cortex TCP service failed to bind (check the editor log and Saved/)."
+                    ),
                 )
-            else:
-                message = (
-                    f"Relaunched editor exited with code {state['exit_code']} after {launch_attempts} launch "
-                    "attempt(s); no relaunched editor is running. Launch the editor manually."
-                )
-            return canonical_failure("INVALID_OPERATION", message, details)
+            return canonical_failure(
+                "INVALID_OPERATION",
+                f"Relaunched editor exited with code {state['exit_code']} after {launch_attempts} launch "
+                "attempt(s); no relaunched editor is running. Launch the editor manually.",
+                {
+                    "launch": "exited",
+                    "relaunch_attempted": True,
+                    "launch_attempts": launch_attempts,
+                    **state,
+                },
+            )
 
         new_pid = process.pid
         if cancel and cancel.is_set():
@@ -361,7 +429,6 @@ def do_restart_editor(
         # Phase 4: verify through a probe pinned to the launched editor's port. The shared connection can rediscover
         # and retarget on a transport failure (most recently started editor wins), so it must not be the verifier;
         # it is retargeted only after the launched editor proved to be the expected project.
-        expected_project = pathlib.Path(project_path).stem
         verify_details = {
             "port": new_port,
             "pid": new_pid,
@@ -374,7 +441,34 @@ def do_restart_editor(
             status = probe.send_command("get_status")
             status_data = status.get("data", {})
             domains = status_data.get("subsystems", {})
-        except (ConnectionError, RuntimeError) as exc:
+        except ConnectionError as exc:
+            # The editor published its port file (the listener is bound) but does not answer: a cold boot
+            # loading shaders holds the game thread. Re-poll instead of trusting the pre-probe sample,
+            # which can be a whole read timeout old.
+            state = _process_state(process)
+            if state["editor_running"]:
+                return _starting_result(
+                    process=process,
+                    old_pid=old_pid,
+                    project=expected_project,
+                    engine_root=engine_root,
+                    port_file=saved_dir / f"CortexPort-{new_pid}.txt",
+                    launch_attempts=launch_attempts,
+                    elapsed=time.monotonic() - start_time,
+                    message=(
+                        f"Relaunched editor (pid {new_pid}) published port {new_port} but does not answer "
+                        f"Cortex commands yet ({exc}); it is still starting. Poll again once it finishes "
+                        "loading."
+                    ),
+                    port=new_port,
+                )
+            return canonical_failure(
+                CONNECTION_ERROR_CODE,
+                f"Verification failed: {exc}",
+                {**verify_details, **state},
+            )
+        except RuntimeError as exc:
+            # A structured answer is not a boot delay.
             return canonical_failure(
                 CONNECTION_ERROR_CODE,
                 f"Verification failed: {exc}",
@@ -406,6 +500,7 @@ def do_restart_editor(
         elapsed = time.monotonic() - start_time
         return {
             "message": "Editor restarted successfully",
+            "state": "ready",
             "port": new_port,
             "old_pid": old_pid,
             "new_pid": new_pid,

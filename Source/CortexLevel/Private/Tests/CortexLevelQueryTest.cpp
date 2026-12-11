@@ -1,9 +1,13 @@
 #include "Misc/AutomationTest.h"
+#include "Components/BoxComponent.h"
+#include "Components/SceneComponent.h"
 #include "CortexCommandRouter.h"
 #include "CortexLevelCommandHandler.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Editor.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "Operations/CortexLevelQueryOps.h"
 #include "CortexLevelUtils.h"
 
@@ -51,6 +55,71 @@ namespace
             Params->SetStringField(TEXT("actor"), Name);
             Router.Execute(TEXT("level.delete_actor"), Params);
         }
+    }
+
+    const TCHAR* const BoundsIssue359Tag = TEXT("CortexBoundsIssue359");
+
+    /**
+     * Issue #359 fixture: a plain actor with a non-primitive scene root (so it has a real world
+     * location) and, optionally, one non-colliding box primitive whose world bounds are known.
+     */
+    AActor* SpawnBoundsFixtureQuery(
+        UWorld* World,
+        const FString& Label,
+        const FVector& Location,
+        const FVector& BoxExtent)
+    {
+        AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity);
+        if (!Actor)
+        {
+            return nullptr;
+        }
+
+        USceneComponent* Root = NewObject<USceneComponent>(Actor, TEXT("BoundsRoot"));
+        Actor->SetRootComponent(Root);
+        Root->RegisterComponent();
+        Actor->SetActorLocation(Location);
+
+        if (!BoxExtent.IsZero())
+        {
+            UBoxComponent* Box = NewObject<UBoxComponent>(Actor, TEXT("BoundsBox"));
+            Box->SetupAttachment(Root);
+            Box->RegisterComponent();
+            Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Box->SetBoxExtent(BoxExtent);
+        }
+
+        Actor->SetActorLabel(Label);
+        Actor->Tags.Add(FName(BoundsIssue359Tag));
+        return Actor;
+    }
+
+    bool TryReadVectorArrayQuery(const TSharedPtr<FJsonObject>& Json, const TCHAR* FieldName, FVector& OutVector)
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+        if (!Json.IsValid() || !Json->TryGetArrayField(FieldName, Values) || !Values || Values->Num() != 3)
+        {
+            return false;
+        }
+
+        OutVector = FVector(
+            (*Values)[0]->AsNumber(),
+            (*Values)[1]->AsNumber(),
+            (*Values)[2]->AsNumber());
+        return true;
+    }
+
+    TSharedPtr<FJsonObject> MakeBoundsIssue359Params(bool bIncludeActors)
+    {
+        TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+        TArray<TSharedPtr<FJsonValue>> Tags;
+        Tags.Add(MakeShared<FJsonValueString>(BoundsIssue359Tag));
+        Params->SetArrayField(TEXT("tags"), Tags);
+        if (bIncludeActors)
+        {
+            Params->SetBoolField(TEXT("include_actors"), true);
+        }
+        return Params;
     }
 }
 
@@ -574,5 +643,228 @@ bool FCortexLevelGetBoundsScanTruncatedTest::RunTest(const FString& Parameters)
     }
 
     DeleteActorsQuery(Router, Spawned);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Issue #359: get_bounds reports each actor's world bounds, not its origin.
+// ---------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexLevelGetBoundsWorldBoundsTest,
+    "Cortex.Level.Query.GetBoundsWorldBounds",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexLevelGetBoundsWorldBoundsTest::RunTest(const FString& Parameters)
+{
+    if (!GEditor)
+    {
+        AddInfo(TEXT("No editor - skipping"));
+        return true;
+    }
+
+    FCortexCommandResult WorldError;
+    UWorld* World = FCortexLevelUtils::GetEditorWorld(WorldError);
+    if (!TestNotNull(TEXT("editor world"), World))
+    {
+        return true;
+    }
+
+    AActor* BoxActor = SpawnBoundsFixtureQuery(
+        World, TEXT("BoundsBox359"), FVector(1000.0, 0.0, 0.0), FVector(100.0, 50.0, 25.0));
+    AActor* PointActor = SpawnBoundsFixtureQuery(
+        World, TEXT("BoundsPoint359"), FVector(1500.0, 0.0, 0.0), FVector::ZeroVector);
+    if (!TestNotNull(TEXT("box fixture actor"), BoxActor) || !TestNotNull(TEXT("point fixture actor"), PointActor))
+    {
+        if (BoxActor)
+        {
+            World->DestroyActor(BoxActor);
+        }
+        if (PointActor)
+        {
+            World->DestroyActor(PointActor);
+        }
+        return true;
+    }
+
+    FCortexCommandRouter Router = CreateLevelRouterQuery();
+    FCortexCommandResult Result = Router.Execute(
+        TEXT("level.get_bounds"), MakeBoundsIssue359Params(/*bIncludeActors=*/false));
+    TestTrue(TEXT("get_bounds should succeed"), Result.bSuccess);
+
+    if (Result.bSuccess && TestTrue(TEXT("get_bounds returns data"), Result.Data.IsValid()))
+    {
+        TestFalse(TEXT("per-actor breakdown is opt-in"), Result.Data->HasField(TEXT("actors")));
+
+        int32 ActorCount = 0;
+        Result.Data->TryGetNumberField(TEXT("actor_count"), ActorCount);
+        TestEqual(TEXT("both tagged fixture actors are counted"), ActorCount, 2);
+
+        FVector Min;
+        FVector Max;
+        FVector Center;
+        FVector Extent;
+        if (TestTrue(TEXT("min is a vector"), TryReadVectorArrayQuery(Result.Data, TEXT("min"), Min))
+            && TestTrue(TEXT("max is a vector"), TryReadVectorArrayQuery(Result.Data, TEXT("max"), Max))
+            && TestTrue(TEXT("center is a vector"), TryReadVectorArrayQuery(Result.Data, TEXT("center"), Center))
+            && TestTrue(TEXT("extent is a vector"), TryReadVectorArrayQuery(Result.Data, TEXT("extent"), Extent)))
+        {
+            TestTrue(
+                TEXT("min is the box actor's lower corner"),
+                Min.Equals(FVector(900.0, -50.0, -25.0), 0.01));
+            TestTrue(
+                TEXT("max is the union of the box corner and the point"),
+                Max.Equals(FVector(1500.0, 50.0, 25.0), 0.01));
+            TestTrue(
+                TEXT("center is the union midpoint"),
+                Center.Equals(FVector(1200.0, 0.0, 0.0), 0.01));
+            TestTrue(
+                TEXT("extent is half the union size, not between origins"),
+                Extent.Equals(FVector(300.0, 50.0, 25.0), 0.01));
+        }
+    }
+
+    World->DestroyActor(BoxActor);
+    World->DestroyActor(PointActor);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexLevelGetBoundsIncludeActorsTest,
+    "Cortex.Level.Query.GetBoundsIncludeActors",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexLevelGetBoundsIncludeActorsTest::RunTest(const FString& Parameters)
+{
+    if (!GEditor)
+    {
+        AddInfo(TEXT("No editor - skipping"));
+        return true;
+    }
+
+    FCortexCommandResult WorldError;
+    UWorld* World = FCortexLevelUtils::GetEditorWorld(WorldError);
+    if (!TestNotNull(TEXT("editor world"), World))
+    {
+        return true;
+    }
+
+    AActor* BoxActor = SpawnBoundsFixtureQuery(
+        World, TEXT("BoundsBox359"), FVector(1000.0, 0.0, 0.0), FVector(100.0, 50.0, 25.0));
+    AActor* PointActor = SpawnBoundsFixtureQuery(
+        World, TEXT("BoundsPoint359"), FVector(1500.0, 0.0, 0.0), FVector::ZeroVector);
+    if (!TestNotNull(TEXT("box fixture actor"), BoxActor) || !TestNotNull(TEXT("point fixture actor"), PointActor))
+    {
+        if (BoxActor)
+        {
+            World->DestroyActor(BoxActor);
+        }
+        if (PointActor)
+        {
+            World->DestroyActor(PointActor);
+        }
+        return true;
+    }
+
+    FCortexCommandRouter Router = CreateLevelRouterQuery();
+    FCortexCommandResult Result = Router.Execute(
+        TEXT("level.get_bounds"), MakeBoundsIssue359Params(/*bIncludeActors=*/true));
+    TestTrue(TEXT("get_bounds should succeed"), Result.bSuccess);
+
+    if (Result.bSuccess && TestTrue(TEXT("get_bounds returns data"), Result.Data.IsValid()))
+    {
+        const TArray<TSharedPtr<FJsonValue>>* ActorValues = nullptr;
+        if (TestTrue(
+                TEXT("include_actors returns an actors array"),
+                Result.Data->TryGetArrayField(TEXT("actors"), ActorValues) && ActorValues != nullptr))
+        {
+            TestEqual(TEXT("one entry per matched actor"), ActorValues->Num(), 2);
+        }
+
+        if (ActorValues != nullptr && ActorValues->Num() == 2)
+        {
+            const TSharedPtr<FJsonObject> BoxEntry = (*ActorValues)[0]->AsObject();
+            const TSharedPtr<FJsonObject> PointEntry = (*ActorValues)[1]->AsObject();
+            if (TestTrue(TEXT("box entry is an object"), BoxEntry.IsValid())
+                && TestTrue(TEXT("point entry is an object"), PointEntry.IsValid()))
+            {
+                TestFalse(TEXT("box entry reports a name"), BoxEntry->GetStringField(TEXT("name")).IsEmpty());
+                TestEqual(
+                    TEXT("box entry reports its label"),
+                    BoxEntry->GetStringField(TEXT("label")),
+                    FString(TEXT("BoundsBox359")));
+                TestEqual(
+                    TEXT("box entry reports its class"),
+                    BoxEntry->GetStringField(TEXT("class")),
+                    FString(TEXT("Actor")));
+
+                FVector BoxMin;
+                FVector BoxMax;
+                FVector BoxExtent;
+                if (TestTrue(TEXT("box entry min"), TryReadVectorArrayQuery(BoxEntry, TEXT("min"), BoxMin))
+                    && TestTrue(TEXT("box entry max"), TryReadVectorArrayQuery(BoxEntry, TEXT("max"), BoxMax))
+                    && TestTrue(TEXT("box entry extent"), TryReadVectorArrayQuery(BoxEntry, TEXT("extent"), BoxExtent)))
+                {
+                    TestTrue(TEXT("box entry min is its world lower corner"), BoxMin.Equals(FVector(900.0, -50.0, -25.0), 0.01));
+                    TestTrue(TEXT("box entry max is its world upper corner"), BoxMax.Equals(FVector(1100.0, 50.0, 25.0), 0.01));
+                    TestTrue(TEXT("non-colliding box still contributes geometry extent"), BoxExtent.Equals(FVector(100.0, 50.0, 25.0), 0.01));
+                }
+
+                FVector PointMin;
+                FVector PointMax;
+                FVector PointExtent;
+                if (TestTrue(TEXT("point entry min"), TryReadVectorArrayQuery(PointEntry, TEXT("min"), PointMin))
+                    && TestTrue(TEXT("point entry max"), TryReadVectorArrayQuery(PointEntry, TEXT("max"), PointMax))
+                    && TestTrue(TEXT("point entry extent"), TryReadVectorArrayQuery(PointEntry, TEXT("extent"), PointExtent)))
+                {
+                    TestTrue(TEXT("component-less actor counts as a point at its location"), PointMin.Equals(FVector(1500.0, 0.0, 0.0), 0.01));
+                    TestTrue(TEXT("component-less actor point matches max"), PointMax.Equals(FVector(1500.0, 0.0, 0.0), 0.01));
+                    TestTrue(TEXT("component-less actor has zero extent"), PointExtent.IsZero());
+                }
+            }
+        }
+    }
+
+    World->DestroyActor(BoxActor);
+    World->DestroyActor(PointActor);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexLevelGetBoundsRegionShapeTest,
+    "Cortex.Level.Query.GetBoundsRegionShape",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexLevelGetBoundsRegionShapeTest::RunTest(const FString& Parameters)
+{
+    if (!GEditor)
+    {
+        AddInfo(TEXT("No editor - skipping"));
+        return true;
+    }
+
+    FCortexCommandRouter Router = CreateLevelRouterQuery();
+
+    TSharedPtr<FJsonObject> Region = MakeShared<FJsonObject>();
+    Region->SetStringField(TEXT("type"), TEXT("box"));
+    TArray<TSharedPtr<FJsonValue>> Center;
+    Center.Add(MakeShared<FJsonValueNumber>(0.0));
+    Center.Add(MakeShared<FJsonValueNumber>(0.0));
+    Center.Add(MakeShared<FJsonValueNumber>(0.0));
+    Region->SetArrayField(TEXT("center"), Center);
+
+    TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+    Params->SetObjectField(TEXT("region"), Region);
+
+    FCortexCommandResult Result = Router.Execute(TEXT("level.get_bounds"), Params);
+    TestFalse(TEXT("a malformed region is refused"), Result.bSuccess);
+    TestEqual(TEXT("region refusal keeps INVALID_VALUE"), Result.ErrorCode, FString(TEXT("INVALID_VALUE")));
+    TestTrue(TEXT("refusal names the box shape"), Result.ErrorMessage.Contains(TEXT("box")));
+    TestTrue(TEXT("refusal names the sphere shape"), Result.ErrorMessage.Contains(TEXT("sphere")));
+    TestTrue(TEXT("refusal names center"), Result.ErrorMessage.Contains(TEXT("center")));
+    TestTrue(TEXT("refusal names extent"), Result.ErrorMessage.Contains(TEXT("extent")));
+    TestTrue(TEXT("refusal names radius"), Result.ErrorMessage.Contains(TEXT("radius")));
     return true;
 }
