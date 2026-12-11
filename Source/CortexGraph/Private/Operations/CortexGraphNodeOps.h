@@ -62,6 +62,7 @@ public:
 	static bool ParseNodePlacementRequest(const TSharedPtr<FJsonObject>& Params, FCortexNodePlacementRequest& OutRequest, FCortexCommandResult& OutError);
 	/** Computes a placement beside an anchor body; false when the coordinate would leave the supported range. */
 	static bool ComputeNodePlacementPosition(UEdGraphNode* Anchor, const FIntPoint& AnchorSize, const FIntPoint& NewNodeSize, const FCortexNodePlacementRequest& Placement, FIntPoint& OutPosition);
+	/** Resolve a node of Graph addressed by node_id (object name) or node_guid. */
 	static UEdGraphNode* FindNode(UEdGraph* Graph, const FString& NodeId, FCortexCommandResult& OutError);
 	static UEdGraphPin* FindPin(UEdGraphNode* Node, const FString& PinName, FCortexCommandResult& OutError);
 	/** Refuse an asset path outside the writable content roots (the check every graph mutator runs before loading). */

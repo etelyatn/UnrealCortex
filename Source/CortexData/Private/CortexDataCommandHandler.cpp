@@ -329,12 +329,12 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the asset after applying mutations"))
             .Optional(TEXT("verbose"), TEXT("boolean"), TEXT("Include full mutation arrays"))
             .Optional(TEXT("allow_partial"), TEXT("boolean"), TEXT("Skip invalid operations and apply valid ones")),
-        FCortexCommandInfo{ TEXT("search_assets"), TEXT("Asset Registry search") }
+        FCortexCommandInfo{ TEXT("search_assets"), TEXT("Asset Registry search; count_only reports the exact filtered population in count/total_matches with no rows") }
             .Optional(TEXT("query"), TEXT("string"), TEXT("Search text"))
             .Optional(TEXT("class_names"), TEXT("array"), TEXT("Allowed asset classes (exact class names)"))
             .Optional(TEXT("path_prefixes"), TEXT("array"), TEXT("Allowed canonical package folders (recursive)"))
             .Optional(TEXT("fields"), TEXT("array"), TEXT("Projection fields: path, name, class_name, package_path"))
-            .Optional(TEXT("count_only"), TEXT("boolean"), TEXT("Return only the exact match count without rows"))
+            .Optional(TEXT("count_only"), TEXT("boolean"), TEXT("Return only the exact filtered population: count equals total_matches and assets is empty"))
             .Optional(TEXT("offset"), TEXT("number"), TEXT("Result offset for paging"))
             .Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum assets to return"))
             .StrictParams(),

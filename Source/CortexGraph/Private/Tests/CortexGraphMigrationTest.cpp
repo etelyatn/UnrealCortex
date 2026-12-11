@@ -32,6 +32,7 @@
 #include "Operations/CortexGraphPatchState.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
@@ -1538,6 +1539,67 @@ bool FCortexGraphMigrationReferenceInventoryTest::RunTest(const FString& Paramet
 		Fixture.Cleanup();
 		Declarer.Cleanup();
 	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// 4c. LoadedPackageBudget: an ordinary editor session must be inventoried, not refused.
+// ---------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphMigrationLoadedPackageBudgetTest,
+	"Cortex.Graph.Authoring.Migration.Replace.LoadedPackageBudget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphMigrationLoadedPackageBudgetTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphMigrationReplaceTest;
+	ClearFaults();
+
+	// Opening the startup map leaves its dependencies loaded: an ordinary editor session holds more
+	// Blueprint objects than the old 512 bound, so the reference inventory must cover them instead
+	// of refusing before it reaches the asset being migrated.
+	TArray<TStrongObjectPtr<UBlueprint>> LoadedBlueprints;
+	LoadedBlueprints.Reserve(600);
+	for (int32 Index = 0; Index < 600; ++Index)
+	{
+		LoadedBlueprints.Emplace(NewObject<UBlueprint>(GetTransientPackage(), NAME_None, RF_Transient));
+	}
+
+	bool bSucceeded = false;
+	FString Failure;
+	int32 ExternalReferences = -1;
+	{
+		FFixture Fixture;
+		TestTrue(TEXT("fixture created"), Fixture.Create(TEXT("BP_MigrationLoadedBudget_T11")));
+		if (!Fixture.Blueprint) { Fixture.Cleanup(); return false; }
+		UEdGraph* Graph = EnsureEventGraph(Fixture.Blueprint);
+		ClearGraphNodes(Graph);
+		UK2Node_Event* StaleEntry = AddEventNode(Graph, TEXT("OnPayload"), *FixtureActorClassPath(), 0, 0);
+		FKismetEditorUtilities::CompileBlueprint(Fixture.Blueprint);
+
+		TSharedPtr<FJsonObject> Request = ReplacementRequest(Fixture.Blueprint,
+			TEXT("00000000-0000-0000-0000-000000110014"),
+			MakeMigration(Graph, StaleEntry, OnPayloadPinMap()), TEXT("OnPayload"));
+		FCortexGraphPreparedPatch Prepared;
+		FCortexCommandResult Error;
+		bSucceeded = FCortexGraphPatchOps::Preflight(Fixture.Blueprint, Request, Prepared, Error);
+		Failure = FString::Printf(TEXT("%s (%s)"), *Error.ErrorMessage, *Error.ErrorCode);
+		if (bSucceeded && Prepared.MigrationPlan.IsValid())
+		{
+			Prepared.MigrationPlan->TryGetNumberField(TEXT("external_declaration_references"), ExternalReferences);
+		}
+		Fixture.Cleanup();
+	}
+
+	for (TStrongObjectPtr<UBlueprint>& Loaded : LoadedBlueprints)
+	{
+		Loaded->MarkAsGarbage();
+		Loaded.Reset();
+	}
+
+	TestTrue(FString::Printf(TEXT("a normal loaded-package set plans without a budget refusal: %s"), *Failure), bSucceeded);
+	TestTrue(TEXT("the bounded inventory still reports its external reference count"), ExternalReferences >= 0);
 	return true;
 }
 

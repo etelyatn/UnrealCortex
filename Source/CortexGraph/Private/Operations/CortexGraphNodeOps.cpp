@@ -690,9 +690,12 @@ UEdGraph* FCortexGraphNodeOps::FindGraph(UBlueprint* Blueprint, const FString& G
 
 UEdGraphNode* FCortexGraphNodeOps::FindNode(UEdGraph* Graph, const FString& NodeId, FCortexCommandResult& OutError)
 {
+	// A node is addressed by its node_id (object name) or by its node_guid.
+	FGuid Guid;
+	const bool bIsGuid = FGuid::Parse(NodeId, Guid);
 	for (UEdGraphNode* Node : Graph->Nodes)
 	{
-		if (Node && Node->GetName() == NodeId)
+		if (Node && (Node->GetName() == NodeId || (bIsGuid && Node->NodeGuid == Guid)))
 		{
 			return Node;
 		}

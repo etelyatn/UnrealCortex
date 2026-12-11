@@ -249,7 +249,7 @@ FCortexCommandResult FCortexDataAssetSearchOps::SearchAssets(const TSharedPtr<FJ
 
 	TArray<TSharedPtr<FJsonValue>> ResultArray;
 	// count_only returns before ordering and row construction: the exact count is the whole
-	// filtered population, so the terminal offset/completeness below is already correct.
+	// filtered population, so count and next_offset report that population and no rows.
 	int32 NextOffset = Offset;
 	bool bIsComplete = true;
 
@@ -307,11 +307,11 @@ FCortexCommandResult FCortexDataAssetSearchOps::SearchAssets(const TSharedPtr<FJ
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetArrayField(TEXT("assets"), ResultArray);
-	Data->SetNumberField(TEXT("count"), ResultArray.Num());
+	Data->SetNumberField(TEXT("count"), bCountOnly ? TotalMatches : ResultArray.Num());
 	Data->SetNumberField(TEXT("total_matches"), TotalMatches);
 	Data->SetNumberField(TEXT("offset"), Offset);
 	Data->SetNumberField(TEXT("limit"), Limit);
-	Data->SetNumberField(TEXT("next_offset"), NextOffset);
+	Data->SetNumberField(TEXT("next_offset"), bCountOnly ? TotalMatches : NextOffset);
 	Data->SetBoolField(TEXT("is_complete"), bIsComplete);
 
 	return FCortexCommandRouter::Success(Data);

@@ -221,21 +221,30 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Optional(TEXT("material"), TEXT("string"), TEXT("Optional material override"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("delete_actor"), TEXT("Delete actor by name/label") }
-            .OptionalBatchItems(TEXT("Batch items with target, confirm_class, expected_fingerprint"))
+            .OptionalBatchItems(
+                TEXT("Batch items with target, confirm_class, expected_fingerprint"),
+                TEXT("actor"),
+                { {TEXT("confirm_class"), TEXT("string"), false, TEXT("Expected actor class guard")} })
             .OptionalExpectedFingerprint()
-            .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
+            .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor identifier; required unless items is used"))
             .Optional(TEXT("confirm_class"), TEXT("string"), TEXT("Expected actor class guard"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("duplicate_actor"), TEXT("Duplicate an existing actor") }
-            .OptionalBatchItems(TEXT("Batch items with target, offset, expected_fingerprint"))
+            .OptionalBatchItems(
+                TEXT("Batch items with target, offset, expected_fingerprint"),
+                TEXT("actor"),
+                { {TEXT("offset"), TEXT("array"), false, TEXT("Optional world offset")} })
             .OptionalExpectedFingerprint()
-            .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
+            .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor identifier; required unless items is used"))
             .Optional(TEXT("offset"), TEXT("array"), TEXT("Optional world offset"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default); 'pie' is refused because runtime duplication is not equivalent to editor copy/paste")),
         FCortexCommandInfo{ TEXT("rename_actor"), TEXT("Change actor label") }
-            .OptionalBatchItems(TEXT("Batch items with target, label, expected_fingerprint"))
+            .OptionalBatchItems(
+                TEXT("Batch items with target, label, expected_fingerprint"),
+                TEXT("actor"),
+                { {TEXT("label"), TEXT("string"), true, TEXT("New actor label")} })
             .OptionalExpectedFingerprint()
-            .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
+            .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor identifier; required unless items is used"))
             .Required(TEXT("label"), TEXT("string"), TEXT("New actor label"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("get_actor"), TEXT("Get full actor details") }
@@ -275,9 +284,16 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Required(TEXT("property"), TEXT("string"), TEXT("Property path"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("set_component_property"), TEXT("Set component property value") }
-            .OptionalBatchItems(TEXT("Batch items with target, component, property, value, expected_fingerprint"))
+            .OptionalBatchItems(
+                TEXT("Batch items with target, component, property, value, expected_fingerprint"),
+                TEXT("actor"),
+                {
+                    {TEXT("component"), TEXT("string"), true, TEXT("Component instance name")},
+                    {TEXT("property"), TEXT("string"), true, TEXT("Property path")},
+                    {TEXT("value"), TEXT("object"), true, TEXT("Property value")}
+                })
             .OptionalExpectedFingerprint()
-            .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
+            .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor identifier; required unless items is used"))
             .Required(TEXT("component"), TEXT("string"), TEXT("Component instance name"))
             .Required(TEXT("property"), TEXT("string"), TEXT("Property path"))
             .Required(TEXT("value"), TEXT("object"), TEXT("Property value"))
@@ -291,19 +307,21 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
         FCortexCommandInfo{ TEXT("list_actors"), TEXT("List actors with filters and pagination") }
             .Optional(TEXT("class"), TEXT("string"), TEXT("Actor class filter"))
             .Optional(TEXT("tags"), TEXT("array"), TEXT("Required actor tags"))
-            .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder"))
+            .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder filter (case-insensitive); includes its subfolders by default"))
+            .Optional(TEXT("recursive"), TEXT("boolean"), TEXT("Include subfolders of 'folder' (default true; false matches only that exact folder)"))
             .Optional(TEXT("region"), TEXT("object"), RegionParamDescription)
             .Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum actors to return"))
             .Optional(TEXT("offset"), TEXT("number"), TEXT("Pagination offset"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
-        FCortexCommandInfo{ TEXT("find_actors"), TEXT("Find actors by pattern (auto-wildcards plain keywords)") }
-            .Required(TEXT("pattern"), TEXT("string"), TEXT("Search pattern — plain keywords auto-wrapped as *keyword*"))
+        FCortexCommandInfo{ TEXT("find_actors"), TEXT("Find actors by label or internal name with wildcard matching (* and ?, case-insensitive; a pattern without wildcards is a substring). Returns matched_by and, on zero matches, a hint with a suggested substring pattern when one would match") }
+            .Required(TEXT("pattern"), TEXT("string"), TEXT("Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal — this is not a regex"))
             .Optional(TEXT("include_components"), TEXT("boolean"), TEXT("Include component list per match"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("get_bounds"), TEXT("Compute the world-space bounds union of filtered actors. Bounds come from each actor's GetComponentsBoundingBox (non-colliding components included, per-class overrides honored; an actor without a primitive component counts as a point at its location). include_actors adds the actors array with one entry per actor. Response carries scan_truncated=true when the 10,000-actor scan cap cut the scan") }
             .Optional(TEXT("class"), TEXT("string"), TEXT("Actor class filter"))
             .Optional(TEXT("tags"), TEXT("array"), TEXT("Required actor tags"))
-            .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder"))
+            .Optional(TEXT("folder"), TEXT("string"), TEXT("World outliner folder filter (case-insensitive); includes its subfolders by default"))
+            .Optional(TEXT("recursive"), TEXT("boolean"), TEXT("Include subfolders of 'folder' (default true; false matches only that exact folder)"))
             .Optional(TEXT("region"), TEXT("object"), RegionParamDescription)
             .Optional(TEXT("include_actors"), TEXT("boolean"), TEXT("Include one entry per matched actor: {name, label, class, min, max, extent} (default false)"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
@@ -312,27 +330,41 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Optional(TEXT("add"), TEXT("boolean"), TEXT("Add to current selection")),
         FCortexCommandInfo{ TEXT("get_selection"), TEXT("Get current actor selection") },
         FCortexCommandInfo{ TEXT("attach_actor"), TEXT("Attach actor to parent actor") }
-            .OptionalBatchItems(TEXT("Batch items with target, parent, socket, expected_fingerprint"))
+            .OptionalBatchItems(
+                TEXT("Batch items with target, parent, socket, expected_fingerprint"),
+                TEXT("actor"),
+                {
+                    {TEXT("parent"), TEXT("string"), true, TEXT("Parent actor")},
+                    {TEXT("socket"), TEXT("string"), false, TEXT("Optional parent socket")}
+                })
             .OptionalExpectedFingerprint()
-            .Required(TEXT("actor"), TEXT("string"), TEXT("Child actor"))
+            .Optional(TEXT("actor"), TEXT("string"), TEXT("Child actor; required unless items is used"))
             .Required(TEXT("parent"), TEXT("string"), TEXT("Parent actor"))
             .Optional(TEXT("socket"), TEXT("string"), TEXT("Optional parent socket"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("detach_actor"), TEXT("Detach actor from parent") }
-            .OptionalBatchItems(TEXT("Batch items with target, expected_fingerprint"))
+            .OptionalBatchItems(
+                TEXT("Batch items with target, expected_fingerprint"),
+                TEXT("actor"))
             .OptionalExpectedFingerprint()
-            .Required(TEXT("actor"), TEXT("string"), TEXT("Actor to detach"))
+            .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor to detach; required unless items is used"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("set_tags"), TEXT("Replace actor tags") }
-            .OptionalBatchItems(TEXT("Batch items with target, tags, expected_fingerprint"))
+            .OptionalBatchItems(
+                TEXT("Batch items with target, tags, expected_fingerprint"),
+                TEXT("actor"),
+                { {TEXT("tags"), TEXT("array"), true, TEXT("Replacement actor tags")} })
             .OptionalExpectedFingerprint()
-            .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
+            .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor identifier; required unless items is used"))
             .Required(TEXT("tags"), TEXT("array"), TEXT("Replacement actor tags"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("set_folder"), TEXT("Set actor outliner folder") }
-            .OptionalBatchItems(TEXT("Batch items with target, folder, expected_fingerprint"))
+            .OptionalBatchItems(
+                TEXT("Batch items with target, folder, expected_fingerprint"),
+                TEXT("actor"),
+                { {TEXT("folder"), TEXT("string"), false, TEXT("Destination folder path")} })
             .OptionalExpectedFingerprint()
-            .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
+            .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor identifier; required unless items is used"))
             .Optional(TEXT("folder"), TEXT("string"), TEXT("Destination folder path"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("group_actors"), TEXT("Group multiple actors") }

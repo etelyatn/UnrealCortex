@@ -26,6 +26,10 @@ struct CORTEXCORE_API FCortexCommandInfo
 	bool bRollbackSafe = false;
 	/** Also enforce declared-required presence at the router; see FCortexCommandContract. */
 	bool bStrictParams = false;
+	/** Per-object fields of the items batch param; target and expected_fingerprint are added by the helper. */
+	TArray<FCortexParamInfo> BatchItemParams;
+	/** Single-target field accepted inside items as an alias of target. */
+	FString BatchTargetAlias;
 
 	FCortexCommandInfo& Param(
 		const FString& ParamName,
@@ -53,8 +57,28 @@ struct CORTEXCORE_API FCortexCommandInfo
 		return Param(ParamName, ParamType, false, ParamDescription);
 	}
 
-	FCortexCommandInfo& OptionalBatchItems(const FString& ParamDescription)
+	FCortexCommandInfo& OptionalBatchItems(
+		const FString& ParamDescription,
+		const FString& TargetAlias = FString(),
+		TArray<FCortexParamInfo> ItemFields = {})
 	{
+		BatchTargetAlias = TargetAlias;
+		BatchItemParams.Reset();
+		BatchItemParams.Add({
+			TEXT("target"),
+			TEXT("string"),
+			true,
+			TargetAlias.IsEmpty() || TargetAlias == TEXT("target")
+				? FString(TEXT("Per-item target"))
+				: FString::Printf(TEXT("Per-item target; \"%s\" is accepted as an alias"), *TargetAlias)
+		});
+		BatchItemParams.Append(MoveTemp(ItemFields));
+		BatchItemParams.Add({
+			TEXT("expected_fingerprint"),
+			TEXT("object"),
+			false,
+			TEXT("Optional stale-write guard for this item")
+		});
 		return Optional(TEXT("items"), TEXT("array"), ParamDescription);
 	}
 
@@ -69,6 +93,38 @@ struct CORTEXCORE_API FCortexCommandInfo
 	{
 		bRollbackSafe = true;
 		return *this;
+	}
+
+	/** Serialize one declared param, including the nested item shape of a batch items param. */
+	TSharedPtr<FJsonObject> BuildParamJson(const FCortexParamInfo& ParamInfo) const
+	{
+		TSharedPtr<FJsonObject> ParamObj = MakeShared<FJsonObject>();
+		ParamObj->SetStringField(TEXT("name"), ParamInfo.Name);
+		ParamObj->SetStringField(TEXT("type"), ParamInfo.Type);
+		ParamObj->SetBoolField(TEXT("required"), ParamInfo.bRequired);
+		ParamObj->SetStringField(TEXT("description"), ParamInfo.Description);
+
+		if (ParamInfo.Name == TEXT("items") && BatchItemParams.Num() > 0)
+		{
+			TArray<TSharedPtr<FJsonValue>> FieldArray;
+			FieldArray.Reserve(BatchItemParams.Num());
+			for (const FCortexParamInfo& Field : BatchItemParams)
+			{
+				TSharedPtr<FJsonObject> FieldObj = MakeShared<FJsonObject>();
+				FieldObj->SetStringField(TEXT("name"), Field.Name);
+				FieldObj->SetStringField(TEXT("type"), Field.Type);
+				FieldObj->SetBoolField(TEXT("required"), Field.bRequired);
+				FieldObj->SetStringField(TEXT("description"), Field.Description);
+				FieldArray.Add(MakeShared<FJsonValueObject>(FieldObj));
+			}
+
+			TSharedPtr<FJsonObject> ItemSchema = MakeShared<FJsonObject>();
+			ItemSchema->SetStringField(TEXT("type"), TEXT("object"));
+			ItemSchema->SetArrayField(TEXT("fields"), FieldArray);
+			ParamObj->SetObjectField(TEXT("item_schema"), ItemSchema);
+		}
+
+		return ParamObj;
 	}
 
 	/**

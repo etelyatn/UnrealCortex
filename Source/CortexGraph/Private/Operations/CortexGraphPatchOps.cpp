@@ -2747,6 +2747,14 @@ bool FCortexGraphPatchOps::Preflight(
 			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Connections must be output-to-input"));
 			return false;
 		}
+		// Exec inputs accept any number of links (K2 models execution as many-to-one); only data
+		// inputs are exclusive. The schema check below still refuses a duplicate edge because an
+		// exec output that is already linked answers BREAK_OTHERS rather than MAKE. The
+		// implementation parent call keeps its single-link terminal: a patch splices it in only
+		// after disconnecting the entry link, so an already-linked input there stays refused.
+		const bool bExecInput = UEdGraphSchema_K2::IsExecPin(*TargetPin);
+		const bool bParentCallExecInput = bExecInput
+			&& Cast<UK2Node_CallParentFunction>(TargetPin->GetOwningNode()) != nullptr;
 		const FString InputKey = ToId + TEXT(".") + TargetPin->PinName.ToString();
 		bool bHasPlannedDefault = false;
 		for (const FString& DefaultPin : DefaultPins.FindRef(ToId))
@@ -2757,7 +2765,7 @@ bool FCortexGraphPatchOps::Preflight(
 				break;
 			}
 		}
-		if (ConnectedInputs.Contains(InputKey) || ExistingDefaultInputs.Contains(InputKey) || bHasPlannedDefault)
+		if (!bExecInput && (ConnectedInputs.Contains(InputKey) || ExistingDefaultInputs.Contains(InputKey) || bHasPlannedDefault))
 		{
 			OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, FString::Printf(TEXT("Input '%s' has competing connection/default"), *InputKey));
 			return false;
@@ -2787,7 +2795,7 @@ bool FCortexGraphPatchOps::Preflight(
 					return false;
 				}
 			}
-			if (TargetPin->LinkedTo.Num() > 0)
+			if ((!bExecInput || bParentCallExecInput) && TargetPin->LinkedTo.Num() > 0)
 			{
 				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, FString::Printf(TEXT("Input '%s' has competing connection/default"), *InputKey));
 				return false;
@@ -4919,7 +4927,11 @@ bool ComparePlannedEdges(
 				Index, *FromPinName, *ToPinName);
 			return false;
 		}
-		if (!SourcePin->LinkedTo.Contains(TargetPin) || TargetPin->LinkedTo.Num() != 1)
+		// An exec input fans in (K2 models execution as many-to-one): the planned edge must exist,
+		// and only a data input stays its exclusive link. The implementation parent call keeps its
+		// single-link terminal contract, which the normalizer refuses to fan in.
+		const bool bExecInput = UEdGraphSchema_K2::IsExecPin(*TargetPin);
+		if (!SourcePin->LinkedTo.Contains(TargetPin) || (!bExecInput && TargetPin->LinkedTo.Num() != 1))
 		{
 			OutFailure = FString::Printf(TEXT("planned edge %d is not exactly the requested native link"), Index);
 			return false;

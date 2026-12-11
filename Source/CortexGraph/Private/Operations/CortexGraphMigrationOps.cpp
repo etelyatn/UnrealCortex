@@ -53,11 +53,31 @@
 
 namespace
 {
-/** Validation budgets the reference inventory and the boundary remap never exceed. */
-constexpr int32 MaxInventoryBlueprints = 512;
-constexpr int32 MaxInventoryNodes = 8192;
+/**
+ * Validation budgets the reference inventory and the boundary remap never exceed. They bound a
+ * runaway scan, not an ordinary editor session: opening the startup map leaves its dependencies
+ * (hundreds of Blueprints, tens of thousands of graph nodes) loaded, and the whole-project inventory
+ * is exactly what proves a member removal safe there. A refusal reports the observed count so the
+ * caller can see how far past the bound the session is.
+ */
+constexpr int32 MaxInventoryBlueprints = 16384;
+constexpr int32 MaxInventoryNodes = 1048576;
 constexpr int32 MaxMigrationPins = 64;
 constexpr int32 MaxMigrationEdges = 256;
+
+FCortexCommandResult InventoryNodeBudgetError(const int32 ScannedNodes, const TCHAR* Remedy)
+{
+	return FCortexCommandRouter::Error(CortexErrorCodes::LimitExceeded,
+		FString::Printf(TEXT("replace_entry inventory exceeds the bounded node budget: %d node(s) scanned during the inventory and the budget is %d; %s"),
+			ScannedNodes, MaxInventoryNodes, Remedy));
+}
+
+FCortexCommandResult InventoryBlueprintBudgetError(const int32 LoadedBlueprints)
+{
+	return FCortexCommandRouter::Error(CortexErrorCodes::LimitExceeded,
+		FString::Printf(TEXT("replace_entry inventory exceeds the bounded loaded-package budget: %d loaded Blueprint(s) outside the target asset and the budget is %d; reduce the loaded package set before migrating"),
+			LoadedBlueprints, MaxInventoryBlueprints));
+}
 
 const TCHAR* const InputDirection = TEXT("input");
 const TCHAR* const OutputDirection = TEXT("output");
@@ -412,8 +432,7 @@ bool CollectMemberReferences(
 			if (!Node) continue;
 			if (++ScannedNodes > MaxInventoryNodes)
 			{
-				OutError = FCortexCommandRouter::Error(CortexErrorCodes::LimitExceeded,
-					TEXT("replace_entry reference inventory exceeds the bounded node budget; reduce the asset before migrating"));
+				OutError = InventoryNodeBudgetError(ScannedNodes, TEXT("reduce the asset before migrating"));
 				return false;
 			}
 			bool bUnresolved = false;
@@ -429,17 +448,20 @@ bool CollectMemberReferences(
 		}
 	}
 
-	int32 ScannedBlueprints = 0;
+	TArray<UBlueprint*> LoadedBlueprints;
 	for (TObjectIterator<UBlueprint> It; It; ++It)
 	{
 		UBlueprint* Other = *It;
 		if (!Other || Other == Target || !IsValid(Other)) continue;
-		if (++ScannedBlueprints > MaxInventoryBlueprints)
-		{
-			OutError = FCortexCommandRouter::Error(CortexErrorCodes::LimitExceeded,
-				TEXT("replace_entry reference inventory exceeds the bounded loaded-package budget; close unrelated assets before migrating"));
-			return false;
-		}
+		LoadedBlueprints.Add(Other);
+	}
+	if (LoadedBlueprints.Num() > MaxInventoryBlueprints)
+	{
+		OutError = InventoryBlueprintBudgetError(LoadedBlueprints.Num());
+		return false;
+	}
+	for (UBlueprint* Other : LoadedBlueprints)
+	{
 		TArray<UEdGraph*> OtherGraphs;
 		Other->GetAllGraphs(OtherGraphs);
 		for (UEdGraph* Graph : OtherGraphs)
@@ -450,8 +472,7 @@ bool CollectMemberReferences(
 				if (!Node) continue;
 				if (++ScannedNodes > MaxInventoryNodes)
 				{
-					OutError = FCortexCommandRouter::Error(CortexErrorCodes::LimitExceeded,
-						TEXT("replace_entry reference inventory exceeds the bounded node budget; reduce the loaded package set before migrating"));
+					OutError = InventoryNodeBudgetError(ScannedNodes, TEXT("reduce the loaded package set before migrating"));
 					return false;
 				}
 				bool bExternalUnresolved = false;
@@ -1052,8 +1073,8 @@ void ScanDeclarationReferences(
 			// never truncates the inventory silently.
 			if (++InOutScannedNodes > MaxInventoryNodes)
 			{
-				OutError = FCortexCommandRouter::Error(CortexErrorCodes::LimitExceeded,
-					TEXT("replace_entry reference inventory exceeds the bounded node budget; reduce the asset or the loaded package set before migrating"));
+				OutError = InventoryNodeBudgetError(InOutScannedNodes,
+					bCountAsExternal ? TEXT("reduce the loaded package set before migrating") : TEXT("reduce the asset before migrating"));
 				return;
 			}
 			const FMemberReference* Reference = nullptr;
@@ -1131,17 +1152,20 @@ bool CollectDeclarationReferences(
 	int32 ScannedNodes = 0;
 	ScanDeclarationReferences(Target, DeclarationName, DeclaringClass, false, ScannedNodes, OutInventory, OutError);
 	if (!OutError.ErrorCode.IsEmpty()) return false;
-	int32 ScannedBlueprints = 0;
+	TArray<UBlueprint*> LoadedBlueprints;
 	for (TObjectIterator<UBlueprint> It; It; ++It)
 	{
 		UBlueprint* Other = *It;
 		if (!Other || Other == Target || !IsValid(Other)) continue;
-		if (++ScannedBlueprints > MaxInventoryBlueprints)
-		{
-			OutError = FCortexCommandRouter::Error(CortexErrorCodes::LimitExceeded,
-				TEXT("replace_entry declaration inventory exceeds the bounded loaded-package budget; close unrelated assets before migrating"));
-			return false;
-		}
+		LoadedBlueprints.Add(Other);
+	}
+	if (LoadedBlueprints.Num() > MaxInventoryBlueprints)
+	{
+		OutError = InventoryBlueprintBudgetError(LoadedBlueprints.Num());
+		return false;
+	}
+	for (UBlueprint* Other : LoadedBlueprints)
+	{
 		ScanDeclarationReferences(Other, DeclarationName, DeclaringClass, true, ScannedNodes, OutInventory, OutError);
 		if (!OutError.ErrorCode.IsEmpty()) return false;
 	}
