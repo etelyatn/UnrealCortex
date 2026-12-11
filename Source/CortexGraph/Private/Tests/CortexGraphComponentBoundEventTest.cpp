@@ -461,10 +461,12 @@ bool FCortexGraphComponentBoundEventTest::RunTest(const FString& Parameters)
 			Blueprint, TEXT("BoundEventFunction"), UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
 		FBlueprintEditorUtils::AddFunctionGraph<UClass>(Blueprint, FunctionGraph, true, nullptr);
 		const int32 FunctionNodeCount = FunctionGraph->Nodes.Num();
+		// A binding not yet present in the Blueprint, so only the graph-kind rule can refuse it.
 		const FCortexCommandResult FunctionRefused = AddBoundEvent(
-			Router, Blueprint, BoundEventParams(TEXT("Collision"), TEXT("OnComponentBeginOverlap")), TEXT("BoundEventFunction"));
+			Router, Blueprint, BoundEventParams(TEXT("TestComponent"), TEXT("OnAssignable")), TEXT("BoundEventFunction"));
 		TestFalse(TEXT("a function graph refuses a component-bound event"), FunctionRefused.bSuccess);
 		TestEqual(TEXT("the graph-kind refusal is INVALID_OPERATION"), FunctionRefused.ErrorCode, FString(CortexErrorCodes::InvalidOperation));
+		TestTrue(TEXT("the refusal names the ubergraph rule"), FunctionRefused.ErrorMessage.Contains(TEXT("ubergraph")));
 		TestEqual(TEXT("the function graph adds nothing"), FunctionGraph->Nodes.Num(), FunctionNodeCount);
 
 		// Actor-bound events cannot be addressed by an asset path; add_node refuses instead of
@@ -544,6 +546,18 @@ bool FCortexGraphComponentBoundEventTest::RunTest(const FString& Parameters)
 				TestEqual(TEXT("replay keeps one bound node"), EventGraph->Nodes.Num(), NodeCountBefore + 1);
 			}
 
+			// A replay that changes the binding must not silently reuse the existing node: the
+			// component/delegate pair is part of the planned identity.
+			TSharedPtr<FJsonObject> RetargetedRequest = BuildPatch(
+				WidgetBlueprint, EventGraph, TEXT("00000000-0000-0000-0000-000000372001"),
+				ButtonWidgetName, TEXT("OnPressed"));
+			RetargetedRequest->SetObjectField(TEXT("expected_fingerprint"), FCortexGraphPatchState::ComputeFingerprint(WidgetBlueprint));
+			const FCortexCommandResult Retargeted = Router.Execute(TEXT("graph.apply_patch"), RetargetedRequest);
+			TestFalse(TEXT("a replay that changes the binding is refused"), Retargeted.bSuccess);
+			TestTrue(FString::Printf(TEXT("the retargeted replay names the symbol mismatch: %s"), *Retargeted.ErrorMessage),
+				Retargeted.ErrorMessage.Contains(TEXT("symbol mismatch")));
+			TestEqual(TEXT("the retargeted replay adds nothing"), EventGraph->Nodes.Num(), NodeCountBefore + 1);
+
 			// A different patch id for the same binding is a new identity: the duplicate guard refuses it.
 			TSharedPtr<FJsonObject> DuplicateRequest = BuildPatch(
 				WidgetBlueprint, EventGraph, TEXT("00000000-0000-0000-0000-000000372002"),
@@ -554,6 +568,25 @@ bool FCortexGraphComponentBoundEventTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("the patch duplicate message names the existing binding"),
 				Duplicate.ErrorMessage.Contains(TEXT("already binds")));
 			TestEqual(TEXT("the refused duplicate adds nothing"), EventGraph->Nodes.Num(), NodeCountBefore + 1);
+
+			// Two new nodes in one patch binding the same pair would create a double binding the
+			// live-graph duplicate search cannot see; the planned-binding set refuses the second.
+			TSharedPtr<FJsonObject> IntraPatchRequest = BuildPatch(
+				WidgetBlueprint, EventGraph, TEXT("00000000-0000-0000-0000-000000372004"),
+				ButtonWidgetName, TEXT("OnPressed"));
+			TSharedPtr<FJsonObject> SecondNode = MakeShared<FJsonObject>();
+			SecondNode->SetStringField(TEXT("client_id"), TEXT("bound_b"));
+			SecondNode->SetStringField(TEXT("node_class"), TEXT("K2Node_ComponentBoundEvent"));
+			SecondNode->SetObjectField(TEXT("params"), BoundEventParams(ButtonWidgetName, TEXT("OnPressed")));
+			TArray<TSharedPtr<FJsonValue>> IntraPatchNodes = IntraPatchRequest->GetArrayField(TEXT("nodes"));
+			IntraPatchNodes.Add(MakeShared<FJsonValueObject>(SecondNode));
+			IntraPatchRequest->SetArrayField(TEXT("nodes"), IntraPatchNodes);
+			const FCortexCommandResult IntraPatchDuplicate = Router.Execute(TEXT("graph.apply_patch"), IntraPatchRequest);
+			TestFalse(TEXT("two nodes binding the same pair in one patch are refused"), IntraPatchDuplicate.bSuccess);
+			TestEqual(TEXT("the intra-patch duplicate is INVALID_OPERATION"), IntraPatchDuplicate.ErrorCode, FString(CortexErrorCodes::InvalidOperation));
+			TestTrue(TEXT("the intra-patch duplicate names the pair"),
+				IntraPatchDuplicate.ErrorMessage.Contains(TEXT("another new node in this patch")));
+			TestEqual(TEXT("the refused intra-patch duplicate adds nothing"), EventGraph->Nodes.Num(), NodeCountBefore + 1);
 
 			// A bad delegate is refused at preview before any mutation.
 			TSharedPtr<FJsonObject> BadRequest = BuildPatch(

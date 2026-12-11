@@ -2136,6 +2136,8 @@ bool FCortexGraphPatchOps::Preflight(
 	TArray<FCortexPatchPlacementEdge> PlacementConnections;
 	TArray<FCortexPatchPlacementEdge> PlacementDisconnects;
 	TSet<FString> ClientIds;
+	/** Component/delegate pairs already planned in this request, so one patch cannot double-bind. */
+	TSet<FString> PlannedBoundEventBindings;
 	/** Owner of every derived GUID in this request, used to refuse intra-request collisions. */
 	TMap<FGuid, FString> DerivedGuidOwners;
 	/** Client ids whose deterministic node does not exist yet and must therefore be created. */
@@ -2426,6 +2428,21 @@ bool FCortexGraphPatchOps::Preflight(
 				OutError = DuplicateError;
 				return false;
 			}
+
+			// Planned nodes live only in the transient PlanningGraph, so the live-graph search above
+			// cannot see a second binding inside this same request. Refuse it here: a Blueprint may
+			// hold only one event per component/delegate pair.
+			const FString PlannedBinding = FString::Printf(TEXT("%s|%s"),
+				*NodeParams->GetStringField(TEXT("component_name")),
+				*NodeParams->GetStringField(TEXT("delegate_name")));
+			if (PlannedBoundEventBindings.Contains(PlannedBinding))
+			{
+				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+					FString::Printf(TEXT("client_id '%s' binds the same component/delegate pair as another new node in this patch (%s)"),
+						*ClientId, *PlannedBinding));
+				return false;
+			}
+			PlannedBoundEventBindings.Add(PlannedBinding);
 		}
 		if (!ExistingNode && !PlannedNode->CanPasteHere(CompatibilityGraph))
 		{
