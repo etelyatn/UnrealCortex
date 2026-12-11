@@ -18,6 +18,19 @@ public:
 	 */
 	static FCortexCommandResult RemoveVariable(const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult AddFunction(const TSharedPtr<FJsonObject>& Params);
+
+	/**
+	 * blueprint.add_function_override: create a function graph that overrides an overridable function
+	 * inherited from a parent class or implemented interface. The entry and result terminators take
+	 * the parent declaration's signature. Refuses a non-overridable/renamed declaration, a
+	 * macro-library Blueprint, a same-named graph (existing override or shadow), and an existing
+	 * event-node override. Does not run a full compile or save.
+	 * Params: asset_path, name.
+	 * Response: added, name, graph_name, override, parent_class, parent_function, is_interface,
+	 *           entry_pins, result_pins.
+	 */
+	static FCortexCommandResult AddFunctionOverride(const TSharedPtr<FJsonObject>& Params);
+
 	static FCortexCommandResult RemoveGraph(const TSharedPtr<FJsonObject>& Params);
 
 #if WITH_DEV_AUTOMATION_TESTS

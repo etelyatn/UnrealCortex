@@ -150,6 +150,11 @@ FCortexCommandResult FCortexBPCommandHandler::Execute(
 		return FCortexBPStructureOps::AddFunction(Params);
 	}
 
+	if (Command == TEXT("add_function_override"))
+	{
+		return FCortexBPStructureOps::AddFunctionOverride(Params);
+	}
+
 	if (Command == TEXT("remove_graph"))
 	{
 		return FCortexBPStructureOps::RemoveGraph(Params);
@@ -389,11 +394,14 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("remove_referencing_nodes"), TEXT("boolean"), TEXT("Remove the graph nodes that name the variable or dispatcher together with it (default false = refuse)"))
 		.Optional(TEXT("acknowledged_losses"), TEXT("array"), TEXT("Exactly the required_acknowledgment keys of a SaveGame variable (save_game:<variable>)"))
 		.StrictParams());
-	Commands.Add(FCortexCommandInfo{TEXT("add_function"), TEXT("Add a function to a Blueprint")}
+	Commands.Add(FCortexCommandInfo{TEXT("add_function"), TEXT("Add a user function to a Blueprint; refuses a name that is an overridable function inherited from a parent class or implemented interface (FUNCTION_EXISTS with declaring_class and suggested_command), because that name needs blueprint.add_function_override instead of a shadowing graph")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
 		.Required(TEXT("name"), TEXT("string"), TEXT("Function name"))
 		.Optional(TEXT("inputs"), TEXT("array"), TEXT("Input parameter definitions"))
 		.Optional(TEXT("outputs"), TEXT("array"), TEXT("Output parameter definitions")));
+	Commands.Add(FCortexCommandInfo{TEXT("add_function_override"), TEXT("Add an override function graph for an overridable function inherited from a parent class or implemented interface; the entry and result terminators take the parent declaration's signature (entry_pins/result_pins). Refuses a non-overridable or renamed declaration, a macro-library Blueprint, any same-named graph (a shadow graph must be removed with blueprint.remove_graph), and an existing event-node override. Does not run a full compile or save")}
+		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
+		.Required(TEXT("name"), TEXT("string"), TEXT("Overridable parent or interface function name")));
 	Commands.Add(FCortexCommandInfo{
 		TEXT("remove_graph"),
 		TEXT("Preview or remove graphs, custom events and overridden parent events with explicit compile/save lifecycle. Pass name for one target or names for a set: the preview lists every graph and returns one fingerprint and one validation hash over the whole set, and apply removes all of them or none (one transaction, one compile, fail-closed readback and rollback). Apply needs only expected_validation_hash (the dry run's validation_hash field), which already commits to the live fingerprint; expected_fingerprint is optional and is still checked when supplied. A missing hash is STALE_PRECONDITION. The set response lists removed_graphs, targets and deletions; the single-name response keeps removed, removed_nodes, target and deletion. A custom event or overridden event cannot be listed together with the graph that contains it.") }

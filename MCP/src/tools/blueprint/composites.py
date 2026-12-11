@@ -372,6 +372,9 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
             functions: Array of function specs with:
                 - name: Function name
                 (a function spec takes only name; is_pure and access are refused)
+                A name that overridable parent_class or an implemented interface declares is
+                refused here by blueprint.add_function; create the asset, then run
+                blueprint_cmd add_function_override to build the parent-signature function graph.
             graph_name: Target graph name (default: "EventGraph")
             nodes: Array of node specs with:
                 - name: Unique identifier for referencing in connections

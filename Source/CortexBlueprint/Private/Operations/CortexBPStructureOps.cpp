@@ -15,6 +15,7 @@
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "K2Node_CustomEvent.h"
+#include "K2Node_Event.h"
 #include "K2Node_Knot.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -74,6 +75,107 @@ namespace
 		const FProperty* Property = Cdo != nullptr ? FindFProperty<FProperty>(Cdo->GetClass(), Name) : nullptr;
 		return Property != nullptr
 			&& FBlueprintEditorUtils::PropertyValueFromString(Property, Text, reinterpret_cast<uint8*>(Cdo), Cdo);
+	}
+
+	/**
+	 * Resolve an overridable declaration from the Blueprint's implemented interfaces or its parent
+	 * class chain. Do not use GetOverrideFunctionClass here: it checks the Blueprint's own skeleton
+	 * first, and a compiled event override puts its function there, so the parent declaration would
+	 * be missed and add_function would create a shadow graph next to the event.
+	 */
+	UFunction* FindInheritedOverridableFunction(
+		UBlueprint* Blueprint,
+		const FName FunctionName,
+		UClass*& OutDeclaringClass)
+	{
+		OutDeclaringClass = nullptr;
+		UFunction* Function = FBlueprintEditorUtils::GetInterfaceFunction(Blueprint, FunctionName);
+		for (UClass* Class = Blueprint->ParentClass; Class != nullptr && Function == nullptr; Class = Class->GetSuperClass())
+		{
+			Function = Class->FindFunctionByName(FunctionName);
+		}
+		if (Function != nullptr)
+		{
+			OutDeclaringClass = Function->GetOuterUClass();
+		}
+		return Function;
+	}
+
+	/** True when the graph's function entry is bound to an external declaration (an override or an
+	 * interface function graph), false for a user function (the shadow shape the old add_function
+	 * route produced). The entry's parent is the authoritative declaring class on first creation; do
+	 * not re-resolve by name here, because once the override exists the Blueprint's own skeleton class
+	 * declares the function too.
+	 */
+	bool IsOverrideFunctionGraph(const UEdGraph* Graph, const FName FunctionName, const UBlueprint* Blueprint)
+	{
+		if (Graph == nullptr || Blueprint == nullptr)
+		{
+			return false;
+		}
+		for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (const UK2Node_FunctionEntry* Entry = Cast<UK2Node_FunctionEntry>(Node))
+			{
+				const UClass* EntryParent = Entry->FunctionReference.GetMemberParentClass();
+				return Entry->FunctionReference.GetMemberName() == FunctionName
+					&& EntryParent != nullptr
+					&& EntryParent != Blueprint->SkeletonGeneratedClass
+					&& EntryParent != Blueprint->GeneratedClass;
+			}
+		}
+		return false;
+	}
+
+	/** The entry node and result node of a function graph, in that order. */
+	void FindFunctionTerminators(
+		const UEdGraph* Graph,
+		UK2Node_FunctionEntry*& OutEntry,
+		UK2Node_FunctionResult*& OutResult)
+	{
+		OutEntry = nullptr;
+		OutResult = nullptr;
+		if (Graph == nullptr)
+		{
+			return;
+		}
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (OutEntry == nullptr)
+			{
+				OutEntry = Cast<UK2Node_FunctionEntry>(Node);
+			}
+			if (OutResult == nullptr)
+			{
+				OutResult = Cast<UK2Node_FunctionResult>(Node);
+			}
+		}
+	}
+
+	/** Signature pins of an override terminator: exec, self and hidden pins are not part of the parent declaration. */
+	TArray<TSharedPtr<FJsonValue>> SignaturePinsToJson(
+		const TArray<UEdGraphPin*>& Pins,
+		const TCHAR* Direction)
+	{
+		TArray<TSharedPtr<FJsonValue>> Array;
+		for (UEdGraphPin* Pin : Pins)
+		{
+			if (Pin == nullptr || Pin->bHidden)
+			{
+				continue;
+			}
+			if (Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec
+				|| Pin->PinName == UEdGraphSchema_K2::PN_Self)
+			{
+				continue;
+			}
+			TSharedPtr<FJsonObject> PinObj = MakeShared<FJsonObject>();
+			PinObj->SetStringField(TEXT("name"), Pin->PinName.ToString());
+			PinObj->SetStringField(TEXT("type"), FriendlyTypeName(Pin->PinType));
+			PinObj->SetStringField(TEXT("direction"), Direction);
+			Array.Add(MakeShared<FJsonValueObject>(PinObj));
+		}
+		return Array;
 	}
 }
 
@@ -547,6 +649,33 @@ FCortexCommandResult FCortexBPStructureOps::AddFunction(const TSharedPtr<FJsonOb
 		}
 	}
 
+	// A user-defined function with the name of an inherited overridable function is a shadow: it has
+	// no parent signature and cannot be implemented as the override the caller asked for. Refuse it
+	// before creating anything and point at the override route. This also covers interface functions
+	// (which live in ImplementedInterfaces[].Graphs, not FunctionGraphs). AllowFunctionOverride is
+	// deliberately not consulted here: a restrictive AnimBlueprint must still not get a shadow graph.
+	{
+		UClass* DeclaringClass = nullptr;
+		UFunction* InheritedFunction = FindInheritedOverridableFunction(
+			Blueprint, FName(*FuncName), DeclaringClass);
+		if (DeclaringClass != nullptr
+			&& InheritedFunction != nullptr
+			&& DeclaringClass != Blueprint->SkeletonGeneratedClass
+			&& UEdGraphSchema_K2::CanKismetOverrideFunction(InheritedFunction))
+		{
+			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+			Details->SetStringField(TEXT("function"), FuncName);
+			Details->SetStringField(TEXT("declaring_class"), DeclaringClass->GetPathName());
+			Details->SetStringField(TEXT("suggested_command"), TEXT("blueprint.add_function_override"));
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::FunctionExists,
+				FString::Printf(
+					TEXT("Function '%s' is an overridable function inherited from '%s'; blueprint.add_function would create a shadowing function graph without the parent signature. Use blueprint.add_function_override with the same name."),
+					*FuncName, *DeclaringClass->GetPathName()),
+				Details);
+		}
+	}
+
 	// Parse optional inputs/outputs arrays
 	const TArray<TSharedPtr<FJsonValue>>* InputsArray = nullptr;
 	Params->TryGetArrayField(TEXT("inputs"), InputsArray);
@@ -700,6 +829,228 @@ FCortexCommandResult FCortexBPStructureOps::AddFunction(const TSharedPtr<FJsonOb
 	Data->SetArrayField(TEXT("outputs"), ResponseOutputs);
 
 	UE_LOG(LogCortexBlueprint, Log, TEXT("Added function '%s' to %s"), *FuncName, *AssetPath);
+
+	return FCortexCommandRouter::Success(Data);
+}
+
+FCortexCommandResult FCortexBPStructureOps::AddFunctionOverride(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	FString FuncName;
+
+	if (!Params.IsValid()
+		|| !Params->TryGetStringField(TEXT("asset_path"), AssetPath)
+		|| !Params->TryGetStringField(TEXT("name"), FuncName))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			TEXT("Missing required params: asset_path, name")
+		);
+	}
+	if (FuncName.IsEmpty())
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			TEXT("Function name must not be empty")
+		);
+	}
+
+	FString ValidationError;
+	if (!FCortexBPAssetOps::ValidateWritableBlueprintAssetPath(AssetPath, ValidationError))
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, ValidationError);
+	}
+
+	FString LoadError;
+	UBlueprint* Blueprint = FCortexBPAssetOps::LoadBlueprint(AssetPath, LoadError);
+	if (Blueprint == nullptr)
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::BlueprintNotFound, LoadError);
+	}
+
+	if (Blueprint->BlueprintType == BPTYPE_MacroLibrary)
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			TEXT("A Macro Library cannot contain function graphs")
+		);
+	}
+	if (Blueprint->SkeletonGeneratedClass == nullptr)
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			TEXT("The Blueprint has no skeleton class; compile it before adding a function override")
+		);
+	}
+
+	// Engine parity: conformance is what attaches Blueprint-interface function graphs to
+	// ImplementedInterfaces[].Graphs, so resolution and the duplicate check see the interface form.
+	FBlueprintEditorUtils::ConformImplementedInterfaces(Blueprint);
+
+	const FName FunctionName(*FuncName);
+
+	// Conflict checks come first. Once an override exists the Blueprint's skeleton class declares the
+	// function too, so resolving by name would return the Blueprint's own function instead of the
+	// parent declaration. The graph's entry reference and the event node carry the declaration class.
+
+	// Any graph with the name is a conflict: a proper override, an interface function graph, or the
+	// shadowing function graph the old add_function route produced. Never create a second one.
+	TArray<UEdGraph*> AllGraphs;
+	Blueprint->GetAllGraphs(AllGraphs);
+	for (UEdGraph* Graph : AllGraphs)
+	{
+		if (Graph == nullptr || Graph->GetFName() != FunctionName)
+		{
+			continue;
+		}
+		const bool bExistingOverride = IsOverrideFunctionGraph(Graph, FunctionName, Blueprint);
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		Details->SetStringField(TEXT("function"), FuncName);
+		Details->SetStringField(TEXT("existing_graph"), Graph->GetName());
+		Details->SetBoolField(TEXT("override"), bExistingOverride);
+		if (bExistingOverride)
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::FunctionExists,
+				FString::Printf(TEXT("Function '%s' already has an override function graph"), *FuncName),
+				Details);
+		}
+		Details->SetStringField(TEXT("suggested_command"), TEXT("blueprint.remove_graph"));
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::FunctionExists,
+			FString::Printf(
+				TEXT("A non-override graph named '%s' already exists (it has no parent signature); remove it with blueprint.remove_graph before adding the override"),
+				*FuncName),
+			Details);
+	}
+
+	// Event and function-graph forms are mutually exclusive; an inherited event override carries its
+	// declaration class on the event reference.
+	TArray<UK2Node_Event*> AllEvents;
+	FBlueprintEditorUtils::GetAllNodesOfClass<UK2Node_Event>(Blueprint, AllEvents);
+	for (UK2Node_Event* ExistingEvent : AllEvents)
+	{
+		if (ExistingEvent == nullptr
+			|| !ExistingEvent->bOverrideFunction
+			|| ExistingEvent->EventReference.GetMemberName() != FunctionName)
+		{
+			continue;
+		}
+		const UClass* EventParent = ExistingEvent->EventReference.GetMemberParentClass();
+		if (EventParent == nullptr
+			|| EventParent == Blueprint->SkeletonGeneratedClass
+			|| EventParent == Blueprint->GeneratedClass)
+		{
+			continue;
+		}
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		Details->SetStringField(TEXT("function"), FuncName);
+		Details->SetStringField(TEXT("existing_graph"),
+			ExistingEvent->GetGraph() != nullptr ? ExistingEvent->GetGraph()->GetName() : FString());
+		Details->SetBoolField(TEXT("override"), true);
+		Details->SetStringField(TEXT("form"), TEXT("event"));
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::FunctionExists,
+			FString::Printf(
+				TEXT("Function '%s' is already overridden as an event node; remove the event node before adding a function override"),
+				*FuncName),
+			Details);
+	}
+
+	UFunction* OverrideFunction = nullptr;
+	UClass* DeclaringClass = FBlueprintEditorUtils::GetOverrideFunctionClass(
+		Blueprint, FunctionName, &OverrideFunction);
+
+	if (DeclaringClass == nullptr
+		|| OverrideFunction == nullptr
+		|| DeclaringClass == Blueprint->SkeletonGeneratedClass
+		|| !UEdGraphSchema_K2::CanKismetOverrideFunction(OverrideFunction)
+		|| !Blueprint->AllowFunctionOverride(OverrideFunction))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			FString::Printf(
+				TEXT("Function '%s' is not an overridable function declared by a parent class or implemented interface of this Blueprint"),
+				*FuncName)
+		);
+	}
+
+	if (OverrideFunction->GetFName() != FunctionName)
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			FString::Printf(
+				TEXT("Function '%s' resolves to '%s'; call again with the current declaration name"),
+				*FuncName, *OverrideFunction->GetName())
+		);
+	}
+
+	FScopedTransaction Transaction(FText::FromString(
+		FString::Printf(TEXT("Cortex:Add Function Override %s"), *FuncName)
+	));
+
+	// Engine parity: the primitive calls Modify() on the Blueprint and the new graph so the change is
+	// undoable. FScopedTransaction alone does not record either object.
+	Blueprint->Modify();
+	UEdGraph* NewGraph = FBlueprintEditorUtils::CreateNewGraph(
+		Blueprint,
+		FunctionName,
+		UEdGraph::StaticClass(),
+		UEdGraphSchema_K2::StaticClass()
+	);
+	if (NewGraph == nullptr)
+	{
+		Transaction.Cancel();
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::VerificationFailed,
+			TEXT("Could not create the override function graph")
+		);
+	}
+
+	// Passing the declaring class as SignatureFromObject is what makes the terminators inherit the
+	// parent signature (entry pins, result node, and a call-parent node where the parent is callable).
+	FBlueprintEditorUtils::AddFunctionGraph<UClass>(Blueprint, NewGraph, /*bIsUserCreated=*/false, DeclaringClass);
+	NewGraph->Modify();
+
+	UK2Node_FunctionEntry* EntryNode = nullptr;
+	UK2Node_FunctionResult* ResultNode = nullptr;
+	FindFunctionTerminators(NewGraph, EntryNode, ResultNode);
+
+	const bool bNeedsResult = UEdGraphSchema_K2::HasFunctionAnyOutputParameter(OverrideFunction);
+	const bool bEntryValid = EntryNode != nullptr
+		&& EntryNode->FunctionReference.GetMemberName() == FunctionName
+		&& EntryNode->FunctionReference.GetMemberParentClass() == DeclaringClass;
+	if (!bEntryValid || (bNeedsResult && ResultNode == nullptr))
+	{
+		// Cancel() only discards the transaction buffer; it does not restore the Blueprint. Remove the
+		// graph, then run the structural update once so the skeleton drops the function too.
+		FBlueprintEditorUtils::RemoveGraph(Blueprint, NewGraph, EGraphRemoveFlags::MarkTransient);
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+		Transaction.Cancel();
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::VerificationFailed,
+			FString::Printf(
+				TEXT("The override graph for '%s' was created without the expected parent signature readback"),
+				*FuncName)
+		);
+	}
+
+	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+	Data->SetBoolField(TEXT("added"), true);
+	Data->SetStringField(TEXT("name"), FuncName);
+	Data->SetStringField(TEXT("graph_name"), NewGraph->GetName());
+	Data->SetBoolField(TEXT("override"), true);
+	Data->SetStringField(TEXT("parent_class"), DeclaringClass->GetPathName());
+	Data->SetStringField(TEXT("parent_function"), OverrideFunction->GetName());
+	Data->SetBoolField(TEXT("is_interface"), DeclaringClass->HasAnyClassFlags(CLASS_Interface));
+	Data->SetArrayField(TEXT("entry_pins"), SignaturePinsToJson(EntryNode->Pins, TEXT("input")));
+
+	const TArray<UEdGraphPin*> NoResultPins;
+	Data->SetArrayField(TEXT("result_pins"),
+		SignaturePinsToJson(ResultNode != nullptr ? ResultNode->Pins : NoResultPins, TEXT("output")));
+
+	UE_LOG(LogCortexBlueprint, Log, TEXT("Added function override '%s' from %s to %s"),
+		*FuncName, *DeclaringClass->GetPathName(), *AssetPath);
 
 	return FCortexCommandRouter::Success(Data);
 }
