@@ -580,8 +580,9 @@ class TestProjectValidation:
         )
         conn._socket = mock_socket
 
-        with pytest.raises(ConnectionError, match="Ripper.*CortexSandbox"):
+        with pytest.raises(ConnectionError, match="Ripper.*CortexSandbox") as excinfo:
             conn._validate_project()
+        assert "Another editor is listening on this port" in str(excinfo.value)
         assert conn._socket is None  # disconnected
 
     def test_validate_project_no_warning_on_match(self):
@@ -653,8 +654,9 @@ class TestProjectValidation:
             b'"project_path":"C:/Root/CortexSandboxMirror/CortexSandbox.uproject"}}\n'
         )
 
-        with pytest.raises(ConnectionError, match="CortexSandboxMirror"):
+        with pytest.raises(ConnectionError, match="CortexSandboxMirror") as excinfo:
             conn._validate_project()
+        assert "Another Unreal Editor instance" in str(excinfo.value)
         assert conn._socket is None
 
     def test_validate_project_accepts_same_path_in_other_spelling(self):
@@ -889,6 +891,75 @@ class TestNoEditorFallback:
         """Passing port= explicitly should skip discovery entirely."""
         conn = UEConnection(port=9999)
         assert conn.port == 9999
+
+
+class TestTargetResolution:
+    """A recorded drop re-resolves the target instead of dialling a port that may now be foreign."""
+
+    def test_connect_refuses_instead_of_dialling_a_rejected_stale_port(self, monkeypatch):
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project_path", lambda: "")
+        monkeypatch.setattr("cortex_mcp.tcp_client._discover_port", lambda: (8742, 100, "", "Game"))
+        conn = UEConnection()
+        conn._needs_rediscovery = True
+        monkeypatch.setattr("cortex_mcp.tcp_client._discover_port", lambda: None)
+        sock_cls = MagicMock()
+        monkeypatch.setattr("cortex_mcp.tcp_client.socket.socket", sock_cls)
+
+        with pytest.raises(ConnectionError, match="No running Unreal Editor found") as excinfo:
+            conn.connect()
+
+        sock_cls.assert_not_called()
+        assert conn.port == 8742  # kept for diagnostics
+        assert conn._needs_rediscovery is True
+        assert "CORTEX_PROJECT_DIR" in str(excinfo.value)
+        assert "may still be starting" in str(excinfo.value)
+
+    def test_drop_target_forgets_the_shut_down_editor_and_its_pin(self, monkeypatch):
+        monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+        monkeypatch.setattr(
+            "cortex_mcp.tcp_client._get_expected_project_path", lambda: "C:/Game/Game.uproject"
+        )
+        conn = UEConnection(port=8742)
+        conn._pid = 1234
+        conn._project_path = "C:/Game/Game.uproject"
+        generation = conn._target_generation
+
+        conn.drop_target()
+
+        assert conn.connected is False
+        assert conn.port == 8742  # kept as a diagnostic
+        assert conn._pid is None
+        assert conn._project_path is None
+        assert conn._explicit_port is False  # the pin named the editor this call shut down
+        assert conn._needs_rediscovery is True
+        assert conn._target_generation == generation + 1
+        assert conn._expected_project == "Game"
+        assert conn._expected_project_path == "C:/Game/Game.uproject"
+
+    def test_drop_target_connect_follows_the_relaunched_editor(self, monkeypatch):
+        server = _LoopbackEditorStub("Game")
+        conn = None
+        try:
+            monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project", lambda: "Game")
+            monkeypatch.setattr("cortex_mcp.tcp_client._get_expected_project_path", lambda: "")
+            monkeypatch.setattr("cortex_mcp.tcp_client._discover_port", lambda: (8742, 100, "", "Game"))
+            conn = UEConnection()
+            monkeypatch.setattr(
+                "cortex_mcp.tcp_client._discover_port", lambda: (server.port, 200, "", "Game")
+            )
+
+            conn.drop_target()
+            conn.connect()
+
+            assert conn.port == server.port
+            assert conn._pid == 200
+            assert conn.connected is True
+            assert "get_status" in server.commands_received
+        finally:
+            if conn is not None:
+                conn.disconnect()
+            server.stop()
 
 
 class TestFragmentedResponseReassembly:
