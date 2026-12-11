@@ -206,7 +206,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
 )
 
-/** #363: an item that names both target and its alias is ambiguous and refused. */
+/** #363: a dual target+alias item is refused when the values differ and accepted when equal; an empty target falls through to the alias. */
 bool FCortexIssue363BatchItemConflictTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
