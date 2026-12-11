@@ -208,12 +208,7 @@ FCortexCommandResult FCortexCoreCommandHandler::BuildOperationSchema(
 	TArray<TSharedPtr<FJsonValue>> ParamArray;
 	for (const FCortexParamInfo& ParamInfo : CommandInfo->Params)
 	{
-		TSharedPtr<FJsonObject> ParamObj = MakeShared<FJsonObject>();
-		ParamObj->SetStringField(TEXT("name"), ParamInfo.Name);
-		ParamObj->SetStringField(TEXT("type"), ParamInfo.Type);
-		ParamObj->SetBoolField(TEXT("required"), ParamInfo.bRequired);
-		ParamObj->SetStringField(TEXT("description"), ParamInfo.Description);
-		ParamArray.Add(MakeShared<FJsonValueObject>(ParamObj));
+		ParamArray.Add(MakeShared<FJsonValueObject>(CommandInfo->BuildParamJson(ParamInfo)));
 	}
 	Data->SetArrayField(TEXT("params"), ParamArray);
 	return FCortexCommandRouter::Success(Data);
@@ -421,9 +416,15 @@ TArray<FCortexCommandInfo> FCortexCoreCommandHandler::GetSupportedCommands() con
 			.Optional(TEXT("operation"), TEXT("string"), TEXT("Dotted domain.command name, e.g. blueprint.search (single lookup; exclusive with domain, command and operations)"))
 			.Optional(TEXT("operations"), TEXT("array"), TEXT("Batch form: [{domain, command} or {operation}, ...] (max 200); exclusive with domain/command/operation, per-entry errors returned inline")),
 		FCortexCommandInfo{ TEXT("save_asset"), TEXT("Save asset(s) to disk") }
-			.OptionalBatchItems(TEXT("Batch items with target, force, dry_run, expected_fingerprint"))
+			.OptionalBatchItems(
+				TEXT("Batch items with target, force, dry_run, expected_fingerprint"),
+				TEXT("asset_path"),
+				{
+					{TEXT("force"), TEXT("boolean"), false, TEXT("Save even when the asset is not dirty")},
+					{TEXT("dry_run"), TEXT("boolean"), false, TEXT("Preview which assets would be saved")}
+				})
 			.OptionalExpectedFingerprint()
-			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path, paths, or glob to save"))
+			.Optional(TEXT("asset_path"), TEXT("string"), TEXT("Asset path, paths, or glob to save; required unless items is used"))
 			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Save even when the asset is not dirty"))
 			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Preview which assets would be saved")),
 		FCortexCommandInfo{ TEXT("open_asset"), TEXT("Open asset editor tab(s)") }
