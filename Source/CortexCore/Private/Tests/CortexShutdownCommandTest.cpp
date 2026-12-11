@@ -89,12 +89,13 @@ bool FCortexShutdownRefusesDirtyTest::RunTest(const FString& Parameters)
 	FCortexCoreModule& CoreModule = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"));
 	FCortexCommandRouter& Router = CoreModule.GetCommandRouter();
 
-	// Default force is false. A refusal arms no exit: a second call is refused the same way instead of
-	// reporting "Shutdown already in progress", and the editor keeps running to finish this test.
+	// Default force is false. A refusal arms no exit: the guard stays disarmed and the editor keeps
+	// running to finish this test, so a repeated call is refused the same way.
 	for (int32 Attempt = 0; Attempt < 2; ++Attempt)
 	{
 		const FCortexCommandResult Result = Router.Execute(TEXT("core.shutdown"), MakeShared<FJsonObject>());
 		TestFalse(TEXT("shutdown with dirty packages and no force is refused"), Result.bSuccess);
+		TestFalse(TEXT("a refusal arms no exit"), FCortexShutdownOps::IsExitArmed());
 		TestEqual(TEXT("refusal code"), Result.ErrorCode, CortexErrorCodes::UnsavedChanges);
 		if (!Result.ErrorDetails.IsValid())
 		{
@@ -145,9 +146,6 @@ bool FCortexShutdownExitRecheckTest::RunTest(const FString& Parameters)
 	}
 	Package->SetDirtyFlag(true);
 
-	FCortexCoreModule& CoreModule = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"));
-	FCortexCommandRouter& Router = CoreModule.GetCommandRouter();
-
 	TestTrue(TEXT("exit guard arms"), FCortexShutdownOps::TryArmExit());
 
 	bool bAnswered = false;
@@ -191,10 +189,6 @@ bool FCortexShutdownExitRecheckTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("the answer leaves the dirty flag untouched"), Package->IsDirty());
 	TestFalse(TEXT("the refusal disarms the exit guard"), FCortexShutdownOps::IsExitArmed());
-
-	// The guard is free again: a later request is refused for the unsaved packages, not "Shutdown already in progress".
-	const FCortexCommandResult Retry = Router.Execute(TEXT("core.shutdown"), MakeShared<FJsonObject>());
-	TestEqual(TEXT("retry refusal code"), Retry.ErrorCode, CortexErrorCodes::UnsavedChanges);
 
 	Package->SetDirtyFlag(false);
 	Package->MarkAsGarbage();

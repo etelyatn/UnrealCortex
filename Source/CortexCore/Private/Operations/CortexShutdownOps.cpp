@@ -1,6 +1,7 @@
 #include "Operations/CortexShutdownOps.h"
 
 #include "CortexCommandRouter.h"
+#include "Dom/JsonObject.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 
@@ -9,7 +10,7 @@ namespace
 /** One exit may be pending: core.shutdown arms it, the exit tick consumes it or a refusal drops it. */
 bool bExitArmed = false;
 
-FCortexCommandResult PrepareExit(const bool bForce)
+FCortexCommandResult PrepareExit(bool bForce)
 {
 	const TArray<FCortexDirtyPackageEntry> DirtyPackages = FCortexDirtyPackageOps::CollectDirtyPackages();
 	if (!bForce && DirtyPackages.Num() > 0)
@@ -73,7 +74,7 @@ bool FCortexShutdownOps::IsExitArmed()
 	return bExitArmed;
 }
 
-bool FCortexShutdownOps::RunExitTick(const bool bForce, const FDeferredResponseCallback& DeferredCallback)
+bool FCortexShutdownOps::RunExitTick(bool bForce, const FDeferredResponseCallback& DeferredCallback)
 {
 	const FCortexCommandResult Result = PrepareExit(bForce);
 	if (DeferredCallback)
