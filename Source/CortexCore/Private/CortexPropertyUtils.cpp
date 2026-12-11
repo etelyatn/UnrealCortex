@@ -3,9 +3,15 @@
 
 namespace
 {
+	enum class EPathGrammar : uint8
+	{
+		Legacy,
+		Extended,
+	};
+
 	ECortexPropertyPathStatus ParseSegment(
 		const FString& Segment,
-		bool bAllowArrayIndices,
+		EPathGrammar Grammar,
 		FString& OutName,
 		int32& OutIndex)
 	{
@@ -19,7 +25,7 @@ namespace
 		}
 
 		// The legacy grammar treats brackets as part of an unknown name, never as an index.
-		if (!bAllowArrayIndices)
+		if (Grammar == EPathGrammar::Legacy)
 		{
 			return ECortexPropertyPathStatus::NotFound;
 		}
@@ -39,19 +45,28 @@ namespace
 		}
 
 		const FString IndexText = Segment.Mid(OpenBracket + 1, CloseBracket - OpenBracket - 1);
-		if (!IndexText.IsNumeric() || IndexText.StartsWith(TEXT("-")))
+		bool bDigitsOnly = !IndexText.IsEmpty();
+		for (const TCHAR Character : IndexText)
+		{
+			if (!FChar::IsDigit(Character))
+			{
+				bDigitsOnly = false;
+				break;
+			}
+		}
+		if (!bDigitsOnly)
 		{
 			return ECortexPropertyPathStatus::Malformed;
 		}
 
 		OutIndex = FCString::Atoi(*IndexText);
-		return OutIndex >= 0 ? ECortexPropertyPathStatus::Ok : ECortexPropertyPathStatus::Malformed;
+		return ECortexPropertyPathStatus::Ok;
 	}
 
 	ECortexPropertyPathStatus ResolvePath(
 		UObject* Object,
 		const FString& PropertyPath,
-		bool bAllowArrayIndices,
+		EPathGrammar Grammar,
 		FCortexResolvedPropertyPath& Out)
 	{
 		Out = FCortexResolvedPropertyPath();
@@ -62,7 +77,7 @@ namespace
 		}
 
 		TArray<FString> Segments;
-		PropertyPath.ParseIntoArray(Segments, TEXT("."), /*InCullEmpty=*/false);
+		PropertyPath.ParseIntoArray(Segments, TEXT("."), /*InCullEmpty=*/Grammar == EPathGrammar::Legacy);
 		if (Segments.Num() == 0)
 		{
 			return ECortexPropertyPathStatus::Malformed;
@@ -77,7 +92,7 @@ namespace
 			FString PropertyName;
 			int32 ArrayIndex = INDEX_NONE;
 			const ECortexPropertyPathStatus ParseStatus = ParseSegment(
-				Segments[SegmentIndex], bAllowArrayIndices, PropertyName, ArrayIndex);
+				Segments[SegmentIndex], Grammar, PropertyName, ArrayIndex);
 			if (ParseStatus != ECortexPropertyPathStatus::Ok)
 			{
 				return ParseStatus;
@@ -89,10 +104,6 @@ namespace
 				return ECortexPropertyPathStatus::NotFound;
 			}
 
-			if (SegmentIndex == 0)
-			{
-				Out.RootProperty = Property;
-			}
 			Out.Chain.Add(Property);
 
 			void* ValuePtr = Property->ContainerPtrToValuePtr<void>(CurrentContainer);
@@ -163,7 +174,7 @@ bool FCortexPropertyUtils::ResolvePropertyPath(
 	void*& OutValuePtr)
 {
 	FCortexResolvedPropertyPath Resolved;
-	const ECortexPropertyPathStatus Status = ResolvePath(Object, PropertyPath, false, Resolved);
+	const ECortexPropertyPathStatus Status = ResolvePath(Object, PropertyPath, EPathGrammar::Legacy, Resolved);
 	if (Status != ECortexPropertyPathStatus::Ok)
 	{
 		return false;
@@ -179,5 +190,5 @@ ECortexPropertyPathStatus FCortexPropertyUtils::ResolvePropertyPathExtended(
 	const FString& PropertyPath,
 	FCortexResolvedPropertyPath& Out)
 {
-	return ResolvePath(Object, PropertyPath, true, Out);
+	return ResolvePath(Object, PropertyPath, EPathGrammar::Extended, Out);
 }

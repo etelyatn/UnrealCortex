@@ -23,10 +23,26 @@ struct CORTEXCORE_API FCortexResolvedPropertyPath
 	FProperty* Property = nullptr;
 	void* ValuePtr = nullptr;
 	UObject* OwnerObject = nullptr;
-	/** First property of the path; the container property for an indexed root. */
-	FProperty* RootProperty = nullptr;
 	/** Root-to-leaf property chain (array property then its inner property for indexed paths). */
 	TArray<FProperty*> Chain;
+
+	/** First chained property that belongs to OwnerObject's class; the property a change event reports. */
+	FProperty* GetOwnerRootProperty() const
+	{
+		UClass* OwnerClass = OwnerObject != nullptr ? OwnerObject->GetClass() : nullptr;
+		if (OwnerClass != nullptr)
+		{
+			for (FProperty* Candidate : Chain)
+			{
+				UClass* CandidateOwnerClass = Cast<UClass>(Candidate->GetOwnerStruct());
+				if (CandidateOwnerClass != nullptr && OwnerClass->IsChildOf(CandidateOwnerClass))
+				{
+					return Candidate;
+				}
+			}
+		}
+		return Property;
+	}
 };
 
 /**
@@ -52,7 +68,7 @@ public:
 	/**
 	 * Resolve a path that may also index arrays (`Name[2].Field`).
 	 * Returns a status that separates malformed syntax from a missing name/index and reports the
-	 * leaf property, its value, the owning UObject after object hops, the root property and the chain.
+	 * leaf property, its value, the owning UObject after object hops and the property chain.
 	 */
 	static ECortexPropertyPathStatus ResolvePropertyPathExtended(
 		UObject* Object,

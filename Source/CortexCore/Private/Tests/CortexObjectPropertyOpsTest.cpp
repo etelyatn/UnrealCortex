@@ -55,6 +55,25 @@ namespace
 		return Asset;
 	}
 
+
+	struct FScopedTestAsset
+	{
+		UCortexObjectTestDataAsset* Asset = nullptr;
+		UPackage* Package = nullptr;
+
+		~FScopedTestAsset()
+		{
+			if (Asset != nullptr)
+			{
+				Asset->MarkAsGarbage();
+			}
+			if (Package != nullptr)
+			{
+				Package->MarkAsGarbage();
+			}
+		}
+	};
+
 	TSharedPtr<FJsonObject> MakeSetParams(
 		const UObject* Object,
 		const FString& PropertyPath,
@@ -191,6 +210,7 @@ bool FCortexObjectDescribeLimitsTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("DescribeLimits"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 
 	TSharedPtr<FJsonObject> LimitParams = MakeShared<FJsonObject>();
@@ -274,6 +294,7 @@ bool FCortexObjectSetScalarTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("SetScalar"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 
 	const FCortexCommandResult Result = ExecuteObjectCommand(
@@ -322,6 +343,7 @@ bool FCortexObjectSetStructTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("SetStruct"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 
 	const FCortexCommandResult MemberResult = ExecuteObjectCommand(
@@ -362,6 +384,7 @@ bool FCortexObjectSetEnumTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("SetEnum"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 
 	const FCortexCommandResult Result = ExecuteObjectCommand(
@@ -388,6 +411,7 @@ bool FCortexObjectSetObjectRefTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("SetObjectRef"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	UCortexObjectTestDataAsset* Target = NewObject<UCortexObjectTestDataAsset>(
 		Package, TEXT("CortexObjectRefTarget"), RF_Transactional);
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
@@ -416,6 +440,7 @@ bool FCortexObjectSetArrayElementTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("SetArrayElement"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 
 	const FCortexCommandResult Result = ExecuteObjectCommand(
@@ -562,6 +587,7 @@ bool FCortexObjectSetDryRunTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("SetDryRun"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 
 	TSharedPtr<FJsonObject> Params = MakeSetParams(
@@ -613,6 +639,7 @@ bool FCortexObjectSetUndoTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("SetUndo"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 
 	const FCortexCommandResult Result = ExecuteObjectCommand(
@@ -640,6 +667,7 @@ bool FCortexObjectSetRefusalTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("SetRefusal"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 
 	const FCortexCommandResult Refused = ExecuteObjectCommand(
@@ -693,6 +721,7 @@ bool FCortexObjectErrorsTest::RunTest(const FString& Parameters)
 
 	UPackage* Package = nullptr;
 	UCortexObjectTestDataAsset* Asset = CreateTestDataAsset(TEXT("Errors"), Package);
+	FScopedTestAsset Cleanup{Asset, Package};
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 
 	TSharedPtr<FJsonObject> MissingObjectParams = MakeShared<FJsonObject>();

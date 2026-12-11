@@ -72,8 +72,8 @@ bool FCortexPropertyUtilsArrayPathTest::RunTest(const FString& Parameters)
 	FProperty* ExpectedProperty = FCortexObjectTestNested::StaticStruct()->FindPropertyByName(TEXT("Number"));
 	TestEqual(TEXT("Resolved leaf is the struct member"), Resolved.Property, ExpectedProperty);
 	TestEqual(TEXT("Resolved owner is the root object"), Resolved.OwnerObject, static_cast<UObject*>(Asset));
-	TestEqual(TEXT("Resolved root property is the array"),
-		Resolved.RootProperty, Asset->GetClass()->FindPropertyByName(TEXT("NestedArray")));
+	TestEqual(TEXT("Resolved owner root property is the array"),
+		Resolved.GetOwnerRootProperty(), Asset->GetClass()->FindPropertyByName(TEXT("NestedArray")));
 	if (Resolved.ValuePtr != nullptr)
 	{
 		TestEqual(TEXT("Resolved value points at the array element"), *static_cast<int32*>(Resolved.ValuePtr), 9);
@@ -96,5 +96,7 @@ bool FCortexPropertyUtilsArrayPathTest::RunTest(const FString& Parameters)
 		FCortexPropertyUtils::ResolvePropertyPath(Asset, TEXT("Nested.Number"), OutProperty, OutValuePtr));
 	TestEqual(TEXT("Legacy resolver value"), *static_cast<int32*>(OutValuePtr), 0);
 
+	Asset->MarkAsGarbage();
+	Package->MarkAsGarbage();
 	return true;
 }

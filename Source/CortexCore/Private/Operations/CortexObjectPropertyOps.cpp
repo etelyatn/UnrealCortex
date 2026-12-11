@@ -1,7 +1,6 @@
 #include "Operations/CortexObjectPropertyOps.h"
 
 #include "CortexCommandRouter.h"
-#include "CortexCoreModule.h"
 #include "CortexPropertyUtils.h"
 #include "CortexSerializer.h"
 #include "Dom/JsonValue.h"
@@ -135,23 +134,6 @@ namespace
 	}
 
 
-	FProperty* FindOwnerRootProperty(const FCortexResolvedPropertyPath& Resolved)
-	{
-		UClass* OwnerClass = Resolved.OwnerObject != nullptr ? Resolved.OwnerObject->GetClass() : nullptr;
-		if (OwnerClass != nullptr)
-		{
-			for (FProperty* Candidate : Resolved.Chain)
-			{
-				UClass* CandidateOwnerClass = Cast<UClass>(Candidate->GetOwnerStruct());
-				if (CandidateOwnerClass != nullptr && OwnerClass->IsChildOf(CandidateOwnerClass))
-				{
-					return Candidate;
-				}
-			}
-		}
-		return Resolved.Property;
-	}
-
 	FString BuildWriteBlockReason(const FProperty* Property)
 	{
 		TArray<FString> Reasons;
@@ -234,113 +216,177 @@ namespace
 		return Details;
 	}
 
-	struct FDescribeBudget
+
+	bool ResolveTarget(
+		const TSharedPtr<FJsonObject>& Params,
+		UObject*& OutObject,
+		FCortexResolvedPropertyPath& OutPath,
+		FCortexCommandResult& OutError)
 	{
+		FString RawObjectPath;
+		FString PropertyPath;
+		if (!Params.IsValid()
+			|| !Params->TryGetStringField(TEXT("object_path"), RawObjectPath)
+			|| RawObjectPath.TrimStartAndEnd().IsEmpty())
+		{
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField, TEXT("Missing required param: object_path"));
+			return false;
+		}
+		if (!Params->TryGetStringField(TEXT("property_path"), PropertyPath) || PropertyPath.IsEmpty())
+		{
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField, TEXT("Missing required param: property_path"));
+			return false;
+		}
+
+		FString ResolveError;
+		OutObject = ResolveObjectPath(RawObjectPath, ResolveError);
+		if (OutObject == nullptr)
+		{
+			OutError = FCortexCommandRouter::Error(CortexErrorCodes::ObjectNotFound, ResolveError);
+			return false;
+		}
+
+		const ECortexPropertyPathStatus Status =
+			FCortexPropertyUtils::ResolvePropertyPathExtended(OutObject, PropertyPath, OutPath);
+		if (Status == ECortexPropertyPathStatus::Malformed)
+		{
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidPropertyPath,
+				FString::Printf(TEXT("Invalid property path: %s"), *PropertyPath),
+				MakePropertyErrorDetails(OutObject, PropertyPath));
+			return false;
+		}
+		if (Status != ECortexPropertyPathStatus::Ok)
+		{
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::PropertyNotFound,
+				FString::Printf(TEXT("Property path not found: %s on %s"),
+					*PropertyPath, *OutObject->GetClass()->GetName()),
+				MakePropertyErrorDetails(OutObject, PropertyPath));
+			return false;
+		}
+		return true;
+	}
+
+	struct FDescribeContext
+	{
+		int32 MaxDepth = DefaultDescribeDepth;
+		FString Filter;
+		UObject* RootObject = nullptr;
 		int32 MaxRows = DefaultMaxProperties;
 		int32 Visited = 0;
 		int32 VisitedLimit = MinVisitedBudget;
 		bool bTruncated = false;
+		TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
 	};
 
-	void AddDescribeRow(
-		const FProperty* Property,
-		void* ValuePtr,
-		const FString& Path,
-		const FString& Category,
-		UObject* RootObject,
-		FDescribeBudget& Budget,
-		TArray<TSharedPtr<FJsonValue>>& Rows)
+	struct FDescribeNode
 	{
-		if (Rows.Num() >= Budget.MaxRows)
+		UStruct* Struct = nullptr;
+		void* Container = nullptr;
+		FString Prefix;
+		int32 Level = 1;
+		FString ParentCategory;
+	};
+
+	struct FDescribeRow
+	{
+		const FProperty* Property = nullptr;
+		void* ValuePtr = nullptr;
+		FString Path;
+		FString Category;
+	};
+
+	void AddDescribeRow(const FDescribeRow& DescribeRow, FDescribeContext& Context)
+	{
+		if (Context.Rows == nullptr)
 		{
-			Budget.bTruncated = true;
+			return;
+		}
+		if (Context.Rows->Num() >= Context.MaxRows)
+		{
+			Context.bTruncated = true;
 			return;
 		}
 
 		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
-		Row->SetStringField(TEXT("path"), Path);
-		Row->SetStringField(TEXT("type"), Property->GetCPPType());
-		Row->SetStringField(TEXT("value"), ExportPropertyText(Property, ValuePtr, RootObject));
+		Row->SetStringField(TEXT("path"), DescribeRow.Path);
+		Row->SetStringField(TEXT("type"), DescribeRow.Property->GetCPPType());
+		Row->SetStringField(TEXT("value"),
+			ExportPropertyText(DescribeRow.Property, DescribeRow.ValuePtr, Context.RootObject));
 
-		const bool bEditable = IsPropertyEditable(Property);
+		const bool bEditable = IsPropertyEditable(DescribeRow.Property);
 		Row->SetBoolField(TEXT("editable"), bEditable);
 		if (!bEditable)
 		{
-			Row->SetStringField(TEXT("reason"), BuildNotEditableReason(Property));
+			Row->SetStringField(TEXT("reason"), BuildNotEditableReason(DescribeRow.Property));
 		}
-		Row->SetStringField(TEXT("category"), Category);
-		Rows.Add(MakeShared<FJsonValueObject>(Row));
+		Row->SetStringField(TEXT("category"), DescribeRow.Category);
+		Context.Rows->Add(MakeShared<FJsonValueObject>(Row));
 	}
 
-	void DescribeProperties(
-		UStruct* Struct,
-		void* Container,
-		const FString& Prefix,
-		int32 Level,
-		int32 MaxDepth,
-		const FString& Filter,
-		UObject* RootObject,
-		const FString& ParentCategory,
-		FDescribeBudget& Budget,
-		TArray<TSharedPtr<FJsonValue>>& Rows)
+	void DescribeProperties(const FDescribeNode& Node, FDescribeContext& Context)
 	{
-		if (Struct == nullptr || Container == nullptr)
+		if (Node.Struct == nullptr || Node.Container == nullptr)
 		{
 			return;
 		}
 
-		for (TFieldIterator<FProperty> It(Struct, EFieldIteratorFlags::IncludeSuper); It; ++It)
+		for (TFieldIterator<FProperty> It(Node.Struct, EFieldIteratorFlags::IncludeSuper); It; ++It)
 		{
-			if (Budget.bTruncated)
+			if (Context.bTruncated)
 			{
 				return;
 			}
 
-			if (++Budget.Visited > Budget.VisitedLimit)
+			if (++Context.Visited > Context.VisitedLimit)
 			{
-				Budget.bTruncated = true;
+				Context.bTruncated = true;
 				return;
 			}
 
 			FProperty* Property = *It;
-			const FString Path = Prefix.IsEmpty()
+			const FString Path = Node.Prefix.IsEmpty()
 				? Property->GetName()
-				: Prefix + TEXT(".") + Property->GetName();
-			void* ValuePtr = Property->ContainerPtrToValuePtr<void>(Container);
+				: Node.Prefix + TEXT(".") + Property->GetName();
+			void* ValuePtr = Property->ContainerPtrToValuePtr<void>(Node.Container);
 
 			FString Category = Property->GetMetaData(TEXT("Category"));
 			if (Category.IsEmpty())
 			{
-				Category = ParentCategory;
+				Category = Node.ParentCategory;
 			}
 
-			if (Filter.IsEmpty() || Path.Contains(Filter, ESearchCase::IgnoreCase))
+			if (Context.Filter.IsEmpty() || Path.Contains(Context.Filter, ESearchCase::IgnoreCase))
 			{
-				AddDescribeRow(Property, ValuePtr, Path, Category, RootObject, Budget, Rows);
-				if (Budget.bTruncated)
+				FDescribeRow Row;
+				Row.Property = Property;
+				Row.ValuePtr = ValuePtr;
+				Row.Path = Path;
+				Row.Category = Category;
+				AddDescribeRow(Row, Context);
+				if (Context.bTruncated)
 				{
 					return;
 				}
 			}
 
-			if (Level >= MaxDepth)
+			if (Node.Level >= Context.MaxDepth)
 			{
 				continue;
 			}
 
 			if (FStructProperty* StructProperty = CastField<FStructProperty>(Property))
 			{
-				DescribeProperties(
-					StructProperty->Struct,
-					ValuePtr,
-					Path,
-					Level + 1,
-					MaxDepth,
-					Filter,
-					RootObject,
-					Category,
-					Budget,
-					Rows);
+				FDescribeNode Child;
+				Child.Struct = StructProperty->Struct;
+				Child.Container = ValuePtr;
+				Child.Prefix = Path;
+				Child.Level = Node.Level + 1;
+				Child.ParentCategory = Category;
+				DescribeProperties(Child, Context);
 			}
 			else if (FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
 			{
@@ -349,14 +395,14 @@ namespace
 				const int32 ElementCount = Helper.Num();
 				for (int32 Index = 0; Index < ElementCount; ++Index)
 				{
-					if (Budget.bTruncated)
+					if (Context.bTruncated)
 					{
 						return;
 					}
 
-					if (++Budget.Visited > Budget.VisitedLimit)
+					if (++Context.Visited > Context.VisitedLimit)
 					{
-						Budget.bTruncated = true;
+						Context.bTruncated = true;
 						return;
 					}
 
@@ -368,32 +414,31 @@ namespace
 						ElementCategory = Category;
 					}
 
-					if (Filter.IsEmpty() || ElementPath.Contains(Filter, ESearchCase::IgnoreCase))
+					if (Context.Filter.IsEmpty() || ElementPath.Contains(Context.Filter, ESearchCase::IgnoreCase))
 					{
-						AddDescribeRow(
-							InnerProperty, ElementPtr, ElementPath, ElementCategory,
-							RootObject, Budget, Rows);
-						if (Budget.bTruncated)
+						FDescribeRow Row;
+						Row.Property = InnerProperty;
+						Row.ValuePtr = ElementPtr;
+						Row.Path = ElementPath;
+						Row.Category = ElementCategory;
+						AddDescribeRow(Row, Context);
+						if (Context.bTruncated)
 						{
 							return;
 						}
 					}
 
-					if (Level < MaxDepth)
+					if (Node.Level < Context.MaxDepth)
 					{
 						if (FStructProperty* ElementStruct = CastField<FStructProperty>(InnerProperty))
 						{
-							DescribeProperties(
-								ElementStruct->Struct,
-								ElementPtr,
-								ElementPath,
-								Level + 1,
-								MaxDepth,
-								Filter,
-								RootObject,
-								ElementCategory,
-								Budget,
-								Rows);
+							FDescribeNode Child;
+							Child.Struct = ElementStruct->Struct;
+							Child.Container = ElementPtr;
+							Child.Prefix = ElementPath;
+							Child.Level = Node.Level + 1;
+							Child.ParentCategory = ElementCategory;
+							DescribeProperties(Child, Context);
 						}
 					}
 				}
@@ -509,23 +554,19 @@ FCortexCommandResult FCortexObjectPropertyOps::Describe(const TSharedPtr<FJsonOb
 	FString Filter;
 	Params->TryGetStringField(TEXT("filter"), Filter);
 
-	const int32 VisitedLimit = FMath::Max(MinVisitedBudget, MaxProperties * VisitedBudgetMultiplier);
-	FDescribeBudget Budget;
-	Budget.MaxRows = MaxProperties;
-	Budget.VisitedLimit = VisitedLimit;
-
 	TArray<TSharedPtr<FJsonValue>> Rows;
-	DescribeProperties(
-		Object->GetClass(),
-		Object,
-		FString(),
-		/*Level=*/1,
-		Depth,
-		Filter,
-		Object,
-		FString(),
-		Budget,
-		Rows);
+	FDescribeContext Context;
+	Context.MaxDepth = Depth;
+	Context.Filter = Filter;
+	Context.RootObject = Object;
+	Context.MaxRows = MaxProperties;
+	Context.VisitedLimit = FMath::Max(MinVisitedBudget, MaxProperties * VisitedBudgetMultiplier);
+	Context.Rows = &Rows;
+
+	FDescribeNode Root;
+	Root.Struct = Object->GetClass();
+	Root.Container = Object;
+	DescribeProperties(Root, Context);
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("object_path"), Object->GetPathName());
@@ -536,53 +577,21 @@ FCortexCommandResult FCortexObjectPropertyOps::Describe(const TSharedPtr<FJsonOb
 	Data->SetNumberField(TEXT("max_properties"), MaxProperties);
 	Data->SetStringField(TEXT("filter"), Filter);
 	Data->SetNumberField(TEXT("count"), Rows.Num());
-	Data->SetBoolField(TEXT("truncated"), Budget.bTruncated);
+	Data->SetBoolField(TEXT("truncated"), Context.bTruncated);
 	Data->SetArrayField(TEXT("properties"), Rows);
 	return FCortexCommandRouter::Success(Data);
 }
 
 FCortexCommandResult FCortexObjectPropertyOps::Get(const TSharedPtr<FJsonObject>& Params)
 {
-	FString RawObjectPath;
-	FString PropertyPath;
-	if (!Params.IsValid()
-		|| !Params->TryGetStringField(TEXT("object_path"), RawObjectPath)
-		|| RawObjectPath.TrimStartAndEnd().IsEmpty())
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField, TEXT("Missing required param: object_path"));
-	}
-	if (!Params->TryGetStringField(TEXT("property_path"), PropertyPath) || PropertyPath.IsEmpty())
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField, TEXT("Missing required param: property_path"));
-	}
-
-	FString ResolveError;
-	UObject* Object = ResolveObjectPath(RawObjectPath, ResolveError);
-	if (Object == nullptr)
-	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::ObjectNotFound, ResolveError);
-	}
-
+	UObject* Object = nullptr;
 	FCortexResolvedPropertyPath Resolved;
-	const ECortexPropertyPathStatus Status =
-		FCortexPropertyUtils::ResolvePropertyPathExtended(Object, PropertyPath, Resolved);
-	if (Status == ECortexPropertyPathStatus::Malformed)
+	FCortexCommandResult ResolveFailure;
+	if (!ResolveTarget(Params, Object, Resolved, ResolveFailure))
 	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidPropertyPath,
-			FString::Printf(TEXT("Invalid property path: %s"), *PropertyPath),
-			MakePropertyErrorDetails(Object, PropertyPath));
+		return ResolveFailure;
 	}
-	if (Status != ECortexPropertyPathStatus::Ok)
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::PropertyNotFound,
-			FString::Printf(TEXT("Property path not found: %s on %s"),
-				*PropertyPath, *Object->GetClass()->GetName()),
-			MakePropertyErrorDetails(Object, PropertyPath));
-	}
+	const FString PropertyPath = Params->GetStringField(TEXT("property_path"));
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("object_path"), Object->GetPathName());
@@ -602,20 +611,14 @@ FCortexCommandResult FCortexObjectPropertyOps::Get(const TSharedPtr<FJsonObject>
 
 FCortexCommandResult FCortexObjectPropertyOps::Set(const TSharedPtr<FJsonObject>& Params)
 {
-	FString RawObjectPath;
-	FString PropertyPath;
-	if (!Params.IsValid()
-		|| !Params->TryGetStringField(TEXT("object_path"), RawObjectPath)
-		|| RawObjectPath.TrimStartAndEnd().IsEmpty())
+	UObject* Object = nullptr;
+	FCortexResolvedPropertyPath Resolved;
+	FCortexCommandResult ResolveFailure;
+	if (!ResolveTarget(Params, Object, Resolved, ResolveFailure))
 	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField, TEXT("Missing required param: object_path"));
+		return ResolveFailure;
 	}
-	if (!Params->TryGetStringField(TEXT("property_path"), PropertyPath) || PropertyPath.IsEmpty())
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField, TEXT("Missing required param: property_path"));
-	}
+	const FString PropertyPath = Params->GetStringField(TEXT("property_path"));
 
 	const TSharedPtr<FJsonValue> Value = Params->TryGetField(TEXT("value"));
 	if (!Value.IsValid())
@@ -636,32 +639,6 @@ FCortexCommandResult FCortexObjectPropertyOps::Set(const TSharedPtr<FJsonObject>
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidField, TEXT("'force' must be a boolean"));
-	}
-
-	FString ResolveError;
-	UObject* Object = ResolveObjectPath(RawObjectPath, ResolveError);
-	if (Object == nullptr)
-	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::ObjectNotFound, ResolveError);
-	}
-
-	FCortexResolvedPropertyPath Resolved;
-	const ECortexPropertyPathStatus Status =
-		FCortexPropertyUtils::ResolvePropertyPathExtended(Object, PropertyPath, Resolved);
-	if (Status == ECortexPropertyPathStatus::Malformed)
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidPropertyPath,
-			FString::Printf(TEXT("Invalid property path: %s"), *PropertyPath),
-			MakePropertyErrorDetails(Object, PropertyPath));
-	}
-	if (Status != ECortexPropertyPathStatus::Ok)
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::PropertyNotFound,
-			FString::Printf(TEXT("Property path not found: %s on %s"),
-				*PropertyPath, *Object->GetClass()->GetName()),
-			MakePropertyErrorDetails(Object, PropertyPath));
 	}
 
 	const FString BlockReason = BuildWriteBlockReason(Resolved.Property);
@@ -719,7 +696,7 @@ FCortexCommandResult FCortexObjectPropertyOps::Set(const TSharedPtr<FJsonObject>
 
 		Resolved.Property->CopyCompleteValue(Resolved.ValuePtr, TemporaryValue);
 
-		FPropertyChangedEvent ChangedEvent(FindOwnerRootProperty(Resolved), EPropertyChangeType::ValueSet);
+		FPropertyChangedEvent ChangedEvent(Resolved.GetOwnerRootProperty(), EPropertyChangeType::ValueSet);
 		ChangedEvent.SetActiveMemberProperty(Resolved.Property);
 		Resolved.OwnerObject->PostEditChangeProperty(ChangedEvent);
 	}

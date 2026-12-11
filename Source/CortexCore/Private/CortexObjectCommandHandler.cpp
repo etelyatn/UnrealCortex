@@ -40,7 +40,7 @@ TArray<FCortexCommandInfo> FCortexObjectCommandHandler::GetSupportedCommands() c
 			.Required(TEXT("object_path"), TEXT("string"), TEXT("Object path: an asset path, an object path, an actor/component path, or a native/Blueprint CDO path"))
 			.Required(TEXT("property_path"), TEXT("string"), TEXT("Dotted path with optional array indices, e.g. LightComponent.Intensity or NestedArray[2].Number"))
 			.StrictParams(),
-		FCortexCommandInfo{ TEXT("set"), TEXT("Set one property path on any loaded object with one undo step. Values are engine text when the JSON value is a string and structured JSON otherwise. Refuses EditConst, Transient and Deprecated properties unless force is true; dry_run validates and reports old/new without writing") }
+		FCortexCommandInfo{ TEXT("set"), TEXT("Set one property path on any loaded object. Non-CDO writes are one undo step; CDO writes apply without a transaction and are not undoable. Values are engine text when the JSON value is a string and structured JSON otherwise. Refuses EditConst, Transient and Deprecated properties unless force is true; dry_run validates and reports old/new without writing") }
 			.Required(TEXT("object_path"), TEXT("string"), TEXT("Object path: an asset path, an object path, an actor/component path, or a native/Blueprint CDO path"))
 			.Required(TEXT("property_path"), TEXT("string"), TEXT("Dotted path with optional array indices, e.g. LightComponent.Intensity or NestedArray[2].Number"))
 			.Required(TEXT("value"), TEXT("any"), TEXT("Engine text string, or structured JSON for structs, arrays, enums, object references and FText"))
