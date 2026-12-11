@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from typing import Any
+from cortex_mcp.material_expressions import resolve_expression_class
 from cortex_mcp.verification import VERIFICATION_TIMEOUT
 from cortex_mcp.verification.material import verify_material
 from cortex_mcp.tcp_client import UEConnection
@@ -15,51 +16,6 @@ from cortex_mcp.tool_output import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Short class name → full UE class name
-_CLASS_MAP = {
-    "TextureCoordinate": "MaterialExpressionTextureCoordinate",
-    "TextureSample": "MaterialExpressionTextureSample",
-    "TextureObject": "MaterialExpressionTextureObject",
-    "ScalarParameter": "MaterialExpressionScalarParameter",
-    "VectorParameter": "MaterialExpressionVectorParameter",
-    "TextureParameter": "MaterialExpressionTextureSampleParameter2D",
-    "StaticSwitchParameter": "MaterialExpressionStaticSwitchParameter",
-    "StaticBoolParameter": "MaterialExpressionStaticBoolParameter",
-    "Constant": "MaterialExpressionConstant",
-    "Constant2Vector": "MaterialExpressionConstant2Vector",
-    "Constant3Vector": "MaterialExpressionConstant3Vector",
-    "Constant4Vector": "MaterialExpressionConstant4Vector",
-    "Multiply": "MaterialExpressionMultiply",
-    "Add": "MaterialExpressionAdd",
-    "Subtract": "MaterialExpressionSubtract",
-    "Divide": "MaterialExpressionDivide",
-    "Lerp": "MaterialExpressionLinearInterpolate",
-    "Power": "MaterialExpressionPower",
-    "Clamp": "MaterialExpressionClamp",
-    "OneMinus": "MaterialExpressionOneMinus",
-    "Abs": "MaterialExpressionAbs",
-    "Sine": "MaterialExpressionSine",
-    "Cosine": "MaterialExpressionCosine",
-    "Floor": "MaterialExpressionFloor",
-    "Ceil": "MaterialExpressionCeil",
-    "Frac": "MaterialExpressionFrac",
-    "Fresnel": "MaterialExpressionFresnel",
-    "Panner": "MaterialExpressionPanner",
-    "Time": "MaterialExpressionTime",
-    "WorldPosition": "MaterialExpressionWorldPosition",
-    "VertexColor": "MaterialExpressionVertexColor",
-    "ComponentMask": "MaterialExpressionComponentMask",
-    "AppendVector": "MaterialExpressionAppendVector",
-    "DesaturationFunction": "MaterialExpressionDesaturation",
-    "Desaturation": "MaterialExpressionDesaturation",
-    "Noise": "MaterialExpressionNoise",
-    "DotProduct": "MaterialExpressionDotProduct",
-    "CrossProduct": "MaterialExpressionCrossProduct",
-    "Normalize": "MaterialExpressionNormalize",
-    "If": "MaterialExpressionIf",
-}
-
 
 # Known pin names for common expression types.
 # outputs: list of output pin names (use index 0 if empty/single)
@@ -122,18 +78,6 @@ _PIN_MAP = {
 def _to_snake_case(name: str) -> str:
     """Convert common material property names to snake_case for verifier checks."""
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
-
-
-def _resolve_class_name(short_name: str) -> str:
-    """Resolve short class name to full UE class name."""
-    if short_name in _CLASS_MAP:
-        return _CLASS_MAP[short_name]
-    # If it already looks like a full name, pass through
-    if short_name.startswith("MaterialExpression"):
-        return short_name
-    # Try with prefix
-    prefixed = f"MaterialExpression{short_name}"
-    return prefixed
 
 
 def _contains_ref_syntax(value):
@@ -376,7 +320,7 @@ def _build_batch_commands(name, path, nodes, connections, material_properties=No
     # Steps P+1..N: add nodes
     for i, node in enumerate(nodes):
         node_name = node.get("name", f"Node_{i}")
-        expression_class = _resolve_class_name(node["class"])
+        expression_class = resolve_expression_class(node["class"])
 
         add_params = {
             "asset_path": "$steps[0].data.asset_path",
@@ -556,7 +500,9 @@ def register_material_composite_tools(mcp, connection: UEConnection):
                     Power, Clamp, OneMinus, Fresnel, Panner, Time, WorldPosition
                 - name: Unique identifier for referencing in connections
                 - params: Optional dict of node properties (e.g., {"UTiling": 2.0},
-                          {"Texture": "/Game/T_Wood_D"}, {"ParameterName": "Roughness"})
+                          {"Texture": "/Game/T_Wood_D"}, {"ParameterName": "Roughness"}).
+                          Numeric struct properties also accept Unreal text form:
+                          {"Constant": "(R=0.8,G=0.2,B=0.1,A=1)"}
             connections: Array of connection specs using "NodeName.PinName" format:
                 - from: Source "NodeName.OutputPin" (e.g., "MyParam.0", "Diffuse.RGBA")
                 - to: Target "NodeName.InputPin" or "Material.InputName"

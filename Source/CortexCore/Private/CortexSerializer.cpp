@@ -518,6 +518,193 @@ namespace
 		void* Value = nullptr;
 	};
 
+	/** True when every field of the struct (including inherited ones) is a scalar numeric property. */
+	bool IsNumericStructType(const UScriptStruct* StructType)
+	{
+		if (StructType == nullptr)
+		{
+			return false;
+		}
+
+		bool bHasFields = false;
+		for (TFieldIterator<FProperty> It(StructType); It; ++It)
+		{
+			bHasFields = true;
+			if (CastField<FNumericProperty>(*It) == nullptr)
+			{
+				return false;
+			}
+		}
+		return bHasFields;
+	}
+
+	/** Strict numeric literal check: signed decimal integers, or floating point with at most one
+	 *  decimal point and an optional exponent. Rejects trailing garbage and NaN/Inf spellings. */
+	bool IsStrictNumericToken(const FString& Token, bool bInteger)
+	{
+		const TCHAR* Cursor = *Token;
+		if (*Cursor == TEXT('+') || *Cursor == TEXT('-'))
+		{
+			++Cursor;
+		}
+
+		if (bInteger)
+		{
+			if (!FChar::IsDigit(*Cursor))
+			{
+				return false;
+			}
+			while (FChar::IsDigit(*Cursor))
+			{
+				++Cursor;
+			}
+			return *Cursor == TEXT('\0');
+		}
+
+		bool bHasDigit = false;
+		while (FChar::IsDigit(*Cursor))
+		{
+			bHasDigit = true;
+			++Cursor;
+		}
+		if (*Cursor == TEXT('.'))
+		{
+			++Cursor;
+			while (FChar::IsDigit(*Cursor))
+			{
+				bHasDigit = true;
+				++Cursor;
+			}
+		}
+		if (!bHasDigit)
+		{
+			return false;
+		}
+		if (*Cursor == TEXT('e') || *Cursor == TEXT('E'))
+		{
+			++Cursor;
+			if (*Cursor == TEXT('+') || *Cursor == TEXT('-'))
+			{
+				++Cursor;
+			}
+			bool bHasExponentDigit = false;
+			while (FChar::IsDigit(*Cursor))
+			{
+				bHasExponentDigit = true;
+				++Cursor;
+			}
+			if (!bHasExponentDigit)
+			{
+				return false;
+			}
+		}
+		return *Cursor == TEXT('\0');
+	}
+
+	/** Parses the named-field Unreal text form, e.g. "(R=0.8,G=0.2,B=0.1,A=1)", for numeric structs
+	 *  into a staged value. The engine's own struct importer silently zeroes malformed numeric fields,
+	 *  so every field is validated here before it can reach the live value. */
+	bool ImportNumericStructText(
+		const FString& Text,
+		const FStructProperty* StructProp,
+		const void* LiveValue,
+		void* StagedValue,
+		UObject* Outer,
+		TArray<FString>& OutWarnings)
+	{
+		FString Inner = Text.TrimStartAndEnd();
+		if (!Inner.StartsWith(TEXT("(")) || !Inner.EndsWith(TEXT(")")))
+		{
+			return false;
+		}
+		Inner = Inner.Mid(1, Inner.Len() - 2).TrimStartAndEnd();
+		if (Inner.IsEmpty())
+		{
+			return false;
+		}
+
+		TArray<FString> Segments;
+		Inner.ParseIntoArray(Segments, TEXT(","), true);
+		if (Segments.Num() == 0)
+		{
+			return false;
+		}
+
+		// Seed from the live value so fields omitted from the text keep their current values,
+		// matching the object-form merge semantics.
+		StructProp->CopyCompleteValue(StagedValue, LiveValue);
+
+		TSet<FName> SeenFields;
+		bool bSuccess = true;
+		for (const FString& RawSegment : Segments)
+		{
+			const FString Segment = RawSegment.TrimStartAndEnd();
+			int32 EqualsIndex = INDEX_NONE;
+			if (!Segment.FindChar(TEXT('='), EqualsIndex))
+			{
+				OutWarnings.Add(FString::Printf(
+					TEXT("Struct text field '%s' must use Field=Value syntax"), *Segment));
+				bSuccess = false;
+				continue;
+			}
+
+			const FString FieldName = Segment.Left(EqualsIndex).TrimStartAndEnd();
+			const FString FieldText = Segment.Mid(EqualsIndex + 1).TrimStartAndEnd();
+			if (FieldName.IsEmpty() || FieldText.IsEmpty())
+			{
+				OutWarnings.Add(FString::Printf(
+					TEXT("Struct text field '%s' must name a field and a value"), *Segment));
+				bSuccess = false;
+				continue;
+			}
+
+			const FProperty* FieldProperty = StructProp->Struct->FindPropertyByName(FName(*FieldName));
+			const FNumericProperty* NumericProperty = CastField<FNumericProperty>(FieldProperty);
+			if (NumericProperty == nullptr)
+			{
+				OutWarnings.Add(FString::Printf(
+					TEXT("Struct text field '%s' is not a numeric property of '%s'"),
+					*FieldName,
+					*StructProp->Struct->GetName()));
+				bSuccess = false;
+				continue;
+			}
+
+			if (SeenFields.Contains(FieldProperty->GetFName()))
+			{
+				OutWarnings.Add(FString::Printf(
+					TEXT("Struct text field '%s' is set more than once"), *FieldName));
+				bSuccess = false;
+				continue;
+			}
+			SeenFields.Add(FieldProperty->GetFName());
+
+			if (!IsStrictNumericToken(FieldText, NumericProperty->IsInteger()))
+			{
+				OutWarnings.Add(FString::Printf(
+					TEXT("Struct text field '%s' is not a valid %s literal: '%s'"),
+					*FieldName,
+					NumericProperty->IsInteger() ? TEXT("integer") : TEXT("numeric"),
+					*FieldText));
+				bSuccess = false;
+				continue;
+			}
+
+			void* FieldPtr = FieldProperty->ContainerPtrToValuePtr<void>(StagedValue);
+			if (!FCortexSerializer::JsonToProperty(
+					MakeShared<FJsonValueString>(FieldText),
+					FieldProperty,
+					FieldPtr,
+					Outer,
+					OutWarnings))
+			{
+				bSuccess = false;
+			}
+		}
+
+		return bSuccess;
+	}
+
 	void AppendSerializationIssues(FCortexPropertySerializationResult& Target, const FCortexPropertySerializationResult& Source)
 	{
 		Target.Issues.Append(Source.Issues);
@@ -2318,6 +2505,42 @@ bool FCortexSerializer::JsonToProperty(const TSharedPtr<FJsonValue>& JsonValue, 
 			FSoftObjectPath* SoftPath = static_cast<FSoftObjectPath*>(ValuePtr);
 			SoftPath->SetPath(PathString);
 			return true;
+		}
+
+		// Unreal text form for numeric structs: "(R=0.8,G=0.2,B=0.1,A=1)".
+		// The engine's own struct importer does not fail on malformed numeric fields (it zeroes them),
+		// so the text is parsed strictly instead of routed through FProperty::ImportText_Direct.
+		if (JsonValue->Type == EJson::String)
+		{
+			const bool bNumericStruct = IsNumericStructType(StructProp->Struct);
+			if (bNumericStruct)
+			{
+				FString StructText;
+				JsonValue->TryGetString(StructText);
+
+				FTemporaryPropertyValue TempValue(Property);
+				if (ImportNumericStructText(*StructText, StructProp, ValuePtr, TempValue.Get(), Outer, OutWarnings))
+				{
+					StructProp->CopyCompleteValue(ValuePtr, TempValue.Get());
+					return true;
+				}
+			}
+
+			if (bNumericStruct)
+			{
+				OutWarnings.Add(FString::Printf(
+					TEXT("Struct property '%s' (%s) expects a JSON object ({\"R\": 0.8, ...}) or the Unreal text form (\"(R=0.8,G=0.2,B=0.1,A=1)\")"),
+					*Property->GetName(),
+					*StructProp->Struct->GetName()));
+			}
+			else
+			{
+				OutWarnings.Add(FString::Printf(
+					TEXT("Struct property '%s' (%s) expects a JSON object; the Unreal text form is only supported for numeric structs"),
+					*Property->GetName(),
+					*StructProp->Struct->GetName()));
+			}
+			return false;
 		}
 
 		// Default: recursive struct deserialization from JSON object
