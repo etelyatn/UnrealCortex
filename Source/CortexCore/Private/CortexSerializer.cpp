@@ -28,6 +28,87 @@ namespace
 	constexpr const TCHAR* CortexTextSourceLiteral = TEXT("literal");
 	constexpr const TCHAR* CortexTextSourceStringTable = TEXT("string_table");
 
+	/** Outcome of trying to read a bare FText string as localization export text. */
+	enum class ECortexExportTextParse : uint8
+	{
+		NotExportText,
+		Parsed,
+		Invalid,
+	};
+
+	/** True when the value starts with an engine localization export marker followed by optional
+	 *  whitespace and an opening parenthesis. Case-sensitive, like the engine's own peek marker; a
+	 *  bare marker without an argument list stays a literal. */
+	bool StartsWithLocalizationExportMarker(const FString& Value, const TCHAR* Marker)
+	{
+		const int32 MarkerLength = FCString::Strlen(Marker);
+		if (Value.Len() <= MarkerLength || !Value.StartsWith(Marker, ESearchCase::CaseSensitive))
+		{
+			return false;
+		}
+		int32 Index = MarkerLength;
+		while (Index < Value.Len() && FChar::IsWhitespace(Value[Index]))
+		{
+			++Index;
+		}
+		return Index < Value.Len() && Value[Index] == TEXT('(');
+	}
+
+	/** Import LOCTABLE(...) / NSLOCTEXT(...) the way Unreal export text is imported. A
+	 *  marker-prefixed value that does not parse completely is refused; it is never degraded to a
+	 *  literal display string.
+	 *
+	 *  ReadFromBuffer (with quotes required) always attempts the complex-export parse first; its only
+	 *  fallback is a quoted string, which cannot match a marker-prefixed buffer, so a parse failure
+	 *  returns null instead of the raw-string text. The private ReadFromBuffer_ComplexText helper is
+	 *  not used. */
+	ECortexExportTextParse TryImportLocalizationExportText(
+		const FString& Value,
+		FText& OutText,
+		FString& OutError)
+	{
+		const FString Trimmed = Value.TrimStartAndEnd();
+		const TCHAR* Marker = nullptr;
+		if (StartsWithLocalizationExportMarker(Trimmed, TEXT("LOCTABLE")))
+		{
+			Marker = TEXT("LOCTABLE");
+		}
+		else if (StartsWithLocalizationExportMarker(Trimmed, TEXT("NSLOCTEXT")))
+		{
+			Marker = TEXT("NSLOCTEXT");
+		}
+		else
+		{
+			return ECortexExportTextParse::NotExportText;
+		}
+
+		FText Parsed;
+		const TCHAR* Remainder = FTextStringHelper::ReadFromBuffer(
+			*Trimmed,
+			Parsed,
+			nullptr,
+			nullptr,
+			/*bRequiresQuotes=*/true);
+		if (Remainder == nullptr)
+		{
+			OutError = FString::Printf(
+				TEXT("FText value starting with %s( is not valid Unreal export text"),
+				Marker);
+			return ECortexExportTextParse::Invalid;
+		}
+		if (*Remainder != TEXT('\0'))
+		{
+			OutError = FString::Printf(
+				TEXT("FText export text %s(...) is followed by trailing content '%s'"),
+				Marker,
+				Remainder);
+			return ECortexExportTextParse::Invalid;
+		}
+
+		OutText = MoveTemp(Parsed);
+		return ECortexExportTextParse::Parsed;
+	}
+
 	/** Deferred instanced-sub-object retirement while a container value is staged.
 	 *  Container staging seeds from the live value, so the staged copy shares the live value's sub-objects;
 	 *  nothing may be marked garbage until the staged value is committed. Nested stages share the outermost
@@ -1078,6 +1159,26 @@ bool FCortexSerializer::NormalizeTextDescriptor(
 
 	if (!InputObject.IsValid())
 	{
+		FText ImportedText;
+		FString ImportError;
+		switch (TryImportLocalizationExportText(LiteralValue, ImportedText, ImportError))
+		{
+		case ECortexExportTextParse::Parsed:
+			// The parsed text is authoritative: LOCTABLE becomes a String Table reference and
+			// NSLOCTEXT a namespaced literal, exactly as TextToJson reports the readback.
+			OutDescriptor = FCortexSerializer::TextToJson(ImportedText);
+			if (OutText != nullptr)
+			{
+				*OutText = MoveTemp(ImportedText);
+			}
+			return true;
+		case ECortexExportTextParse::Invalid:
+			OutErrors.Add(ImportError);
+			return false;
+		case ECortexExportTextParse::NotExportText:
+			break;
+		}
+
 		Normalized->SetStringField(TEXT("source_kind"), CortexTextSourceLiteral);
 		Normalized->SetStringField(TEXT("value"), LiteralValue);
 		OutDescriptor = Normalized;
@@ -1092,12 +1193,6 @@ bool FCortexSerializer::NormalizeTextDescriptor(
 	if (InputObject->TryGetStringField(TEXT("type"), Type) && Type != CortexTextType)
 	{
 		OutErrors.Add(FString::Printf(TEXT("FText descriptor type must be '%s'"), CortexTextType));
-		return false;
-	}
-
-	if (!InputObject->TryGetStringField(TEXT("value"), LiteralValue))
-	{
-		OutErrors.Add(TEXT("FText descriptor missing required 'value' string"));
 		return false;
 	}
 
@@ -1118,11 +1213,30 @@ bool FCortexSerializer::NormalizeTextDescriptor(
 		return false;
 	}
 
+	// The String Table identity is the value; a display value is optional there and is filled in
+	// below from the reference. A literal still requires its display text.
+	const TSharedPtr<FJsonValue> ValueField = InputObject->TryGetField(TEXT("value"));
+	const bool bHasValueField = ValueField.IsValid();
+	if (bHasValueField && ValueField->Type != EJson::String)
+	{
+		OutErrors.Add(TEXT("FText descriptor 'value' must be a string"));
+		return false;
+	}
+	if (!bHasValueField && SourceKind == CortexTextSourceLiteral)
+	{
+		OutErrors.Add(TEXT("FText descriptor missing required 'value' string"));
+		return false;
+	}
+	if (bHasValueField)
+	{
+		LiteralValue = ValueField->AsString();
+	}
+
 	Normalized->SetStringField(TEXT("source_kind"), SourceKind);
-	Normalized->SetStringField(TEXT("value"), LiteralValue);
 
 	if (SourceKind == CortexTextSourceLiteral)
 	{
+		Normalized->SetStringField(TEXT("value"), LiteralValue);
 		if (bHasStringTable)
 		{
 			OutErrors.Add(TEXT("Literal FText descriptor must not include string_table"));
@@ -1193,11 +1307,20 @@ bool FCortexSerializer::NormalizeTextDescriptor(
 	TSharedPtr<FJsonObject> NormalizedStringTable = MakeShared<FJsonObject>();
 	NormalizedStringTable->SetStringField(TEXT("table_id"), TableId);
 	NormalizedStringTable->SetStringField(TEXT("key"), Key);
+
+	// A missing display value is filled with exactly what TextToJson reports for this reference:
+	// the source string when the table is loaded, the engine's placeholder otherwise.
+	const FText TableText = FText::FromStringTable(FName(*TableId), Key);
+	if (!bHasValueField)
+	{
+		LiteralValue = TableText.ToString();
+	}
+	Normalized->SetStringField(TEXT("value"), LiteralValue);
 	Normalized->SetObjectField(TEXT("string_table"), NormalizedStringTable);
 
 	if (OutText != nullptr)
 	{
-		*OutText = FText::FromStringTable(FName(*TableId), Key);
+		*OutText = TableText;
 	}
 
 	OutDescriptor = Normalized;

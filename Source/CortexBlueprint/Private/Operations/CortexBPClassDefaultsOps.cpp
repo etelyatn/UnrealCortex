@@ -2554,6 +2554,14 @@ FCortexCommandResult FCortexBPClassDefaultsOps::SetSingleClassDefaults(const TSh
 				Details->SetStringField(TEXT("expected_type"), Property->GetCPPType());
 				Details->SetStringField(TEXT("received_value"), JsonValueToString(JsonValue));
 
+				// The serializer reports the specific reason (for example an invalid FText
+				// descriptor) through the warning channel; surface it instead of a bare mismatch.
+				const FString SetReason = FString::Join(SetWarnings, TEXT("; "));
+				if (!SetReason.IsEmpty())
+				{
+					Details->SetStringField(TEXT("reason"), SetReason);
+				}
+
 				return FCortexCommandRouter::Error(
 					CortexErrorCodes::TypeMismatch,
 					FString::Printf(TEXT("Failed to set property '%s': type mismatch"), *PropertyName),
