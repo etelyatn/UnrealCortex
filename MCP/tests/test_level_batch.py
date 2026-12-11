@@ -114,7 +114,7 @@ class TestValidateLevelBatchSpec:
                     "label": "Fill",
                     "folder": "Lighting",
                     "tags": ["indoor"],
-                    "properties": {"PointLightComponent0.Intensity": 5000},
+                    "properties": {"PointLightComponent.Intensity": 5000},
                 },
                 {
                     "op": "modify",
@@ -162,14 +162,14 @@ class TestBuildLevelBatchCommands:
                     "op": "spawn",
                     "id": "a",
                     "class": "PointLight",
-                    "properties": {"PointLightComponent0.Intensity": 8000},
+                    "properties": {"LightComponent0.Intensity": 8000},
                 }
             ],
             save=False,
         )
         prop_cmds = [c for c in commands if c["command"] == "level.set_component_property"]
         assert len(prop_cmds) == 1
-        assert prop_cmds[0]["params"]["component"] == "PointLightComponent0"
+        assert prop_cmds[0]["params"]["component"] == "LightComponent0"
         assert prop_cmds[0]["params"]["property"] == "Intensity"
         assert prop_cmds[0]["params"]["value"] == 8000
 
@@ -216,14 +216,14 @@ class TestBuildLevelBatchCommands:
                 {
                     "op": "modify",
                     "actor": "Light_01",
-                    "properties": {"PointLightComponent0.Intensity": 5000},
+                    "properties": {"PointLightComponent.Intensity": 5000},
                 }
             ],
             save=False,
         )
         prop_cmds = [c for c in commands if c["command"] == "level.set_component_property"]
         assert len(prop_cmds) == 1
-        assert prop_cmds[0]["params"]["component"] == "PointLightComponent0"
+        assert prop_cmds[0]["params"]["component"] == "PointLightComponent"
         assert prop_cmds[0]["params"]["property"] == "Intensity"
         assert prop_cmds[0]["params"]["value"] == 5000
 
