@@ -103,6 +103,21 @@ void FCortexBPSaveGameGuard::EvaluateRename(const FBPVariableDescription& Variab
 	InOutFindings.Add(MoveTemp(Finding));
 }
 
+void FCortexBPSaveGameGuard::EvaluateTypeChange(const FBPVariableDescription& Variable, TArray<FFinding>& InOutFindings)
+{
+	if ((Variable.PropertyFlags & CPF_SaveGame) == 0)
+	{
+		return;
+	}
+
+	FFinding Finding;
+	Finding.Variable = Variable.VarName.ToString();
+	Finding.Kind = TEXT("save_game_type_changed");
+	Finding.Message = FString::Printf(
+		TEXT("SaveGame variable '%s' changes type; values saved under the old type no longer load into it"), *Finding.Variable);
+	InOutFindings.Add(MoveTemp(Finding));
+}
+
 TArray<FString> FCortexBPSaveGameGuard::RequiredAcknowledgment(const TArray<FFinding>& Findings)
 {
 	TSet<FString> Unique;
