@@ -6,6 +6,7 @@
 #include "Modules/ModuleManager.h"
 #include "CortexCoreModule.h"
 #include "CortexCommandRouter.h"
+#include "Operations/CortexShutdownOps.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexShutdownCommandRegisteredTest,
@@ -121,6 +122,79 @@ bool FCortexShutdownRefusesDirtyTest::RunTest(const FString& Parameters)
 	}
 
 	TestTrue(TEXT("refusal leaves the dirty flag untouched"), Package->IsDirty());
+
+	Package->SetDirtyFlag(false);
+	Package->MarkAsGarbage();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexShutdownExitRecheckTest,
+	"Cortex.Core.Shutdown.ExitRecheck",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexShutdownExitRecheckTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FString PackageName = FString::Printf(TEXT("/Game/__CortexShutdownRecheckTest_%s"), *FGuid::NewGuid().ToString().Right(8));
+	UPackage* Package = CreatePackage(*PackageName);
+	if (!TestNotNull(TEXT("Fixture package"), Package))
+	{
+		return false;
+	}
+	Package->SetDirtyFlag(true);
+
+	FCortexCoreModule& CoreModule = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"));
+	FCortexCommandRouter& Router = CoreModule.GetCommandRouter();
+
+	TestTrue(TEXT("exit guard arms"), FCortexShutdownOps::TryArmExit());
+
+	bool bAnswered = false;
+	FCortexCommandResult Answer;
+	const bool bExitAllowed = FCortexShutdownOps::RunExitTick(
+		false,
+		[&bAnswered, &Answer](FCortexCommandResult Result)
+		{
+			bAnswered = true;
+			Answer = MoveTemp(Result);
+		});
+
+	TestFalse(TEXT("a package that became dirty refuses the exit tick"), bExitAllowed);
+	TestTrue(TEXT("the exit tick answers the deferred request"), bAnswered);
+	TestFalse(TEXT("the answer is not a success"), Answer.bSuccess);
+	TestEqual(TEXT("answer code"), Answer.ErrorCode, CortexErrorCodes::UnsavedChanges);
+	if (Answer.ErrorDetails.IsValid())
+	{
+		TestTrue(TEXT("details.count covers the late package"), Answer.ErrorDetails->GetNumberField(TEXT("count")) >= 1.0);
+		const TArray<TSharedPtr<FJsonValue>>* Dirty = nullptr;
+		if (TestTrue(TEXT("details.dirty_packages present"), Answer.ErrorDetails->TryGetArrayField(TEXT("dirty_packages"), Dirty)) && Dirty != nullptr)
+		{
+			bool bFound = false;
+			for (const TSharedPtr<FJsonValue>& Value : *Dirty)
+			{
+				const TSharedPtr<FJsonObject>* Entry = nullptr;
+				FString Name;
+				if (Value->TryGetObject(Entry) && Entry != nullptr
+					&& (*Entry)->TryGetStringField(TEXT("package"), Name) && Name == PackageName)
+				{
+					bFound = true;
+				}
+			}
+			TestTrue(TEXT("late package is listed in dirty_packages"), bFound);
+		}
+	}
+	else
+	{
+		AddError(TEXT("refusal carries details"));
+	}
+
+	TestTrue(TEXT("the answer leaves the dirty flag untouched"), Package->IsDirty());
+	TestFalse(TEXT("the refusal disarms the exit guard"), FCortexShutdownOps::IsExitArmed());
+
+	// The guard is free again: a later request is refused for the unsaved packages, not "Shutdown already in progress".
+	const FCortexCommandResult Retry = Router.Execute(TEXT("core.shutdown"), MakeShared<FJsonObject>());
+	TestEqual(TEXT("retry refusal code"), Retry.ErrorCode, CortexErrorCodes::UnsavedChanges);
 
 	Package->SetDirtyFlag(false);
 	Package->MarkAsGarbage();

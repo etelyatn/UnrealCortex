@@ -6,13 +6,13 @@
 #include "Operations/CortexDirtyPackageOps.h"
 #include "Operations/CortexAssetDeletionOps.h"
 #include "Operations/CortexAssetOps.h"
+#include "Operations/CortexShutdownOps.h"
 #include "Containers/Ticker.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/FileManager.h"
 #include "Misc/EngineVersion.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "UObject/UObjectIterator.h"
 #include "Dom/JsonValue.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -47,8 +47,6 @@ FCortexCommandResult FCortexCoreCommandHandler::Execute(
 	const TSharedPtr<FJsonObject>& Params,
 	FDeferredResponseCallback DeferredCallback)
 {
-	(void)DeferredCallback;
-
 	if (Command == TEXT("get_operation_schema"))
 	{
 		return HandleOperationSchema(Params);
@@ -91,64 +89,53 @@ FCortexCommandResult FCortexCoreCommandHandler::Execute(
 	}
 	if (Command == TEXT("shutdown"))
 	{
-		static bool bShutdownRequested = false;
-		if (bShutdownRequested)
-		{
-			return FCortexCommandRouter::Error(
-				CortexErrorCodes::InvalidOperation,
-				TEXT("Shutdown already in progress"));
-		}
-
 		bool bForce = false;
 		if (Params.IsValid())
 		{
 			Params->TryGetBoolField(TEXT("force"), bForce);
 		}
 
-		const TArray<FCortexDirtyPackageEntry> DirtyPackages = FCortexDirtyPackageOps::CollectDirtyPackages();
-		if (!bForce && DirtyPackages.Num() > 0)
+		if (!bForce)
 		{
-			// Refused before the exit is armed: the editor keeps running and nothing is discarded.
-			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-			Details->SetNumberField(TEXT("count"), DirtyPackages.Num());
-			Details->SetArrayField(TEXT("dirty_packages"), FCortexDirtyPackageOps::BuildEntriesJson(DirtyPackages));
-			return FCortexCommandRouter::Error(
-				CortexErrorCodes::UnsavedChanges,
-				FString::Printf(
-					TEXT("%d unsaved package(s); save them or pass force=true to discard them and exit"),
-					DirtyPackages.Num()),
-				Details);
+			const TArray<FCortexDirtyPackageEntry> DirtyPackages = FCortexDirtyPackageOps::CollectDirtyPackages();
+			if (DirtyPackages.Num() > 0)
+			{
+				// Refused before the exit is armed: the editor keeps running and nothing is discarded.
+				return FCortexShutdownOps::BuildUnsavedChangesRefusal(DirtyPackages);
+			}
 		}
-		bShutdownRequested = true;
+
+		if (!DeferredCallback)
+		{
+			// The exit tick reports its own re-check through this response; a route that cannot receive it must not exit.
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidOperation,
+				TEXT("Shutdown requires the deferred response of the TCP command route"));
+		}
+
+		if (!FCortexShutdownOps::TryArmExit())
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidOperation,
+				TEXT("Shutdown already in progress"));
+		}
 
 		FTSTicker::GetCoreTicker().AddTicker(
-			FTickerDelegate::CreateLambda([bForce](float) -> bool
+			FTickerDelegate::CreateLambda([bForce, Callback = MoveTemp(DeferredCallback)](float) -> bool
 			{
-				if (bForce)
+				// Re-checks right before the exit: a package that became dirty since the request cancels it,
+				// and the tick's refusal is delivered before the editor would have gone away.
+				if (FCortexShutdownOps::RunExitTick(bForce, Callback))
 				{
-					for (TObjectIterator<UPackage> It; It; ++It)
-					{
-						if (It->IsDirty())
-						{
-							It->SetDirtyFlag(false);
-						}
-					}
+					FPlatformMisc::RequestExit(false);
 				}
-
-				FPlatformMisc::RequestExit(false);
 				return false;
 			}),
 			0.1f);
 
-		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-		Data->SetStringField(TEXT("message"), TEXT("Shutdown initiated"));
-		Data->SetBoolField(TEXT("force"), bForce);
-		if (bForce)
-		{
-			Data->SetNumberField(TEXT("discarded_count"), DirtyPackages.Num());
-			Data->SetArrayField(TEXT("discarded_packages"), FCortexDirtyPackageOps::BuildEntriesJson(DirtyPackages));
-		}
-		return FCortexCommandRouter::Success(Data);
+		FCortexCommandResult Deferred;
+		Deferred.bIsDeferred = true;
+		return Deferred;
 	}
 
 	return FCortexCommandRouter::Error(
@@ -464,7 +451,7 @@ TArray<FCortexCommandInfo> FCortexCoreCommandHandler::GetSupportedCommands() con
 			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Delete even when packages outside the folder reference its assets")),
 		FCortexCommandInfo{ TEXT("list_dirty_packages"), TEXT("Read-only listing of the loaded packages with unsaved changes: count and packages [{package, file}] (file is empty for never-saved packages). Never-saved packages (such as a new /Temp/Untitled level) are listed with an empty file. Transient, in-memory (/Memory/), script and PIE packages are excluded; no dirty flag is touched") }
 			.StrictParams(),
-		FCortexCommandInfo{ TEXT("shutdown"), TEXT("Gracefully shut down the editor. Without force, packages with unsaved changes refuse the shutdown with UNSAVED_CHANGES (details.dirty_packages, details.count) and the editor keeps running") }
+		FCortexCommandInfo{ TEXT("shutdown"), TEXT("Gracefully shut down the editor. Without force, packages with unsaved changes refuse the shutdown with UNSAVED_CHANGES (details.dirty_packages, details.count) and the editor keeps running; the check runs again on the exit tick right before the exit, so a package that becomes dirty meanwhile cancels the shutdown with the same refusal. The answer is deferred until that tick") }
 			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Discard dirty packages and exit (default false); the response lists discarded_packages")),
 		FCortexCommandInfo{ TEXT("batch_query"), TEXT("Alias for batch — execute multiple commands in a single transaction with optional graph rollback") }
 			.Optional(TEXT("commands"), TEXT("array"), TEXT("Array of command objects; either commands or steps is required"))
