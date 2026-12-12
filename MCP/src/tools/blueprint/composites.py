@@ -11,6 +11,7 @@ from cortex_mcp.tool_output import (
     batch_step_warnings,
     canonical_failure,
     failed_step_code,
+    undo_contract,
 )
 
 logger = logging.getLogger(__name__)
@@ -314,6 +315,17 @@ def _build_batch_commands(
             "params": connect_params,
         })
 
+    # Layout is part of the compose transaction: a separate call would be a second undo entry.
+    # It is last so a layout-only failure cannot fail any later compose step.
+    if nodes:
+        commands.append({
+            "command": "graph.auto_layout",
+            "params": {
+                "asset_path": asset_path_ref,
+                "graph_name": graph_name,
+            },
+        })
+
     return commands
 
 
@@ -486,10 +498,12 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
         total_steps = len(commands)
 
         # 3. Send batch with stop_on_error
+        label = f'Cortex: Compose Blueprint "{name}"'
         timeout = max(60, len(commands) * 2)
         try:
             batch_result = connection.send_command("batch", {
                 "stop_on_error": True,
+                "label": label,
                 "commands": commands,
             }, timeout=timeout)
         except (ConnectionError, TimeoutError, OSError) as e:
@@ -512,6 +526,18 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
             else:
                 failed_step = entry
                 break
+
+        # A layout-only failure keeps the composed asset and graph: today's separate call was
+        # a warning, and the layout step is last in the batch.
+        auto_layout_failure = None
+        if (
+            failed_step is not None
+            and nodes
+            and failed_step.get("index") == total_steps - 1
+            and failed_step.get("command") == "graph.auto_layout"
+        ):
+            auto_layout_failure = failed_step
+            failed_step = None
 
         # 5. Handle failure
         if failed_step is not None:
@@ -552,22 +578,14 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
                 response["recovery_action"] = recovery_action
             return json.dumps(response, indent=2)
 
-        # 6. Success — post-batch non-critical steps
+        # 6. Success — layout ran as the last batch step; report a layout-only failure as a warning.
         warnings = batch_step_warnings(results)
-        if asset_path and nodes:
-            try:
-                auto_layout_params: dict[str, Any] = {
-                    "asset_path": asset_path,
-                    "graph_name": graph_name,
-                }
-                connection.send_command("graph.auto_layout", auto_layout_params)
-            except Exception as e:
-                logger.warning(f"auto_layout failed for {asset_path}: {e}", exc_info=True)
-                warnings.append({
-                    "step": "auto_layout",
-                    "error": str(e),
-                    "impact": "Node positions may need manual adjustment in editor",
-                })
+        if auto_layout_failure is not None:
+            warnings.append({
+                "step": "auto_layout",
+                "error": auto_layout_failure.get("error_message", "Unknown error"),
+                "impact": "Node positions may need manual adjustment in editor",
+            })
 
         if asset_path:
             try:
@@ -611,6 +629,15 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
             "connection_count": connect_count,
             "pin_values_set": pin_count,
             "total_timing_ms": batch_data.get("total_timing_ms", 0),
+            "undo": undo_contract(
+                label,
+                asset_creation_covered=False,
+                note=(
+                    "One undo reverts this call's graph edits. The Blueprint asset itself is not "
+                    "removed by undo (asset creation is not transactional); assets already saved "
+                    "to disk are not rolled back."
+                ),
+            ),
         }
 
         try:

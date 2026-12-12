@@ -8,6 +8,8 @@
 #include "Operations/CortexAssetOps.h"
 #include "Operations/CortexShutdownOps.h"
 #include "Containers/Ticker.h"
+#include "Editor.h"
+#include "Editor/Transactor.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/FileManager.h"
 #include "Misc/EngineVersion.h"
@@ -87,6 +89,10 @@ FCortexCommandResult FCortexCoreCommandHandler::Execute(
 	{
 		return FCortexDirtyPackageOps::ListDirtyPackages(Params);
 	}
+	if (Command == TEXT("undo"))
+	{
+		return HandleUndo(Params);
+	}
 	if (Command == TEXT("shutdown"))
 	{
 		bool bForce = false;
@@ -142,6 +148,122 @@ FCortexCommandResult FCortexCoreCommandHandler::Execute(
 		CortexErrorCodes::UnknownCommand,
 		FString::Printf(TEXT("Unknown core command: %s"), *Command)
 	);
+}
+
+FCortexCommandResult FCortexCoreCommandHandler::HandleUndo(const TSharedPtr<FJsonObject>& Params)
+{
+	if (GEditor == nullptr || GEditor->Trans == nullptr)
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::EditorNotReady,
+			TEXT("core.undo requires the Unreal Editor"));
+	}
+
+	double StepsValue = 1.0;
+	if (Params.IsValid() && Params->HasField(TEXT("steps")))
+	{
+		if (!Params->TryGetNumberField(TEXT("steps"), StepsValue)
+			|| FMath::FloorToDouble(StepsValue) != StepsValue)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("steps must be an integer >= 1"));
+		}
+	}
+	if (StepsValue < 1.0 || StepsValue > static_cast<double>(MAX_int32))
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("steps must be an integer >= 1"));
+	}
+	const int32 RequestedSteps = static_cast<int32>(StepsValue);
+
+	bool bDryRun = false;
+	if (Params.IsValid())
+	{
+		Params->TryGetBoolField(TEXT("dry_run"), bDryRun);
+	}
+
+	// Undoing an open transaction would interleave history with in-flight edits; a batch is such a
+	// transaction, so core.undo is never a batch step.
+	if (GEditor->IsTransactionActive())
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+			TEXT("Cannot undo while a transaction is in progress"));
+	}
+
+	UTransactor* Trans = GEditor->Trans;
+	FText CannotUndoReason;
+	if (!bDryRun && !Trans->CanUndo(&CannotUndoReason))
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+			CannotUndoReason.IsEmpty() ? FString(TEXT("Nothing to undo")) : CannotUndoReason.ToString());
+	}
+
+	auto CountAvailableSteps = [Trans]() -> int32
+	{
+		const int32 QueueLength = Trans->GetQueueLength();
+		const int32 UndoCount = Trans->GetUndoCount();
+		int32 Available = FMath::Max(0, QueueLength - UndoCount);
+		const int32 BarrierIndex = Trans->GetCurrentUndoBarrier();
+		if (BarrierIndex != INDEX_NONE)
+		{
+			Available = FMath::Min(
+				Available, FMath::Max(0, QueueLength - BarrierIndex - UndoCount));
+		}
+		return Available;
+	};
+
+	const int32 AvailableBefore = CountAvailableSteps();
+	const int32 Planned = FMath::Min(RequestedSteps, AvailableBefore);
+
+	TArray<TSharedPtr<FJsonValue>> Transactions;
+	int32 Undone = 0;
+	if (bDryRun)
+	{
+		Transactions.Reserve(Planned);
+		const int32 QueueLength = Trans->GetQueueLength();
+		const int32 UndoCount = Trans->GetUndoCount();
+		for (int32 Index = 0; Index < Planned; ++Index)
+		{
+			const FTransaction* Transaction = Trans->GetTransaction(QueueLength - UndoCount - 1 - Index);
+			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("title"),
+				Transaction != nullptr ? Transaction->GetTitle().ToString() : FString());
+			Transactions.Add(MakeShared<FJsonValueObject>(Entry));
+		}
+	}
+	else
+	{
+		Transactions.Reserve(Planned);
+		for (int32 Index = 0; Index < Planned; ++Index)
+		{
+			const FTransaction* Transaction = Trans->GetTransaction(
+				Trans->GetQueueLength() - Trans->GetUndoCount() - 1);
+			const FString Title = Transaction != nullptr ? Transaction->GetTitle().ToString() : FString();
+			if (!GEditor->UndoTransaction())
+			{
+				break;
+			}
+			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("title"), Title);
+			Transactions.Add(MakeShared<FJsonValueObject>(Entry));
+			++Undone;
+		}
+	}
+
+	const bool bComplete = bDryRun ? Planned == RequestedSteps : Undone == RequestedSteps;
+	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+	Data->SetNumberField(TEXT("requested_steps"), RequestedSteps);
+	Data->SetNumberField(TEXT("undone"), Undone);
+	Data->SetBoolField(TEXT("complete"), bComplete);
+	Data->SetBoolField(TEXT("dry_run"), bDryRun);
+	Data->SetArrayField(TEXT("transactions"), Transactions);
+	Data->SetNumberField(TEXT("available_steps"), bDryRun ? AvailableBefore : CountAvailableSteps());
+	Data->SetBoolField(TEXT("can_undo"), Trans->CanUndo());
+	Data->SetBoolField(TEXT("can_redo"), Trans->CanRedo());
+	if (!bComplete)
+	{
+		Data->SetStringField(TEXT("stopped_reason"), TEXT("undo_history_exhausted"));
+	}
+	return FCortexCommandRouter::Success(Data);
 }
 
 FCortexCommandResult FCortexCoreCommandHandler::BuildOperationSchema(
@@ -452,9 +574,14 @@ TArray<FCortexCommandInfo> FCortexCoreCommandHandler::GetSupportedCommands() con
 			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Delete even when packages outside the folder reference its assets")),
 		FCortexCommandInfo{ TEXT("list_dirty_packages"), TEXT("Read-only listing of the loaded packages with unsaved changes: count and packages [{package, file}] (file is empty for never-saved packages). Never-saved packages (such as a new /Temp/Untitled level) are listed with an empty file. Transient, in-memory (/Memory/), script and PIE packages are excluded; no dirty flag is touched") }
 			.StrictParams(),
+		FCortexCommandInfo{ TEXT("undo"), TEXT("Undo the most recent editor transaction(s) without the UI. Refuses while a transaction is in progress or when core.undo runs inside a batch. dry_run reports the affected titles without changing anything. Undo reverts recorded edits; asset creation and files already saved to disk are not rolled back") }
+			.Optional(TEXT("steps"), TEXT("integer"), TEXT("Number of most-recent entries to undo (default 1, minimum 1); when fewer are available it undoes what exists and reports complete=false"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Report the affected transaction titles and available_steps without undoing"))
+			.StrictParams(),
 		FCortexCommandInfo{ TEXT("shutdown"), TEXT("Gracefully shut down the editor. Without force, packages with unsaved changes refuse the shutdown with UNSAVED_CHANGES (details.dirty_packages, details.count) and the editor keeps running; the check runs again on the exit tick right before the exit, so a package that becomes dirty meanwhile cancels the shutdown with the same refusal. The answer is deferred until that tick; a batch step or any route without a deferred callback is refused with INVALID_OPERATION and arms no exit") }
 			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Discard dirty packages and exit (default false); the response lists discarded_packages")),
 		FCortexCommandInfo{ TEXT("batch_query"), TEXT("Alias for batch — execute multiple commands in a single transaction with optional graph rollback") }
+			.Optional(TEXT("label"), TEXT("string"), TEXT("Optional undo entry title for the batch transaction; omitted keeps 'Cortex: Batch (N commands)'"))
 			.Optional(TEXT("commands"), TEXT("array"), TEXT("Array of command objects; either commands or steps is required"))
 			.Optional(TEXT("steps"), TEXT("array"), TEXT("Alias for commands; either commands or steps is required"))
 			.Optional(TEXT("stop_on_error"), TEXT("boolean"), TEXT("Stop processing on first failure"))

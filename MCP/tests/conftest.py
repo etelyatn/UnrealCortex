@@ -366,7 +366,7 @@ def mcp_client(tcp_connection):
             if name == "batch_query":
                 normalized_args = _normalize_data_args(name, args)
                 params = {"commands": normalized_args["commands"]}
-                for key in ("stop_on_error", "rollback_on_error", "verify_rollback"):
+                for key in ("label", "stop_on_error", "rollback_on_error", "verify_rollback"):
                     if key in normalized_args:
                         params[key] = normalized_args[key]
                 response = tcp_connection.send_command("batch", params)

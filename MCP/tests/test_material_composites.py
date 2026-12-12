@@ -517,23 +517,25 @@ class TestAutoLayoutWarning:
         """If auto_layout fails after successful batch, response should still be success with warning."""
         mock_conn = MagicMock()
 
-        # Call sequence: batch → auto_layout (raises) → get_material → list_nodes → list_connections
+        # The batch's last step (auto_layout) fails; every earlier step succeeded.
         mock_conn.send_command.side_effect = [
-            # Call 1: batch — all steps succeed
             {
                 "success": True,
                 "data": {
                     "results": [
-                        {"index": 0, "success": True, "data": {"asset_path": "/Game/M_Test"}, "timing_ms": 1},
-                        {"index": 1, "success": True, "data": {"node_id": "Expr_0"}, "timing_ms": 1},
+                        {"index": 0, "success": True, "command": "material.create_material",
+                         "data": {"asset_path": "/Game/M_Test"}, "timing_ms": 1},
+                        {"index": 1, "success": True, "command": "material.add_node",
+                         "data": {"node_id": "Expr_0"}, "timing_ms": 1},
+                        {"index": 2, "success": True, "command": "material.connect", "timing_ms": 1},
+                        {"index": 3, "success": False, "command": "material.auto_layout",
+                         "error_message": "graph too complex", "timing_ms": 0},
                     ],
-                    "count": 2,
+                    "count": 4,
                     "total_timing_ms": 2,
                 },
             },
-            # Call 2: auto_layout raises — should be caught, result still success
-            RuntimeError("auto_layout failed: graph too complex"),
-            # Calls 3–5: verification readback
+            # Verification readback
             {"data": {"node_count": 1, "blend_mode": None, "shading_model": None}},
             {"data": {"nodes": [{"expression_class": "MaterialExpressionConstant"}]}},
             {"data": {"connections": []}},
@@ -560,11 +562,13 @@ class TestAutoLayoutWarning:
                          "data": {"asset_path": "/Game/M_Test"}},
                         {"index": 1, "success": True, "command": "material.add_node",
                          "data": {"node_id": "Expr_0"}, "warnings": ["Unknown property 'Foo' ignored"]},
+                        {"index": 2, "success": True, "command": "material.connect"},
+                        {"index": 3, "success": False, "command": "material.auto_layout",
+                         "error_message": "auto_layout failed"},
                     ],
                     "total_timing_ms": 2,
                 },
             },
-            RuntimeError("auto_layout failed"),
             {"data": {"node_count": 1, "blend_mode": None, "shading_model": None}},
             {"data": {"nodes": [{"expression_class": "MaterialExpressionConstant"}]}},
             {"data": {"connections": []}},
@@ -656,7 +660,8 @@ class TestFixtures:
 
         # Verify command count matches
         assert len(commands) == len(expected["commands"])
-        assert len(commands) == 24
+        assert len(commands) == 25
+        assert commands[-1]["command"] == "material.auto_layout"
 
         # Verify command types in order
         assert commands[0]["command"] == "material.create_material"
@@ -1468,7 +1473,6 @@ class TestMaterialVerificationIntegration:
                     "total_timing_ms": 50,
                 }
             },
-            {"data": {"success": True}},
             {"data": {"node_count": 2, "blend_mode": "Opaque", "shading_model": "DefaultLit"}},
             {"data": {"nodes": [
                 {"expression_class": "MaterialExpressionConstant"},
@@ -1500,7 +1504,6 @@ class TestMaterialVerificationIntegration:
                     "total_timing_ms": 50,
                 }
             },
-            {"data": {"success": True}},
             {"data": {"node_count": 1, "blend_mode": "Opaque", "shading_model": "DefaultLit"}},
             {"data": {"nodes": [
                 {"expression_class": "MaterialExpressionLinearInterpolate"},
@@ -1532,7 +1535,6 @@ class TestMaterialVerificationIntegration:
                     "total_timing_ms": 5,
                 }
             },
-            {"data": {"success": True}},
             ConnectionError("TCP dropped"),
         ]
 

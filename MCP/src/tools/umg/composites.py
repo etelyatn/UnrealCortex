@@ -12,6 +12,7 @@ from cortex_mcp.tool_output import (
     failed_step_code,
     static_dry_run_failure,
     static_dry_run_payload,
+    undo_contract,
 )
 
 logger = logging.getLogger(__name__)
@@ -416,10 +417,12 @@ def register_umg_composite_tools(mcp, connection: UEConnection):
             return json.dumps(static_dry_run_payload(planned, total_steps), indent=2)
 
         # 3. Send batch
+        label = f'Cortex: Compose Widget "{name}"'
         timeout = max(60, len(commands) * 2)
         try:
             batch_result = connection.send_command("batch", {
                 "stop_on_error": True,
+                "label": label,
                 "commands": commands,
             }, timeout=timeout)
         except (ConnectionError, TimeoutError, OSError) as e:
@@ -525,6 +528,15 @@ def register_umg_composite_tools(mcp, connection: UEConnection):
             "property_count": prop_count,
             "animation_count": anim_count,
             "total_timing_ms": batch_data.get("total_timing_ms", 0),
+            "undo": undo_contract(
+                label,
+                asset_creation_covered=False,
+                note=(
+                    "One undo reverts this call's widget tree and styling edits. The Widget "
+                    "Blueprint asset itself is not removed by undo (asset creation is not "
+                    "transactional); assets already saved to disk are not rolled back."
+                ),
+            ),
         }
 
         try:

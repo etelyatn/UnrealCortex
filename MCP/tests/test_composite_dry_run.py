@@ -101,7 +101,7 @@ def test_material_compose_dry_run_returns_plan_without_sending_anything():
             ],
             "connections": [{"from": "Base.0", "to": "Material.BaseColor"}],
         },
-        total_steps=3,
+        total_steps=4,
     )
     connection.send_command.assert_not_called()
 
@@ -137,7 +137,7 @@ def test_material_compose_dry_run_lists_instance_paths_after_the_material():
                 }
             ],
         },
-        total_steps=3,
+        total_steps=4,
     )
     connection.send_command.assert_not_called()
 

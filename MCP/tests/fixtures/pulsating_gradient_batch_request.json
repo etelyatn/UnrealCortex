@@ -214,6 +214,12 @@
         "target_node": "MaterialResult",
         "target_input": "BaseColor"
       }
+    },
+    {
+      "command": "material.auto_layout",
+      "params": {
+        "asset_path": "$steps[0].data.asset_path"
+      }
     }
   ]
 }

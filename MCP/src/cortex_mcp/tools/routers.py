@@ -534,7 +534,7 @@ def _batch_query(connection, route_params: dict) -> str:
                 "commands must be a JSON array of step objects.",
             ))
     batch_params = {"commands": commands}
-    for key in ("stop_on_error", "rollback_on_error", "verify_rollback"):
+    for key in ("label", "stop_on_error", "rollback_on_error", "verify_rollback"):
         if key in route_params:
             batch_params[key] = route_params[key]
     if isinstance(commands, list) and any(

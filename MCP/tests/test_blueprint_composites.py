@@ -364,6 +364,7 @@ class TestBatchCommandGeneration:
             "graph.add_node",
             "graph.set_pin_value",
             "graph.connect",
+            "graph.auto_layout",
         ]
 
     def test_empty_nodes_and_connections_vars_only(self):

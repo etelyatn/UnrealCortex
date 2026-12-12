@@ -924,10 +924,15 @@ FCortexCommandResult FCortexCommandRouter::HandleBatch(const TSharedPtr<FJsonObj
 
 	const double BatchStartTime = FPlatformTime::Seconds();
 
-	// Single transaction for entire batch
-	FScopedTransaction Transaction(FText::FromString(
-		FString::Printf(TEXT("Cortex: Batch (%d commands)"), CommandsArray->Num())
-	));
+	// Single transaction for entire batch. A composite passes a descriptive label so one undo
+	// entry names the composed asset; an unlabeled batch keeps the historic title.
+	FString TransactionLabel;
+	Params->TryGetStringField(TEXT("label"), TransactionLabel);
+	TransactionLabel.TrimStartAndEndInline();
+	const FText TransactionTitle = TransactionLabel.IsEmpty()
+		? FText::FromString(FString::Printf(TEXT("Cortex: Batch (%d commands)"), CommandsArray->Num()))
+		: FText::FromString(TransactionLabel);
+	FScopedTransaction Transaction(TransactionTitle);
 
 	// RAII: sets IsInBatch()=true, defers PostEditChange
 	FCortexBatchScope BatchScope;

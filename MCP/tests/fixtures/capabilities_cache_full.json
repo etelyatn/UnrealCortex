@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.84",
+  "plugin_version": "0.4.85",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -237,6 +237,24 @@
           "description": "Read-only listing of the loaded packages with unsaved changes: count and packages [{package, file}] (file is empty for never-saved packages). Never-saved packages (such as a new /Temp/Untitled level) are listed with an empty file. Transient, in-memory (/Memory/), script and PIE packages are excluded; no dirty flag is touched"
         },
         {
+          "name": "undo",
+          "description": "Undo the most recent editor transaction(s) without the UI. Refuses while a transaction is in progress or when core.undo runs inside a batch. dry_run reports the affected titles without changing anything. Undo reverts recorded edits; asset creation and files already saved to disk are not rolled back",
+          "params": [
+            {
+              "name": "steps",
+              "type": "integer",
+              "required": false,
+              "description": "Number of most-recent entries to undo (default 1, minimum 1); when fewer are available it undoes what exists and reports complete=false"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Report the affected transaction titles and available_steps without undoing"
+            }
+          ]
+        },
+        {
           "name": "shutdown",
           "description": "Gracefully shut down the editor. Without force, packages with unsaved changes refuse the shutdown with UNSAVED_CHANGES (details.dirty_packages, details.count) and the editor keeps running; the check runs again on the exit tick right before the exit, so a package that becomes dirty meanwhile cancels the shutdown with the same refusal. The answer is deferred until that tick; a batch step or any route without a deferred callback is refused with INVALID_OPERATION and arms no exit",
           "params": [
@@ -252,6 +270,12 @@
           "name": "batch_query",
           "description": "Alias for batch \u2014 execute multiple commands in a single transaction with optional graph rollback",
           "params": [
+            {
+              "name": "label",
+              "type": "string",
+              "required": false,
+              "description": "Optional undo entry title for the batch transaction; omitted keeps 'Cortex: Batch (N commands)'"
+            },
             {
               "name": "commands",
               "type": "array",
