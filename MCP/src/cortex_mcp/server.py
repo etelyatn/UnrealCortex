@@ -23,6 +23,7 @@ from .tools.composites.scenario import register_scenario_compose_tools
 from .tools.composites.statetree import register_statetree_compose_tools
 from .tools.composites.widget import register_widget_compose_tools
 from .tools.routers import register_router_tools
+from .tools.standalone.capabilities import register_capability_resource
 from .tools.standalone.editor import register_editor_standalone_tools
 from .tools.standalone.profile import register_profile_standalone_tools
 from .tools.standalone.qa import register_qa_standalone_tools
@@ -100,6 +101,19 @@ def _register_explicit_tools(mcp_server, connection) -> None:
     register_reflect_tools(registrar, connection)
 
 
+def _register_capability_resource(mcp_server, connection) -> None:
+    """Register the cacheable command index resource for the full tool surface.
+
+    Resources sit outside the tool allowlist, so a narrowed ``CORTEX_TOOLSET`` surface (which exists
+    to keep a task's token budget small) does not get the whole command index through a resource
+    it never asked for. The default ``all`` toolset registers it.
+    """
+    capabilities = load_capabilities_cache()
+    if _resolve_toolset(get_registered_domains(capabilities)) is not None:
+        return
+    register_capability_resource(mcp_server, connection)
+
+
 def get_status() -> str:
     """Compatibility helper for tests; not MCP-registered."""
     from cortex_mcp.tcp_client import _discover_all_editors, connected_editor_info
@@ -144,6 +158,7 @@ def get_call_count_metrics() -> str:
 
 # Register explicit consolidated tools only.
 _register_explicit_tools(mcp, _connection)
+_register_capability_resource(mcp, _connection)
 
 _project_root = _resolve_project_dir()
 if _project_root:
