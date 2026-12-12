@@ -15,4 +15,10 @@ class FCortexBPChangeVariableTypeOps
 {
 public:
 	static FCortexCommandResult Execute(const TSharedPtr<FJsonObject>& Params);
+
+#if WITH_DEV_AUTOMATION_TESTS
+	/** Test hook: runs at the end of the apply step, after every node was reconstructed (fault injection). */
+	static void SetPostApplyHookForTest(TFunction<void(class UBlueprint*)> Hook);
+	static void ClearPostApplyHookForTest();
+#endif
 };

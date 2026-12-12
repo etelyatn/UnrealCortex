@@ -16,6 +16,8 @@
 #include "K2Node_VariableSet.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Operations/CortexBPChangeVariableTypeOps.h"
+#include "Operations/CortexBPSCSSupport.h"
 
 namespace CortexChangeVariableTypeTest
 {
@@ -407,5 +409,71 @@ bool FCortexBPChangeVariableTypeSplitPinTest::RunTest(const FString& Parameters)
 	Before.Check(*this, Blueprint, TEXT("split-pin refusal"));
 
 	CortexRenameTest::RetireBlueprint(Blueprint);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPChangeVariableTypeRollbackTest,
+	"Cortex.Blueprint.ChangeVariableType.Rollback",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPChangeVariableTypeRollbackTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexChangeVariableTypeTest;
+	FCortexBPCommandHandler Handler;
+	FLinkFixture Fixture;
+	if (!TestTrue(TEXT("fixture built"), Fixture.Build(TEXT("BP_ChangeVariableTypeRollback"))))
+	{
+		Fixture.Retire();
+		return false;
+	}
+	UBlueprint* Blueprint = Fixture.Blueprint;
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	const CortexRenameTest::FUnchanged Before(Blueprint);
+	const FGuid GetGuid = Fixture.SourceGet->NodeGuid;
+	const FGuid SinkGuid = Fixture.SinkSet->NodeGuid;
+
+	// Fault injection: change the declared type behind the apply step, so the readback mismatches and the run must roll back.
+	TSharedPtr<FJsonObject> Params = ChangeParams(Blueprint, TEXT("Source"), TEXT("Character"));
+	FCortexBPChangeVariableTypeOps::SetPostApplyHookForTest([](UBlueprint* Target)
+	{
+		const int32 Index = FBlueprintEditorUtils::FindNewVariableIndex(Target, FName(TEXT("Source")));
+		if (Index != INDEX_NONE)
+		{
+			Target->NewVariables[Index].VarType.PinCategory = UEdGraphSchema_K2::PC_Real;
+		}
+	});
+	const FCortexCommandResult Result = Handler.Execute(TEXT("change_variable_type"), Params);
+	FCortexBPChangeVariableTypeOps::ClearPostApplyHookForTest();
+
+	TestEqual(TEXT("readback mismatch is reported"), Result.ErrorCode, CortexErrorCodes::ReadbackMismatch);
+	if (TestTrue(TEXT("failure carries details"), Result.ErrorDetails.IsValid()))
+	{
+		TestEqual(TEXT("rollback restored the Blueprint"),
+			Result.ErrorDetails->GetStringField(TEXT("rollback_status")), TEXT("restored"));
+		TestEqual(TEXT("readback status is mismatched"),
+			Result.ErrorDetails->GetStringField(TEXT("readback_status")), TEXT("mismatched"));
+		TestFalse(TEXT("a verified rollback does not block the asset"), Result.ErrorDetails->GetBoolField(TEXT("blocked")));
+	}
+	Before.Check(*this, Blueprint, TEXT("rollback"));
+
+	const int32 Index = FBlueprintEditorUtils::FindNewVariableIndex(Blueprint, FName(TEXT("Source")));
+	if (TestTrue(TEXT("the variable is still declared"), Index != INDEX_NONE))
+	{
+		TestTrue(TEXT("the old declared type is restored"),
+			Blueprint->NewVariables[Index].VarType.PinSubCategoryObject.Get() == AActor::StaticClass());
+	}
+	UK2Node_VariableGet* GetAfter = Cast<UK2Node_VariableGet>(CortexBPSCSSupport::FindNodeByGuid(Blueprint, GetGuid));
+	UK2Node_VariableSet* SinkAfter = Cast<UK2Node_VariableSet>(CortexBPSCSSupport::FindNodeByGuid(Blueprint, SinkGuid));
+	TestTrue(TEXT("the getter pin is back to the old type"),
+		GetAfter != nullptr && GetAfter->GetValuePin()->PinType.PinSubCategoryObject.Get() == AActor::StaticClass());
+	TestTrue(TEXT("the compatible link is restored"),
+		GetAfter != nullptr && SinkAfter != nullptr
+		&& SinkAfter->FindPin(TEXT("Sink"), EGPD_Input) != nullptr
+		&& SinkAfter->FindPin(TEXT("Sink"), EGPD_Input)->LinkedTo.Contains(GetAfter->GetValuePin()));
+	TestTrue(TEXT("the Blueprint compiles after the recovery"),
+		Blueprint->Status == BS_UpToDate || Blueprint->Status == BS_UpToDateWithWarnings);
+
+	Fixture.Retire();
 	return true;
 }

@@ -28,6 +28,7 @@
 #include "Operations/CortexBPSaveGameGuard.h"
 #include "Operations/CortexBPSCSSupport.h"
 #include "Operations/CortexBPTypeUtils.h"
+#include "Operations/CortexBPVariableDefaults.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -64,14 +65,19 @@ namespace
 		FName LinkedPinName;
 	};
 
-	struct FApplyState
+	struct FChangeApplyState
 	{
 		FString DefaultText;
 		bool bHaveDefault = false;
 		TArray<FLinkRecord> Links;
 	};
 
-	TArray<TSharedPtr<FJsonValue>> ReferencesToJson(const TArray<FCortexMemberReference>& References)
+#if WITH_DEV_AUTOMATION_TESTS
+	/** Test hook run at the end of the apply step, after every node was reconstructed (fault injection). */
+	TFunction<void(UBlueprint*)> GPostApplyHookForTest;
+#endif
+
+	TArray<TSharedPtr<FJsonValue>> MemberReferencesToJson(const TArray<FCortexMemberReference>& References)
 	{
 		TArray<TSharedPtr<FJsonValue>> Values;
 		for (const FCortexMemberReference& Reference : References)
@@ -91,16 +97,6 @@ namespace
 		return Values;
 	}
 
-	TArray<TSharedPtr<FJsonValue>> FindingsToJson(const TArray<FCortexBPSaveGameGuard::FFinding>& Findings)
-	{
-		TArray<TSharedPtr<FJsonValue>> Values;
-		for (const FCortexBPSaveGameGuard::FFinding& Finding : Findings)
-		{
-			Values.Add(MakeShared<FJsonValueObject>(Finding.ToJson()));
-		}
-		return Values;
-	}
-
 	TArray<TSharedPtr<FJsonValue>> StringsToJson(const TArray<FString>& Strings)
 	{
 		TArray<TSharedPtr<FJsonValue>> Values;
@@ -111,33 +107,12 @@ namespace
 		return Values;
 	}
 
-	/** The CDO value of a Blueprint variable's compiled property, in the export format. */
-	FString ReadCdoText(UBlueprint* Blueprint, const FName Name, bool& bOutValid)
-	{
-		bOutValid = false;
-		UObject* Cdo = Blueprint->GeneratedClass != nullptr ? Blueprint->GeneratedClass->GetDefaultObject(false) : nullptr;
-		const FProperty* Property = Cdo != nullptr ? FindFProperty<FProperty>(Cdo->GetClass(), Name) : nullptr;
-		if (Property == nullptr)
-		{
-			return FString();
-		}
-		FString Text;
-		bOutValid = FBlueprintEditorUtils::PropertyValueToString(Property, reinterpret_cast<const uint8*>(Cdo), Text);
-		return Text;
-	}
-
-	bool WriteCdoText(UBlueprint* Blueprint, const FName Name, const FString& Text)
-	{
-		UObject* Cdo = Blueprint->GeneratedClass != nullptr ? Blueprint->GeneratedClass->GetDefaultObject(false) : nullptr;
-		const FProperty* Property = Cdo != nullptr ? FindFProperty<FProperty>(Cdo->GetClass(), Name) : nullptr;
-		return Property != nullptr
-			&& FBlueprintEditorUtils::PropertyValueFromString(Property, Text, reinterpret_cast<uint8*>(Cdo), Cdo);
-	}
-
 	/**
 	 * The data pins of a variable node whose type follows the variable: the getter's output, and the
 	 * setter's input plus its data output. UK2Node_VariableSet names that output "Output_Get"
-	 * (K2Node_VariableSet.cpp:400); the accessor is not exported, so the literal is used here.
+	 * (K2Node_VariableSet.cpp:400); the accessor is not exported, so the literal is used here. A
+	 * variable named like a built-in pin ("Execute", "Self") is matched by name plus the node's actual
+	 * self pin, so the exec/self pin is never collected as the value pin.
 	 */
 	void CollectVariablePins(UK2Node* Node, const FName VarName, TArray<UEdGraphPin*>& OutPins)
 	{
@@ -145,23 +120,24 @@ namespace
 		{
 			return;
 		}
+		const UEdGraphSchema_K2* K2Schema = GetDefault<UEdGraphSchema_K2>();
+		for (UEdGraphPin* Pin : Node->Pins)
+		{
+			if (Pin == nullptr || Pin->PinName != VarName || Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec)
+			{
+				continue;
+			}
+			if (Pin == K2Schema->FindSelfPin(*Node, Pin->Direction))
+			{
+				continue;
+			}
+			OutPins.Add(Pin);
+		}
 		if (UK2Node_VariableSet* Setter = Cast<UK2Node_VariableSet>(Node))
 		{
-			if (UEdGraphPin* Input = Setter->FindPin(VarName, EGPD_Input))
-			{
-				OutPins.Add(Input);
-			}
 			if (UEdGraphPin* Output = Setter->FindPin(TEXT("Output_Get"), EGPD_Output))
 			{
 				OutPins.Add(Output);
-			}
-			return;
-		}
-		for (UEdGraphPin* Pin : Node->Pins)
-		{
-			if (Pin != nullptr && Pin->PinName == VarName)
-			{
-				OutPins.Add(Pin);
 			}
 		}
 	}
@@ -359,13 +335,18 @@ namespace
 		Data->SetStringField(TEXT("old_type"), Plan.OldType);
 		Data->SetStringField(TEXT("new_type"), CortexBPTypeUtils::FriendlyTypeName(Plan.NewType));
 		Data->SetNumberField(TEXT("reference_count"), Plan.References.Num());
-		Data->SetArrayField(TEXT("referencing_nodes"), ReferencesToJson(Plan.References));
+		Data->SetArrayField(TEXT("referencing_nodes"), MemberReferencesToJson(Plan.References));
 		Data->SetNumberField(TEXT("reconstructed_node_count"), Plan.NodeGuids.Num());
 		Data->SetNumberField(TEXT("invalid_link_count"), Plan.InvalidLinks.Num());
 		Data->SetArrayField(TEXT("invalid_links"), Plan.InvalidLinks);
 		Data->SetNumberField(TEXT("dependent_count"), Plan.Dependents.Num());
 		Data->SetArrayField(TEXT("dependents"), DependentsToJson(Plan.Dependents));
-		Data->SetArrayField(TEXT("save_game_findings"), FindingsToJson(Plan.SaveGameFindings));
+		TArray<TSharedPtr<FJsonValue>> SaveGameFindings;
+		for (const FCortexBPSaveGameGuard::FFinding& Finding : Plan.SaveGameFindings)
+		{
+			SaveGameFindings.Add(MakeShared<FJsonValueObject>(Finding.ToJson()));
+		}
+		Data->SetArrayField(TEXT("save_game_findings"), SaveGameFindings);
 		Data->SetArrayField(TEXT("required_acknowledgment"), StringsToJson(Plan.RequiredAcknowledgment));
 		Data->SetStringField(TEXT("default_value_before"), Plan.DefaultValueBefore);
 		Data->SetNumberField(TEXT("embedded_instance_override_count"), Plan.EmbeddedOverrides.Num());
@@ -554,7 +535,7 @@ FCortexCommandResult FCortexBPChangeVariableTypeOps::Execute(const TSharedPtr<FJ
 	Plan.RequiredAcknowledgment = FCortexBPSaveGameGuard::RequiredAcknowledgment(Plan.SaveGameFindings);
 
 	bool bHaveDefault = false;
-	Plan.DefaultValueBefore = ReadCdoText(Blueprint, VarName, bHaveDefault);
+	Plan.DefaultValueBefore = CortexBPVariableDefaults::ReadCdoText(Blueprint, VarName, bHaveDefault);
 
 	const FCortexBPEmbeddedTemplates::FPreState Embedded = FCortexBPEmbeddedTemplates::Capture(Blueprint);
 	for (const FCortexBPEmbeddedTemplates::FPreState::FOverride& Override : Embedded.Overrides)
@@ -616,10 +597,11 @@ FCortexCommandResult FCortexBPChangeVariableTypeOps::Execute(const TSharedPtr<FJ
 		}
 		AppendPlan(AcknowledgmentError.ErrorDetails.ToSharedRef(), Blueprint, VarName, Plan);
 		AcknowledgmentError.ErrorDetails->SetBoolField(TEXT("type_changed"), false);
+		AcknowledgmentError.ErrorDetails->SetBoolField(TEXT("can_apply"), false);
 		return AcknowledgmentError;
 	}
 
-	const TSharedRef<FApplyState> State = MakeShared<FApplyState>();
+	const TSharedRef<FChangeApplyState> State = MakeShared<FChangeApplyState>();
 	const TArray<FGuid> NodeGuids = Plan.NodeGuids;
 
 	FCortexBPGuardedRun::FSpec Spec;
@@ -632,7 +614,7 @@ FCortexCommandResult FCortexBPChangeVariableTypeOps::Execute(const TSharedPtr<FJ
 	Spec.Capture = [State, NodeGuids, VarName](UBlueprint* Target, FString& OutError)
 	{
 		State->bHaveDefault = false;
-		State->DefaultText = ReadCdoText(Target, VarName, State->bHaveDefault);
+		State->DefaultText = CortexBPVariableDefaults::ReadCdoText(Target, VarName, State->bHaveDefault);
 		State->Links.Reset();
 		for (const FGuid& NodeGuid : NodeGuids)
 		{
@@ -721,6 +703,12 @@ FCortexCommandResult FCortexBPChangeVariableTypeOps::Execute(const TSharedPtr<FJ
 			K2Schema->ReconstructNode(*Node, /*bIsBatchRequest=*/true);
 		}
 		FBlueprintEditorUtils::MarkBlueprintAsModified(Target);
+#if WITH_DEV_AUTOMATION_TESTS
+		if (GPostApplyHookForTest)
+		{
+			GPostApplyHookForTest(Target);
+		}
+#endif
 		return true;
 	};
 
@@ -831,7 +819,7 @@ FCortexCommandResult FCortexBPChangeVariableTypeOps::Execute(const TSharedPtr<FJ
 
 	Spec.PostRecovery = [State, VarName](UBlueprint* Target, FString& OutError)
 	{
-		if (State->bHaveDefault && !WriteCdoText(Target, VarName, State->DefaultText))
+		if (State->bHaveDefault && !CortexBPVariableDefaults::WriteCdoText(Target, VarName, State->DefaultText))
 		{
 			OutError = FString::Printf(TEXT("Could not restore the compiled default of '%s'"), *VarName.ToString());
 			return false;
@@ -848,6 +836,7 @@ FCortexCommandResult FCortexBPChangeVariableTypeOps::Execute(const TSharedPtr<FJ
 		}
 		AppendPlan(Result.ErrorDetails.ToSharedRef(), Blueprint, VarName, Plan);
 		Result.ErrorDetails->SetBoolField(TEXT("type_changed"), false);
+		Result.ErrorDetails->SetBoolField(TEXT("can_apply"), false);
 		return Result;
 	}
 
@@ -855,6 +844,12 @@ FCortexCommandResult FCortexBPChangeVariableTypeOps::Execute(const TSharedPtr<FJ
 	AppendPlan(Data, Blueprint, VarName, Plan);
 	Data->SetBoolField(TEXT("type_changed"), true);
 	Data->SetBoolField(TEXT("default_value_reset"), true);
+	TArray<TSharedPtr<FJsonValue>> ReconstructedNodes;
+	for (const FCortexMemberReference& Reference : Plan.References)
+	{
+		ReconstructedNodes.Add(MakeShared<FJsonValueObject>(FCortexGraphMemberReferences::ReferenceToJson(Reference)));
+	}
+	Data->SetArrayField(TEXT("reconstructed_nodes"), ReconstructedNodes);
 	const int32 IndexAfter = FBlueprintEditorUtils::FindNewVariableIndex(Blueprint, VarName);
 	if (IndexAfter != INDEX_NONE)
 	{
@@ -867,3 +862,15 @@ FCortexCommandResult FCortexBPChangeVariableTypeOps::Execute(const TSharedPtr<FJ
 
 	return Result;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+void FCortexBPChangeVariableTypeOps::SetPostApplyHookForTest(TFunction<void(UBlueprint*)> Hook)
+{
+	GPostApplyHookForTest = MoveTemp(Hook);
+}
+
+void FCortexBPChangeVariableTypeOps::ClearPostApplyHookForTest()
+{
+	GPostApplyHookForTest = nullptr;
+}
+#endif

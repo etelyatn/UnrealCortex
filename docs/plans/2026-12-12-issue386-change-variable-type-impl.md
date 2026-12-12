@@ -9,6 +9,7 @@ Design: `2026-12-12-issue386-change-variable-type-design.md`.
 | `Source/CortexBlueprint/Private/Operations/CortexBPChangeVariableTypeOps.h` | new: `FCortexBPChangeVariableTypeOps::Execute` |
 | `Source/CortexBlueprint/Private/Operations/CortexBPChangeVariableTypeOps.cpp` | new: plan/refusals, guarded apply, link prediction, readback |
 | `Source/CortexBlueprint/Private/Operations/CortexBPSaveGameGuard.h/.cpp` | new `EvaluateTypeChange` finding (`save_game_type_changed`) |
+| `Source/CortexBlueprint/Private/Operations/CortexBPVariableDefaults.h/.cpp` | new shared CDO default read/write helpers (also used by `remove_variable`) |
 | `Source/CortexBlueprint/Private/CortexBPCommandHandler.cpp` | dispatch + `GetSupportedCommands` entry |
 | `Source/CortexBlueprint/Private/Tests/CortexBPChangeVariableTypeTest.cpp` | new automation tests |
 | `MCP/src/cortex_mcp/_fallback_generated.py`, `MCP/tests/fixtures/capabilities_cache_full.json` | regenerated surface |
@@ -75,10 +76,20 @@ asset is blocked; the details carry the standard guarded-run vocabulary.
   without the acknowledgment and applies with it.
 - `Dependents`: a child Blueprint holding a getter of the parent variable refuses
   `INVALID_OPERATION` with the child in `dependents`.
+- `SplitStructPin`: a split `FVector` member link makes a retype to `float` report the
+  `split_struct_member` invalid link and refuse without mutating.
+- `Rollback`: the post-apply test hook changes the declared type behind the apply step; the run
+  fails `READBACK_MISMATCH`, restores the declared type, pins, links and package state
+  (`rollback_status: restored`, verified by the pre-call fingerprint) and recompiles.
 
 Run: `.\RunTests.ps1 'Cortex.Blueprint.ChangeVariableType+'`, then `Cortex.Blueprint+`
 (`-Timeout 1800`).
 
 ## Verification evidence
 
-Filled after the runs (see the PR and the issue comment).
+- UBT `CortexSandboxEditor Win64 Development` (UE 5.8): Succeeded.
+- `Cortex.Blueprint.ChangeVariableType+`: 6/6 (`Saved/TestLogs/AutomationTest_2026-12-12_010127.log`), including the rollback fault injection.
+- `Cortex.Blueprint+`: 491/491, zero automation warnings/errors (`Saved/TestLogs/AutomationTest_2026-12-12_010620.log`). Earlier runs on the same tree aborted in the pre-existing `UE::GC::TBatchDispatcher<...FlushQueuedReferences>` intermittent at `DependentScan.Basic`, `Component.AddSCSComponent.Basic` and `MountedPaths.CacheRoots`; reruns were green.
+- Clang syntax gate (changed units): 6 passed, 0 errors, 0 warnings; a whole-CortexBlueprint run passed 152/152 units during this change.
+- MCP: `tests/test_capabilities.py tests/test_routers.py` 196 passed; `scripts/sync_fallback.py --from-fixture --check` OK. The fallback/fixture were regenerated from the 0.4.78 capabilities cache with the `anim` domain filtered out (live-only until promoted).
+- cortex-toolkit: `tests/test_cortex_tool_names.py` 9 passed, 1 skipped; `tests/test-skill-taxonomy.sh` passed; the surface fixture is re-pinned after the plugin merge.
