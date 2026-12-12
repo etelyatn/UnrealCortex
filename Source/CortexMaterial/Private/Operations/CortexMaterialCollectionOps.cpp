@@ -191,6 +191,129 @@ FCortexCommandResult FCortexMaterialCollectionOps::CreateCollection(const TShare
 		);
 	}
 
+	struct FSeedParameter
+	{
+		FName Name;
+		bool bScalar = true;
+		float ScalarValue = 0.0f;
+		FLinearColor VectorValue = FLinearColor::Transparent;
+	};
+	TArray<FSeedParameter> SeedParameters;
+	if (Params->HasField(TEXT("parameters")))
+	{
+		const TArray<TSharedPtr<FJsonValue>>* ParameterValues = nullptr;
+		if (!Params->TryGetArrayField(TEXT("parameters"), ParameterValues) || ParameterValues == nullptr)
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField, TEXT("parameters must be an array"));
+		}
+
+		TSet<FString> SeenNames;
+		for (const TSharedPtr<FJsonValue>& Value : *ParameterValues)
+		{
+			const TSharedPtr<FJsonObject>* Entry = nullptr;
+			if (!Value.IsValid() || !Value->TryGetObject(Entry) || Entry == nullptr)
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField, TEXT("Each parameters entry must be an object"));
+			}
+
+			FString ParameterName;
+			FString ParameterType;
+			if (!(*Entry)->TryGetStringField(TEXT("name"), ParameterName) || ParameterName.IsEmpty()
+				|| !(*Entry)->TryGetStringField(TEXT("type"), ParameterType))
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					TEXT("Each parameters entry requires a non-empty name and a type"));
+			}
+
+			const FString NameKey = ParameterName.ToLower();
+			if (SeenNames.Contains(NameKey))
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("Duplicate collection parameter name: %s"), *ParameterName));
+			}
+			SeenNames.Add(NameKey);
+
+			FSeedParameter Seed;
+			Seed.Name = FName(*ParameterName);
+			if (ParameterType.Equals(TEXT("scalar"), ESearchCase::IgnoreCase))
+			{
+				double ScalarValue = 0.0;
+				if (!(*Entry)->TryGetNumberField(TEXT("default_value"), ScalarValue)
+					|| !FMath::IsFinite(ScalarValue))
+				{
+					return FCortexCommandRouter::Error(
+						CortexErrorCodes::InvalidField,
+						FString::Printf(TEXT("Scalar parameter '%s' needs a finite default_value"), *ParameterName));
+				}
+				Seed.bScalar = true;
+				Seed.ScalarValue = static_cast<float>(ScalarValue);
+			}
+			else if (ParameterType.Equals(TEXT("vector"), ESearchCase::IgnoreCase))
+			{
+				FLinearColor Color = FLinearColor::Transparent;
+				bool bParsed = false;
+				const TArray<TSharedPtr<FJsonValue>>* ColorArray = nullptr;
+				if ((*Entry)->TryGetArrayField(TEXT("default_value"), ColorArray)
+					&& ColorArray != nullptr && ColorArray->Num() == 4)
+				{
+					double Components[4] = {0.0, 0.0, 0.0, 0.0};
+					bParsed = (*ColorArray)[0]->TryGetNumber(Components[0])
+						&& (*ColorArray)[1]->TryGetNumber(Components[1])
+						&& (*ColorArray)[2]->TryGetNumber(Components[2])
+						&& (*ColorArray)[3]->TryGetNumber(Components[3])
+						&& FMath::IsFinite(Components[0]) && FMath::IsFinite(Components[1])
+						&& FMath::IsFinite(Components[2]) && FMath::IsFinite(Components[3]);
+					if (bParsed)
+					{
+						Color = FLinearColor(
+							static_cast<float>(Components[0]), static_cast<float>(Components[1]),
+							static_cast<float>(Components[2]), static_cast<float>(Components[3]));
+					}
+				}
+				const TSharedPtr<FJsonObject>* ColorObject = nullptr;
+				if (!bParsed
+					&& (*Entry)->TryGetObjectField(TEXT("default_value"), ColorObject)
+					&& ColorObject != nullptr && (*ColorObject).IsValid())
+				{
+					double Components[4] = {0.0, 0.0, 0.0, 0.0};
+					bParsed = (*ColorObject)->TryGetNumberField(TEXT("R"), Components[0])
+						&& (*ColorObject)->TryGetNumberField(TEXT("G"), Components[1])
+						&& (*ColorObject)->TryGetNumberField(TEXT("B"), Components[2])
+						&& (*ColorObject)->TryGetNumberField(TEXT("A"), Components[3])
+						&& FMath::IsFinite(Components[0]) && FMath::IsFinite(Components[1])
+						&& FMath::IsFinite(Components[2]) && FMath::IsFinite(Components[3]);
+					if (bParsed)
+					{
+						Color = FLinearColor(
+							static_cast<float>(Components[0]), static_cast<float>(Components[1]),
+							static_cast<float>(Components[2]), static_cast<float>(Components[3]));
+					}
+				}
+				if (!bParsed)
+				{
+					return FCortexCommandRouter::Error(
+						CortexErrorCodes::InvalidField,
+						FString::Printf(
+							TEXT("Vector parameter '%s' needs default_value [R,G,B,A] or {R,G,B,A}"), *ParameterName));
+				}
+				Seed.bScalar = false;
+				Seed.VectorValue = Color;
+			}
+			else
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidParameter,
+					FString::Printf(TEXT("Unknown parameter type: %s"), *ParameterType));
+			}
+
+			SeedParameters.Add(Seed);
+		}
+	}
+
 	FScopedTransaction Transaction(FText::FromString(
 		FString::Printf(TEXT("Cortex: Create Material Parameter Collection %s"), *Name)
 	));
@@ -218,6 +341,35 @@ FCortexCommandResult FCortexMaterialCollectionOps::CreateCollection(const TShare
 		);
 	}
 
+	if (SeedParameters.Num() > 0)
+	{
+		// The edit protocol is what creates the uniform-buffer struct and a new StateId; a bare
+		// NewObject never runs PostLoad for an in-session asset.
+		Collection->PreEditChange(nullptr);
+		for (const FSeedParameter& Seed : SeedParameters)
+		{
+			if (Seed.bScalar)
+			{
+				FCollectionScalarParameter NewParameter;
+				NewParameter.ParameterName = Seed.Name;
+				NewParameter.DefaultValue = Seed.ScalarValue;
+				NewParameter.Id = FGuid::NewGuid();
+				Collection->ScalarParameters.Add(NewParameter);
+			}
+			else
+			{
+				FCollectionVectorParameter NewParameter;
+				NewParameter.ParameterName = Seed.Name;
+				NewParameter.DefaultValue = Seed.VectorValue;
+				NewParameter.Id = FGuid::NewGuid();
+				Collection->VectorParameters.Add(NewParameter);
+			}
+		}
+		Collection->PostEditChange();
+		Collection->SetupWorldParameterCollectionInstances();
+		Collection->MarkPackageDirty();
+	}
+
 	// Save to disk
 	FCortexCommandResult SaveError;
 	if (!FCortexMaterialAssetOps::SaveNewAsset(Collection, PackageFilename, SaveError))
@@ -231,6 +383,7 @@ FCortexCommandResult FCortexMaterialCollectionOps::CreateCollection(const TShare
 	Data->SetStringField(TEXT("asset_path"), FullPath);
 	Data->SetStringField(TEXT("name"), Name);
 	Data->SetBoolField(TEXT("created"), true);
+	Data->SetNumberField(TEXT("parameter_count"), SeedParameters.Num());
 
 	return FCortexCommandRouter::Success(Data);
 }
@@ -346,43 +499,42 @@ FCortexCommandResult FCortexMaterialCollectionOps::AddCollectionParameter(const 
 			TEXT("Collection parameter limit (1024) exceeded"));
 	}
 
-	FScopedTransaction Transaction(FText::FromString(
-		FString::Printf(TEXT("Cortex: Add Collection Parameter %s"), *ParameterName)
-	));
-
-	Collection->PreEditChange(nullptr);
-
+	// Validate the whole request before the edit protocol so a refusal leaves no pending edit.
+	FCollectionScalarParameter NewScalar;
+	FCollectionVectorParameter NewVector;
 	if (ParameterType == TEXT("scalar"))
 	{
 		double DefaultValue = 0.0;
 		Params->TryGetNumberField(TEXT("default_value"), DefaultValue);
 
-		FCollectionScalarParameter NewParam;
-		NewParam.ParameterName = FName(*ParameterName);
-		NewParam.DefaultValue = static_cast<float>(DefaultValue);
-		NewParam.Id = FGuid::NewGuid();
-
-		Collection->ScalarParameters.Add(NewParam);
+		NewScalar.ParameterName = FName(*ParameterName);
+		NewScalar.DefaultValue = static_cast<float>(DefaultValue);
+		NewScalar.Id = FGuid::NewGuid();
 	}
 	else if (ParameterType == TEXT("vector"))
 	{
 		FLinearColor DefaultValue(0, 0, 0, 1);
 
 		const TArray<TSharedPtr<FJsonValue>>* DefaultValueArray = nullptr;
-		if (Params->TryGetArrayField(TEXT("default_value"), DefaultValueArray) && DefaultValueArray->Num() >= 4)
+		if (Params->HasField(TEXT("default_value"))
+			&& (!Params->TryGetArrayField(TEXT("default_value"), DefaultValueArray)
+				|| DefaultValueArray == nullptr || DefaultValueArray->Num() != 4))
 		{
-			DefaultValue.R = static_cast<float>((*DefaultValueArray)[0]->AsNumber());
-			DefaultValue.G = static_cast<float>((*DefaultValueArray)[1]->AsNumber());
-			DefaultValue.B = static_cast<float>((*DefaultValueArray)[2]->AsNumber());
-			DefaultValue.A = static_cast<float>((*DefaultValueArray)[3]->AsNumber());
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField, TEXT("Vector default_value must be [R, G, B, A]"));
+		}
+		if (DefaultValueArray != nullptr)
+		{
+			DefaultValue = FLinearColor(
+				static_cast<float>((*DefaultValueArray)[0]->AsNumber()),
+				static_cast<float>((*DefaultValueArray)[1]->AsNumber()),
+				static_cast<float>((*DefaultValueArray)[2]->AsNumber()),
+				static_cast<float>((*DefaultValueArray)[3]->AsNumber()));
 		}
 
-		FCollectionVectorParameter NewParam;
-		NewParam.ParameterName = FName(*ParameterName);
-		NewParam.DefaultValue = DefaultValue;
-		NewParam.Id = FGuid::NewGuid();
-
-		Collection->VectorParameters.Add(NewParam);
+		NewVector.ParameterName = FName(*ParameterName);
+		NewVector.DefaultValue = DefaultValue;
+		NewVector.Id = FGuid::NewGuid();
 	}
 	else
 	{
@@ -391,6 +543,19 @@ FCortexCommandResult FCortexMaterialCollectionOps::AddCollectionParameter(const 
 			FString::Printf(TEXT("Unknown parameter type: %s"), *ParameterType));
 	}
 
+	FScopedTransaction Transaction(FText::FromString(
+		FString::Printf(TEXT("Cortex: Add Collection Parameter %s"), *ParameterName)
+	));
+
+	Collection->PreEditChange(nullptr);
+	if (ParameterType == TEXT("scalar"))
+	{
+		Collection->ScalarParameters.Add(NewScalar);
+	}
+	else
+	{
+		Collection->VectorParameters.Add(NewVector);
+	}
 	Collection->PostEditChange();
 	Collection->MarkPackageDirty();
 
@@ -421,47 +586,48 @@ FCortexCommandResult FCortexMaterialCollectionOps::RemoveCollectionParameter(con
 		return LoadError;
 	}
 
-	FScopedTransaction Transaction(FText::FromString(
-		FString::Printf(TEXT("Cortex: Remove Collection Parameter %s"), *ParameterName)
-	));
-
-	Collection->PreEditChange(nullptr);
-
-	bool bFound = false;
-	FName ParamFName(*ParameterName);
-
-	// Try removing from scalar parameters
-	for (int32 i = Collection->ScalarParameters.Num() - 1; i >= 0; --i)
+	const FName ParamFName(*ParameterName);
+	int32 ScalarIndex = INDEX_NONE;
+	int32 VectorIndex = INDEX_NONE;
+	for (int32 Index = 0; Index < Collection->ScalarParameters.Num(); ++Index)
 	{
-		if (Collection->ScalarParameters[i].ParameterName == ParamFName)
+		if (Collection->ScalarParameters[Index].ParameterName == ParamFName)
 		{
-			Collection->ScalarParameters.RemoveAt(i);
-			bFound = true;
+			ScalarIndex = Index;
 			break;
 		}
 	}
-
-	// Try removing from vector parameters if not found in scalar
-	if (!bFound)
+	if (ScalarIndex == INDEX_NONE)
 	{
-		for (int32 i = Collection->VectorParameters.Num() - 1; i >= 0; --i)
+		for (int32 Index = 0; Index < Collection->VectorParameters.Num(); ++Index)
 		{
-			if (Collection->VectorParameters[i].ParameterName == ParamFName)
+			if (Collection->VectorParameters[Index].ParameterName == ParamFName)
 			{
-				Collection->VectorParameters.RemoveAt(i);
-				bFound = true;
+				VectorIndex = Index;
 				break;
 			}
 		}
 	}
-
-	if (!bFound)
+	if (ScalarIndex == INDEX_NONE && VectorIndex == INDEX_NONE)
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::ParameterNotFound,
 			FString::Printf(TEXT("Parameter not found: %s"), *ParameterName));
 	}
 
+	FScopedTransaction Transaction(FText::FromString(
+		FString::Printf(TEXT("Cortex: Remove Collection Parameter %s"), *ParameterName)
+	));
+
+	Collection->PreEditChange(nullptr);
+	if (ScalarIndex != INDEX_NONE)
+	{
+		Collection->ScalarParameters.RemoveAt(ScalarIndex);
+	}
+	else
+	{
+		Collection->VectorParameters.RemoveAt(VectorIndex);
+	}
 	Collection->PostEditChange();
 	Collection->MarkPackageDirty();
 
@@ -491,53 +657,63 @@ FCortexCommandResult FCortexMaterialCollectionOps::SetCollectionParameter(const 
 		return LoadError;
 	}
 
+	const FName ParamFName(*ParameterName);
+
+	int32 ScalarIndex = INDEX_NONE;
+	int32 VectorIndex = INDEX_NONE;
+	for (int32 Index = 0; Index < Collection->ScalarParameters.Num(); ++Index)
+	{
+		if (Collection->ScalarParameters[Index].ParameterName == ParamFName)
+		{
+			ScalarIndex = Index;
+			break;
+		}
+	}
+	for (int32 Index = 0; Index < Collection->VectorParameters.Num(); ++Index)
+	{
+		if (Collection->VectorParameters[Index].ParameterName == ParamFName)
+		{
+			VectorIndex = Index;
+			break;
+		}
+	}
+
+	if (ScalarIndex == INDEX_NONE && VectorIndex == INDEX_NONE)
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::ParameterNotFound,
+			FString::Printf(TEXT("Parameter not found: %s"), *ParameterName));
+	}
+
+	double ValueNumber = 0.0;
+	bool bHasNumber = Params->TryGetNumberField(TEXT("value"), ValueNumber);
+	const TArray<TSharedPtr<FJsonValue>>* ValueArray = nullptr;
+	bool bHasVector = Params->TryGetArrayField(TEXT("value"), ValueArray)
+		&& ValueArray != nullptr && ValueArray->Num() == 4;
+	if ((bHasNumber && ScalarIndex == INDEX_NONE)
+		|| (!bHasNumber && (!bHasVector || VectorIndex == INDEX_NONE)))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidParameter,
+			FString::Printf(TEXT("Value shape does not match collection parameter: %s"), *ParameterName));
+	}
+
 	FScopedTransaction Transaction(FText::FromString(
 		FString::Printf(TEXT("Cortex: Set Collection Parameter %s"), *ParameterName)
 	));
 
 	Collection->PreEditChange(nullptr);
-
-	bool bFound = false;
-	FName ParamFName(*ParameterName);
-
-	// Try scalar first
-	double ValueNumber = 0.0;
-	if (Params->TryGetNumberField(TEXT("value"), ValueNumber))
+	if (bHasNumber && ScalarIndex != INDEX_NONE)
 	{
-		for (FCollectionScalarParameter& ScalarParam : Collection->ScalarParameters)
-		{
-			if (ScalarParam.ParameterName == ParamFName)
-			{
-				ScalarParam.DefaultValue = static_cast<float>(ValueNumber);
-				bFound = true;
-				break;
-			}
-		}
+		Collection->ScalarParameters[ScalarIndex].DefaultValue = static_cast<float>(ValueNumber);
 	}
-
-	// Try vector
-	const TArray<TSharedPtr<FJsonValue>>* ValueArray = nullptr;
-	if (!bFound && Params->TryGetArrayField(TEXT("value"), ValueArray) && ValueArray->Num() >= 4)
+	else
 	{
-		for (FCollectionVectorParameter& VectorParam : Collection->VectorParameters)
-		{
-			if (VectorParam.ParameterName == ParamFName)
-			{
-				VectorParam.DefaultValue.R = static_cast<float>((*ValueArray)[0]->AsNumber());
-				VectorParam.DefaultValue.G = static_cast<float>((*ValueArray)[1]->AsNumber());
-				VectorParam.DefaultValue.B = static_cast<float>((*ValueArray)[2]->AsNumber());
-				VectorParam.DefaultValue.A = static_cast<float>((*ValueArray)[3]->AsNumber());
-				bFound = true;
-				break;
-			}
-		}
-	}
-
-	if (!bFound)
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::ParameterNotFound,
-			FString::Printf(TEXT("Parameter not found: %s"), *ParameterName));
+		FCollectionVectorParameter& VectorParam = Collection->VectorParameters[VectorIndex];
+		VectorParam.DefaultValue.R = static_cast<float>((*ValueArray)[0]->AsNumber());
+		VectorParam.DefaultValue.G = static_cast<float>((*ValueArray)[1]->AsNumber());
+		VectorParam.DefaultValue.B = static_cast<float>((*ValueArray)[2]->AsNumber());
+		VectorParam.DefaultValue.A = static_cast<float>((*ValueArray)[3]->AsNumber());
 	}
 
 	Collection->PostEditChange();

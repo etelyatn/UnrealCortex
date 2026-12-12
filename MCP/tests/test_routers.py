@@ -898,6 +898,15 @@ def test_dispatch_timeout_is_the_long_window_for_whole_project_scans(qualified):
     assert _dispatch_timeout(qualified, {}) == 1800.0
 
 
+def test_material_get_statistics_compile_gets_the_long_window():
+    from cortex_mcp.tools.routers import _dispatch_timeout
+
+    assert _dispatch_timeout("material.get_statistics", {}) is None
+    assert _dispatch_timeout("material.get_statistics", {"compile": False}) is None
+    assert _dispatch_timeout("material.get_statistics", {"compile": "true"}) is None
+    assert _dispatch_timeout("material.get_statistics", {"compile": True}) == 1800.0
+
+
 @pytest.mark.parametrize(
     ("params", "expected_timeout"),
     [

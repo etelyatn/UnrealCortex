@@ -840,10 +840,25 @@ FCortexCommandResult FCortexMaterialAssetOps::GetInstance(const TSharedPtr<FJson
 		TextureOverrides.Add(MakeShared<FJsonValueObject>(Entry));
 	}
 
+	const FStaticParameterSet StaticParameters = Instance->GetStaticParameters();
+	TArray<TSharedPtr<FJsonValue>> StaticSwitchOverrides;
+	for (const FStaticSwitchParameter& Param : StaticParameters.StaticSwitchParameters)
+	{
+		if (!Param.bOverride)
+		{
+			continue;
+		}
+		TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
+		Entry->SetStringField(TEXT("name"), Param.ParameterInfo.Name.ToString());
+		Entry->SetBoolField(TEXT("value"), Param.Value);
+		StaticSwitchOverrides.Add(MakeShared<FJsonValueObject>(Entry));
+	}
+
 	TSharedPtr<FJsonObject> Overrides = MakeShared<FJsonObject>();
 	Overrides->SetArrayField(TEXT("scalar"), ScalarOverrides);
 	Overrides->SetArrayField(TEXT("vector"), VectorOverrides);
 	Overrides->SetArrayField(TEXT("texture"), TextureOverrides);
+	Overrides->SetArrayField(TEXT("static_switch"), StaticSwitchOverrides);
 
 	TArray<TSharedPtr<FJsonValue>> CollectionsArray;
 	TArray<TSharedPtr<FJsonValue>> Sm6Warnings;
