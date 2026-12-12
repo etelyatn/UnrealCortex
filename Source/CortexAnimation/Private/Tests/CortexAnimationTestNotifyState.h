@@ -10,12 +10,15 @@
  *
  * The authoring tests previously used UAnimNotifyState_TimedParticleEffect, which UE 5.9 moved from Engine into the
  * Cascade plugin (CascadeRuntime), so referencing it from this module either failed to compile or forced an FX plugin
- * dependency on CortexAnimation. This class lives in Engine via its base only and is placeable on any AnimSequence
- * (UAnimNotifyState::CanBePlaced default), so the fixtures work on every supported engine version.
+ * dependency on CortexAnimation. This class derives from Engine's UAnimNotifyState only, inherits the base CanBePlaced
+ * (true for any AnimSequence), and is neither abstract, hidden, deprecated nor HideDropDown: exactly what
+ * anim.add_notify_state requires.
  *
- * NotPlaceable keeps the fixture out of the editor's notify class picker.
+ * Consequently it also appears in the editor's "Add Notify State" picker, because the picker and the command filter on
+ * the same class flags; it cannot be hidden there without weakening the command's visible-concrete contract. The
+ * owning module is Editor-only, so the class does not exist in packaged games.
  */
-UCLASS(NotPlaceable)
+UCLASS()
 class UCortexAnimTestNotifyState : public UAnimNotifyState
 {
 	GENERATED_BODY()
