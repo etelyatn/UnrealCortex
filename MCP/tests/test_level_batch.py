@@ -143,6 +143,16 @@ class TestBuildLevelBatchCommands:
         assert commands[0]["params"]["class_name"] == "PointLight"
         assert commands[0]["params"]["location"] == [0, 0, 100]
 
+    def test_spawn_forwards_anchor(self):
+        """Issue #360: spawn ops pass the anchor preset to level.spawn_actor unchanged."""
+        commands, _, _ = _build_level_batch_commands(
+            [{"op": "spawn", "class": "StaticMeshActor", "anchor": "bottom_center"}],
+            save=False,
+        )
+        assert len(commands) == 1
+        assert commands[0]["command"] == "level.spawn_actor"
+        assert commands[0]["params"]["anchor"] == "bottom_center"
+
     def test_spawn_with_folder_and_tags(self):
         commands, _, _ = _build_level_batch_commands(
             [{"op": "spawn", "id": "a", "class": "PointLight", "folder": "Lights", "tags": ["interior"]}],

@@ -175,7 +175,7 @@ def _build_level_batch_commands(operations, save):
 
         if op_type == "spawn":
             spawn_params = {"class_name": op["class"]}
-            for field in ("location", "rotation", "scale", "label", "mesh", "material"):
+            for field in ("location", "rotation", "scale", "label", "mesh", "material", "anchor"):
                 if field in op:
                     spawn_params[field] = op[field]
             commands.append({"command": "level.spawn_actor", "params": spawn_params})
@@ -295,7 +295,7 @@ def register_level_composite_tools(mcp, connection: UEConnection):
           spawn   - create a new actor
             Required: class (str)
             Optional: id, label, location, rotation, scale, mesh, material,
-                      folder, tags, properties
+                      anchor (pivot|center|bottom_center|top_center), folder, tags, properties
 
           modify  - update an existing actor
             Required: actor (label or $ops[id].name)
