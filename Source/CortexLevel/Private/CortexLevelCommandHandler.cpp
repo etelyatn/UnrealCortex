@@ -258,12 +258,12 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("set_actor_property"), TEXT("Set actor UPROPERTY value") }
             .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
-            .Required(TEXT("property"), TEXT("string"), TEXT("Property path"))
+            .Required(TEXT("property"), TEXT("string"), TEXT("Property path; Component.Property accepts a component instance name or unambiguous component class name"))
             .Required(TEXT("value"), TEXT("object"), TEXT("Property value"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("get_actor_property"), TEXT("Read actor UPROPERTY value") }
             .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
-            .Required(TEXT("property"), TEXT("string"), TEXT("Property path"))
+            .Required(TEXT("property"), TEXT("string"), TEXT("Property path; Component.Property accepts a component instance name or unambiguous component class name"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("list_components"), TEXT("List actor components") }
             .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
@@ -280,22 +280,22 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("get_component_property"), TEXT("Read component property value") }
             .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
-            .Required(TEXT("component"), TEXT("string"), TEXT("Component instance name"))
-            .Required(TEXT("property"), TEXT("string"), TEXT("Property path"))
+            .Required(TEXT("component"), TEXT("string"), TEXT("Component instance name or unambiguous component class name"))
+            .Required(TEXT("property"), TEXT("string"), TEXT("Property name on the component"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("set_component_property"), TEXT("Set component property value") }
             .OptionalBatchItems(
                 TEXT("Batch items with target, component, property, value, expected_fingerprint"),
                 TEXT("actor"),
                 {
-                    {TEXT("component"), TEXT("string"), true, TEXT("Component instance name")},
-                    {TEXT("property"), TEXT("string"), true, TEXT("Property path")},
+                    {TEXT("component"), TEXT("string"), true, TEXT("Component instance name or unambiguous component class name")},
+                    {TEXT("property"), TEXT("string"), true, TEXT("Property name on the component")},
                     {TEXT("value"), TEXT("object"), true, TEXT("Property value")}
                 })
             .OptionalExpectedFingerprint()
             .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor identifier; required unless items is used"))
-            .Required(TEXT("component"), TEXT("string"), TEXT("Component instance name"))
-            .Required(TEXT("property"), TEXT("string"), TEXT("Property path"))
+            .Required(TEXT("component"), TEXT("string"), TEXT("Component instance name or unambiguous component class name"))
+            .Required(TEXT("property"), TEXT("string"), TEXT("Property name on the component"))
             .Required(TEXT("value"), TEXT("object"), TEXT("Property value"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("list_actor_classes"), TEXT("List curated actor classes by category") }

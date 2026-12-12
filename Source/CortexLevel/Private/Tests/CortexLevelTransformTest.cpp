@@ -484,3 +484,86 @@ bool FCortexLevelSpawnActorMalformedLocationTest::RunTest(const FString& Paramet
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexLevelActorComponentPropertyPathTest,
+    "Cortex.Level.Transform.ActorPropertyComponentPath",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexLevelActorComponentPropertyPathTest::RunTest(const FString& Parameters)
+{
+    if (!GEditor)
+    {
+        AddInfo(TEXT("No editor - skipping"));
+        return true;
+    }
+
+    FCortexCommandRouter Router = CreateLevelRouterTransform();
+    const FString Name = SpawnPointLight(Router);
+    if (!TestFalse(TEXT("Spawn should succeed"), Name.IsEmpty()))
+    {
+        return true;
+    }
+
+    // The component command already exists, so it can read the pre-change value.
+    TSharedPtr<FJsonObject> ComponentReadParams = MakeShared<FJsonObject>();
+    ComponentReadParams->SetStringField(TEXT("actor"), Name);
+    ComponentReadParams->SetStringField(TEXT("component"), TEXT("LightComponent0"));
+    ComponentReadParams->SetStringField(TEXT("property"), TEXT("Intensity"));
+
+    const FCortexCommandResult OriginalResult = Router.Execute(TEXT("level.get_component_property"), ComponentReadParams);
+    TestTrue(TEXT("original component read should succeed"), OriginalResult.bSuccess);
+    double OriginalIntensity = 0.0;
+    if (OriginalResult.bSuccess && OriginalResult.Data.IsValid())
+    {
+        TestTrue(TEXT("original Intensity should be readable"),
+            OriginalResult.Data->TryGetNumberField(TEXT("value"), OriginalIntensity));
+    }
+
+    TSharedPtr<FJsonObject> SetParams = MakeShared<FJsonObject>();
+    SetParams->SetStringField(TEXT("actor"), Name);
+    SetParams->SetStringField(TEXT("property"), TEXT("UPointLightComponent.Intensity"));
+    SetParams->SetNumberField(TEXT("value"), 1234.0);
+
+    const FCortexCommandResult SetResult = Router.Execute(TEXT("level.set_actor_property"), SetParams);
+    TestTrue(TEXT("set_actor_property should accept the component class path"), SetResult.bSuccess);
+
+    TSharedPtr<FJsonObject> GetParams = MakeShared<FJsonObject>();
+    GetParams->SetStringField(TEXT("actor"), Name);
+    GetParams->SetStringField(TEXT("property"), TEXT("LightComponent0.Intensity"));
+
+    const FCortexCommandResult GetResult = Router.Execute(TEXT("level.get_actor_property"), GetParams);
+    TestTrue(TEXT("get_actor_property should accept the component instance path"), GetResult.bSuccess);
+    if (GetResult.bSuccess && GetResult.Data.IsValid())
+    {
+        double Intensity = 0.0;
+        TestTrue(TEXT("Intensity should be present"), GetResult.Data->TryGetNumberField(TEXT("value"), Intensity));
+        TestEqual(TEXT("actor path should read the component value"), Intensity, 1234.0);
+    }
+
+    TestTrue(TEXT("UndoTransaction should revert the component write"), GEditor->UndoTransaction());
+    const FCortexCommandResult AfterUndoResult = Router.Execute(TEXT("level.get_component_property"), ComponentReadParams);
+    TestTrue(TEXT("component read after undo should succeed"), AfterUndoResult.bSuccess);
+    if (AfterUndoResult.bSuccess && AfterUndoResult.Data.IsValid())
+    {
+        double AfterUndoIntensity = 0.0;
+        TestTrue(TEXT("Intensity after undo should be readable"),
+            AfterUndoResult.Data->TryGetNumberField(TEXT("value"), AfterUndoIntensity));
+        TestEqual(TEXT("undo should restore the component value"), AfterUndoIntensity, OriginalIntensity);
+    }
+
+    TestTrue(TEXT("RedoTransaction should re-apply the component write"), GEditor->RedoTransaction());
+    const FCortexCommandResult AfterRedoResult = Router.Execute(TEXT("level.get_component_property"), ComponentReadParams);
+    TestTrue(TEXT("component read after redo should succeed"), AfterRedoResult.bSuccess);
+    if (AfterRedoResult.bSuccess && AfterRedoResult.Data.IsValid())
+    {
+        double AfterRedoIntensity = 0.0;
+        TestTrue(TEXT("Intensity after redo should be readable"),
+            AfterRedoResult.Data->TryGetNumberField(TEXT("value"), AfterRedoIntensity));
+        TestEqual(TEXT("redo should re-apply the component value"), AfterRedoIntensity, 1234.0);
+    }
+
+    DeleteActorByName(Router, Name);
+    return true;
+}

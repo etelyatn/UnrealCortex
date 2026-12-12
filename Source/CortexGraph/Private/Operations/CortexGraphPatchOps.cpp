@@ -2136,6 +2136,8 @@ bool FCortexGraphPatchOps::Preflight(
 	TArray<FCortexPatchPlacementEdge> PlacementConnections;
 	TArray<FCortexPatchPlacementEdge> PlacementDisconnects;
 	TSet<FString> ClientIds;
+	/** Component/delegate pairs already planned in this request, so one patch cannot double-bind. */
+	TSet<FString> PlannedBoundEventBindings;
 	/** Owner of every derived GUID in this request, used to refuse intra-request collisions. */
 	TMap<FGuid, FString> DerivedGuidOwners;
 	/** Client ids whose deterministic node does not exist yet and must therefore be created. */
@@ -2415,6 +2417,32 @@ bool FCortexGraphPatchOps::Preflight(
 				FString::Printf(TEXT("client_id '%s' derives node GUID %s which already exists in graph '%s'; a deterministic node identity must not collide with a node in another graph"),
 					*ClientId, *DerivedGuid.ToString(), OwningGraphs[0] ? *OwningGraphs[0]->GetName() : TEXT("<unknown>")));
 			return false;
+		}
+		if (!ExistingNode && PlannedNode->IsA<UK2Node_ComponentBoundEvent>())
+		{
+			// The engine's duplicate rule applies to a new deterministic identity; a replay of the
+			// same patch reuses its existing node entirely above this check.
+			FCortexCommandResult DuplicateError;
+			if (!FCortexGraphNodeContract::RejectDuplicateComponentBoundEvent(Blueprint, NodeParams, DuplicateError))
+			{
+				OutError = DuplicateError;
+				return false;
+			}
+
+			// Planned nodes live only in the transient PlanningGraph, so the live-graph search above
+			// cannot see a second binding inside this same request. Refuse it here: a Blueprint may
+			// hold only one event per component/delegate pair.
+			const FString PlannedBinding = FString::Printf(TEXT("%s|%s"),
+				*NodeParams->GetStringField(TEXT("component_name")),
+				*NodeParams->GetStringField(TEXT("delegate_name")));
+			if (PlannedBoundEventBindings.Contains(PlannedBinding))
+			{
+				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+					FString::Printf(TEXT("client_id '%s' binds the same component/delegate pair as another new node in this patch (%s)"),
+						*ClientId, *PlannedBinding));
+				return false;
+			}
+			PlannedBoundEventBindings.Add(PlannedBinding);
 		}
 		if (!ExistingNode && !PlannedNode->CanPasteHere(CompatibilityGraph))
 		{
@@ -4219,6 +4247,24 @@ bool CompareNodeSymbol(
 		OutActual = bOwnerDeclared
 			? FString::Printf(TEXT("%s|%s"), *NativeName, *NativeOwner)
 			: (bNativeSelf ? NativeName : FString::Printf(TEXT("%s|external"), *NativeName));
+		return true;
+	}
+
+	if (const UK2Node_ComponentBoundEvent* BoundEvent = Cast<UK2Node_ComponentBoundEvent>(Live))
+	{
+		FString ComponentName;
+		FString DelegateName;
+		if (!Params.IsValid()
+			|| !Params->TryGetStringField(TEXT("component_name"), ComponentName)
+			|| !Params->TryGetStringField(TEXT("delegate_name"), DelegateName))
+		{
+			// The family requires both selectors; a planned identity without them can never match.
+			OutFailure = TEXT("planned component-bound event declares no component/delegate");
+			return false;
+		}
+		OutExpected = FString::Printf(TEXT("%s|%s"), *ComponentName, *DelegateName);
+		OutActual = FString::Printf(TEXT("%s|%s"),
+			*BoundEvent->ComponentPropertyName.ToString(), *BoundEvent->DelegatePropertyName.ToString());
 		return true;
 	}
 

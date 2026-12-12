@@ -41,6 +41,12 @@ public:
 	 */
 	static void EvaluateRename(const FBPVariableDescription& Variable, FName NewName, TArray<FFinding>& InOutFindings);
 
+	/**
+	 * change_variable_type input: a SaveGame variable whose declared type changes raises save_game_type_changed; values
+	 * written under the old type no longer load into it. A non-SaveGame variable raises nothing.
+	 */
+	static void EvaluateTypeChange(const FBPVariableDescription& Variable, TArray<FFinding>& InOutFindings);
+
 	/** Sorted, de-duplicated acknowledgment keys for the findings. */
 	static TArray<FString> RequiredAcknowledgment(const TArray<FFinding>& Findings);
 

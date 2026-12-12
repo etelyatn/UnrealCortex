@@ -325,10 +325,19 @@ def register_level_composite_tools(mcp, connection: UEConnection):
             operations=[
                 {"op": "spawn", "id": "body", "class": "StaticMeshActor", "label": "Hull"},
                 {"op": "spawn", "id": "light", "class": "PointLight",
-                 "properties": {"PointLightComponent0.Intensity": 5000}},
+                 "properties": {"PointLightComponent.Intensity": 5000}},
                 {"op": "attach", "actor": "$ops[light].name", "parent": "$ops[body].name"},
                 {"op": "modify", "actor": "OldLight", "folder": "Lighting/Deprecated"},
             ]
+
+        Component property keys: "<component>.<property>". <component> is either a
+        component instance name from level.list_components (for example LightComponent0)
+        or an unambiguous component class name (PointLightComponent, optionally
+        UPointLightComponent). Use level.list_components(include_properties=true) for
+        each component's name, class and a bounded editable-property sample, and
+        level.describe_class for the full property list of a component class. When two
+        components of the same class exist, pass an instance name; a class key refuses
+        with AMBIGUOUS_COMPONENT instead of guessing.
 
         stop_on_error: set True when operations reference each other via $ops[] refs
                        (a failed spawn will make dependent attach/modify ops fail anyway).
