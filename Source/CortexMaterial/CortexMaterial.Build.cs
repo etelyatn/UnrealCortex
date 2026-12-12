@@ -23,6 +23,8 @@ public class CortexMaterial : ModuleRules
             "UnrealEd",
             "MaterialEditor",
             "AssetRegistry",
+            "RHI",
+            "RenderCore",
         });
     }
 }

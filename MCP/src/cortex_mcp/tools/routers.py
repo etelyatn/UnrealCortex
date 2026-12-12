@@ -85,6 +85,10 @@ def _dispatch_timeout(qualified: str, params: dict) -> float | None:
         return _LIVE_CODING_COMPILE_WINDOW
     if qualified in _LONG_SYNCHRONOUS_COMMANDS:
         return _LONG_SYNCHRONOUS_WINDOW
+    if qualified == "material.get_statistics" and params.get("compile") is True:
+        # A synchronous preview compile waits on the shader compiler; a cold DDC pass can exceed
+        # the default receive window while the editor is still working.
+        return _LONG_SYNCHRONOUS_WINDOW
     if qualified == "editor.wait_ready":
         # `timeout_s` is the wrapper's receive-window name; callers who put it inside params mean the
         # same readiness budget as `timeout` (#305).

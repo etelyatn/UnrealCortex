@@ -1,6 +1,7 @@
 #include "Operations/CortexMaterialParamOps.h"
 #include "Operations/CortexMaterialAssetOps.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInterface.h"
 #include "Dom/JsonObject.h"
@@ -36,7 +37,7 @@ FCortexCommandResult FCortexMaterialParamOps::ListParameters(const TSharedPtr<FJ
 	TArray<FGuid> TextureGuids;
 	MaterialInterface->GetAllTextureParameterInfo(TextureInfos, TextureGuids);
 
-	UMaterialInstanceConstant* Instance = Cast<UMaterialInstanceConstant>(MaterialInterface);
+	UMaterialInstance* Instance = Cast<UMaterialInstance>(MaterialInterface);
 	bool bIsInstance = (Instance != nullptr);
 
 	// Build scalar array with full metadata
@@ -56,13 +57,34 @@ FCortexCommandResult FCortexMaterialParamOps::ListParameters(const TSharedPtr<FJ
 
 		if (bIsInstance)
 		{
-			float CurrentValue = 0.0f;
-			bool bOverridden = Instance->GetScalarParameterValue(Info, CurrentValue);
+			FMaterialParameterMetadata OwnValue;
+			const bool bOverridden =
+				Instance->GetParameterOverrideValue(EMaterialParameterType::Scalar, Info, OwnValue);
 			Entry->SetBoolField(TEXT("is_overridden"), bOverridden);
+
+			float OwnScalar = 0.0f;
 			if (bOverridden)
 			{
-				Entry->SetNumberField(TEXT("current_value"), CurrentValue);
+				OwnScalar = OwnValue.Value.AsScalar();
+				Entry->SetNumberField(TEXT("current_value"), OwnScalar);
 			}
+
+			bool bHasParent = false;
+			float ParentValue = 0.0f;
+			if (Instance->Parent != nullptr)
+			{
+				bHasParent = Instance->Parent->GetScalarParameterValue(Info, ParentValue);
+			}
+			if (bHasParent)
+			{
+				Entry->SetNumberField(TEXT("parent_value"), ParentValue);
+			}
+			else
+			{
+				Entry->SetField(TEXT("parent_value"), MakeShared<FJsonValueNull>());
+			}
+			Entry->SetNumberField(TEXT("effective_value"),
+				bOverridden ? OwnScalar : (bHasParent ? ParentValue : DefaultValue));
 		}
 
 		ScalarArray.Add(MakeShared<FJsonValueObject>(Entry));
@@ -90,18 +112,45 @@ FCortexCommandResult FCortexMaterialParamOps::ListParameters(const TSharedPtr<FJ
 
 		if (bIsInstance)
 		{
-			FLinearColor CurrentValue;
-			bool bOverridden = Instance->GetVectorParameterValue(Info, CurrentValue);
+			FMaterialParameterMetadata OwnValue;
+			const bool bOverridden =
+				Instance->GetParameterOverrideValue(EMaterialParameterType::Vector, Info, OwnValue);
 			Entry->SetBoolField(TEXT("is_overridden"), bOverridden);
+
+			auto ColorArray = [](const FLinearColor& Color)
+			{
+				TArray<TSharedPtr<FJsonValue>> Values;
+				Values.Add(MakeShared<FJsonValueNumber>(Color.R));
+				Values.Add(MakeShared<FJsonValueNumber>(Color.G));
+				Values.Add(MakeShared<FJsonValueNumber>(Color.B));
+				Values.Add(MakeShared<FJsonValueNumber>(Color.A));
+				return Values;
+			};
+
+			FLinearColor OwnColor = FLinearColor::Transparent;
 			if (bOverridden)
 			{
-				TArray<TSharedPtr<FJsonValue>> CurrentArray;
-				CurrentArray.Add(MakeShared<FJsonValueNumber>(CurrentValue.R));
-				CurrentArray.Add(MakeShared<FJsonValueNumber>(CurrentValue.G));
-				CurrentArray.Add(MakeShared<FJsonValueNumber>(CurrentValue.B));
-				CurrentArray.Add(MakeShared<FJsonValueNumber>(CurrentValue.A));
-				Entry->SetArrayField(TEXT("current_value"), CurrentArray);
+				OwnColor = OwnValue.Value.AsLinearColor();
+				Entry->SetArrayField(TEXT("current_value"), ColorArray(OwnColor));
 			}
+
+			bool bHasParent = false;
+			FLinearColor ParentColor = FLinearColor::Transparent;
+			if (Instance->Parent != nullptr)
+			{
+				bHasParent = Instance->Parent->GetVectorParameterValue(Info, ParentColor);
+			}
+			if (bHasParent)
+			{
+				Entry->SetArrayField(TEXT("parent_value"), ColorArray(ParentColor));
+			}
+			else
+			{
+				Entry->SetField(TEXT("parent_value"), MakeShared<FJsonValueNull>());
+			}
+			const FLinearColor EffectiveColor =
+				bOverridden ? OwnColor : (bHasParent ? ParentColor : DefaultValue);
+			Entry->SetArrayField(TEXT("effective_value"), ColorArray(EffectiveColor));
 		}
 
 		VectorArray.Add(MakeShared<FJsonValueObject>(Entry));
@@ -131,12 +180,48 @@ FCortexCommandResult FCortexMaterialParamOps::ListParameters(const TSharedPtr<FJ
 
 		if (bIsInstance)
 		{
-			UTexture* CurrentTexture = nullptr;
-			bool bOverridden = Instance->GetTextureParameterValue(Info, CurrentTexture);
+			FMaterialParameterMetadata OwnValue;
+			const bool bOverridden =
+				Instance->GetParameterOverrideValue(EMaterialParameterType::Texture, Info, OwnValue);
 			Entry->SetBoolField(TEXT("is_overridden"), bOverridden);
-			if (bOverridden && CurrentTexture)
+
+			UTexture* OwnTexture = bOverridden ? OwnValue.Value.Texture : nullptr;
+			if (bOverridden)
 			{
-				Entry->SetStringField(TEXT("current_value"), CurrentTexture->GetPathName());
+				Entry->SetStringField(TEXT("current_value"),
+					OwnTexture != nullptr ? OwnTexture->GetPathName() : FString());
+			}
+
+			bool bHasParent = false;
+			UTexture* ParentTexture = nullptr;
+			if (Instance->Parent != nullptr)
+			{
+				bHasParent = Instance->Parent->GetTextureParameterValue(Info, ParentTexture);
+			}
+			if (bHasParent)
+			{
+				Entry->SetStringField(TEXT("parent_value"),
+					ParentTexture != nullptr ? ParentTexture->GetPathName() : FString());
+			}
+			else
+			{
+				Entry->SetField(TEXT("parent_value"), MakeShared<FJsonValueNull>());
+			}
+
+			if (bOverridden)
+			{
+				Entry->SetStringField(TEXT("effective_value"),
+					OwnTexture != nullptr ? OwnTexture->GetPathName() : FString());
+			}
+			else if (bHasParent)
+			{
+				Entry->SetStringField(TEXT("effective_value"),
+					ParentTexture != nullptr ? ParentTexture->GetPathName() : FString());
+			}
+			else
+			{
+				Entry->SetStringField(TEXT("effective_value"),
+					DefaultTexture != nullptr ? DefaultTexture->GetPathName() : FString());
 			}
 		}
 
@@ -165,13 +250,35 @@ FCortexCommandResult FCortexMaterialParamOps::ListParameters(const TSharedPtr<FJ
 
 		if (bIsInstance)
 		{
-			bool CurrentValue = false;
-			bool bOverridden = Instance->GetStaticSwitchParameterValue(Info, CurrentValue, OutGuid);
+			FMaterialParameterMetadata OwnValue;
+			const bool bOverridden =
+				Instance->GetParameterOverrideValue(EMaterialParameterType::StaticSwitch, Info, OwnValue);
 			Entry->SetBoolField(TEXT("is_overridden"), bOverridden);
+
+			bool OwnSwitch = false;
 			if (bOverridden)
 			{
-				Entry->SetBoolField(TEXT("current_value"), CurrentValue);
+				OwnSwitch = OwnValue.Value.AsStaticSwitch();
+				Entry->SetBoolField(TEXT("current_value"), OwnSwitch);
 			}
+
+			bool bHasParent = false;
+			bool ParentSwitch = false;
+			FGuid ParentGuid;
+			if (Instance->Parent != nullptr)
+			{
+				bHasParent = Instance->Parent->GetStaticSwitchParameterValue(Info, ParentSwitch, ParentGuid);
+			}
+			if (bHasParent)
+			{
+				Entry->SetBoolField(TEXT("parent_value"), ParentSwitch);
+			}
+			else
+			{
+				Entry->SetField(TEXT("parent_value"), MakeShared<FJsonValueNull>());
+			}
+			Entry->SetBoolField(TEXT("effective_value"),
+				bOverridden ? OwnSwitch : (bHasParent ? ParentSwitch : DefaultValue));
 		}
 
 		StaticSwitchArray.Add(MakeShared<FJsonValueObject>(Entry));
