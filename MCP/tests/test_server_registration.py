@@ -83,3 +83,42 @@ def test_register_explicit_tools_includes_apply_import_ops_json(monkeypatch):
     server._register_explicit_tools(mcp, connection)
 
     assert "apply_import_ops_json" in mcp.tools
+
+
+class ResourceMockMCP:
+    def __init__(self):
+        self.resources = {}
+
+    def resource(self, uri, **kwargs):
+        def decorator(func):
+            self.resources[uri] = {"fn": func, "options": kwargs}
+            return func
+
+        return decorator
+
+
+def _resource_server(monkeypatch):
+    server = importlib.import_module("cortex_mcp.server")
+    monkeypatch.setattr(server, "load_capabilities_cache", lambda: None)
+    monkeypatch.setattr(server, "get_registered_domains", lambda capabilities: CORE_DOMAINS)
+    return server
+
+
+def test_capability_resource_registers_for_the_default_toolset(monkeypatch):
+    server = _resource_server(monkeypatch)
+    monkeypatch.setenv("CORTEX_TOOLSET", "all")
+    mcp = ResourceMockMCP()
+
+    server._register_capability_resource(mcp, MagicMock())
+
+    assert "cortex://capabilities" in mcp.resources
+
+
+def test_capability_resource_is_skipped_for_a_narrowed_toolset(monkeypatch):
+    server = _resource_server(monkeypatch)
+    monkeypatch.setenv("CORTEX_TOOLSET", "data")
+    mcp = ResourceMockMCP()
+
+    server._register_capability_resource(mcp, MagicMock())
+
+    assert mcp.resources == {}

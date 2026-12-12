@@ -25,6 +25,7 @@ CORE_DOMAINS = (
     "reflect",
     "editor",
     "statetree",
+    "sequencer",
 )
 
 _OPTIONAL_DOMAINS = ("gen", "anim", "replay")
@@ -77,7 +78,10 @@ if _missing:
 _COMPOSITE_HINTS: dict[str, str] = {
     "core": (
         "core.get_operation_schema and profile_operation_schema return contracts served from the "
-        "connected editor; a capabilities cache never proves a command is executable. Use "
+        "connected editor; a capabilities cache never proves a command is executable. "
+        "core.capabilities returns the compact command index (optional domain/format, "
+        "format='text' for the minimum-token map); it falls back to the Saved capabilities cache "
+        "when the editor is down. Use "
         "graph.describe_node before graph.add_node, and umg.set_widget_variable before referencing "
         "a designer widget from a graph.\n"
     ),
@@ -106,6 +110,7 @@ _COMPOSITE_HINTS: dict[str, str] = {
     "level": "For batch actor operations, use level_compose instead of chaining level_cmd calls.\n",
     "statetree": "For creating or updating a full StateTree structure, use statetree_compose instead of chaining statetree_cmd calls.\n",
     "gen": "AI asset generation. Submit with start_mesh/start_image/start_texturing, then poll with job_status until status is 'imported' or 'failed'. Generation takes 30-180 seconds. On download_failed or import_failed, call retry_import.\n",
+    "sequencer": "Pass the fingerprint object from sequencer.get as expected_fingerprint. Every frame input requires time_unit (tick or display); conversions are exact and never rounded, and readback reports both units with an exact flag. Event keys require an existing zero-parameter UFUNCTION on the bound object. Run validate before saving.\n",
 }
 
 _ANIM_INSPECTION_COMMANDS = {

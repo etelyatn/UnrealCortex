@@ -11,6 +11,14 @@ from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
 from pydantic import ConfigDict, WithJsonSchema, create_model
 
 from cortex_mcp.capabilities import CORE_DOMAINS
+from cortex_mcp.capability_index import (
+    INDEX_FORMATS,
+    INDEX_PARAMS,
+    LIVE_READ_TTL,
+    available_domains,
+    build_payload,
+    load_capability_document,
+)
 from cortex_mcp.graph_patch_boundary import dispatch_graph_apply_patch
 from cortex_mcp.pagination import PaginationCache, decode_cursor, encode_cursor
 from cortex_mcp.replay_boundary import _finalize, dispatch_replay_command
@@ -814,6 +822,8 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                     )
                 if command == "get_capabilities":
                     return _get_capabilities(connection, route_params)
+                if command == "capabilities":
+                    return _capabilities(connection, route_params)
                 if command == "batch_query":
                     return _batch_query(connection, route_params)
 
@@ -1143,6 +1153,66 @@ def _get_capabilities(connection, params: dict) -> str:
         qualified_command="get_capabilities",
         request_params=request_params,
     )
+
+
+def _capabilities(connection, params: dict) -> str:
+    """The compact whole-surface command index (``core.capabilities``).
+
+    ``domain`` and ``format`` are Python-owned presentation over the same authoritative
+    ``get_capabilities`` document ``get_capabilities`` reads; the native command never receives
+    them. The text form is one line per command with its required params. When no editor is
+    connected the projection is served from the Saved cache or the generated fallback, marked
+    unavailable.
+    """
+    output_format = params.get("format", "json")
+    if output_format not in INDEX_FORMATS:
+        return json.dumps(canonical_failure(
+            "INVALID_FIELD", "format must be 'json' (default) or 'text'."
+        ))
+
+    # Router-owned parameters (a leading underscore) are never refused by the native contract.
+    allowed = INDEX_PARAMS | {key for key in params if key.startswith("_")}
+    unknown = sorted(set(params) - allowed)
+    if unknown:
+        return json.dumps(canonical_failure(
+            "INVALID_FIELD",
+            f"capabilities takes only domain and format; unexpected: {', '.join(unknown)}.",
+        ))
+
+    document, source, editor_available = load_capability_document(connection, LIVE_READ_TTL)
+
+    domain = params.get("domain")
+    if domain is not None:
+        registered = available_domains(document)
+        if not isinstance(domain, str) or domain not in registered:
+            return json.dumps(canonical_failure(
+                "INVALID_FIELD",
+                f"domain must be one of the registered domains: {', '.join(registered)}.",
+            ))
+
+    payload = build_payload(
+        document,
+        domain=domain,
+        format=output_format,
+        source=source,
+        editor_available=editor_available,
+    )
+    return format_response(
+        payload,
+        "capabilities",
+        qualified_command="core.capabilities",
+        request_params=params,
+    )
+
+
+def capability_index_text(connection) -> str:
+    """The text command index for the ``cortex://capabilities`` MCP resource.
+
+    Shares the router command's source ladder and refusals; an error payload is returned as its
+    JSON text so a resource read never invents an empty command list.
+    """
+    payload = json.loads(_capabilities(connection, {"format": "text"}))
+    return payload.get("text") or json.dumps(payload)
 
 
 def _switch_editor(connection, params: dict) -> str:
