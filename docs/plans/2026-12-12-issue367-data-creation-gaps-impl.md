@@ -13,12 +13,12 @@ Design: `2026-12-12-issue367-data-creation-gaps-design.md`.
 | `Source/CortexData/Private/CortexDataCommandHandler.cpp` | dispatch + declared contracts for `create_string_table`, `list_data_asset_classes` |
 | `Source/CortexData/Private/Tests/CortexDataCreateStringTableTest.cpp` | new: create success/namespace/duplicate/path/save-failure tests |
 | `Source/CortexData/Private/Tests/CortexDataAssetClassDiscoveryTest.cpp` | new: listing, include_abstract, filter, creatable class, refusal text |
-| `MCP/tests/fixtures/capabilities_cache_full.json` | regenerated from the running 0.4.81 editor |
+| `MCP/tests/fixtures/capabilities_cache_full.json` | regenerated from the running 0.4.83 editor |
 | `MCP/src/cortex_mcp/_fallback_generated.py` | regenerated with `scripts/sync_fallback.py --from-fixture` |
-| `MCP/tests/test_capabilities.py` | pinned fixture plugin version 0.4.80 → 0.4.81 |
+| `MCP/tests/test_capabilities.py` | pinned fixture plugin version 0.4.83 |
 | `docs/verification/2026-12-12-issue367.md` | evidence record |
-| `UnrealCortex.uplugin`, `README.md` | plugin version bump to 0.4.81 (Version integer and VersionName) |
-| `MCP/pyproject.toml`, `MCP/uv.lock` | Python package patch bump 0.2.73 → 0.2.74 (`uv lock`) |
+| `UnrealCortex.uplugin`, `README.md` | plugin version bump to 0.4.83 (Version integer and VersionName) |
+| `MCP/pyproject.toml`, `MCP/uv.lock` | Python package patch bump 0.2.75 → 0.2.76 (`uv lock`) |
 
 ## Plan
 
@@ -96,11 +96,11 @@ Add the two dispatch branches next to the existing localization and DataAsset br
 
 ### 5. Surface and docs
 
-- Bump `UnrealCortex.uplugin` (`Version` + `VersionName`) and `README.md` to 0.4.81 **before** the
+- Bump `UnrealCortex.uplugin` (`Version` + `VersionName`) and `README.md` to 0.4.83 **before** the
   editor run that writes the capabilities cache: the cache stores the plugin version, and
   `MCP/tests/test_capabilities.py` pins the fixture's `plugin_version`. Separately bump the MCP
-  Python package to 0.2.74 in `MCP/pyproject.toml` and refresh `MCP/uv.lock`.
-- Build `CortexSandboxEditor`, open the project once so the 0.4.81 capabilities cache is written,
+  Python package to 0.2.76 in `MCP/pyproject.toml` and refresh `MCP/uv.lock`.
+- Build `CortexSandboxEditor`, open the project once so the 0.4.83 capabilities cache is written,
   copy `Saved/Cortex/capabilities-cache.json` to `MCP/tests/fixtures/capabilities_cache_full.json`,
   update the pinned `plugin_version` assertion if it is still the old value, run
   `scripts/sync_fallback.py --from-fixture`, then `test_capabilities.py`.
@@ -122,3 +122,10 @@ Add the two dispatch branches next to the existing localization and DataAsset br
 | Capabilities drift | `uv run pytest tests/test_capabilities.py -v` |
 | Toolkit surface | `cortex-toolkit: python -m pytest tests/test_cortex_tool_names.py` + `bash tests/test-skill-taxonomy.sh` |
 | Clang gate | `python cli/clang/clang-syntax-check.py` on the final head |
+
+## Post-merge reconciliation
+
+Main advanced to 0.4.82 (UMG live-screen commands #376) while this branch was in review. The
+branch merged `origin/main` at `fce10df0`; the final release is 0.4.83, the fixture/fallback are
+regenerated from the 0.4.83 editor cache (UMG live-tree/find/act retained), and the README data
+command count reflects the 43 published commands.
