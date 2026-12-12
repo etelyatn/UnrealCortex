@@ -5,6 +5,8 @@
 #include "Operations/CortexMaterialGraphOps.h"
 #include "Operations/CortexMaterialCollectionOps.h"
 #include "Operations/CortexMaterialDynamicOps.h"
+#include "Operations/CortexMaterialFunctionOps.h"
+#include "Operations/CortexMaterialStatisticsOps.h"
 
 FCortexCommandResult FCortexMaterialCommandHandler::Execute(
 	const FString& Command,
@@ -32,6 +34,22 @@ FCortexCommandResult FCortexMaterialCommandHandler::Execute(
 		return FCortexMaterialAssetOps::CreateInstance(Params);
 	if (Command == TEXT("delete_instance"))
 		return FCortexMaterialAssetOps::DeleteInstance(Params);
+	if (Command == TEXT("get_statistics"))
+		return FCortexMaterialStatisticsOps::GetStatistics(Params);
+
+	// Material function asset lifecycle (graph editing uses the shared graph commands)
+	if (Command == TEXT("create_material_function"))
+		return FCortexMaterialFunctionOps::CreateFunction(Params);
+	if (Command == TEXT("list_material_functions"))
+		return FCortexMaterialFunctionOps::ListFunctions(Params);
+	if (Command == TEXT("get_material_function"))
+		return FCortexMaterialFunctionOps::GetFunction(Params);
+	if (Command == TEXT("update_material_function"))
+		return FCortexMaterialFunctionOps::UpdateFunction(Params);
+	if (Command == TEXT("publish_material_function"))
+		return FCortexMaterialFunctionOps::PublishFunction(Params);
+	if (Command == TEXT("delete_material_function"))
+		return FCortexMaterialFunctionOps::DeleteFunction(Params);
 
 	// Parameter operations
 	if (Command == TEXT("list_parameters"))
@@ -142,6 +160,36 @@ TArray<FCortexCommandInfo> FCortexMaterialCommandHandler::GetSupportedCommands()
 			.Optional(TEXT("parent"), TEXT("string"), TEXT("Alias for parent_material")),
 		FCortexCommandInfo{ TEXT("delete_instance"), TEXT("Delete a material instance") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material instance asset path")),
+		FCortexCommandInfo{ TEXT("get_statistics"), TEXT("Read compiled shader statistics for a material or material instance from the Material Editor Stats sources") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material or material instance asset path"))
+			.Optional(TEXT("platform"), TEXT("string"), TEXT("EShaderPlatform name (for example PCD3D_SM6); defaults to the current maximum platform"))
+			.Optional(TEXT("quality"), TEXT("string"), TEXT("Quality level name (low, medium, high, epic) or index; defaults to high"))
+			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Synchronously compile a preview resource for the requested platform/quality before reading"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("create_material_function"), TEXT("Create an empty UMaterialFunction asset") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Destination content path"))
+			.Required(TEXT("name"), TEXT("string"), TEXT("Material function asset name"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("list_material_functions"), TEXT("List material function assets") }
+			.Optional(TEXT("path"), TEXT("string"), TEXT("Content path to search"))
+			.Optional(TEXT("recursive"), TEXT("boolean"), TEXT("Search subdirectories recursively")),
+		FCortexCommandInfo{ TEXT("get_material_function"), TEXT("Read material function metadata and input/output signature") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material function asset path"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("update_material_function"), TEXT("Update material function metadata; save explicitly") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material function asset path"))
+			.Optional(TEXT("description"), TEXT("string"), TEXT("Tooltip description"))
+			.Optional(TEXT("user_exposed_caption"), TEXT("string"), TEXT("Caption shown on call nodes"))
+			.Optional(TEXT("expose_to_library"), TEXT("boolean"), TEXT("List the function in the material function library"))
+			.Optional(TEXT("library_categories"), TEXT("array"), TEXT("Library category names"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("publish_material_function"), TEXT("Update dependents and save a material function so it is callable") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material function asset path"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("delete_material_function"), TEXT("Delete a material function asset") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material function asset path"))
+			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Delete even when other packages reference the function"))
+			.StrictParams(),
 		FCortexCommandInfo{ TEXT("list_parameters"), TEXT("List all parameters on a material or instance") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material or instance asset path")),
 		FCortexCommandInfo{ TEXT("get_parameter"), TEXT("Get parameter value and metadata") }
@@ -220,7 +268,8 @@ TArray<FCortexCommandInfo> FCortexMaterialCommandHandler::GetSupportedCommands()
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Collection asset path")),
 		FCortexCommandInfo{ TEXT("create_collection"), TEXT("Create a material parameter collection") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Destination content path"))
-			.Required(TEXT("name"), TEXT("string"), TEXT("Collection asset name")),
+			.Required(TEXT("name"), TEXT("string"), TEXT("Collection asset name"))
+			.Optional(TEXT("parameters"), TEXT("array"), TEXT("Initial parameters: [{name, type: scalar|vector, default_value}]")),
 		FCortexCommandInfo{ TEXT("delete_collection"), TEXT("Delete a material parameter collection") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Collection asset path"))
 			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Delete even when other packages reference the collection")),
