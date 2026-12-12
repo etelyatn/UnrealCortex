@@ -1432,7 +1432,7 @@ async def test_scenario_animation_phase_c_dry_run(mcp_client):
     })
     state_dry_run = await call_tool(mcp_client, "anim_cmd", {
         "command": "add_notify_state", "params": {
-            "asset_path": asset_path, "notify_state_class_path": "/Script/Engine.AnimNotifyState_TimedParticleEffect",
+            "asset_path": asset_path, "notify_state_class_path": "/Script/CortexAnimation.CortexAnimTestNotifyState",
             "start_time": 0.0, "duration": 0.0, "expected_fingerprint": fingerprint, "dry_run": True, "save": False,
         },
     })
@@ -1446,7 +1446,7 @@ async def test_scenario_animation_phase_c_dry_run(mcp_client):
     assert after["notifies"] == before["notifies"]
     wrong_object = await call_tool(mcp_client, "anim_cmd", {
         "command": "add_notify", "params": {
-            "asset_path": asset_path, "notify_class_path": "/Script/Engine.AnimNotifyState_TimedParticleEffect", "time": 0.0,
+            "asset_path": asset_path, "notify_class_path": "/Script/CortexAnimation.CortexAnimTestNotifyState", "time": 0.0,
             "expected_fingerprint": fingerprint, "dry_run": True,
         },
     })

@@ -2,11 +2,11 @@
 
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimNotifies/AnimNotify_PlaySound.h"
-#include "Animation/AnimNotifies/AnimNotifyState_TimedParticleEffect.h"
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "CortexAnimationCommandHandler.h"
+#include "CortexAnimationTestNotifyState.h"
 #include "CortexAssetFingerprint.h"
 #include "CortexCommandRouter.h"
 #include "Dom/JsonObject.h"
@@ -212,9 +212,9 @@ void AddNotifyState(UAnimSequence* Sequence, const FName& Name, float Time)
 	FAnimNotifyEvent& Event = Sequence->Notifies.AddDefaulted_GetRef();
 	Event.NotifyName = Name;
 	Event.Notify = nullptr;
-	Event.NotifyStateClass = NewObject<UAnimNotifyState_TimedParticleEffect>(
+	Event.NotifyStateClass = NewObject<UCortexAnimTestNotifyState>(
 		Sequence,
-		UAnimNotifyState_TimedParticleEffect::StaticClass(),
+		UCortexAnimTestNotifyState::StaticClass(),
 		NAME_None,
 		RF_Transactional);
 	Event.Link(Sequence, Time);
