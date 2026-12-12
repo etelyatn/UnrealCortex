@@ -1419,6 +1419,7 @@ bool FCortexUMGLiveInteractionNestedTreeTest::RunTest(const FString& Parameters)
 		if (ExpectSuccess(*this, TEXT("out_path tree"), Written))
 		{
 			TestEqual(TEXT("out_path is reported"), Written.Data->GetStringField(TEXT("out_path")), OutPath);
+			TestTrue(TEXT("out_path reports bytes written"), Written.Data->GetNumberField(TEXT("bytes")) > 0.0);
 			TestNull(TEXT("out_path response omits inline roots"), Array(Written, TEXT("roots")));
 			FString Contents;
 			TestTrue(TEXT("out_path file exists"), FFileHelper::LoadFileToString(Contents, *OutPath));

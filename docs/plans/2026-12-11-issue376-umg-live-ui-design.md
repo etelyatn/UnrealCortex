@@ -104,7 +104,8 @@ Acceptance mapping:
    editor-safety cap, and a cut is always reported through `tree_complete`/`reasons`/`incomplete`.
    The response is `{player, viewport_width, viewport_height, root_count, returned_roots,
    total_widgets, returned_widgets, tree_complete, reasons, roots}` (or `{roots: []}` when no
-   viewport roots). `tree_complete` is false exactly when a bound cut the tree, with one reason
+   viewport roots). `root_count` is every viewport root, including one pruned by visibility;
+   `returned_roots` and `total_widgets` describe only what the tree emitted. `tree_complete` is false exactly when a bound cut the tree, with one reason
    per cut kind. `include_hidden` (default false) skips nodes whose effective visibility is
    `Collapsed` or `Hidden` (an ancestor hides the subtree) and their subtrees. The 40k MCP
    response budget holds roughly 90 full nodes, so a real screen cannot be returned inline:
