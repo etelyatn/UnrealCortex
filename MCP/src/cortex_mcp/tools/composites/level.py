@@ -33,9 +33,11 @@ def register_level_compose_tools(mcp, connection) -> None:
         operations: list[dict],
         stop_on_error: bool = False,
         save: bool = True,
+        dry_run: bool = False,
     ) -> str:
         return captured["level_batch"](
             operations=operations,
             stop_on_error=stop_on_error,
             save=save,
+            dry_run=dry_run,
         )

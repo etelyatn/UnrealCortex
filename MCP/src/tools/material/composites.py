@@ -13,6 +13,8 @@ from cortex_mcp.tool_output import (
     batch_step_warnings,
     canonical_failure,
     failed_step_code,
+    static_dry_run_failure,
+    static_dry_run_payload,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,11 +93,41 @@ def _contains_ref_syntax(value):
     return False
 
 
+def _validate_parameter_value(parameter_name, parameter_type, value):
+    """Reject value shapes the native set_parameters command refuses."""
+    if parameter_type == "scalar":
+        if not isinstance(value, (int, float)):
+            raise ValueError(
+                f"Scalar value must be a number for parameter '{parameter_name}'"
+            )
+    elif parameter_type == "vector":
+        if not _is_vector_value(value):
+            raise ValueError(
+                f"Vector value must be [R, G, B, A] or {{R,G,B,A}} "
+                f"for parameter '{parameter_name}'"
+            )
+    elif parameter_type == "texture":
+        if not isinstance(value, str):
+            raise ValueError(
+                f"Texture value must be an asset path string for parameter '{parameter_name}'"
+            )
+
+
+def _is_vector_value(value):
+    if isinstance(value, list):
+        return len(value) == 4 and all(
+            isinstance(component, (int, float)) for component in value
+        )
+    if isinstance(value, dict):
+        return all(isinstance(value.get(key), (int, float)) for key in ("R", "G", "B", "A"))
+    return False
+
+
 def _validate_spec(name, path, nodes, connections, material_properties=None, instances=None):
     """Validate the material graph spec. Raises ValueError on invalid spec."""
-    if not name:
+    if not isinstance(name, str) or not name:
         raise ValueError("Missing required field: name")
-    if not path:
+    if not isinstance(path, str) or not path:
         raise ValueError("Missing required field: path")
     if material_properties is not None and not isinstance(material_properties, dict):
         raise ValueError("material_properties must be a dict")
@@ -104,10 +136,21 @@ def _validate_spec(name, path, nodes, connections, material_properties=None, ins
     if not isinstance(connections, list):
         raise ValueError("connections must be an array")
 
+    for i, node in enumerate(nodes):
+        if not isinstance(node, dict):
+            raise ValueError(f"Node {i} must be an object")
+        node_class = node.get("class")
+        if not isinstance(node_class, str) or not node_class.strip():
+            raise ValueError(f"Node {i} missing 'class'")
+        if "name" in node and not isinstance(node["name"], str):
+            raise ValueError(f"Node {i} 'name' must be a string")
+        if "params" in node and not isinstance(node["params"], dict):
+            raise ValueError(f"Node {i} 'params' must be an object")
+
     # Node name uniqueness with normalization
     node_names = []
     for i, node in enumerate(nodes):
-        n = node.get("name", "").strip()
+        n = (node.get("name") or "").strip()
         if not n:
             n = f"Node_{i}"
             node["name"] = n  # Normalize in-place
@@ -129,8 +172,12 @@ def _validate_spec(name, path, nodes, connections, material_properties=None, ins
 
     # Connection validation
     for conn in connections:
+        if not isinstance(conn, dict):
+            raise ValueError("Connection must be an object")
         if "from" not in conn or "to" not in conn:
             raise ValueError("Connection missing 'from' or 'to' field")
+        if not isinstance(conn["from"], str) or not isinstance(conn["to"], str):
+            raise ValueError("Connection 'from' and 'to' must be strings")
 
         src_parts = conn["from"].split(".", 1)
         tgt_parts = conn["to"].split(".", 1)
@@ -208,6 +255,8 @@ def _validate_spec(name, path, nodes, connections, material_properties=None, ins
                 raise ValueError(f"Instance {i} missing 'name'")
 
             inst_name = inst["name"]
+            if not isinstance(inst_name, str):
+                raise ValueError(f"Instance {i} 'name' must be a string")
             if inst_name in instance_names:
                 raise ValueError(f"Duplicate instance name: '{inst_name}'")
             instance_names.add(inst_name)
@@ -235,6 +284,7 @@ def _validate_spec(name, path, nodes, connections, material_properties=None, ins
                         f"node class '{node_class}'. Use create_material_instance "
                         f"with explicit types instead."
                     )
+                _validate_parameter_value(param_name, inferred_type, params[param_name])
 
 
 _VALID_PARAM_TYPES = {"scalar", "vector", "texture"}
@@ -260,11 +310,11 @@ def _infer_param_type(node_class):
 
 def _validate_instance_spec(name, path, parent, parameters):
     """Validate the material instance spec. Raises ValueError on invalid spec."""
-    if not name:
+    if not isinstance(name, str) or not name:
         raise ValueError("Missing required field: name")
-    if not path:
+    if not isinstance(path, str) or not path:
         raise ValueError("Missing required field: path")
-    if not parent:
+    if not isinstance(parent, str) or not parent:
         raise ValueError("Missing required field: parent")
     if not isinstance(parameters, list):
         raise ValueError("parameters must be a list")
@@ -287,6 +337,50 @@ def _validate_instance_spec(name, path, parent, parameters):
         if param["name"] in seen_names:
             raise ValueError(f"Duplicate parameter name: '{param['name']}'")
         seen_names.add(param["name"])
+        _validate_parameter_value(param["name"], param["type"], param["value"])
+
+
+def _planned_material(name, path, nodes, connections, material_properties=None, instances=None):
+    """Describe the assets and operations a real material_compose call would execute."""
+    directory = path.rstrip("/")
+    planned = {
+        "create": [f"{directory}/{name}"],
+        "nodes": [
+            {
+                "class": resolve_expression_class(node["class"]),
+                "name": node.get("name", f"Node_{i}"),
+                "params": node.get("params") or {},
+            }
+            for i, node in enumerate(nodes)
+        ],
+        "connections": [{"from": conn["from"], "to": conn["to"]} for conn in connections],
+    }
+    if material_properties:
+        planned["material_properties"] = material_properties
+    if instances:
+        instance_plans = []
+        for inst in instances:
+            instance_directory = inst.get("path", path).rstrip("/")
+            instance_path = f"{instance_directory}/{inst['name']}"
+            planned["create"].append(instance_path)
+            instance_plans.append(
+                {
+                    "name": inst["name"],
+                    "asset_path": instance_path,
+                    "parameters": inst.get("parameters") or {},
+                }
+            )
+        planned["instances"] = instance_plans
+    return planned
+
+
+def _planned_instance(name, path, parent, parameters):
+    """Describe the asset and overrides a real material_instance_compose call would create."""
+    return {
+        "create": [f"{path.rstrip('/')}/{name}"],
+        "parent": parent,
+        "parameters": [dict(param) for param in parameters],
+    }
 
 
 def _build_batch_commands(name, path, nodes, connections, material_properties=None, instances=None):
@@ -480,6 +574,7 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         connections: list[dict],
         material_properties: dict | None = None,
         instances: list[dict] | None = None,
+        dry_run: bool = False,
     ) -> str:
         """Create a material with expression nodes and connections in a single operation.
 
@@ -524,6 +619,8 @@ def register_material_composite_tools(mcp, connection: UEConnection):
                 - path: Optional directory path (defaults to material path).
                 - parameters: Dict of overrides {ParamName: value}. Parameter types are
                   inferred from the material parameter node classes.
+            dry_run: Static validation only: returns the planned create/nodes/connections
+                list without editing anything or returning verification.
 
         Returns:
             JSON with asset_path, node_count, connection_count, timing.
@@ -536,13 +633,10 @@ def register_material_composite_tools(mcp, connection: UEConnection):
                 nodes=[
                     {"class": "TextureCoordinate", "name": "UV", "params": {"UTiling": 2.0, "VTiling": 2.0}},
                     {"class": "TextureSample", "name": "Diffuse", "params": {"Texture": "/Game/T_Wood_D"}},
-                    {"class": "TextureSample", "name": "Normal", "params": {"Texture": "/Game/T_Wood_N"}},
                 ],
                 connections=[
                     {"from": "UV.UV", "to": "Diffuse.UVs"},
-                    {"from": "UV.UV", "to": "Normal.UVs"},
                     {"from": "Diffuse.RGBA", "to": "Material.BaseColor"},
-                    {"from": "Normal.RGBA", "to": "Material.Normal"},
                 ]
             )
         """
@@ -550,11 +644,19 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         try:
             _validate_spec(name, path, nodes, connections, material_properties, instances)
         except ValueError as e:
-            return json.dumps(canonical_failure("INVALID_FIELD", f"Invalid spec: {e}"))
+            message = f"Invalid spec: {e}"
+            if dry_run:
+                return json.dumps(static_dry_run_failure(message))
+            return json.dumps(canonical_failure("INVALID_FIELD", message))
 
         # 2. Build batch commands
         commands = _build_batch_commands(name, path, nodes, connections, material_properties, instances)
         total_steps = len(commands)
+        if dry_run:
+            planned = _planned_material(
+                name, path, nodes, connections, material_properties, instances
+            )
+            return json.dumps(static_dry_run_payload(planned, total_steps), indent=2)
 
         # 3. Send batch with stop_on_error
         # Timeout scaling: ~0.5s per add_node, ~1s per set_property, ~0.3s per connect
@@ -763,6 +865,7 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         path: str,
         parent: str,
         parameters: list[dict] | None = None,
+        dry_run: bool = False,
     ) -> str:
         """Create a material instance with parameter overrides in a single operation.
 
@@ -775,6 +878,8 @@ def register_material_composite_tools(mcp, connection: UEConnection):
             path: Directory path.
             parent: Parent material or material instance asset path (UMaterial or UMaterialInstanceConstant).
             parameters: Optional array of parameter overrides with {name,type,value}.
+            dry_run: Static validation only: returns the planned create/parent/parameters
+                list without creating or verifying anything.
 
         Returns:
             JSON result including asset_path, parent_material, and parameter_count.
@@ -785,10 +890,16 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         try:
             _validate_instance_spec(name, path, parent, params)
         except ValueError as e:
-            return json.dumps(canonical_failure("INVALID_FIELD", f"Invalid spec: {e}"))
+            message = f"Invalid spec: {e}"
+            if dry_run:
+                return json.dumps(static_dry_run_failure(message))
+            return json.dumps(canonical_failure("INVALID_FIELD", message))
 
         commands = _build_instance_batch_commands(name, path, parent, params)
         total_steps = len(commands)
+        if dry_run:
+            planned = _planned_instance(name, path, parent, params)
+            return json.dumps(static_dry_run_payload(planned, total_steps), indent=2)
         timeout = max(30, total_steps * 2)
 
         try:

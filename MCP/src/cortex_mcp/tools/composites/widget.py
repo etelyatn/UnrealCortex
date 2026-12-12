@@ -36,10 +36,12 @@ def register_widget_compose_tools(mcp, connection) -> None:
         path: str,
         widgets: list[dict],
         animations: Optional[list[dict]] = None,
+        dry_run: bool = False,
     ) -> str:
         return captured["create_widget_screen"](
             name=name,
             path=path,
             widgets=widgets,
             animations=animations,
+            dry_run=dry_run,
         )

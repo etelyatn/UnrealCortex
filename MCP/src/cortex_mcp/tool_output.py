@@ -51,6 +51,31 @@ def canonical_failure(code: str, message: str, details: Any = None) -> dict[str,
     return payload
 
 
+def static_dry_run_payload(planned: Any, total_steps: int) -> dict[str, Any]:
+    """Successful static dry-run result: a plan that was never applied."""
+    return {
+        "success": True,
+        "applied": False,
+        "dry_run_mode": "static",
+        "planned": planned,
+        "validation": {"ok": True, "errors": []},
+        "total_steps": total_steps,
+    }
+
+
+def static_dry_run_failure(message: str, code: str = "INVALID_FIELD") -> dict[str, Any]:
+    """Static dry-run refusal in the canonical failure shape, with the validation block."""
+    return canonical_failure(
+        code,
+        message,
+        {
+            "applied": False,
+            "dry_run_mode": "static",
+            "validation": {"ok": False, "errors": [message]},
+        },
+    )
+
+
 def failed_step_code(step: Any, fallback: str = "INVALID_OPERATION") -> str:
     """The native code a failed batch step reported, or the composite's own refusal code."""
     code = step.get("error_code") if isinstance(step, dict) else None

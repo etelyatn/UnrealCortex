@@ -10,6 +10,8 @@ from cortex_mcp.tool_output import (
     batch_step_warnings,
     canonical_failure,
     failed_step_code,
+    static_dry_run_failure,
+    static_dry_run_payload,
 )
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,32 @@ _STRUCTURAL_KEYS = {"class", "name", "children", "properties"}
 
 # All keys recognised on a widget dict
 _VALID_WIDGET_KEYS = _STRUCTURAL_KEYS | set(_STYLING_KEYS.keys())
+
+# Native enumerations these shorthand keys forward to.
+_ANCHOR_PRESETS = {
+    "TopLeft",
+    "TopCenter",
+    "TopRight",
+    "CenterLeft",
+    "Center",
+    "CenterRight",
+    "BottomLeft",
+    "BottomCenter",
+    "BottomRight",
+    "TopStretch",
+    "CenterStretch",
+    "BottomStretch",
+    "LeftStretch",
+    "RightStretch",
+    "FullStretch",
+}
+_VISIBILITY_VALUES = {
+    "Visible",
+    "Collapsed",
+    "Hidden",
+    "HitTestInvisible",
+    "SelfHitTestInvisible",
+}
 
 
 def _contains_ref_syntax(value):
@@ -71,44 +99,87 @@ def _validate_widget_spec(
     animations: list[dict] | None = None,
 ):
     """Validate widget screen spec. Raises ValueError on invalid spec."""
-    if not name:
+    if not isinstance(name, str) or not name:
         raise ValueError("Missing required field: name")
-    if not path:
+    if not isinstance(path, str) or not path:
         raise ValueError("Missing required field: path")
+    if not isinstance(widgets, list):
+        raise ValueError("widgets must be an array")
     if not widgets:
         raise ValueError("widgets must not be empty")
+    if animations is None:
+        animations = []
+    elif not isinstance(animations, list):
+        raise ValueError("animations must be an array")
 
-    animations = animations or []
+    def _require_object(value, label):
+        if not isinstance(value, dict):
+            raise ValueError(f"{label} must be an object")
+
+    def _require_number_or_object(value, label):
+        if isinstance(value, bool) or not isinstance(value, (int, float, dict)):
+            raise ValueError(f"{label} must be a number or an object")
 
     # Validate each widget has class and name
     def _validate_widgets_recursive(widget_list, depth=0):
+        if not isinstance(widget_list, list):
+            raise ValueError(f"Widget children at depth {depth} must be an array")
         for i, w in enumerate(widget_list):
-            if "class" not in w:
+            if not isinstance(w, dict):
+                raise ValueError(f"Widget at depth {depth} index {i} must be an object")
+            if not isinstance(w.get("class"), str) or not w["class"].strip():
                 raise ValueError(f"Widget at depth {depth} index {i} missing 'class' field")
-            if "name" not in w:
+            if not isinstance(w.get("name"), str) or not w["name"].strip():
                 raise ValueError(f"Widget at depth {depth} index {i} missing 'name' field")
             # Reject unknown keys — silent drops train LLMs that typos are acceptable
             for key in w:
                 if key not in _VALID_WIDGET_KEYS:
                     raise ValueError(
-                        f"Widget '{w.get('name', '?')}' has unknown key '{key}'. "
+                        f"Widget '{w['name']}' has unknown key '{key}'. "
                         f"Valid styling keys: {sorted(_STYLING_KEYS.keys())}. "
                         f"Use 'properties' for arbitrary widget properties."
                     )
+            # Shapes the builder assumes; non-dict styling values would be dropped or crash
+            if "children" in w and not isinstance(w["children"], list):
+                raise ValueError(f"Widget '{w['name']}' children must be an array")
+            if "properties" in w:
+                _require_object(w["properties"], f"Widget '{w['name']}' properties")
+            if "font" in w:
+                _require_number_or_object(w["font"], f"Widget '{w['name']}' font")
+            for key in ("brush", "alignment", "size"):
+                if key in w:
+                    _require_object(w[key], f"Widget '{w['name']}' {key}")
+            if "padding" in w:
+                _require_number_or_object(w["padding"], f"Widget '{w['name']}' padding")
+            if "anchor" in w and (
+                not isinstance(w["anchor"], str) or w["anchor"] not in _ANCHOR_PRESETS
+            ):
+                raise ValueError(
+                    f"Widget '{w['name']}' anchor must be one of: "
+                    f"{sorted(_ANCHOR_PRESETS)}"
+                )
+            if "visibility" in w and (
+                not isinstance(w["visibility"], str)
+                or w["visibility"] not in _VISIBILITY_VALUES
+            ):
+                raise ValueError(
+                    f"Widget '{w['name']}' visibility must be one of: "
+                    f"{sorted(_VISIBILITY_VALUES)}"
+                )
             # Check for $steps[ in styling values
             for key, value in w.items():
                 if key in _STRUCTURAL_KEYS:
                     continue
                 if _contains_ref_syntax(value):
                     raise ValueError(
-                        f"Widget '{w.get('name')}' key '{key}' contains '$steps[' "
+                        f"Widget '{w['name']}' key '{key}' contains '$steps[' "
                         f"which conflicts with batch $ref syntax"
                     )
             # Check properties dict too
-            for key, value in (w.get("properties") or {}).items():
+            for key, value in w["properties"].items() if "properties" in w else ():
                 if _contains_ref_syntax(value):
                     raise ValueError(
-                        f"Widget '{w.get('name')}' property '{key}' contains '$steps[' "
+                        f"Widget '{w['name']}' property '{key}' contains '$steps[' "
                         f"which conflicts with batch $ref syntax"
                     )
             _validate_widgets_recursive(w.get("children", []), depth + 1)
@@ -120,10 +191,47 @@ def _validate_widget_spec(
     if len(all_names) != len(set(all_names)):
         raise ValueError("Duplicate widget names in spec")
 
-    # Animation name uniqueness
-    anim_names = [a.get("name", "") for a in animations]
-    if len(anim_names) != len(set(anim_names)):
+    # Animation shape and name uniqueness
+    animation_names = []
+    for i, animation in enumerate(animations):
+        if not isinstance(animation, dict):
+            raise ValueError(f"Animation {i} must be an object")
+        animation_name = animation.get("name")
+        if not isinstance(animation_name, str) or not animation_name:
+            raise ValueError(f"Animation {i} missing 'name'")
+        if "length" in animation and (
+            isinstance(animation["length"], bool)
+            or not isinstance(animation["length"], (int, float))
+        ):
+            raise ValueError(f"Animation '{animation_name}' length must be a number")
+        animation_names.append(animation_name)
+    if len(animation_names) != len(set(animation_names)):
         raise ValueError("Duplicate animation names in spec")
+
+
+def _planned_widget(name, path, widgets, animations):
+    """Describe the asset, widget tree and animations a real widget_compose call would create."""
+    directory = path.rstrip("/")
+    return {
+        "create": [f"{directory}/{name}"],
+        "widgets": [
+            {
+                "class": widget["class"],
+                "name": widget["name"],
+                "parent": parent or None,
+                "styling": {key: value for key, value in widget.items() if key in _STYLING_KEYS},
+                "properties": widget.get("properties") or {},
+            }
+            for widget, parent in _flatten_widget_tree(widgets)
+        ],
+        "animations": [
+            {
+                "name": animation["name"],
+                **({"length": animation["length"]} if "length" in animation else {}),
+            }
+            for animation in animations
+        ],
+    }
 
 
 def _build_widget_batch_commands(
@@ -233,6 +341,7 @@ def register_umg_composite_tools(mcp, connection: UEConnection):
         path: str,
         widgets: list[dict],
         animations: list[dict] = None,
+        dry_run: bool = False,
     ) -> str:
         """Create a Widget Blueprint screen with full widget hierarchy and styling in a single operation.
 
@@ -266,6 +375,8 @@ def register_umg_composite_tools(mcp, connection: UEConnection):
             animations: Optional array of animation specs:
                 - name: Animation name
                 - length: Duration in seconds
+            dry_run: Static validation only: returns the planned create/widgets/animations
+                list without editing anything or returning verification.
 
         Returns:
             JSON with asset_path, widget_count, styling_count, animation_count, timing.
@@ -280,8 +391,6 @@ def register_umg_composite_tools(mcp, connection: UEConnection):
                         "children": [
                             {"class": "TextBlock", "name": "Title", "text": "Main Menu",
                              "font": {"size": 48, "typeface": "Bold"}, "color": "#FFFFFF"},
-                            {"class": "Button", "name": "PlayBtn",
-                             "brush": {"target": "normal", "color": "#2196F3"}},
                         ]
                     }]
                 }],
@@ -294,11 +403,17 @@ def register_umg_composite_tools(mcp, connection: UEConnection):
         try:
             _validate_widget_spec(name, path, widgets, animations)
         except ValueError as e:
-            return json.dumps(canonical_failure("INVALID_FIELD", f"Invalid spec: {e}"))
+            message = f"Invalid spec: {e}"
+            if dry_run:
+                return json.dumps(static_dry_run_failure(message))
+            return json.dumps(canonical_failure("INVALID_FIELD", message))
 
         # 2. Build batch commands
         commands = _build_widget_batch_commands(name, path, widgets, animations)
         total_steps = len(commands)
+        if dry_run:
+            planned = _planned_widget(name, path, widgets, animations)
+            return json.dumps(static_dry_run_payload(planned, total_steps), indent=2)
 
         # 3. Send batch
         timeout = max(60, len(commands) * 2)
