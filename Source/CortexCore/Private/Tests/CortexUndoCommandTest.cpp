@@ -252,6 +252,14 @@ bool FCortexUndoRefusalsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Batch succeeds"),
 		Router->Execute(TEXT("batch"), Undo385BatchParams(Fixture.Asset, 4, 7)).bSuccess);
 
+	// A mistyped dry_run must refuse, never silently perform the destructive path.
+	TSharedPtr<FJsonObject> StringDryRun = Undo385UndoParams(1);
+	StringDryRun->SetStringField(TEXT("dry_run"), TEXT("true"));
+	const FCortexCommandResult StringDryRunResult = Router->Execute(TEXT("core.undo"), StringDryRun);
+	TestFalse(TEXT("Non-boolean dry_run refuses"), StringDryRunResult.bSuccess);
+	TestEqual(TEXT("Non-boolean dry_run refusal code"), StringDryRunResult.ErrorCode, CortexErrorCodes::InvalidField);
+	TestEqual(TEXT("Non-boolean dry_run undoes nothing"), Fixture.Asset->Scalar, 7);
+
 	GEditor->BeginTransaction(FText::FromString(TEXT("Undo385 open transaction")));
 	const FCortexCommandResult During = Router->Execute(TEXT("core.undo"), Undo385UndoParams(1));
 	GEditor->EndTransaction();

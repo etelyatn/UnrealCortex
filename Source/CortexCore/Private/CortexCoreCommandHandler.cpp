@@ -178,7 +178,18 @@ FCortexCommandResult FCortexCoreCommandHandler::HandleUndo(const TSharedPtr<FJso
 	bool bDryRun = false;
 	if (Params.IsValid())
 	{
-		Params->TryGetBoolField(TEXT("dry_run"), bDryRun);
+		const TSharedPtr<FJsonValue> DryRunValue = Params->TryGetField(TEXT("dry_run"));
+		if (DryRunValue.IsValid())
+		{
+			// JSON string values parse "true"/"false", which would silently turn a mistyped
+			// report-only flag into a real undo; require the JSON boolean type.
+			if (DryRunValue->Type != EJson::Boolean)
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+					TEXT("'dry_run' must be a boolean"));
+			}
+			bDryRun = DryRunValue->AsBool();
+		}
 	}
 
 	// Undoing an open transaction would interleave history with in-flight edits; a batch is such a
