@@ -90,6 +90,13 @@
         "target_pin": "execute",
         "graph_name": "EventGraph"
       }
+    },
+    {
+      "command": "graph.auto_layout",
+      "params": {
+        "asset_path": "$steps[0].data.asset_path",
+        "graph_name": "EventGraph"
+      }
     }
   ]
 }

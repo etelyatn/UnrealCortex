@@ -366,6 +366,28 @@ def test_core_router_batch_query_forwards_rollback_controls():
     )
 
 
+def test_core_router_batch_query_forwards_transaction_label():
+    """A batch label becomes the editor's undo entry title and must survive the facade."""
+    connection = MagicMock()
+    connection.send_command.return_value = {"success": True, "data": {"ok": True}}
+
+    router = make_router("core", connection, "core docs")
+    commands = [{"command": "object.set", "params": {}}]
+    payload = json.loads(router("batch_query", {
+        "commands": commands,
+        "label": 'Cortex: Compose Material "M_Test"',
+    }))
+
+    assert payload["ok"] is True
+    connection.send_command.assert_called_once_with(
+        "batch",
+        {
+            "commands": commands,
+            "label": 'Cortex: Compose Material "M_Test"',
+        },
+    )
+
+
 def test_core_router_batch_query_accepts_steps_alias_and_json_string():
     """steps is a first-class alias for commands, and string commands are parsed."""
     connection = MagicMock()

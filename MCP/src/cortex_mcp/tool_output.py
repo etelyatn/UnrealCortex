@@ -97,6 +97,25 @@ def batch_step_warnings(results: Any) -> list[dict[str, Any]]:
     ]
 
 
+def undo_contract(
+    label: str,
+    *,
+    asset_creation_covered: bool | None,
+    note: str,
+) -> dict[str, Any]:
+    """Undo block of an executed composite's success response.
+
+    Every composite mutation runs as one labeled ``batch`` transaction, so exactly one undo entry
+    belongs to the call. A static ``dry_run`` response never executes and never carries this block.
+    """
+    return {
+        "entries": 1,
+        "label": label,
+        "asset_creation_covered": asset_creation_covered,
+        "note": note,
+    }
+
+
 def strip_schema_titles(schema: Any) -> Any:
     """Return a copy of a JSON schema without pydantic's generated ``title`` annotations.
 

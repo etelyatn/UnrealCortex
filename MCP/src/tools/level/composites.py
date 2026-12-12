@@ -11,6 +11,7 @@ from cortex_mcp.tool_output import (
     failed_step_code,
     static_dry_run_failure,
     static_dry_run_payload,
+    undo_contract,
 )
 
 logger = logging.getLogger(__name__)
@@ -443,12 +444,14 @@ def register_level_composite_tools(mcp, connection: UEConnection):
             planned = _planned_level(operations, save)
             return json.dumps(static_dry_run_payload(planned, total_steps), indent=2)
 
+        label = f"Cortex: Compose Level ({len(operations)} operations)"
         timeout = max(60, len(commands) * 2)
         try:
             batch_result = connection.send_command(
                 "batch",
                 {
                     "stop_on_error": stop_on_error,
+                    "label": label,
                     "commands": commands,
                 },
                 timeout=timeout,
@@ -516,6 +519,14 @@ def register_level_composite_tools(mcp, connection: UEConnection):
             "total_steps": total_steps,
             "completed_steps": completed_count,
             "total_timing_ms": batch_data.get("total_timing_ms", 0),
+            "undo": undo_contract(
+                label,
+                asset_creation_covered=None,
+                note=(
+                    "One undo reverts this call's actor operations. No asset is created; a "
+                    "level already saved to disk is not rolled back."
+                ),
+            ),
         }
         warnings = batch_step_warnings(results)
         if warnings:

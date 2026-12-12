@@ -15,6 +15,7 @@ from cortex_mcp.tool_output import (
     failed_step_code,
     static_dry_run_failure,
     static_dry_run_payload,
+    undo_contract,
 )
 
 logger = logging.getLogger(__name__)
@@ -513,6 +514,13 @@ def _build_batch_commands(name, path, nodes, connections, material_properties=No
             )
             commands.extend(inst_commands)
 
+    # Layout is part of the compose transaction: a separate call would be a second undo entry.
+    # It is last so a layout-only failure cannot fail any later compose step.
+    commands.append({
+        "command": "material.auto_layout",
+        "params": {"asset_path": "$steps[0].data.asset_path"},
+    })
+
     return commands
 
 
@@ -661,10 +669,12 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         # 3. Send batch with stop_on_error
         # Timeout scaling: ~0.5s per add_node, ~1s per set_property, ~0.3s per connect
         # Conservative 2s average per command with 60s minimum for small graphs
+        label = f'Cortex: Compose Material "{name}"'
         timeout = max(60, len(commands) * 2)
         try:
             batch_result = connection.send_command("batch", {
                 "stop_on_error": True,
+                "label": label,
                 "commands": commands,
             }, timeout=timeout)
         except (ConnectionError, TimeoutError, OSError) as e:
@@ -687,6 +697,17 @@ def register_material_composite_tools(mcp, connection: UEConnection):
             else:
                 failed_step = entry
                 break
+
+        # A layout-only failure keeps the composed asset and graph: today's separate call was
+        # a warning, and the layout step is last in the batch.
+        auto_layout_failure = None
+        if (
+            failed_step is not None
+            and failed_step.get("index") == total_steps - 1
+            and failed_step.get("command") == "material.auto_layout"
+        ):
+            auto_layout_failure = failed_step
+            failed_step = None
 
         # 5. Handle failure
         if failed_step is not None:
@@ -747,20 +768,14 @@ def register_material_composite_tools(mcp, connection: UEConnection):
                 response["recovery_action"] = recovery_action
             return json.dumps(response, indent=2)
 
-        # 6. Success — call auto_layout as separate post-batch call
+        # 6. Success — layout ran as the last batch step; report a layout-only failure as a warning.
         warnings = batch_step_warnings(results)
-        if asset_path:
-            try:
-                connection.send_command("material.auto_layout", {
-                    "asset_path": asset_path,
-                })
-            except Exception as e:
-                logger.warning(f"auto_layout failed for {asset_path}: {e}", exc_info=True)
-                warnings.append({
-                    "step": "auto_layout",
-                    "error": str(e),
-                    "impact": "Node positions may need manual adjustment in editor"
-                })
+        if auto_layout_failure is not None:
+            warnings.append({
+                "step": "auto_layout",
+                "error": auto_layout_failure.get("error_message", "Unknown error"),
+                "impact": "Node positions may need manual adjustment in editor",
+            })
 
         # Count operations by type
         node_count = sum(1 for c in commands if c["command"] == "material.add_node")
@@ -785,6 +800,15 @@ def register_material_composite_tools(mcp, connection: UEConnection):
                 "connect": connect_count,
                 "auto_layout": 1,
             },
+            "undo": undo_contract(
+                label,
+                asset_creation_covered=False,
+                note=(
+                    "One undo reverts this call's graph edits. The material asset itself is not "
+                    "removed by undo (asset creation is not transactional); assets already saved "
+                    "to disk are not rolled back."
+                ),
+            ),
         }
 
         if instances:
@@ -900,11 +924,13 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         if dry_run:
             planned = _planned_instance(name, path, parent, params)
             return json.dumps(static_dry_run_payload(planned, total_steps), indent=2)
+        label = f'Cortex: Compose Material Instance "{name}"'
         timeout = max(30, total_steps * 2)
 
         try:
             batch_result = connection.send_command("batch", {
                 "stop_on_error": True,
+                "label": label,
                 "commands": commands,
             }, timeout=timeout)
         except (ConnectionError, TimeoutError, OSError) as e:
@@ -980,6 +1006,15 @@ def register_material_composite_tools(mcp, connection: UEConnection):
             "parameter_count": len(params),
             "total_steps": total_steps,
             "total_timing_ms": batch_data.get("total_timing_ms", 0),
+            "undo": undo_contract(
+                label,
+                asset_creation_covered=False,
+                note=(
+                    "One undo reverts this call's parameter overrides. The instance asset itself "
+                    "is not removed by undo (asset creation is not transactional); assets already "
+                    "saved to disk are not rolled back."
+                ),
+            ),
         }
         warnings = batch_step_warnings(results)
         if warnings:
