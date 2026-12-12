@@ -297,6 +297,41 @@ UClass* FCortexLevelUtils::ResolveActorClass(const FString& ClassIdentifier, FCo
     return ResolvedClass;
 }
 
+FBox FCortexLevelUtils::GetWorldBounds(AActor* Actor)
+{
+    if (!Actor)
+    {
+        return FBox(ForceInit);
+    }
+
+    // World-space geometry bounds: registered primitive components, non-colliding included,
+    // through the virtual so per-class overrides (e.g. ALevelBounds) are honored.
+    FBox Box = Actor->GetComponentsBoundingBox(/*bNonColliding=*/true);
+    if (!Box.IsValid)
+    {
+        const FVector Location = Actor->GetActorLocation();
+        Box = FBox(Location, Location);
+    }
+    return Box;
+}
+
+void FCortexLevelUtils::AppendPlacementMetadata(AActor* Actor, TSharedPtr<FJsonObject> Json)
+{
+    if (!Actor || !Json.IsValid())
+    {
+        return;
+    }
+
+    const FBox Box = GetWorldBounds(Actor);
+    TSharedPtr<FJsonObject> Bounds = MakeShared<FJsonObject>();
+    SetVectorArray(Bounds, TEXT("min"), Box.Min);
+    SetVectorArray(Bounds, TEXT("max"), Box.Max);
+    SetVectorArray(Bounds, TEXT("center"), Box.GetCenter());
+    SetVectorArray(Bounds, TEXT("extent"), Box.GetExtent());
+    Json->SetObjectField(TEXT("bounds"), Bounds);
+    SetVectorArray(Json, TEXT("pivot"), Actor->GetActorLocation());
+}
+
 TSharedPtr<FJsonObject> FCortexLevelUtils::SerializeActorSummary(AActor* Actor)
 {
     TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();

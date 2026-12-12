@@ -86,6 +86,10 @@ FCortexCommandResult FCortexLevelCommandHandler::Execute(
     {
         return FCortexLevelDiscoveryOps::DescribeClass(Params);
     }
+    if (Command == TEXT("get_mesh_info"))
+    {
+        return FCortexLevelDiscoveryOps::GetMeshInfo(Params);
+    }
     if (Command == TEXT("list_actors"))
     {
         return FCortexLevelQueryOps::ListActors(Params);
@@ -219,6 +223,7 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Optional(TEXT("level"), TEXT("string"), TEXT("Optional sublevel to spawn into"))
             .Optional(TEXT("mesh"), TEXT("string"), TEXT("Optional mesh asset"))
             .Optional(TEXT("material"), TEXT("string"), TEXT("Optional material override"))
+            .Optional(TEXT("anchor"), TEXT("string"), TEXT("Placement anchor for the spawned actor: pivot (default), center, bottom_center, top_center. Computed from the world-space component bounds after mesh/material assignment; rotated actors use their world AABB"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("delete_actor"), TEXT("Delete actor by name/label") }
             .OptionalBatchItems(
@@ -247,7 +252,7 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor identifier; required unless items is used"))
             .Required(TEXT("label"), TEXT("string"), TEXT("New actor label"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
-        FCortexCommandInfo{ TEXT("get_actor"), TEXT("Get full actor details") }
+        FCortexCommandInfo{ TEXT("get_actor"), TEXT("Get full actor details, including world-space component bounds {min,max,center,extent} and the pivot (world transform origin). The bounds center minus the pivot is the geometric offset that location alone does not report") }
             .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier"))
             .Optional(TEXT("world"), TEXT("string"), TEXT("Target world: 'editor' (default) or 'pie' (requires an active PIE session)")),
         FCortexCommandInfo{ TEXT("set_transform"), TEXT("Set actor location/rotation/scale") }
@@ -304,6 +309,8 @@ TArray<FCortexCommandInfo> FCortexLevelCommandHandler::GetSupportedCommands() co
             .Optional(TEXT("category"), TEXT("string"), TEXT("Class category filter")),
         FCortexCommandInfo{ TEXT("describe_class"), TEXT("Describe class properties and defaults") }
             .Required(TEXT("class"), TEXT("string"), TEXT("Actor or component class name")),
+        FCortexCommandInfo{ TEXT("get_mesh_info"), TEXT("Read a static mesh asset's local bounds and material slots. local_bounds are relative to the mesh pivot (local origin): a bottom-corner pivot reports min [0,0,0] while a centered pivot reports negative minima. An empty mesh reports a point box at the pivot") }
+            .Required(TEXT("mesh"), TEXT("string"), TEXT("Static mesh asset path, e.g. /Engine/BasicShapes/Cube.Cube")),
         FCortexCommandInfo{ TEXT("list_actors"), TEXT("List actors with filters and pagination") }
             .Optional(TEXT("class"), TEXT("string"), TEXT("Actor class filter"))
             .Optional(TEXT("tags"), TEXT("array"), TEXT("Required actor tags"))

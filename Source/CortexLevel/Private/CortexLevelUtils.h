@@ -56,6 +56,17 @@ public:
     static UClass* ResolveActorClass(const FString& ClassIdentifier, FCortexCommandResult& OutError);
     static TSharedPtr<FJsonObject> SerializeActorSummary(AActor* Actor);
 
+    /** World-space AABB of the actor's registered primitive components (non-colliding included,
+     *  per-class GetComponentsBoundingBox overrides honored). An invalid box (no registered
+     *  primitive component) becomes a point at the actor location; a root-less actor reports the
+     *  origin because AActor::GetActorLocation() returns zero. Shared by get_bounds and the
+     *  placement metadata so the two surfaces cannot drift. */
+    static FBox GetWorldBounds(AActor* Actor);
+
+    /** Add the placement metadata fields to an actor reply: world-space
+     *  `bounds {min,max,center,extent}` and `pivot` (the actor's world transform origin). */
+    static void AppendPlacementMetadata(AActor* Actor, TSharedPtr<FJsonObject> Json);
+
     /** Resolve a sublevel by short name (e.g. "LVL_Cubic_Campus_BPs") to its loaded ULevel*. */
     static ULevel* ResolveSublevel(UWorld* World, const FString& SublevelName, FCortexCommandResult& OutError);
 
