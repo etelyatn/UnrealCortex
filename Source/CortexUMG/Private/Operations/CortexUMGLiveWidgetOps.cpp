@@ -12,7 +12,6 @@
 #include "Components/EditableText.h"
 #include "Components/EditableTextBox.h"
 #include "Components/Image.h"
-#include "Components/NamedSlotInterface.h"
 #include "Components/PanelWidget.h"
 #include "Components/RichTextBlock.h"
 #include "Components/TextBlock.h"
@@ -2115,9 +2114,10 @@ void LiveCollectRoots(UWorld* World, ULocalPlayer* Player, TArray<FLiveRootEntry
 }
 
 /**
- * Direct children only: named-slot content, panel children and a UserWidget's own tree root.
- * UWidgetTree::GetChildWidgets is a descendant walk; using it here rewrote every nested widget as
- * a direct child and re-expanded it at each level, duplicating nodes in the tree, counters and find.
+ * Direct children only: panel children plus a UserWidget's own tree root. UWidgetTree::GetChildWidgets
+ * is a descendant walk, and a UserWidget's named-slot bindings are also re-parented into their
+ * UNamedSlot at runtime, so walking bindings here would emit the content twice and record the
+ * UserWidget (instead of the slot's container) as its parent.
  */
 void LiveDirectChildren(UWidget* Widget, TArray<UWidget*>& OutChildren)
 {
@@ -2125,18 +2125,6 @@ void LiveDirectChildren(UWidget* Widget, TArray<UWidget*>& OutChildren)
 	if (Widget == nullptr)
 	{
 		return;
-	}
-	if (INamedSlotInterface* NamedSlotHost = Cast<INamedSlotInterface>(Widget))
-	{
-		TArray<FName> SlotNames;
-		NamedSlotHost->GetSlotNames(SlotNames);
-		for (const FName& SlotName : SlotNames)
-		{
-			if (UWidget* SlotContent = NamedSlotHost->GetContentForSlot(SlotName))
-			{
-				OutChildren.AddUnique(SlotContent);
-			}
-		}
 	}
 	if (UPanelWidget* Panel = Cast<UPanelWidget>(Widget))
 	{
@@ -2874,7 +2862,8 @@ TSharedPtr<FJsonObject> LiveBuildActEnvelope(
         {
             Data->SetField(TEXT("hit_path"), HitPathValue);
         }
-        if (HitPath->GetBoolField(TEXT("hit_path_truncated")))
+        bool bHitPathTruncated = false;
+        if (HitPath->TryGetBoolField(TEXT("hit_path_truncated"), bHitPathTruncated) && bHitPathTruncated)
         {
             Data->SetBoolField(TEXT("hit_path_truncated"), true);
         }
@@ -2895,6 +2884,11 @@ FString LiveDescribeIdentity(const TSharedPtr<FJsonObject>& Identity)
     return !Name.IsEmpty() ? Name : SlateType;
 }
 
+void LiveSetRefusal(
+    FLiveActTargetContext& Context,
+    const FString& Reason,
+    const FString& Detail);
+
 FCortexCommandResult LiveBuildRefusal(
     const FLiveActRequest& Request,
     const FLiveActTargetContext& Context)
@@ -2911,6 +2905,35 @@ FCortexCommandResult LiveBuildRefusal(
         Data->SetObjectField(TEXT("refused_by"), Context.RefusedBy);
     }
     return FCortexCommandRouter::Success(Data);
+}
+
+/** The type/focusability refusals shared by the real action and its dry run. */
+bool LiveValidateTypeOrFocus(
+    const FLiveActRequest& Request,
+    const FLiveActTargetContext& Context,
+    FCortexCommandResult& OutRefusal)
+{
+    if (Request.Action != ELiveActAction::Focus && Request.Action != ELiveActAction::Type)
+    {
+        return true;
+    }
+    if (Request.Action == ELiveActAction::Type
+        && Cast<UEditableText>(Context.Widget) == nullptr
+        && Cast<UEditableTextBox>(Context.Widget) == nullptr)
+    {
+        FLiveActTargetContext Refused = Context;
+        LiveSetRefusal(Refused, TEXT("not_text_entry"), TEXT("type accepts UEditableText or UEditableTextBox targets"));
+        OutRefusal = LiveBuildRefusal(Request, Refused);
+        return false;
+    }
+    if (!Context.SlateWidget.IsValid() || !Context.SlateWidget->SupportsKeyboardFocus())
+    {
+        FLiveActTargetContext Refused = Context;
+        LiveSetRefusal(Refused, TEXT("not_focusable"), TEXT("the widget does not support keyboard focus"));
+        OutRefusal = LiveBuildRefusal(Request, Refused);
+        return false;
+    }
+    return true;
 }
 
 TSharedPtr<FJsonObject> LiveDeepestSlateTypeJson(const FWidgetPath& Path)
@@ -3231,9 +3254,6 @@ void LiveSchedulePointerCompletion(
                 }
                 if (DoublePath.IsValid())
                 {
-                    State.HeldButtons.Add(Pending->Button);
-                    const FPointerEvent Event = LiveMakePointerEvent(
-                        Pending->ScreenPosition, UserIndex, Pending->Button, State.HeldButtons, 0.0f);
                     // Deliver the second press to the target's current Slate widget. The stored hit
                     // path can outlive a Slate rebuild, and the target is the chosen consumer; the
                     // reply is processed so capture/focus replies still take effect.
@@ -3241,8 +3261,10 @@ void LiveSchedulePointerCompletion(
                     const TSharedPtr<SWidget> TargetSlate = Target != nullptr ? Target->GetCachedWidget() : nullptr;
                     if (!TargetSlate.IsValid())
                     {
+                        // No press was delivered and no button may stay tracked on this error path.
                         State.PendingHandle.Reset();
                         Pending->bCancelled = true;
+                        State.HeldButtons.Remove(Pending->Button);
                         if (Pending->Callback)
                         {
                             Pending->Callback(FCortexCommandRouter::Error(
@@ -3252,6 +3274,9 @@ void LiveSchedulePointerCompletion(
                         State.Pending.Reset();
                         return false;
                     }
+                    State.HeldButtons.Add(Pending->Button);
+                    const FPointerEvent Event = LiveMakePointerEvent(
+                        Pending->ScreenPosition, UserIndex, Pending->Button, State.HeldButtons, 0.0f);
                     // Deliver once. Falling back to RoutePointerDoubleClickEvent after an Unhandled
                     // direct call ran a side-effecting handler twice.
                     const FReply Reply = TargetSlate->OnMouseButtonDoubleClick(Target->GetCachedGeometry(), Event);
@@ -3278,19 +3303,10 @@ FCortexCommandResult LiveRunSyncAct(
 
     if (Request.Action == ELiveActAction::Focus || Request.Action == ELiveActAction::Type)
     {
-        if (Request.Action == ELiveActAction::Type
-            && Cast<UEditableText>(Context.Widget) == nullptr
-            && Cast<UEditableTextBox>(Context.Widget) == nullptr)
+        FCortexCommandResult ValidationRefusal;
+        if (!LiveValidateTypeOrFocus(Request, Context, ValidationRefusal))
         {
-            FLiveActTargetContext Refused = Context;
-            LiveSetRefusal(Refused, TEXT("not_text_entry"), TEXT("type accepts UEditableText or UEditableTextBox targets"));
-            return LiveBuildRefusal(Request, Refused);
-        }
-        if (!Context.SlateWidget->SupportsKeyboardFocus())
-        {
-            FLiveActTargetContext Refused = Context;
-            LiveSetRefusal(Refused, TEXT("not_focusable"), TEXT("the widget does not support keyboard focus"));
-            return LiveBuildRefusal(Request, Refused);
+            return ValidationRefusal;
         }
         if (!LiveFocusTarget(Context))
         {
@@ -3435,6 +3451,12 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
             bMaxCut = true;
             break;
         }
+        if (!bIncludeHidden && !LiveIsRenderedVisibility(Root.Widget))
+        {
+            // A hidden viewport root is pruned by visibility, not by max_nodes; skipping it must
+            // not abort the remaining roots or claim a bound cut.
+            continue;
+        }
         TSharedPtr<FJsonObject> Node = LiveBuildNodeJson(
             GeometryContext, Viewport.World, Root.Widget, /*Level=*/0, bIncludeHidden,
             /*bParentRendered=*/true, /*bParentEnabled=*/true, Depth, MaxNodes,
@@ -3492,7 +3514,7 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
             return FCortexCommandRouter::Error(Write.ErrorCode, Write.ErrorMessage);
         }
         Data->SetStringField(TEXT("out_path"), ResolvedOutPath.AbsolutePath);
-        Data->SetNumberField(TEXT("bytes_written"), static_cast<double>(Write.BytesWritten));
+        Data->SetNumberField(TEXT("bytes"), static_cast<double>(Write.BytesWritten));
         return FCortexCommandRouter::Success(Data);
     }
 
@@ -3732,20 +3754,10 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::Act(
     {
         // A preview has to answer the same validity questions as the real action, otherwise it
         // reports a button as typeable that a real type would refuse.
-        if (Request.Action == ELiveActAction::Type
-            && Cast<UEditableText>(Context.Widget) == nullptr
-            && Cast<UEditableTextBox>(Context.Widget) == nullptr)
+        FCortexCommandResult ValidationRefusal;
+        if (!LiveValidateTypeOrFocus(Request, Context, ValidationRefusal))
         {
-            FLiveActTargetContext Refused = Context;
-            LiveSetRefusal(Refused, TEXT("not_text_entry"), TEXT("type accepts UEditableText or UEditableTextBox targets"));
-            return LiveBuildRefusal(Request, Refused);
-        }
-        if ((Request.Action == ELiveActAction::Focus || Request.Action == ELiveActAction::Type)
-            && !Context.SlateWidget->SupportsKeyboardFocus())
-        {
-            FLiveActTargetContext Refused = Context;
-            LiveSetRefusal(Refused, TEXT("not_focusable"), TEXT("the widget does not support keyboard focus"));
-            return LiveBuildRefusal(Request, Refused);
+            return ValidationRefusal;
         }
         TSharedPtr<FJsonObject> Data = LiveBuildActEnvelope(Request, Context);
         Data->SetBoolField(TEXT("refused"), false);

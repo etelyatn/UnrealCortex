@@ -106,7 +106,7 @@ Design: `docs/plans/2026-12-11-issue376-umg-live-ui-design.md`.
 | Click sequencing | `DeferredClickSequencing`: deferred immediate result, release on a later frame, handled after the up; double click sends one plain down | pass |
 | Direct-child tree/counts | `NestedTreeAndEffectiveState`: direct `child_count`, one occurrence per name, unique refs, `returned_widgets` equals the emitted nodes | pass |
 | Effective state/refusal | `NestedTreeAndEffectiveState`: disabled child `enabled:false` + `disabled` naming the panel; collapsed child absent/included and `hidden` naming the panel; handler counters unchanged | pass |
-| Complete tree beyond the MCP budget | `NestedTreeAndEffectiveState`: `out_path` response omits `roots`, the file contains the tree, `bytes_written` > 0 | pass |
+| Complete tree beyond the MCP budget | `NestedTreeAndEffectiveState`: `out_path` response omits `roots`, the file contains the tree, `bytes` > 0 | pass |
 | Overlapping pointer acts | `BusyPointerAndDryRun`: `INVALID_OPERATION`, `release_held` interrupts and completes the first act | pass |
 | Dry run sends nothing | `TypeAndFocus` click dry-run keeps the counter unchanged; `BusyPointerAndDryRun` dry-run type validates/type refuses without focusing or inserting; dry-run release releases nothing | pass |
 | Held-input escape | `TypeAndFocus` `release_held` assertion (`released: 0`, success); EndPIE clears tracked state | pass |
@@ -145,8 +145,10 @@ source-confirmed reachable defect. Unrelated pre-existing failures are reported,
   gated by `PIE_NOT_ACTIVE` before ref resolution.
 - **Direct children vs descendants.** `UWidgetTree::GetChildWidgets` is recursive; using it in
   the node builder duplicated nested nodes and inflated counts/cost. `LiveDirectChildren`
-  enumerates panel children, named-slot content and a UserWidget's own root; the nested-panel
-  test pins direct `child_count` and unique refs.
+  enumerates panel children and a UserWidget's own root. Named-slot bindings are re-parented
+  into their `UNamedSlot` at runtime, so they are not enumerated separately (that would emit
+  the content twice and record the UserWidget, not the slot container, as its parent). The
+  nested-panel test pins direct `child_count` and unique refs.
 - **Effective ancestors.** Disabled containers truncate Slate's hit path, and hidden ancestors
   remove subtrees. Both the tree/find walk and the act preflight inherit the state from the
   parent map, so the refusal names the real blocker instead of reporting `occluded`.

@@ -78,9 +78,12 @@ Acceptance mapping:
    node, not extra roots.
 4. **Tree shape and direct children.** A node is `{name, class, visibility, enabled, focusable,
    focused, geometry, text?, ref, z_order?, layer?, child_count?, children?, incomplete?}`.
-   `children` contains **direct children only**: panel children, named-slot content and a
-   `UUserWidget`'s own tree root. (`UWidgetTree::GetChildWidgets` is a descendant walk; using it
-   duplicated every nested widget under each ancestor and re-expanded it per level.)
+   `children` contains **direct children only**: panel children and a `UUserWidget`'s own tree
+   root. (`UWidgetTree::GetChildWidgets` is a descendant walk; using it duplicated every nested
+   widget under each ancestor and re-expanded it per level.) A UserWidget's named-slot bindings
+   are re-parented into their `UNamedSlot` at runtime, so they appear under the slot container;
+   enumerating the bindings as an extra child would emit the content twice and record the
+   UserWidget as its parent, skipping the real ancestor chain for hidden/disabled refusals.
    `enabled` is effective: a disabled ancestor disables the subtree, so the value is inherited
    down the walk, not read from the widget's own Slate attribute. `visibility` is the widget's
    declared visibility; effective rendering is inherited and used for pruning and `visible_only`.
@@ -107,7 +110,7 @@ Acceptance mapping:
    response budget holds roughly 90 full nodes, so a real screen cannot be returned inline:
    optional `out_path` writes the same payload (roots included, up to the 5000-node cap) to a
    JSON file atomically and the response becomes the same envelope without `roots`, plus
-   `out_path`/`bytes_written`. `depth` still applies; `max_nodes` is forced to the safety cap
+   `out_path`/`bytes`. `depth` still applies; `max_nodes` is forced to the safety cap
    so the file is complete.
 6. **Refs.** Refs are opaque, short, process-local strings (`uw-<counter>`) held by a
    registry that maps ref -> `TWeakObjectPtr<UWidget>` and the inverse weak map, so repeated

@@ -1384,6 +1384,33 @@ bool FCortexUMGLiveInteractionNestedTreeTest::RunTest(const FString& Parameters)
 		{
 			return true;
 		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		if (TestNotNull(TEXT("host for the hidden-root check"), Host))
+		{
+			Host->SetVisibility(ESlateVisibility::Collapsed);
+			const FCortexCommandResult HiddenRoot = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+			Host->SetVisibility(ESlateVisibility::Visible);
+			if (ExpectSuccess(*this, TEXT("tree with a hidden root"), HiddenRoot))
+			{
+				const TArray<TSharedPtr<FJsonValue>>* HiddenRoots = Array(HiddenRoot, TEXT("roots"));
+				TestTrue(TEXT("hidden root is pruned without aborting the tree"),
+					HiddenRoots != nullptr && HiddenRoots->Num() == 0);
+				TestTrue(TEXT("hidden root is not reported as a bound cut"),
+					HiddenRoot.Data->GetBoolField(TEXT("tree_complete")));
+				const TArray<TSharedPtr<FJsonValue>>* HiddenReasons = Array(HiddenRoot, TEXT("reasons"));
+				TestTrue(TEXT("hidden root has no max_nodes reason"),
+					HiddenReasons == nullptr || HiddenReasons->Num() == 0);
+			}
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
 		const FString OutPath = FPaths::Combine(
 			FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()), TEXT("Cortex"), TEXT("LiveTreeTest.json"));
 		TSharedPtr<FJsonObject> Params = TreeParams();
