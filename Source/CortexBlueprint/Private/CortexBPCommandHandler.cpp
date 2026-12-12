@@ -3,6 +3,7 @@
 #include "Operations/CortexBPAssetOps.h"
 #include "Operations/CortexBPAnalysisOps.h"
 #include "Operations/CortexBPCleanupOps.h"
+#include "Operations/CortexBPChangeVariableTypeOps.h"
 #include "Operations/CortexBPClassDefaultsOps.h"
 #include "Operations/CortexBPVariableReferencesOps.h"
 #include "Operations/CortexBPCompileAllOps.h"
@@ -144,6 +145,11 @@ FCortexCommandResult FCortexBPCommandHandler::Execute(
 	if (Command == TEXT("remove_variable"))
 	{
 		return FCortexBPStructureOps::RemoveVariable(Params);
+	}
+
+	if (Command == TEXT("change_variable_type"))
+	{
+		return FCortexBPChangeVariableTypeOps::Execute(Params);
 	}
 
 	if (Command == TEXT("add_function"))
@@ -404,6 +410,17 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the package after a verified result (default false; requires compile)"))
 		.Optional(TEXT("remove_referencing_nodes"), TEXT("boolean"), TEXT("Remove the graph nodes that name the variable or dispatcher together with it (default false = refuse)"))
 		.Optional(TEXT("acknowledged_losses"), TEXT("array"), TEXT("Exactly the required_acknowledgment keys of a SaveGame variable (save_game:<variable>)"))
+		.StrictParams());
+	Commands.Add(FCortexCommandInfo{TEXT("change_variable_type"),
+		TEXT("Change the type of a member variable this Blueprint declares and reconstruct every get/set node that names it, on the guarded-run skeleton: a dry_run that lists the referencing nodes, the links that would stop being connectable and the SaveGame findings, a stale-write fingerprint, one transaction, one compile and a fail-closed readback. Objects whose class derives from AActor keep the no-default-edit flag the editor sets; a bool transition refreshes the display name; the old default is reset (default_value_before reports it). Refuses INVALID_OPERATION for an inherited/native property or SCS component variable, a dispatcher/delegate, other Blueprints that reference the variable (child get/set pins would keep the old type) and any link invalidated by the new type (invalid_links); POTENTIAL_DATA_LOSS for a SaveGame variable until acknowledged_losses carries save_game:<variable>")}
+		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
+		.Required(TEXT("variable"), TEXT("string"), TEXT("Member variable this Blueprint declares"))
+		.Required(TEXT("type"), TEXT("string"), TEXT("New type: a primitive, FVector/FRotator/FLinearColor, a struct name, or a native/Blueprint class name or full object path for an object reference"))
+		.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("true = report the plan (referencing nodes, invalid links, dependents, SaveGame findings), mutate and dirty nothing (default false)"))
+		.OptionalExpectedFingerprint(TEXT("Stale-write guard {graph_authoring_version, migration_state_version, graph_authoring_hash, migration_state_hash}; pass a dry run's fingerprint_before as returned"))
+		.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after the type change (default true; required for save)"))
+		.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the package after a verified result (default false; requires compile)"))
+		.Optional(TEXT("acknowledged_losses"), TEXT("array"), TEXT("Exactly the required_acknowledgment keys of the dry run (save_game:<variable>)"))
 		.StrictParams());
 	Commands.Add(FCortexCommandInfo{TEXT("add_function"), TEXT("Add a user function to a Blueprint; refuses a name that is an overridable function inherited from a parent class or implemented interface (FUNCTION_EXISTS with declaring_class and suggested_command), because that name needs blueprint.add_function_override instead of a shadowing graph")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))

@@ -6,6 +6,7 @@
 #include "Operations/CortexBPSaveGameGuard.h"
 #include "Operations/CortexBPSCSSupport.h"
 #include "Operations/CortexBPTypeUtils.h"
+#include "Operations/CortexBPVariableDefaults.h"
 #include "CortexBlueprintModule.h"
 #include "CortexGraphMemberReferences.h"
 #include "CortexTypes.h"
@@ -52,29 +53,6 @@ namespace
 			Array.Add(MakeShared<FJsonValueObject>(Finding.ToJson()));
 		}
 		return Array;
-	}
-
-	/** The CDO value of a Blueprint variable's compiled property, in the export format. */
-	FString ReadCdoText(UBlueprint* Blueprint, const FName Name, bool& bOutValid)
-	{
-		bOutValid = false;
-		UObject* Cdo = Blueprint->GeneratedClass != nullptr ? Blueprint->GeneratedClass->GetDefaultObject(false) : nullptr;
-		const FProperty* Property = Cdo != nullptr ? FindFProperty<FProperty>(Cdo->GetClass(), Name) : nullptr;
-		if (Property == nullptr)
-		{
-			return FString();
-		}
-		FString Text;
-		bOutValid = FBlueprintEditorUtils::PropertyValueToString(Property, reinterpret_cast<const uint8*>(Cdo), Text);
-		return Text;
-	}
-
-	bool WriteCdoText(UBlueprint* Blueprint, const FName Name, const FString& Text)
-	{
-		UObject* Cdo = Blueprint->GeneratedClass != nullptr ? Blueprint->GeneratedClass->GetDefaultObject(false) : nullptr;
-		const FProperty* Property = Cdo != nullptr ? FindFProperty<FProperty>(Cdo->GetClass(), Name) : nullptr;
-		return Property != nullptr
-			&& FBlueprintEditorUtils::PropertyValueFromString(Property, Text, reinterpret_cast<uint8*>(Cdo), Cdo);
 	}
 
 	/**
@@ -443,7 +421,7 @@ FCortexCommandResult FCortexBPStructureOps::RemoveVariable(const TSharedPtr<FJso
 	// compiled class. The recovery compile rebuilds a class whose default is the property type's zero; the captured
 	// value is written back once that class exists again (operation-owned state, design C3).
 	bool bValueValid = false;
-	const FString ValueBefore = ReadCdoText(Blueprint, VarFName, bValueValid);
+	const FString ValueBefore = CortexBPVariableDefaults::ReadCdoText(Blueprint, VarFName, bValueValid);
 
 	const auto DescribePlan = [&](const TSharedRef<FJsonObject>& Data)
 	{
@@ -544,7 +522,7 @@ FCortexCommandResult FCortexBPStructureOps::RemoveVariable(const TSharedPtr<FJso
 
 	Spec.PostRecovery = [VarFName, ValueBefore, bValueValid](UBlueprint* Target, FString& OutError)
 	{
-		if (bValueValid && !WriteCdoText(Target, VarFName, ValueBefore))
+		if (bValueValid && !CortexBPVariableDefaults::WriteCdoText(Target, VarFName, ValueBefore))
 		{
 			OutError = FString::Printf(TEXT("Could not restore the compiled default of '%s'"), *VarFName.ToString());
 			return false;
