@@ -5,9 +5,11 @@ from __future__ import annotations
 from cortex_mcp.tools.routers import capability_index_text
 
 _DESCRIPTION = (
-    "Compact Cortex command index: every registered domain and command with its required params, "
-    "the data source, and whether the live editor is available. Served from the Saved capabilities "
-    "cache when no editor is connected. Same content as "
+    "Compact Cortex command index: every registered domain and editor command with its required "
+    "params, the data source, and whether the live editor is available. Served from the Saved "
+    "capabilities cache when no editor is connected. Python-owned core facade commands "
+    "(switch_editor, schema_status, get_data_catalog) are not part of the editor registration "
+    "document and are not listed. Same content as "
     'core_cmd(command="capabilities", params={"format": "text"}).'
 )
 
