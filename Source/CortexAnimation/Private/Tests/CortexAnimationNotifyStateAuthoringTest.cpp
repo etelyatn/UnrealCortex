@@ -5,6 +5,7 @@
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "CortexAnimationCommandHandler.h"
+#include "CortexAnimationTestNotifyState.h"
 #include "CortexAssetFingerprint.h"
 #include "CortexCommandRouter.h"
 #include "Dom/JsonObject.h"
@@ -57,7 +58,7 @@ TSharedPtr<FJsonObject> AddNotifyStateParams(const FString& AssetPath, UAnimSequ
 {
 	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 	Params->SetStringField(TEXT("asset_path"), AssetPath);
-	Params->SetStringField(TEXT("notify_state_class_path"), TEXT("/Script/Engine.AnimNotifyState_TimedParticleEffect"));
+	Params->SetStringField(TEXT("notify_state_class_path"), UCortexAnimTestNotifyState::StaticClass()->GetPathName());
 	Params->SetNumberField(TEXT("start_time"), 0.1);
 	Params->SetNumberField(TEXT("duration"), 0.25);
 	Params->SetObjectField(TEXT("expected_fingerprint"), MakeObjectAssetFingerprint(Sequence).ToJson());
@@ -86,7 +87,7 @@ bool FCortexAnimationNotifyStateAddTest::RunTest(const FString& Parameters)
 	{
 		const TSharedPtr<FJsonObject> After = Result.Data->GetObjectField(TEXT("after"));
 		const TSharedPtr<FJsonObject> Selector = Result.Data->GetObjectField(TEXT("selector"));
-		TestEqual(TEXT("state selector uses the state class path"), Selector->GetStringField(TEXT("class_path")), FString(TEXT("/Script/Engine.AnimNotifyState_TimedParticleEffect")));
+		TestEqual(TEXT("state selector uses the state class path"), Selector->GetStringField(TEXT("class_path")), UCortexAnimTestNotifyState::StaticClass()->GetPathName());
 		TestEqual(TEXT("canonical duration"), After->GetNumberField(TEXT("duration")), 0.25);
 		TestTrue(TEXT("canonical end link path is present"), After->HasField(TEXT("end_link_asset_path")));
 		TestTrue(TEXT("canonical end link time is present"), After->HasField(TEXT("end_link_time")));

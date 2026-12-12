@@ -18,6 +18,8 @@ public class CortexUMG : ModuleRules
             "CortexEditor",
             "AssetRegistry",
             "Engine",
+            "InputCore",
+            "ApplicationCore",
             "Json",
             "JsonUtilities",
             "UnrealEd",
