@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.84",
+  "plugin_version": "0.4.86",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -250,7 +250,7 @@
         },
         {
           "name": "batch_query",
-          "description": "Alias for batch \u2014 execute multiple commands in a single transaction with optional graph rollback",
+          "description": "Alias for batch — execute multiple commands in a single transaction with optional graph rollback",
           "params": [
             {
               "name": "commands",
@@ -8262,7 +8262,7 @@
               "name": "pattern",
               "type": "string",
               "required": true,
-              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal \u2014 this is not a regex"
+              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal — this is not a regex"
             },
             {
               "name": "include_components",
@@ -10559,6 +10559,384 @@
               "type": "string",
               "required": true,
               "description": "Canonical run UUID"
+            }
+          ]
+        }
+      ]
+    },
+    "sequencer": {
+      "name": "Cortex Sequencer",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "create",
+          "description": "Create a Level Sequence asset with explicit display rate and tick resolution. Saves by default. Mutating.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "New LevelSequence object or package path"
+            },
+            {
+              "name": "display_rate",
+              "type": "object",
+              "required": false,
+              "description": "{numerator, denominator}; default engine display rate"
+            },
+            {
+              "name": "tick_resolution",
+              "type": "object",
+              "required": false,
+              "description": "{numerator, denominator}; default engine tick resolution"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the new package to disk; default true"
+            }
+          ]
+        },
+        {
+          "name": "get",
+          "description": "Read the complete canonical sequence model: rates, playback range, bindings, tracks, sections, channels, keys and fingerprint. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "key_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum keys per channel; default 200, max 2000"
+            }
+          ]
+        },
+        {
+          "name": "add_binding",
+          "description": "Add a possessable binding to a level actor, or a spawnable binding from an actor class, Blueprint or instance. Mutating; pass the current fingerprint.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from sequencer.get"
+            },
+            {
+              "name": "actor",
+              "type": "string",
+              "required": false,
+              "description": "Editor-world actor label, name or object path; exactly one of actor or spawnable"
+            },
+            {
+              "name": "spawnable",
+              "type": "string",
+              "required": false,
+              "description": "Actor class, Blueprint or actor instance path; exactly one of actor or spawnable"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": false,
+              "description": "Binding display name; defaults to the object name"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; defaults false"
+            }
+          ]
+        },
+        {
+          "name": "add_track",
+          "description": "Add or return the idempotent track for a binding or master track. track_type is transform, float, bool, event, audio or camera_cut. Mutating; pass the current fingerprint.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from sequencer.get"
+            },
+            {
+              "name": "track_type",
+              "type": "string",
+              "required": true,
+              "description": "transform | float | bool | event | audio | camera_cut"
+            },
+            {
+              "name": "binding",
+              "type": "string",
+              "required": false,
+              "description": "Binding GUID or unique name; required for transform/float/bool/event, rejected for audio/camera_cut"
+            },
+            {
+              "name": "property",
+              "type": "string",
+              "required": false,
+              "description": "Property name or path; required for float/bool and validated on the bound class"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; defaults false"
+            }
+          ]
+        },
+        {
+          "name": "add_section",
+          "description": "Add a half-open [start, end) section to a track. start/end are in the required time_unit. Mutating; pass the current fingerprint.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from sequencer.get"
+            },
+            {
+              "name": "track",
+              "type": "number",
+              "required": true,
+              "description": "Zero-based track index within the binding or master list"
+            },
+            {
+              "name": "start",
+              "type": "number",
+              "required": true,
+              "description": "Section start frame in time_unit"
+            },
+            {
+              "name": "end",
+              "type": "number",
+              "required": true,
+              "description": "Exclusive section end frame in time_unit; must be greater than start"
+            },
+            {
+              "name": "time_unit",
+              "type": "string",
+              "required": true,
+              "description": "tick or display; never silently converted"
+            },
+            {
+              "name": "binding",
+              "type": "string",
+              "required": false,
+              "description": "Binding GUID or unique name; omitted for master tracks"
+            },
+            {
+              "name": "sound_asset",
+              "type": "string",
+              "required": false,
+              "description": "USoundBase asset path for an audio track section"
+            },
+            {
+              "name": "camera_binding",
+              "type": "string",
+              "required": false,
+              "description": "Existing binding GUID or name for a camera-cut section"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; defaults false"
+            }
+          ]
+        },
+        {
+          "name": "set_keys",
+          "description": "Replace the touched channels' keys on a float, bool or transform section. Mutating; pass the current fingerprint.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from sequencer.get"
+            },
+            {
+              "name": "track",
+              "type": "number",
+              "required": true,
+              "description": "Zero-based track index"
+            },
+            {
+              "name": "section",
+              "type": "number",
+              "required": true,
+              "description": "Zero-based section index within the track"
+            },
+            {
+              "name": "time_unit",
+              "type": "string",
+              "required": true,
+              "description": "tick or display; never silently converted"
+            },
+            {
+              "name": "keys",
+              "type": "array",
+              "required": true,
+              "description": "float: {time,value,interp?}; bool: {time,value}; transform: {time,location?,rotation?,scale?,interp?}"
+            },
+            {
+              "name": "binding",
+              "type": "string",
+              "required": false,
+              "description": "Binding GUID or unique name; omitted for master tracks"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; defaults false"
+            }
+          ]
+        },
+        {
+          "name": "add_event_key",
+          "description": "Add an event key that calls an existing zero-parameter UFUNCTION on the bound object through a generated director endpoint. Mutating; requires an existing event section.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from sequencer.get"
+            },
+            {
+              "name": "track",
+              "type": "number",
+              "required": true,
+              "description": "Zero-based track index"
+            },
+            {
+              "name": "section",
+              "type": "number",
+              "required": true,
+              "description": "Zero-based event trigger section index"
+            },
+            {
+              "name": "time",
+              "type": "number",
+              "required": true,
+              "description": "Event time in time_unit"
+            },
+            {
+              "name": "time_unit",
+              "type": "string",
+              "required": true,
+              "description": "tick or display; never silently converted"
+            },
+            {
+              "name": "function",
+              "type": "string",
+              "required": true,
+              "description": "Existing zero-parameter UFUNCTION name on the bound class"
+            },
+            {
+              "name": "binding",
+              "type": "string",
+              "required": false,
+              "description": "Binding GUID or unique name; required for event tracks"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; defaults false"
+            }
+          ]
+        },
+        {
+          "name": "set_range",
+          "description": "Set the half-open [start, end) playback range in the required time_unit. Mutating; pass the current fingerprint.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from sequencer.get"
+            },
+            {
+              "name": "start",
+              "type": "number",
+              "required": true,
+              "description": "Playback start frame in time_unit"
+            },
+            {
+              "name": "end",
+              "type": "number",
+              "required": true,
+              "description": "Exclusive playback end frame in time_unit; must be greater than start"
+            },
+            {
+              "name": "time_unit",
+              "type": "string",
+              "required": true,
+              "description": "tick or display; never silently converted"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; defaults false"
+            }
+          ]
+        },
+        {
+          "name": "validate",
+          "description": "Validate section ranges, key placement, duplicate/sub-frame keys, event endpoints and camera-cut bindings. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "finding_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum findings returned; default 200, max 1000"
             }
           ]
         }
