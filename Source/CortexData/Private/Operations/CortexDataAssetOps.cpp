@@ -6,6 +6,7 @@
 #include "CortexPropertyUtils.h"
 #include "CortexSerializer.h"
 #include "Engine/DataAsset.h"
+#include "Engine/BlueprintGeneratedClass.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -17,6 +18,7 @@
 #include "Misc/PackageName.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UObjectHash.h"
 #include "Misc/TextBuffer.h"
 
 UDataAsset* FCortexDataAssetOps::LoadDataAsset(const FString& AssetPath, FCortexCommandResult& OutError)
@@ -137,6 +139,53 @@ FCortexCommandResult FCortexDataAssetOps::ListDataAssets(const TSharedPtr<FJsonO
 	{
 		Data->SetStringField(TEXT("resolved_class"), FilterBaseClass->GetName());
 	}
+
+	return FCortexCommandRouter::Success(Data);
+}
+
+FCortexCommandResult FCortexDataAssetOps::ListDataAssetClasses(const TSharedPtr<FJsonObject>& Params)
+{
+	bool bIncludeAbstract = false;
+	FString PathFilter;
+	if (Params.IsValid())
+	{
+		if (Params->HasField(TEXT("include_abstract"))
+			&& !Params->TryGetBoolField(TEXT("include_abstract"), bIncludeAbstract))
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				TEXT("Parameter 'include_abstract' must be a boolean")
+			);
+		}
+
+		if (Params->HasField(TEXT("path_filter"))
+			&& !Params->TryGetStringField(TEXT("path_filter"), PathFilter))
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				TEXT("Parameter 'path_filter' must be a string")
+			);
+		}
+	}
+
+	const TArray<UClass*> Classes = CollectDataAssetClasses(bIncludeAbstract, PathFilter);
+
+	TArray<TSharedPtr<FJsonValue>> Entries;
+	Entries.Reserve(Classes.Num());
+	for (const UClass* AssetClass : Classes)
+	{
+		TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
+		Entry->SetStringField(TEXT("class_name"), AssetClass->GetName());
+		Entry->SetStringField(TEXT("class_path"), AssetClass->GetClassPathName().ToString());
+		Entry->SetBoolField(TEXT("abstract"), AssetClass->HasAnyClassFlags(CLASS_Abstract));
+		Entry->SetBoolField(TEXT("is_blueprint"), Cast<UBlueprintGeneratedClass>(AssetClass) != nullptr);
+		Entries.Add(MakeShared<FJsonValueObject>(Entry));
+	}
+
+	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+	Data->SetArrayField(TEXT("classes"), Entries);
+	Data->SetNumberField(TEXT("count"), Entries.Num());
+	Data->SetBoolField(TEXT("include_abstract"), bIncludeAbstract);
 
 	return FCortexCommandRouter::Success(Data);
 }
@@ -314,6 +363,69 @@ FCortexCommandResult FCortexDataAssetOps::UpdateDataAsset(const TSharedPtr<FJson
 	return Result.ToCommandResult();
 }
 
+TArray<UClass*> FCortexDataAssetOps::CollectDataAssetClasses(bool bIncludeAbstract, const FString& PathFilter)
+{
+	// The loaded-class walk is the same set ResolveDataAssetClass resolves, so every listed
+	// class is one create_data_asset can actually instantiate by name or class path.
+	TArray<UClass*> DerivedClasses;
+	GetDerivedClasses(UDataAsset::StaticClass(), DerivedClasses, true);
+	if (bIncludeAbstract)
+	{
+		// The reflection walk returns descendants only; the base class explains the refusal.
+		DerivedClasses.Add(UDataAsset::StaticClass());
+	}
+
+	TSet<UClass*> Seen;
+	TArray<UClass*> Result;
+	Result.Reserve(DerivedClasses.Num());
+	for (UClass* Candidate : DerivedClasses)
+	{
+		if (Candidate == nullptr || !IsValid(Candidate) || Seen.Contains(Candidate))
+		{
+			continue;
+		}
+		Seen.Add(Candidate);
+
+		const FString CandidateName = Candidate->GetName();
+		if (CandidateName.StartsWith(TEXT("SKEL_"))
+			|| CandidateName.StartsWith(TEXT("REINST_"))
+			|| CandidateName.StartsWith(TEXT("TRASH_")))
+		{
+			continue;
+		}
+
+		if (Candidate->HasAnyClassFlags(CLASS_NewerVersionExists))
+		{
+			continue;
+		}
+
+		if (!bIncludeAbstract && Candidate->HasAnyClassFlags(CLASS_Abstract))
+		{
+			continue;
+		}
+
+		if (!PathFilter.IsEmpty()
+			&& !Candidate->GetClassPathName().ToString().StartsWith(PathFilter))
+		{
+			continue;
+		}
+
+		Result.Add(Candidate);
+	}
+
+	Result.Sort([](const UClass& Left, const UClass& Right)
+	{
+		const int32 NameCompare = Left.GetName().Compare(Right.GetName(), ESearchCase::CaseSensitive);
+		if (NameCompare != 0)
+		{
+			return NameCompare < 0;
+		}
+		return Left.GetPathName().Compare(Right.GetPathName(), ESearchCase::CaseSensitive) < 0;
+	});
+
+	return Result;
+}
+
 UClass* FCortexDataAssetOps::ResolveDataAssetClass(const FString& ClassName, FCortexCommandResult& OutError)
 {
 	// Try full class path first (for example "/Script/Engine.DataAsset").
@@ -360,13 +472,31 @@ UClass* FCortexDataAssetOps::ResolveDataAssetClass(const FString& ClassName, FCo
 		return nullptr;
 	}
 
-	// Reject abstract classes - NewObject on abstract triggers ensure in editor.
+	// Reject abstract classes - NewObject on abstract triggers ensure in editor. The refusal names
+	// a few classes that would work so a data-only caller can recover without leaving the domain.
 	if (ResolvedClass->HasAnyClassFlags(CLASS_Abstract))
 	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidOperation,
-			FString::Printf(TEXT("Cannot instantiate abstract class '%s'. Use a concrete subclass."), *ClassName)
-		);
+		const TArray<UClass*> ConcreteClasses = CollectDataAssetClasses(false, FString());
+		TArray<FString> CandidateNames;
+		for (const UClass* Candidate : ConcreteClasses)
+		{
+			if (CandidateNames.Num() >= 5)
+			{
+				break;
+			}
+			CandidateNames.Add(Candidate->GetName());
+		}
+
+		const FString Message = CandidateNames.Num() > 0
+			? FString::Printf(
+				TEXT("Cannot instantiate abstract class '%s'. Use a concrete subclass (e.g. %s). data.list_data_asset_classes lists every concrete subclass."),
+				*ClassName,
+				*FString::Join(CandidateNames, TEXT(", ")))
+			: FString::Printf(
+				TEXT("Cannot instantiate abstract class '%s'. No concrete UDataAsset subclass is loaded; data.list_data_asset_classes reports available classes."),
+				*ClassName);
+
+		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, Message);
 		return nullptr;
 	}
 
