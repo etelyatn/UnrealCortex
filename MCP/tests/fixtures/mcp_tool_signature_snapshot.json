@@ -316,7 +316,8 @@
       "params": [
         "operations",
         "stop_on_error",
-        "save"
+        "save",
+        "dry_run"
       ]
     },
     "material_compose": {
@@ -327,7 +328,8 @@
         "nodes",
         "connections",
         "material_properties",
-        "instances"
+        "instances",
+        "dry_run"
       ]
     },
     "material_instance_compose": {
@@ -336,7 +338,8 @@
         "name",
         "path",
         "parent",
-        "parameters"
+        "parameters",
+        "dry_run"
       ]
     },
     "scenario_compose": {
@@ -370,7 +373,8 @@
         "name",
         "path",
         "widgets",
-        "animations"
+        "animations",
+        "dry_run"
       ]
     }
   },
@@ -1062,7 +1066,8 @@
       "params": [
         "operations",
         "stop_on_error",
-        "save"
+        "save",
+        "dry_run"
       ]
     },
     "list_actor_classes": {
@@ -1287,7 +1292,8 @@
         "nodes",
         "connections",
         "material_properties",
-        "instances"
+        "instances",
+        "dry_run"
       ]
     },
     "create_material_instance": {
@@ -1296,7 +1302,8 @@
         "name",
         "path",
         "parent",
-        "parameters"
+        "parameters",
+        "dry_run"
       ]
     },
     "delete_instance": {
@@ -1781,7 +1788,8 @@
         "name",
         "path",
         "widgets",
-        "animations"
+        "animations",
+        "dry_run"
       ]
     }
   }
