@@ -11,6 +11,7 @@ class FCortexDataLocalizationOps
 {
 public:
 	static FCortexCommandResult ListStringTables(const TSharedPtr<FJsonObject>& Params);
+	static FCortexCommandResult CreateStringTable(const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult GetTranslations(const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult SetTranslation(const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult UpdateStringTable(const TSharedPtr<FJsonObject>& Params);

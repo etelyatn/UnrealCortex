@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.83",
+  "plugin_version": "0.4.84",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -819,6 +819,24 @@
           ]
         },
         {
+          "name": "list_data_asset_classes",
+          "description": "List UDataAsset subclasses that create_data_asset can instantiate; concrete classes by default, loaded Blueprint subclasses included",
+          "params": [
+            {
+              "name": "include_abstract",
+              "type": "boolean",
+              "required": false,
+              "description": "Include abstract base classes (default: false)"
+            },
+            {
+              "name": "path_filter",
+              "type": "string",
+              "required": false,
+              "description": "Optional class path prefix filter"
+            }
+          ]
+        },
+        {
           "name": "get_data_asset",
           "description": "Get deep DataAsset properties with partial/issues diagnostics; optional fields selects property paths",
           "params": [
@@ -905,6 +923,24 @@
               "type": "string",
               "required": false,
               "description": "Optional asset path prefix"
+            }
+          ]
+        },
+        {
+          "name": "create_string_table",
+          "description": "Create a new StringTable asset",
+          "params": [
+            {
+              "name": "string_table_path",
+              "type": "string",
+              "required": true,
+              "description": "Target StringTable asset path"
+            },
+            {
+              "name": "namespace",
+              "type": "string",
+              "required": false,
+              "description": "StringTable namespace (default: asset name)"
             }
           ]
         },
