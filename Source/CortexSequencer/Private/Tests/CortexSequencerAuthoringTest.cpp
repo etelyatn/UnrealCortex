@@ -3,6 +3,7 @@
 #include "CortexSequencerCommandHandler.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Editor.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "LevelSequence.h"
@@ -286,6 +287,14 @@ bool FCortexSequencerTransformAuthoringTest::RunTest(const FString& Parameters)
 	const TSharedPtr<FJsonObject> TransformBinding = FirstBinding(AfterTrack);
 	TestEqual(TEXT("transform track index is stable"), TrackIndexForType(AfterTrack, TransformBinding, TEXT("transform")), TrackIndex);
 
+	TSharedPtr<FJsonObject> RepeatTrackParams = WithFingerprint(ParamsWithPath(AssetPath), Fingerprint);
+	RepeatTrackParams->SetStringField(TEXT("binding"), BindingId);
+	RepeatTrackParams->SetStringField(TEXT("track_type"), TEXT("transform"));
+	const FCortexCommandResult RepeatTrack = Run(Handler, TEXT("add_track"), RepeatTrackParams);
+	TestTrue(TEXT("repeated transform track succeeds"), RepeatTrack.bSuccess);
+	TestFalse(TEXT("repeated transform track reports no change"), RepeatTrack.Data->GetBoolField(TEXT("changed")));
+	TestEqual(TEXT("repeated transform track returns the same index"), static_cast<int32>(RepeatTrack.Data->GetNumberField(TEXT("track_index"))), TrackIndex);
+
 	TSharedPtr<FJsonObject> SectionParams = WithFingerprint(ParamsWithPath(AssetPath), Fingerprint);
 	SectionParams->SetStringField(TEXT("binding"), BindingId);
 	SectionParams->SetNumberField(TEXT("track"), TrackIndex);
@@ -502,6 +511,27 @@ bool FCortexSequencerPropertyTracksTest::RunTest(const FString& Parameters)
 	}
 
 	Fingerprint = FingerprintOf(AfterBool);
+	TSharedPtr<FJsonObject> DottedTrack = WithFingerprint(ParamsWithPath(AssetPath), Fingerprint);
+	DottedTrack->SetStringField(TEXT("binding"), BindingId);
+	DottedTrack->SetStringField(TEXT("track_type"), TEXT("float"));
+	DottedTrack->SetStringField(TEXT("property"), TEXT("CameraComponent.FieldOfView"));
+	const FCortexCommandResult DottedResult = Run(Handler, TEXT("add_track"), DottedTrack);
+	TestTrue(*FString::Printf(TEXT("dotted property track succeeds: %s"), *DottedResult.ErrorMessage), DottedResult.bSuccess);
+	if (DottedResult.bSuccess)
+	{
+		TestEqual(TEXT("dotted property name is the leaf"), DottedResult.Data->GetStringField(TEXT("property_name")), FString(TEXT("FieldOfView")));
+		TestEqual(TEXT("dotted property path is preserved"), DottedResult.Data->GetStringField(TEXT("property_path")), FString(TEXT("CameraComponent.FieldOfView")));
+	}
+
+	Fingerprint = FingerprintOf(ReadModel(Handler, AssetPath));
+	TSharedPtr<FJsonObject> BadDotted = WithFingerprint(ParamsWithPath(AssetPath), Fingerprint);
+	BadDotted->SetStringField(TEXT("binding"), BindingId);
+	BadDotted->SetStringField(TEXT("track_type"), TEXT("float"));
+	BadDotted->SetStringField(TEXT("property"), TEXT("Bogus.CustomTimeDilation"));
+	const FCortexCommandResult BadDottedResult = Run(Handler, TEXT("add_track"), BadDotted);
+	TestFalse(TEXT("unresolved dotted prefix is refused"), BadDottedResult.bSuccess);
+	TestEqual(TEXT("unresolved dotted prefix error code"), BadDottedResult.ErrorCode, CortexErrorCodes::InvalidPropertyPath);
+
 	TSharedPtr<FJsonObject> MissingProperty = WithFingerprint(ParamsWithPath(AssetPath), Fingerprint);
 	MissingProperty->SetStringField(TEXT("binding"), BindingId);
 	MissingProperty->SetStringField(TEXT("track_type"), TEXT("float"));
@@ -773,6 +803,78 @@ bool FCortexSequencerFingerprintTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("a partial fingerprint is refused"), PartialResult.bSuccess);
 	TestEqual(TEXT("partial fingerprint error code"), PartialResult.ErrorCode, CortexErrorCodes::InvalidField);
 
+	DeleteSequence(AssetPath);
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexSequencerActorBindingTest,
+	"Cortex.Sequencer.Authoring.ActorBinding",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexSequencerActorBindingTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexSequencerCommandHandler Handler;
+	const TSharedPtr<FJsonObject> Created = CreateSequence(*this, Handler, TEXT("LS_ActorBinding"));
+	if (!TestNotNull(TEXT("sequence is created"), Created.Get()))
+	{
+		return false;
+	}
+	FString AssetPath;
+	Created->TryGetStringField(TEXT("asset_path"), AssetPath);
+	TSharedPtr<FJsonObject> Fingerprint = FingerprintOf(Created);
+
+	UWorld* World = GEditor != nullptr ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (!TestNotNull(TEXT("editor world is available"), World))
+	{
+		DeleteSequence(AssetPath);
+		return false;
+	}
+
+	const FString Label = FString::Printf(TEXT("SeqActor_%s"), *MakeSuffix());
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.Name = FName(*Label);
+	SpawnParameters.ObjectFlags |= RF_Transient;
+	AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, SpawnParameters);
+	if (!TestNotNull(TEXT("test actor is placed"), Actor))
+	{
+		DeleteSequence(AssetPath);
+		return false;
+	}
+	Actor->SetActorLabel(Label);
+
+	TSharedPtr<FJsonObject> BindParams = WithFingerprint(ParamsWithPath(AssetPath), Fingerprint);
+	BindParams->SetStringField(TEXT("actor"), Label);
+	const FCortexCommandResult BindResult = Run(Handler, TEXT("add_binding"), BindParams);
+	if (!TestTrue(*FString::Printf(TEXT("actor binding succeeds: %s"), *BindResult.ErrorMessage), BindResult.bSuccess))
+	{
+		World->DestroyActor(Actor);
+		DeleteSequence(AssetPath);
+		return false;
+	}
+	const FString BindingId = BindResult.Data->GetStringField(TEXT("binding_id"));
+	TestEqual(TEXT("actor binding kind is possessable"), BindResult.Data->GetStringField(TEXT("kind")), FString(TEXT("possessable")));
+	TestTrue(TEXT("new actor binding reports a change"), BindResult.Data->GetBoolField(TEXT("changed")));
+
+	Fingerprint = FingerprintOf(ReadModel(Handler, AssetPath));
+	TSharedPtr<FJsonObject> RepeatParams = WithFingerprint(ParamsWithPath(AssetPath), Fingerprint);
+	RepeatParams->SetStringField(TEXT("actor"), Label);
+	const FCortexCommandResult RepeatResult = Run(Handler, TEXT("add_binding"), RepeatParams);
+	TestTrue(TEXT("re-binding the same actor succeeds"), RepeatResult.bSuccess);
+	TestFalse(TEXT("re-binding the same actor reports no change"), RepeatResult.Data->GetBoolField(TEXT("changed")));
+	TestEqual(TEXT("re-binding returns the same binding id"), RepeatResult.Data->GetStringField(TEXT("binding_id")), BindingId);
+
+	TSharedPtr<FJsonObject> RenameParams = WithFingerprint(ParamsWithPath(AssetPath), Fingerprint);
+	RenameParams->SetStringField(TEXT("actor"), Label);
+	RenameParams->SetStringField(TEXT("name"), TEXT("RenamedWhileIdle"));
+	const FCortexCommandResult RenameResult = Run(Handler, TEXT("add_binding"), RenameParams);
+	TestFalse(TEXT("renaming an existing binding during a no-op bind is refused"), RenameResult.bSuccess);
+	TestEqual(TEXT("no-op rename error code"), RenameResult.ErrorCode, CortexErrorCodes::NameCollision);
+
+	World->DestroyActor(Actor);
 	DeleteSequence(AssetPath);
 	return true;
 }

@@ -38,6 +38,7 @@
 #include "Tracks/MovieSceneFloatTrack.h"
 #include "Tracks/MovieScenePropertyTrack.h"
 #include "UObject/Package.h"
+#include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 
 namespace
@@ -341,6 +342,7 @@ bool ResolveProperty(
 	const FString& Property,
 	FName& OutName,
 	FString& OutPath,
+	FProperty*& OutProperty,
 	FCortexCommandResult& OutError)
 {
 	if (BoundClass == nullptr)
@@ -356,28 +358,57 @@ bool ResolveProperty(
 		return false;
 	}
 
-	FString Leaf = Property;
-	int32 DotIndex = INDEX_NONE;
-	if (Property.FindLastChar(TEXT('.'), DotIndex))
+	TArray<FString> Segments;
+	Property.ParseIntoArray(Segments, TEXT("."), true);
+	if (Segments.Num() == 0 || Segments[0].IsEmpty())
 	{
-		Leaf = Property.RightChop(DotIndex + 1);
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidPropertyPath,
+			FString::Printf(TEXT("Property path '%s' is empty"), *Property));
+		return false;
 	}
 
-	FProperty* Found = BoundClass->FindPropertyByName(FName(*Leaf));
-	if (Found == nullptr)
-	{
-		Found = BoundClass->FindPropertyByName(FName(*Property));
-	}
+	FProperty* Found = BoundClass->FindPropertyByName(FName(*Segments[0]));
 	if (Found == nullptr)
 	{
 		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::PropertyNotFound,
+			Segments.Num() > 1 ? CortexErrorCodes::InvalidPropertyPath : CortexErrorCodes::PropertyNotFound,
 			FString::Printf(TEXT("Property '%s' was not found on %s"), *Property, *BoundClass->GetPathName()));
 		return false;
 	}
 
+	for (int32 Index = 1; Index < Segments.Num(); ++Index)
+	{
+		FProperty* Next = nullptr;
+		if (FStructProperty* StructProperty = CastField<FStructProperty>(Found))
+		{
+			Next = StructProperty->Struct != nullptr
+				? StructProperty->Struct->FindPropertyByName(FName(*Segments[Index]))
+				: nullptr;
+		}
+		else if (FObjectPropertyBase* ObjectProperty = CastField<FObjectPropertyBase>(Found))
+		{
+			Next = ObjectProperty->PropertyClass != nullptr
+				? ObjectProperty->PropertyClass->FindPropertyByName(FName(*Segments[Index]))
+				: nullptr;
+		}
+
+		if (Next == nullptr)
+		{
+			OutError = FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidPropertyPath,
+				FString::Printf(
+					TEXT("Property path '%s' does not resolve at segment '%s'"),
+					*Property,
+					*Segments[Index]));
+			return false;
+		}
+		Found = Next;
+	}
+
 	OutName = Found->GetFName();
 	OutPath = Property;
+	OutProperty = Found;
 	return true;
 }
 
@@ -446,7 +477,7 @@ bool TryReadKeys(
 	}
 	if (OutKeys->Num() < 1 || OutKeys->Num() > 500)
 	{
-		OutError = SequencerAuthorInvalidValue(TEXT("keys must contain between 1 and 500 items"));
+		OutError = FCortexCommandRouter::Error(CortexErrorCodes::LimitExceeded, TEXT("keys must contain between 1 and 500 items"));
 		return false;
 	}
 	return true;
@@ -542,17 +573,6 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddBinding(const TSharedPtr<FJso
 	{
 		return Error;
 	}
-	if (!RequestedName.IsEmpty())
-	{
-		FGuid ExistingId;
-		if (FCortexSequencerBinding::TryResolve(Asset.MovieScene, RequestedName, ExistingId, Error))
-		{
-			return FCortexCommandRouter::Error(
-				CortexErrorCodes::NameCollision,
-				FString::Printf(TEXT("A binding named '%s' already exists"), *RequestedName));
-		}
-	}
-
 	FScopedTransaction Transaction(FText::FromString(TEXT("Cortex: Add Sequence Binding")));
 	Asset.MovieScene->Modify();
 
@@ -587,6 +607,25 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddBinding(const TSharedPtr<FJso
 
 	if (!RequestedName.IsEmpty())
 	{
+		const FString CurrentName = FCortexSequencerBinding::GetName(Asset.MovieScene, BindingId);
+		if (!bChanged && CurrentName != RequestedName)
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::NameCollision,
+				FString::Printf(
+					TEXT("The object is already bound as '%s'; use that name or omit name to keep it unchanged"),
+					*CurrentName));
+		}
+
+		FGuid ExistingId;
+		if (FCortexSequencerBinding::TryResolve(Asset.MovieScene, RequestedName, ExistingId, Error)
+			&& ExistingId != BindingId)
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::NameCollision,
+				FString::Printf(TEXT("A binding named '%s' already exists"), *RequestedName));
+		}
+
 		if (FMovieScenePossessable* Possessable = Asset.MovieScene->FindPossessable(BindingId))
 		{
 			Possessable->SetName(RequestedName);
@@ -678,12 +717,11 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddTrack(const TSharedPtr<FJsonO
 		{
 			return SequencerAuthorInvalidField(TEXT("property is required for float and bool tracks"));
 		}
-		if (!ResolveProperty(BoundClass, Property, PropertyName, PropertyPath, Error))
+		FProperty* Found = nullptr;
+		if (!ResolveProperty(BoundClass, Property, PropertyName, PropertyPath, Found, Error))
 		{
 			return Error;
 		}
-
-		FProperty* Found = BoundClass->FindPropertyByName(PropertyName);
 		if (Found == nullptr)
 		{
 			return FCortexCommandRouter::Error(CortexErrorCodes::PropertyNotFound, TEXT("Property disappeared during validation"));

@@ -683,7 +683,7 @@ FCortexCommandResult FCortexSequencerAsset::Create(const TSharedPtr<FJsonObject>
 	{
 		Package->MarkAsGarbage();
 		return FCortexCommandRouter::Error(
-			CortexErrorCodes::SerializationError,
+			CortexErrorCodes::InvalidOperation,
 			FString::Printf(TEXT("Failed to create LevelSequence: %s"), *RequestedPath));
 	}
 
@@ -694,7 +694,7 @@ FCortexCommandResult FCortexSequencerAsset::Create(const TSharedPtr<FJsonObject>
 		Sequence->MarkAsGarbage();
 		Package->MarkAsGarbage();
 		return FCortexCommandRouter::Error(
-			CortexErrorCodes::SerializationError,
+			CortexErrorCodes::InvalidOperation,
 			TEXT("ULevelSequence::Initialize produced no movie scene"));
 	}
 
