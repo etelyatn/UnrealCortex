@@ -30,6 +30,7 @@
 #include "K2Node_VariableSet.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_Event.h"
+#include "K2Node_ComponentBoundEvent.h"
 #include "K2Node_ExecutionSequence.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_Self.h"
@@ -1139,6 +1140,11 @@ FCortexCommandResult FCortexGraphNodeOps::SearchNodes(const TSharedPtr<FJsonObje
 			{
 				Entry->SetObjectField(TEXT("property_access"), PropertyAccess);
 			}
+			if (const UK2Node_ComponentBoundEvent* BoundEvent = Cast<UK2Node_ComponentBoundEvent>(Node))
+			{
+				Entry->SetStringField(TEXT("component_name"), BoundEvent->ComponentPropertyName.ToString());
+				Entry->SetStringField(TEXT("delegate_name"), BoundEvent->DelegatePropertyName.ToString());
+			}
 			ResultsArray.Add(MakeShared<FJsonValueObject>(Entry));
 		}
 	}
@@ -1328,6 +1334,25 @@ FCortexCommandResult FCortexGraphNodeOps::AddNode(const TSharedPtr<FJsonObject>&
 			CortexErrorCodes::InvalidOperation,
 			FString::Printf(TEXT("Node class '%s' is only compatible with Blueprint function graphs"), *NodeClassName));
 	}
+	if (NodeClass->IsChildOf<UK2Node_ComponentBoundEvent>())
+	{
+		// A bound event is an event node: it belongs on an ubergraph page. Planning already applies
+		// the same compatibility rule to patches; add_node must not mint a node that cannot compile.
+		const UEdGraphNode* ClassDefault = NodeClass->GetDefaultObject<UEdGraphNode>();
+		if (ClassDefault == nullptr || !ClassDefault->IsCompatibleWithGraph(Graph))
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidOperation,
+				FString::Printf(TEXT("Node class '%s' is only compatible with event (ubergraph) graphs; graph '%s' is not one"),
+					*NodeClassName, *Graph->GetName()));
+		}
+
+		FCortexCommandResult DuplicateError;
+		if (!FCortexGraphNodeContract::RejectDuplicateComponentBoundEvent(Blueprint, NodeConstructionParams, DuplicateError))
+		{
+			return DuplicateError;
+		}
+	}
 
 	FScopedTransaction Transaction(FText::FromString(
 		FString::Printf(TEXT("Cortex: Add node %s"), *NodeClassName)
@@ -1502,6 +1527,11 @@ FCortexCommandResult FCortexGraphNodeOps::AddNode(const TSharedPtr<FJsonObject>&
 	Data->SetStringField(TEXT("class"), AddedNodeClass);
 	Data->SetStringField(TEXT("node_class"), AddedNodeClass);
 	Data->SetStringField(TEXT("display_name"), NewNode->GetNodeTitle(ENodeTitleType::FullTitle).ToString());
+	if (const UK2Node_ComponentBoundEvent* BoundEvent = Cast<UK2Node_ComponentBoundEvent>(NewNode))
+	{
+		Data->SetStringField(TEXT("component_name"), BoundEvent->ComponentPropertyName.ToString());
+		Data->SetStringField(TEXT("delegate_name"), BoundEvent->DelegatePropertyName.ToString());
+	}
 	{
 		TSharedRef<FJsonObject> FinalPosition = MakeShared<FJsonObject>();
 		FinalPosition->SetNumberField(TEXT("x"), NewNode->NodePosX);
@@ -1550,9 +1580,14 @@ FCortexCommandResult FCortexGraphNodeOps::DescribeNode(const TSharedPtr<FJsonObj
 	const FCortexNodeConstructionContract Contract = FCortexGraphNodeContract::Describe(NodeClassName);
 	if (!Contract.bSupported)
 	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField,
-			FString::Printf(TEXT("Node class not supported: %s"), *NodeClassName));
+		const FString Message = Contract.Prerequisites.IsEmpty()
+			? FString::Printf(TEXT("Node class not supported: %s"), *NodeClassName)
+			: FString::Printf(TEXT("Node class not supported: %s. %s"), *NodeClassName, *Contract.Prerequisites);
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		Details->SetStringField(TEXT("field"), TEXT("node_class"));
+		Details->SetStringField(TEXT("message"), Message);
+		Details->SetObjectField(TEXT("describe_node"), Contract.ToJson());
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, Message, Details);
 	}
 
 	TSharedPtr<FJsonObject> Data = Contract.ToJson();
@@ -2212,6 +2247,14 @@ TSharedRef<FJsonObject> FCortexGraphNodeOps::SerializeNode(const UEdGraphNode* N
 	if (const TSharedPtr<FJsonObject> PropertyAccess = FCortexGraphPropertyAccess::Describe(Node))
 	{
 		Entry->SetObjectField(TEXT("property_access"), PropertyAccess);
+	}
+
+	// A component-bound event's title is the delegate/component pair, but the binding is the node's
+	// identity: publish it as fields so readback never depends on the display string.
+	if (const UK2Node_ComponentBoundEvent* BoundEvent = Cast<UK2Node_ComponentBoundEvent>(Node))
+	{
+		Entry->SetStringField(TEXT("component_name"), BoundEvent->ComponentPropertyName.ToString());
+		Entry->SetStringField(TEXT("delegate_name"), BoundEvent->DelegatePropertyName.ToString());
 	}
 
 	// The bound function of a Create Event node is not part of its title ("Create Event"), so it is
