@@ -105,6 +105,10 @@ FCortexCommandResult FCortexDataCommandHandler::Execute(
     {
         return FCortexDataAssetOps::ListDataAssets(Params);
     }
+    if (Command == TEXT("list_data_asset_classes"))
+    {
+        return FCortexDataAssetOps::ListDataAssetClasses(Params);
+    }
     if (Command == TEXT("get_data_asset"))
     {
         return FCortexDataAssetOps::GetDataAsset(Params);
@@ -126,6 +130,10 @@ FCortexCommandResult FCortexDataCommandHandler::Execute(
     if (Command == TEXT("list_string_tables"))
     {
         return FCortexDataLocalizationOps::ListStringTables(Params);
+    }
+    if (Command == TEXT("create_string_table"))
+    {
+        return FCortexDataLocalizationOps::CreateStringTable(Params);
     }
     if (Command == TEXT("get_translations"))
     {
@@ -299,6 +307,10 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Optional(TEXT("class_name"), TEXT("string"), TEXT("Optional class filter"))
             .Optional(TEXT("path_filter"), TEXT("string"), TEXT("Optional asset path prefix"))
             .StrictParams(),
+        FCortexCommandInfo{ TEXT("list_data_asset_classes"), TEXT("List UDataAsset subclasses that create_data_asset can instantiate; concrete classes by default, loaded Blueprint subclasses included") }
+            .Optional(TEXT("include_abstract"), TEXT("boolean"), TEXT("Include abstract base classes (default: false)"))
+            .Optional(TEXT("path_filter"), TEXT("string"), TEXT("Optional class path prefix filter"))
+            .StrictParams(),
         FCortexCommandInfo{ TEXT("get_data_asset"), TEXT("Get deep DataAsset properties with partial/issues diagnostics; optional fields selects property paths") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("DataAsset path"))
             .Optional(TEXT("fields"), TEXT("array"), TEXT("Property paths to select (dotted struct paths allowed). Omitted or empty reads every reflected property; unknown paths are refused.")),
@@ -314,6 +326,10 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("DataAsset path")),
         FCortexCommandInfo{ TEXT("list_string_tables"), TEXT("List StringTables") }
             .Optional(TEXT("path_filter"), TEXT("string"), TEXT("Optional asset path prefix")),
+        FCortexCommandInfo{ TEXT("create_string_table"), TEXT("Create a new StringTable asset") }
+            .Required(TEXT("string_table_path"), TEXT("string"), TEXT("Target StringTable asset path"))
+            .Optional(TEXT("namespace"), TEXT("string"), TEXT("StringTable namespace (default: asset name)"))
+            .StrictParams(),
         FCortexCommandInfo{ TEXT("get_translations"), TEXT("Get StringTable entries") }
             .Required(TEXT("string_table_path"), TEXT("string"), TEXT("StringTable asset path"))
             .Optional(TEXT("key_pattern"), TEXT("string"), TEXT("Optional key filter")),

@@ -5,6 +5,7 @@
 #include "CortexEngineCompat.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "AssetRegistry/AssetData.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "Internationalization/StringTable.h"
 #include "Internationalization/StringTableCore.h"
 #include "Dom/JsonObject.h"
@@ -666,6 +667,120 @@ namespace
 		Counts->SetNumberField(TEXT("invalid_operations"), Summary.InvalidOperations.Num());
 		Data->SetObjectField(TEXT("summary"), Counts);
 	}
+}
+
+FCortexCommandResult FCortexDataLocalizationOps::CreateStringTable(const TSharedPtr<FJsonObject>& Params)
+{
+	FString TablePath;
+	if (!Params.IsValid() || !Params->TryGetStringField(TEXT("string_table_path"), TablePath))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			TEXT("Missing required param: string_table_path")
+		);
+	}
+
+	if (TablePath.IsEmpty())
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			TEXT("Parameter 'string_table_path' cannot be empty")
+		);
+	}
+
+	// An absent namespace keeps the UStringTable constructor default (the asset name); an
+	// explicitly provided one must be a meaningful value.
+	FString Namespace;
+	const bool bHasNamespace = Params->HasField(TEXT("namespace"));
+	if (bHasNamespace && (!Params->TryGetStringField(TEXT("namespace"), Namespace) || Namespace.IsEmpty()))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			TEXT("Parameter 'namespace' must be a non-empty string when provided")
+		);
+	}
+
+	const FString PackagePath = FPackageName::ObjectPathToPackageName(TablePath);
+	const FString AssetName = FPackageName::GetShortName(PackagePath);
+
+	FString PackageFilename;
+	FString PathError;
+	if (!FCortexEditorUtils::ValidateNewAssetPackageName(PackagePath, PackageFilename, PathError))
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, PathError);
+	}
+
+	if (FindPackage(nullptr, *PackagePath) != nullptr || FPackageName::DoesPackageExist(PackagePath))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::AssetAlreadyExists,
+			FString::Printf(TEXT("Asset already exists: %s"), *PackagePath)
+		);
+	}
+
+	FScopedTransaction Transaction(FText::FromString(
+		FString::Printf(TEXT("Cortex: Create StringTable %s"), *AssetName)
+	));
+
+	UPackage* Package = CreatePackage(*PackagePath);
+	UStringTable* NewTable = NewObject<UStringTable>(
+		Package,
+		UStringTable::StaticClass(),
+		FName(*AssetName),
+		RF_Public | RF_Standalone
+	);
+	if (NewTable == nullptr)
+	{
+		Package->MarkAsGarbage();
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::SerializationError,
+			FString::Printf(TEXT("Failed to create StringTable: %s"), *TablePath)
+		);
+	}
+
+	if (bHasNamespace)
+	{
+		NewTable->GetMutableStringTable()->SetNamespace(Namespace);
+	}
+
+	Package->MarkPackageDirty();
+	FAssetRegistryModule::AssetCreated(NewTable);
+
+	const FString Directory = FPaths::GetPath(PackageFilename);
+	if (!FPaths::DirectoryExists(Directory))
+	{
+		IFileManager::Get().MakeDirectory(*Directory, true);
+	}
+
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	// A refused save is the caller's error to report; without SAVE_NoError the engine logs the refusal
+	// through the save context, which asserts in a headless automation run.
+	SaveArgs.SaveFlags = SAVE_NoError;
+	const bool bSaved = UPackage::SavePackage(Package, NewTable, *PackageFilename, SaveArgs);
+	if (!bSaved)
+	{
+		NewTable->MarkAsGarbage();
+		Package->MarkAsGarbage();
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::SaveFailed,
+			FString::Printf(TEXT("Failed to save StringTable to disk: %s"), *TablePath)
+		);
+	}
+
+	FCortexEditorUtils::NotifyAssetModified(NewTable);
+
+	const FString FullObjectPath = FString::Printf(TEXT("%s.%s"), *PackagePath, *AssetName);
+	const FString StoredNamespace = NewTable->GetStringTable()->GetNamespace();
+
+	UE_LOG(LogCortexData, Log, TEXT("Created StringTable: %s (namespace: %s)"), *FullObjectPath, *StoredNamespace);
+
+	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+	Data->SetStringField(TEXT("string_table_path"), FullObjectPath);
+	Data->SetStringField(TEXT("namespace"), StoredNamespace);
+	Data->SetBoolField(TEXT("created"), true);
+
+	return FCortexCommandRouter::Success(Data);
 }
 
 UStringTable* FCortexDataLocalizationOps::LoadStringTable(const FString& TablePath, FCortexCommandResult& OutError)
