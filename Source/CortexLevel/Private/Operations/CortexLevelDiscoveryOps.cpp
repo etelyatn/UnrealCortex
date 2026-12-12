@@ -1,8 +1,13 @@
 #include "Operations/CortexLevelDiscoveryOps.h"
 
 #include "CortexSerializer.h"
+#include "CortexLevelUtils.h"
 #include "CortexTypes.h"
 #include "Dom/JsonValue.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/PackageName.h"
+#include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 
 namespace
@@ -204,5 +209,80 @@ FCortexCommandResult FCortexLevelDiscoveryOps::DescribeClass(const TSharedPtr<FJ
     Data->SetStringField(TEXT("parent_class"), Class->GetSuperClass() ? Class->GetSuperClass()->GetName() : TEXT(""));
     Data->SetArrayField(TEXT("properties"), Properties);
     Data->SetNumberField(TEXT("property_count"), Properties.Num());
+    return FCortexCommandRouter::Success(Data);
+}
+
+FCortexCommandResult FCortexLevelDiscoveryOps::GetMeshInfo(const TSharedPtr<FJsonObject>& Params)
+{
+    if (!Params.IsValid())
+    {
+        return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing params"));
+    }
+
+    FString MeshPath;
+    if (!Params->TryGetStringField(TEXT("mesh"), MeshPath) || MeshPath.IsEmpty())
+    {
+        return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required parameter: mesh"));
+    }
+
+    const FString PackageName = FPackageName::ObjectPathToPackageName(MeshPath);
+    if (!PackageName.StartsWith(TEXT("/"))
+        || (!FindPackage(nullptr, *PackageName) && !FPackageName::DoesPackageExist(PackageName)))
+    {
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::AssetNotFound,
+            FString::Printf(TEXT("Mesh asset not found: %s"), *MeshPath));
+    }
+
+    UObject* LoadedAsset = LoadObject<UObject>(nullptr, *MeshPath);
+    if (!LoadedAsset)
+    {
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::AssetNotFound,
+            FString::Printf(TEXT("Mesh asset not found: %s"), *MeshPath));
+    }
+
+    UStaticMesh* Mesh = Cast<UStaticMesh>(LoadedAsset);
+    if (!Mesh)
+    {
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidValue,
+            FString::Printf(
+                TEXT("Asset is not a static mesh: %s (%s)"),
+                *MeshPath,
+                *LoadedAsset->GetClass()->GetName()));
+    }
+
+    // Local bounds are in mesh space, i.e. relative to the mesh pivot (local origin). An empty
+    // mesh reports a point box at that pivot, mirroring the actor-bounds fallback.
+    const FBox Box = Mesh->GetBoundingBox();
+    const FVector Min = Box.IsValid ? Box.Min : FVector::ZeroVector;
+    const FVector Max = Box.IsValid ? Box.Max : FVector::ZeroVector;
+
+    TSharedPtr<FJsonObject> Bounds = MakeShared<FJsonObject>();
+    FCortexLevelUtils::SetVectorArray(Bounds, TEXT("min"), Min);
+    FCortexLevelUtils::SetVectorArray(Bounds, TEXT("max"), Max);
+    FCortexLevelUtils::SetVectorArray(Bounds, TEXT("center"), (Min + Max) * 0.5f);
+    FCortexLevelUtils::SetVectorArray(Bounds, TEXT("extent"), (Max - Min) * 0.5f);
+
+    const TArray<FStaticMaterial>& Materials = Mesh->GetStaticMaterials();
+    TArray<TSharedPtr<FJsonValue>> SlotArray;
+    SlotArray.Reserve(Materials.Num());
+    for (int32 Index = 0; Index < Materials.Num(); ++Index)
+    {
+        const FStaticMaterial& Slot = Materials[Index];
+        TSharedPtr<FJsonObject> SlotObj = MakeShared<FJsonObject>();
+        SlotObj->SetNumberField(TEXT("index"), Index);
+        SlotObj->SetStringField(TEXT("slot_name"), Slot.MaterialSlotName.ToString());
+        SlotObj->SetStringField(
+            TEXT("material"),
+            Slot.MaterialInterface ? Slot.MaterialInterface->GetPathName() : FString());
+        SlotArray.Add(MakeShared<FJsonValueObject>(SlotObj));
+    }
+
+    TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+    Data->SetStringField(TEXT("mesh"), Mesh->GetPathName());
+    Data->SetObjectField(TEXT("local_bounds"), Bounds);
+    Data->SetArrayField(TEXT("material_slots"), SlotArray);
     return FCortexCommandRouter::Success(Data);
 }

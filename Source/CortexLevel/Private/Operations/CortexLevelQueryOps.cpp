@@ -467,12 +467,7 @@ FCortexCommandResult FCortexLevelQueryOps::GetBounds(const TSharedPtr<FJsonObjec
     {
         // World-space geometry bounds: registered primitive components, non-colliding included,
         // through the virtual so per-class overrides (e.g. ALevelBounds) are honored.
-        FBox ActorBox = Actor->GetComponentsBoundingBox(/*bNonColliding=*/true);
-        if (!ActorBox.IsValid)
-        {
-            const FVector Location = Actor->GetActorLocation();
-            ActorBox = FBox(Location, Location);
-        }
+        const FBox ActorBox = FCortexLevelUtils::GetWorldBounds(Actor);
 
         Union += ActorBox;
 

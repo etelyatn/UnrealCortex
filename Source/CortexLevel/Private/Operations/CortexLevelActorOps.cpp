@@ -232,6 +232,19 @@ FCortexCommandResult FCortexLevelActorOps::SpawnActor(const TSharedPtr<FJsonObje
         return FCortexCommandRouter::Error(CortexErrorCodes::InvalidValue, TEXT("scale must be [x,y,z]"));
     }
 
+    FString Anchor = TEXT("pivot");
+    if (Params->HasField(TEXT("anchor")))
+    {
+        if (!Params->TryGetStringField(TEXT("anchor"), Anchor)
+            || (Anchor != TEXT("pivot") && Anchor != TEXT("center")
+                && Anchor != TEXT("bottom_center") && Anchor != TEXT("top_center")))
+        {
+            return FCortexCommandRouter::Error(
+                CortexErrorCodes::InvalidValue,
+                TEXT("anchor must be one of: pivot, center, bottom_center, top_center"));
+        }
+    }
+
     const FRotator Rotation(RotationValues.X, RotationValues.Y, RotationValues.Z);
 
     const bool bTransact = FCortexLevelUtils::ShouldTransact(World);
@@ -323,6 +336,33 @@ FCortexCommandResult FCortexLevelActorOps::SpawnActor(const TSharedPtr<FJsonObje
     }
 
     TSharedPtr<FJsonObject> Data = Result.Data;
+
+    // Placement anchor: move the spawned actor so the requested geometry anchor point sits at the
+    // spawn location. Runs after mesh/material assignment so the box reflects the final mesh.
+    if (Anchor != TEXT("pivot"))
+    {
+        const FBox AnchorBox = FCortexLevelUtils::GetWorldBounds(SpawnedActor);
+        FVector AnchorPoint = AnchorBox.GetCenter();
+        if (Anchor == TEXT("bottom_center"))
+        {
+            AnchorPoint.Z = AnchorBox.Min.Z;
+        }
+        else if (Anchor == TEXT("top_center"))
+        {
+            AnchorPoint.Z = AnchorBox.Max.Z;
+        }
+
+        const FVector Delta = Location - AnchorPoint;
+        if (!Delta.IsNearlyZero())
+        {
+            if (bTransact)
+            {
+                SpawnedActor->Modify();
+            }
+            SpawnedActor->SetActorLocation(SpawnedActor->GetActorLocation() + Delta);
+        }
+    }
+
     Data->SetStringField(TEXT("name"), SpawnedActor->GetName());
     Data->SetStringField(TEXT("label"), SpawnedActor->GetActorLabel());
     Data->SetStringField(TEXT("class"), SpawnedActor->GetClass()->GetName());
@@ -330,6 +370,7 @@ FCortexCommandResult FCortexLevelActorOps::SpawnActor(const TSharedPtr<FJsonObje
     FCortexLevelUtils::SetVectorArray(Data, TEXT("rotation"), FVector(SpawnedActor->GetActorRotation().Pitch, SpawnedActor->GetActorRotation().Yaw, SpawnedActor->GetActorRotation().Roll));
     FCortexLevelUtils::SetVectorArray(Data, TEXT("scale"), SpawnedActor->GetActorScale3D());
     Data->SetStringField(TEXT("folder"), SpawnedActor->GetFolderPath().ToString());
+    FCortexLevelUtils::AppendPlacementMetadata(SpawnedActor, Data);
 
     return Result;
 }

@@ -76,6 +76,8 @@ namespace
         Data->SetArrayField(TEXT("components"), ComponentArray);
         Data->SetNumberField(TEXT("component_count"), ComponentArray.Num());
 
+        FCortexLevelUtils::AppendPlacementMetadata(Actor, Data);
+
         return Data;
     }
 }
