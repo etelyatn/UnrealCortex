@@ -10,9 +10,9 @@ Design: `docs/plans/2026-12-11-issue376-umg-live-ui-design.md`.
 | `Source/CortexUMG/Private/Operations/CortexUMGLiveWidgetOps.h` | Declare `GetLiveTree`, `FindLive`, `Act`, plus the ref-registry/`Shutdown` additions used by tests. |
 | `Source/CortexUMG/Private/Operations/CortexUMGLiveWidgetOps.cpp` | Extend the existing live readback translation unit: viewport/player resolution, root enumeration, bounded tree walk, live ref registry, focus scan, find filters, virtual-user act route, hit test, input dispatch, held release, EndPIE cleanup. Reuse `FLiveWidgetGeometryContext`/`BuildGeometryJson`/`TryGetWidgetText`/`VisibilityName`/`ResolveWidgetClass`. |
 | `Source/CortexUMG/Private/CortexUMGCommandHandler.cpp` | Read-only classification for `get_live_tree`/`find_live`; dispatch for the three commands; capability entries with full parameter descriptions. |
-| `Source/CortexUMG/CortexUMG.Build.cs` | No new dependency: inputs are Slate/SlateCore/Engine/UMG, already present. |
-| `Source/CortexUMG/Private/Tests/CortexUMGLiveInteractionTestTypes.h` | Test-only `UUserWidget`s: a canvas host whose root fills the viewport and whose `NativeOnMouseButtonDown`/`NativeOnMouseButtonDoubleClick`/`NativeOnMouseWheel` record calls; a `UButton`/`UEditableText`/overlay fixture built at runtime. |
-| `Source/CortexUMG/Private/Tests/CortexUMGLiveInteractionTest.cpp` | New `Cortex.UMG.LiveInteraction.*` tests. |
+| `Source/CortexUMG/CortexUMG.Build.cs` | Add private `InputCore`/`ApplicationCore` for `FKey` and the Slate virtual-user API. |
+| `Source/CortexUMG/Private/Tests/CortexUMGLiveInteractionTestTypes.h` | Test-only canvas host whose root fills the viewport and whose `NativeOnMouseButtonDown`/`NativeOnMouseButtonDoubleClick`/`NativeOnMouseWheel` record calls; the double-click handler returns `Unhandled` so a duplicate delivery would be visible. |
+| `Source/CortexUMG/Private/Tests/CortexUMGLiveInteractionTest.cpp` | Nine `Cortex.UMG.LiveInteraction.*` tests, including nested-panel direct-child/effective-state coverage and the busy-pointer/dry-run contract. |
 | `MCP/src/cortex_mcp/response.py` | Add `umg.get_live_tree` and `umg.find_live` to the complete-or-refuse policy map with per-command narrowing hints (tree: `depth`/`max_nodes`/`include_hidden`; find: `name`/`class`/`text`/`visible_only`/`limit`). |
 | `MCP/tests/test_pagination_contract.py` | Parametrize `test_umg_live_widget_reads_are_complete_or_refuse` with `get_live_tree` (`roots`) and `find_live` (`matches`), red first: an oversized array must refuse with `RESPONSE_TOO_LARGE` and must not carry `_truncated`. |
 | `Source/CortexQA/Private/Operations/CortexQAWidgetOps.cpp` | Screen-space refusal message points at `umg.act` instead of the real-user `editor.inject_mouse` route. |
@@ -54,6 +54,16 @@ Design: `docs/plans/2026-12-11-issue376-umg-live-ui-design.md`.
      documented defensive reasons; no test forces an unreachable build/route state.)
    - `StaleRefReturnsError` — obtain a ref, remove and GC the widget, act returns
      `WIDGET_REF_STALE` with a re-query hint; an unknown ref does the same.
+   - `NestedTreeAndEffectiveState` — a canvas → nested canvas → button fixture asserts `children`
+     are direct (host `child_count == 1`, nested panel `child_count == 1`, each node once, unique
+     refs, `returned_widgets` equals emitted nodes); a child of a disabled panel reports
+     `enabled:false` and its click is refused `disabled` naming the panel; a child of a
+     collapsed panel is absent by default, present with `include_hidden`, and refused `hidden`
+     naming the panel; `out_path` writes the complete tree and the response omits inline roots.
+   - `BusyPointerAndDryRun` — a second pointer act while one awaits release returns
+     `INVALID_OPERATION`; `release_held` completes the interrupted act; a dry-run `type` on a
+     button refuses `not_text_entry`, on an edit succeeds without focusing/typing, and a
+     dry-run `release_held` releases nothing and reports `held_count`.
    - `RequiresPIE` — all three commands return `PIE_NOT_ACTIVE` when no play world exists.
    Run `Cortex.UMG.LiveInteraction+` with the rendering runner and watch every new test fail.
 2. **Error code and registry.** Add `WIDGET_REF_STALE`; implement the ref registry with PIE
@@ -61,14 +71,15 @@ Design: `docs/plans/2026-12-11-issue376-umg-live-ui-design.md`.
 3. **Tree/find.** Implement viewport/player resolution, root enumeration (ZOrder then
    creation), bounded depth-first node builder, `include_hidden`, `find_live` filters and
    `WIDGET_REF_STALE` lookups.
-4. **Act.** Implement the virtual user, center geometry, hit test with refusal reasons,
-   move/down/deferred-up/right/double-click/wheel/focus/type dispatch, `dry_run`,
-   `release_held`, deferred-callback cancellation, and EndPIE cleanup. Pointer events use the
-   hit path truncated at the target (pointer positions preserved); the double-click second
-   press is delivered to the target's current Slate widget and its reply processed, with the
-   stored path as fallback. Pointer actions return a deferred result and refuse when no
-   deferred callback exists (the `core.batch_query` case); `scroll`/`focus`/`type` answer
-   synchronously.
+4. **Act.** Implement the virtual user, center geometry, effective hidden/disabled refusal
+   (nearest blocking ancestor), hit test, move/down/deferred-up/right/double-click/wheel/
+   focus/type dispatch, `dry_run`, `release_held`, deferred-callback cancellation, and EndPIE
+   cleanup. Pointer events use the hit path truncated at the target (pointer positions
+   preserved); the double-click second press is delivered **once** to the target's current
+   Slate widget and its reply processed. A refused target answers synchronously even in
+   `core.batch_query`; an act that will press requires a deferred callback and refuses with
+   `INVALID_OPERATION` while another pointer act awaits its release. `scroll`/`focus`/`type`
+   answer synchronously. Dry runs run the same refusal and type/focusability validation.
 5. **Wiring.** Handler dispatch, read-only classification, capability entries, MCP
    complete-or-refuse hints.
 6. **Capabilities and fallback.** Build, run the UMG tests once (the editor writes
@@ -93,10 +104,14 @@ Design: `docs/plans/2026-12-11-issue376-umg-live-ui-design.md`.
 | Typing readback | `TypeAndFocus` assertion on `text == "Hello"` after act type; focus verification refuses `focus_failed` when the post-focus path does not resolve to the target | pass |
 | Focus attribution | `TreeReportsFocusAndGeometry` marks `UEditableTextBox` (which forwards focus inward) focused | pass |
 | Click sequencing | `DeferredClickSequencing`: deferred immediate result, release on a later frame, handled after the up; double click sends one plain down | pass |
-| Dry run sends nothing | `TypeAndFocus` dry-run assertion keeps the click counter unchanged and returns the same refusal/reach payload | pass |
+| Direct-child tree/counts | `NestedTreeAndEffectiveState`: direct `child_count`, one occurrence per name, unique refs, `returned_widgets` equals the emitted nodes | pass |
+| Effective state/refusal | `NestedTreeAndEffectiveState`: disabled child `enabled:false` + `disabled` naming the panel; collapsed child absent/included and `hidden` naming the panel; handler counters unchanged | pass |
+| Complete tree beyond the MCP budget | `NestedTreeAndEffectiveState`: `out_path` response omits `roots`, the file contains the tree, `bytes_written` > 0 | pass |
+| Overlapping pointer acts | `BusyPointerAndDryRun`: `INVALID_OPERATION`, `release_held` interrupts and completes the first act | pass |
+| Dry run sends nothing | `TypeAndFocus` click dry-run keeps the counter unchanged; `BusyPointerAndDryRun` dry-run type validates/type refuses without focusing or inserting; dry-run release releases nothing | pass |
 | Held-input escape | `TypeAndFocus` `release_held` assertion (`released: 0`, success); EndPIE clears tracked state | pass |
-| Pre-input refusals | `RefusalReasons` on disabled/not-hit-test-visible/zero-size/offscreen; `not_built`/`not_in_viewport` documented defensive reasons | pass |
-| Stale ref is a clear error | `StaleRefReturnsError` on `WIDGET_REF_STALE` + hint, no crash; post-PIE ref still stale | pass |
+| Pre-input refusals | `RefusalReasons` on disabled/not-hit-test-visible/zero-size/offscreen; `NestedTreeAndEffectiveState` on hidden/disabled ancestors; `not_built`/`not_in_viewport` documented defensive reasons | pass |
+| Stale ref is a clear error | `StaleRefReturnsError` on `WIDGET_REF_STALE` + hint, no crash; outside PIE the gate answers `PIE_NOT_ACTIVE` before ref resolution | pass |
 | PIE-only gate | `RequiresPIE` on all three commands | pass |
 | No regression in live readback | existing `Cortex.UMG.LiveWidgets+` suite under the rendering runner | pass; the headless baseline failure is recorded as pre-existing |
 | MCP complete-or-refuse | `test_pagination_contract.py` new `get_live_tree`/`find_live` cases | pass |
@@ -126,4 +141,14 @@ source-confirmed reachable defect. Unrelated pre-existing failures are reported,
   has no size; the dedicated namespace still runs under the rendering runner.
 - **Ref lifetime.** The registry is weak plus explicit PIE-world rebasing and EndPIE
   clearing; the ref counter never resets, so a cross-PIE ref cannot retarget a new widget.
-  The stale test covers an unknown ref, a collected widget, and a post-PIE restart ref.
+  The stale test covers an unknown ref and a collected widget; a post-PIE restart call is
+  gated by `PIE_NOT_ACTIVE` before ref resolution.
+- **Direct children vs descendants.** `UWidgetTree::GetChildWidgets` is recursive; using it in
+  the node builder duplicated nested nodes and inflated counts/cost. `LiveDirectChildren`
+  enumerates panel children, named-slot content and a UserWidget's own root; the nested-panel
+  test pins direct `child_count` and unique refs.
+- **Effective ancestors.** Disabled containers truncate Slate's hit path, and hidden ancestors
+  remove subtrees. Both the tree/find walk and the act preflight inherit the state from the
+  parent map, so the refusal names the real blocker instead of reporting `occluded`.
+- **Popup limitation.** Separate Slate windows (combo dropdowns, menus, tooltips) are outside
+  the PIE viewport tree/hit grid and are documented as not inspectable/drivable by this surface.

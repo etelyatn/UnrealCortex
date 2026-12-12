@@ -72,7 +72,9 @@ public:
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override
 	{
 		++MouseDoubleClickCount;
-		return FReply::Handled();
+		// Unhandled is deliberate: the double-click delivery must invoke the target exactly once,
+		// so a fallback route after an unhandled direct call would double-count here.
+		return FReply::Unhandled();
 	}
 
 	virtual FReply NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override

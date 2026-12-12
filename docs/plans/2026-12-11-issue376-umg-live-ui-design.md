@@ -57,8 +57,8 @@ Acceptance mapping:
 
 1. **Same domain and owner.** New commands live in CortexUMG, next to the live-readback
    commands, because the population, geometry and text builders are already there and the
-   issue names `umg.*`. No cross-domain dependency is added (CortexUMG already privately
-   depends on CortexEditor; nothing new is needed from it).
+   issue names `umg.*`. CortexUMG already privately depends on CortexEditor; this feature adds
+   only `InputCore`/`ApplicationCore` privately for `FKey` and the Slate virtual user API.
 2. **PIE viewport resolution.** Resolve the active PIE world through `FCortexPIEUtils`, then
    the selected local player (`player`, default 0) and its `UGameViewportClient`. Refuse
    `PIE_NOT_ACTIVE` without a play world, `VIEWPORT_NOT_FOUND` when the player index does not
@@ -68,7 +68,7 @@ Acceptance mapping:
    duplicating the cursor module's private header.
 3. **Roots and player filter.** Roots are PIE-world `UUserWidget`s managed by
    `UGameViewportSubsystem` (`IsInViewport()`), sorted by their **effective viewport layer**
-   then creation counter/name. Effective layer is the declared slot `ZOrder`, plus 10 for a
+   then the widget's creation-number/name. Effective layer is the declared slot `ZOrder`, plus 10 for a
    shared-slot widget (the engine's `AddToScreen` rule) and unchanged for a player-screen
    widget, so sorting matches actual stacking even when a shared widget's declared ZOrder is
    lower than a player widget's. Root nodes report both `z_order` (declared slot value) and
@@ -76,12 +76,16 @@ Acceptance mapping:
    for that player index; widgets without an owning player are shared and included for every
    player (the game viewport is shared). Nested user widgets are children of their parent
    node, not extra roots.
-4. **Tree shape.** A node is `{name, class, visibility, enabled, focusable, focused,
-   geometry, text?, ref, z_order?, layer?, child_count?, children?, incomplete?}`. `text` is
-   emitted only for TextBlock/RichTextBlock/EditableText/EditableTextBox and uses the existing
-   `TryGetWidgetText`. `enabled` and `focusable` use the effective Slate widget when built
-   (`IsEnabled`, `SupportsKeyboardFocus`), not the UWidget defaults, and are named `enabled`
-   (not `is_enabled`) to distinguish them from `get_live_widgets`' UMG-property `is_enabled`.
+4. **Tree shape and direct children.** A node is `{name, class, visibility, enabled, focusable,
+   focused, geometry, text?, ref, z_order?, layer?, child_count?, children?, incomplete?}`.
+   `children` contains **direct children only**: panel children, named-slot content and a
+   `UUserWidget`'s own tree root. (`UWidgetTree::GetChildWidgets` is a descendant walk; using it
+   duplicated every nested widget under each ancestor and re-expanded it per level.)
+   `enabled` is effective: a disabled ancestor disables the subtree, so the value is inherited
+   down the walk, not read from the widget's own Slate attribute. `visibility` is the widget's
+   declared visibility; effective rendering is inherited and used for pruning and `visible_only`.
+   `focusable` uses the built Slate widget (`SupportsKeyboardFocus`), and the node is named
+   `enabled` (not `is_enabled`) to distinguish it from `get_live_widgets`' UMG-property `is_enabled`.
    `focused` attributes focus with the same path rule used for `handler`: for each Slate user
    (virtual users included), walk its focus path and map the deepest Slate widget that belongs
    to a live UWidget; that UWidget is the focused node. This reports `UEditableTextBox`
@@ -92,14 +96,19 @@ Acceptance mapping:
    values and a single envelope value cannot represent a multi-root screen. `child_count` is
    emitted only when non-zero and `children` only when non-empty, matching the bounded
    `umg.get_tree` contract. `incomplete: true` marks a node cut by `depth` or `max_nodes`.
-5. **Tree bounds.** Optional `depth` (root 0, integer 0-64) and `max_nodes` (integer 1-5000)
-   bound the traversal; omitted `max_nodes` uses the 5000-node editor-safety cap, and a cut is
-   always reported through `tree_complete`/`reasons`/`incomplete`. The response is
-   `{player, viewport_size, root_count, returned_roots, total_widgets, returned_widgets,
-   tree_complete, reasons, roots}` (or `{roots: []}` with `viewport_size` when no viewport
-   roots). `tree_complete` is false exactly when a bound cut the tree, with one reason per cut
-   kind. `include_hidden` (default false) skips nodes whose own visibility is `Collapsed` or
-   `Hidden`, and their subtrees.
+5. **Tree bounds and complete-tree output.** Optional `depth` (root 0, integer 0-64) and
+   `max_nodes` (integer 1-5000) bound the traversal; omitted `max_nodes` uses the 5000-node
+   editor-safety cap, and a cut is always reported through `tree_complete`/`reasons`/`incomplete`.
+   The response is `{player, viewport_width, viewport_height, root_count, returned_roots,
+   total_widgets, returned_widgets, tree_complete, reasons, roots}` (or `{roots: []}` when no
+   viewport roots). `tree_complete` is false exactly when a bound cut the tree, with one reason
+   per cut kind. `include_hidden` (default false) skips nodes whose effective visibility is
+   `Collapsed` or `Hidden` (an ancestor hides the subtree) and their subtrees. The 40k MCP
+   response budget holds roughly 90 full nodes, so a real screen cannot be returned inline:
+   optional `out_path` writes the same payload (roots included, up to the 5000-node cap) to a
+   JSON file atomically and the response becomes the same envelope without `roots`, plus
+   `out_path`/`bytes_written`. `depth` still applies; `max_nodes` is forced to the safety cap
+   so the file is complete.
 6. **Refs.** Refs are opaque, short, process-local strings (`uw-<counter>`) held by a
    registry that maps ref -> `TWeakObjectPtr<UWidget>` and the inverse weak map, so repeated
    trees reuse one ref per widget. The counter is monotonic for the process lifetime and is
@@ -110,13 +119,16 @@ Acceptance mapping:
    between calls. Refs never identify a widget by name, so a stale ref cannot silently
    retarget a same-named widget.
 7. **Act route.** Resolve the ref to a live `UWidget`, require its cached Slate widget and
-   geometry, compute its center in screen space, and hit-test through the PIE window's
-   `GetHittestGrid().GetBubblePath(screenPoint, radius 0, ignoreEnabledStatus=false,
-   actUserIndex)` path. Refuse before input when:
-   - the widget is not built (`not_built`), collapsed/hidden or not hit-test visible
-     (`not_hit_test_visible`), effectively disabled (`disabled`), zero/degenerate size
-     (`zero_size`), the center is outside the PIE viewport pixels (`offscreen`), or the
-     viewport widget is not on the hit path (`not_in_viewport`);
+   geometry, compute its center in screen space, and walk the collected parent map to the root.
+   Refuse before input when:
+   - the widget or an ancestor is `Collapsed`/`Hidden` (`hidden`, `refused_by` = the nearest
+     hidden ancestor), or the widget or an ancestor is disabled (`disabled`, `refused_by` = the
+     nearest disabled ancestor). Slate truncates its hit path at the first disabled widget, so
+     checking the widget alone would misreport a child of a disabled container as occluded;
+   - the widget is not built (`not_built`), not hit-test visible for another reason
+     (`not_hit_test_visible`), zero/degenerate size (`zero_size`), the center is outside the PIE
+     viewport pixels (`offscreen`), or the viewport widget is not on the hit path
+     (`not_in_viewport`);
    - the hit path does not contain the target's Slate widget; `refused_reason` is `occluded`
      and `refused_by` carries the deepest `UWidget` on the path (name, class, slate type),
      falling back to the deepest Slate type when no UMG widget is on the path.
@@ -125,8 +137,8 @@ Acceptance mapping:
    truncated at the target (rebuilt from `FWidgetAndPointer` so Slate's virtual pointer
    positions stay valid): the chosen widget is the consumer and the event bubbles to its
    ancestors, instead of a deeper child under the same point silently consuming it.
-   `dry_run` performs the same resolution and hit test and returns the same reachable/refused
-   payload without sending anything.
+   `dry_run` performs the same resolution, refusal checks, hit test and type/focusability
+   validation and returns the same reachable/refused payload without sending anything.
 8. **Dedicated virtual user.** Act uses one exclusively-owned `FSlateVirtualUserHandle`
    (`FindOrCreateVirtualUser`, adopted only when the handle is unique) so it does not steal
    the real mouse/keyboard user, focus or capture. The pointer index is
@@ -142,14 +154,19 @@ Acceptance mapping:
    and completes after the up, still within one command call; the command is a deferred
    response for pointer actions and refuses inside `core.batch_query` like
    `editor.inject_mouse`. `right_click` is the same with the right button. `double_click` is
-   move + down + up + `RoutePointerDoubleClickEvent` + up: the double-click route itself is
-   the second press (`SButton::OnMouseButtonDoubleClick` falls back to its down handler), so
-   an extra plain down is not sent. `scroll` is move + wheel (`amount`, finite non-zero,
-   default 1.0) and answers synchronously. Any button pressed by the subsystem is tracked;
-   `release_held` releases every tracked button against the captor path (or the last hit
-   path), cancels a pending deferred release, and clears the tracking; `EndPIE` clears it
-   without dispatching to a teardown world. `handled` is Slate's aggregate reply after both
-   halves.
+   move + down + up + one double-click delivery + up: the second press is delivered to the
+   target's **current** Slate widget's `OnMouseButtonDoubleClick` and its reply is processed
+   (capture/focus), instead of routing the second press along the stored path; a rebuilt path
+   must never redirect the second press, and falling back to a route after an unhandled direct
+   call would invoke a side-effecting handler twice. An extra plain down is not sent.
+   `scroll` is move + wheel (`amount`, finite non-zero, default 1.0) and answers synchronously.
+   Any button pressed by the subsystem is tracked; `release_held` releases every tracked button
+   against the captor path (or the last hit path), cancels a pending deferred release, and
+   clears the tracking; with `dry_run` it releases nothing and reports `held_count`. `EndPIE`
+   clears the tracking without dispatching to a teardown world. Overlapping pointer acts are
+   refused with `INVALID_OPERATION` while a press awaits its release; the pending release and
+   captured path are shared state, so a second act would corrupt the first caller's completion.
+   `handled` is Slate's aggregate reply after both halves.
 9. **Focus and typing.** `focus` requires the target Slate widget to support keyboard focus
    (`not_focusable` otherwise), then calls `FSlateUser::SetFocus(target)` and verifies the
    user's focus path resolves back to the target (`focus_failed` otherwise; a silent
@@ -164,8 +181,8 @@ Acceptance mapping:
    the accepted text-entry widgets.
 10. **Response shape.** `umg.act` returns
     `{action, dry_run, ref, target: {name, class, slate_type}, refused, refused_reason?,
-    refused_detail?, refused_by?, handled?, handler?, hit_path?, text_applied?, text_total?,
-    released?}`. `handler` is the deepest UWidget on the hit path with its class and Slate
+    refused_detail?, refused_by?, handled?, handler?, hit_path?, hit_path_truncated?,
+    text_applied?, text_total?, released?, held_count?, interrupted?}`. `handler` is the deepest UWidget on the hit path with its class and Slate
     type; it is the dispatch target, not a claim about which internal handler consumed the
     event. A dry run performs the same resolution and hit test and returns
     `{dry_run: true, refused, target, refused_reason?, refused_by?}`; `handled` is absent and
@@ -199,15 +216,35 @@ Acceptance mapping:
     `get_live_widgets` `count` meaning) and `total` = matches before `limit`. A class filter
     that resolves to nothing is `INVALID_FIELD`, never an empty success.
 14. **Refusal reasons.** Pointer and keyboard actions share the pre-input refusals:
-    `not_built`, `not_hit_test_visible`, `disabled`, `zero_size`, `offscreen`,
+    `hidden`, `not_built`, `not_hit_test_visible`, `disabled`, `zero_size`, `offscreen`,
     `not_in_viewport`, `occluded`. `focus` and `type` add `not_focusable` / `focus_failed` /
-    `not_text_entry` / `text_not_consumed`. `occluded` carries `refused_by` with the deepest
-    UWidget on the hit path (or the deepest Slate type when no UMG widget is on the path).
+    `not_text_entry` / `text_not_consumed`. `hidden` and `disabled` carry `refused_by` with the
+    nearest blocking ancestor; `occluded` carries the deepest UWidget on the hit path (or the
+    deepest Slate type when no UMG widget is on the path). `hit_path_truncated: true` marks a
+    hit path longer than the 32-entry report, so the consumer/blocker is never silently dropped.
 15. **Error codes.** `PIE_NOT_ACTIVE` and `VIEWPORT_NOT_FOUND` for the PIE gate, a new
     `WIDGET_REF_STALE` for expired/unknown refs, and `INVALID_FIELD` for malformed params
     (unknown action, missing text/amount, bad bounds, a class filter that does not resolve).
-    Refusals caused by the live screen are successes with `refused: true`, not errors, so a
-    refusal can carry the blocker identity.
+    `INVALID_OPERATION` covers a pointer act inside `core.batch_query` and a second overlapping
+    pointer act. Refusals caused by the live screen are successes with `refused: true`, not
+    errors, so a refusal can carry the blocker identity.
+
+## Limitations
+
+- Popup contents (combo boxes, menu anchors, tooltips) live in separate Slate windows, not the
+  PIE window's viewport tree or hit grid; `get_live_tree`/`find_live`/`act` cannot see or drive
+  them. This is a limitation of the "live screen" surface, not of ref addressing.
+- Roots at the same effective layer are ordered by creation number then name. Slate stacking
+  among equal `ZOrder` slots follows insertion order, which the viewport subsystem does not
+  expose; the tree order is deterministic but is not a paint-order guarantee for ties.
+- `text_applied` is Slate's routed-handled character count. A custom ancestor key handler can
+  consume a character without inserting it; the authoritative check is the `text` field in a
+  subsequent `umg.get_live_tree`/`find_live` read.
+- `geometry.viewport_position` is relative to the selected `player`'s scene viewport (the same
+  viewport `act` hit-tests). `umg.get_live_widgets` remains on the world/primary viewport.
+- Cross-PIE stale refs are not reachable through `umg.act`: outside PIE the command returns
+  `PIE_NOT_ACTIVE` before ref resolution. Refs are still cleared at `EndPIE`, and an in-session
+  removed/GC'd widget returns `WIDGET_REF_STALE` (covered by the stale-ref test).
 
 ## Alternatives considered
 

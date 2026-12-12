@@ -160,8 +160,8 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
         "are never paged."
     ),
     "umg.get_live_tree": (
-        "Lower 'depth' or 'max_nodes', set include_hidden=false, or use umg.find_live with "
-        "name/class/text filters."
+        "Pass 'out_path' to write the complete tree to a file and get a summary, or lower 'depth'/"
+        "'max_nodes', set include_hidden=false, or use umg.find_live with name/class/text filters."
     ),
     "umg.find_live": (
         "Narrow with 'name'/'class'/'text', set visible_only=true, or lower 'limit'."

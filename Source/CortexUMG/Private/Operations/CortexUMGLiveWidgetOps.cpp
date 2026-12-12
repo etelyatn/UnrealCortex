@@ -12,6 +12,7 @@
 #include "Components/EditableText.h"
 #include "Components/EditableTextBox.h"
 #include "Components/Image.h"
+#include "Components/NamedSlotInterface.h"
 #include "Components/PanelWidget.h"
 #include "Components/RichTextBlock.h"
 #include "Components/TextBlock.h"
@@ -1721,6 +1722,7 @@ struct FLiveActTargetContext
     int32 UserIndex = 0;
     FWidgetPath HitPath;
     TArray<UWidget*> Population;
+    TMap<UWidget*, UWidget*> Parents;
     TMap<const SWidget*, UWidget*> SlateMap;
     FString RefusalReason;
     FString RefusalDetail;
@@ -1849,19 +1851,16 @@ bool LiveTryGetOptionalBool(
     return true;
 }
 
-FLiveWidgetGeometryContext LiveMakeGeometryContext(UWorld* World)
+FLiveWidgetGeometryContext LiveMakeGeometryContext(const FLiveViewportContext& Viewport)
 {
-    FLiveWidgetGeometryContext Context;
-    if (UGameViewportClient* ViewportClient = World != nullptr ? World->GetGameViewport() : nullptr)
-    {
-        if (FSceneViewport* SceneViewport = ViewportClient->GetGameViewport())
-        {
-            Context.bHasViewport = true;
-            Context.ViewportGeometry = SceneViewport->GetCachedGeometry();
-            Context.ViewportSize = SceneViewport->GetSizeXY();
-        }
-    }
-    return Context;
+	FLiveWidgetGeometryContext Context;
+	if (Viewport.SceneViewport != nullptr)
+	{
+		Context.bHasViewport = true;
+		Context.ViewportGeometry = Viewport.SceneViewport->GetCachedGeometry();
+		Context.ViewportSize = Viewport.ViewportSize;
+	}
+	return Context;
 }
 
 bool LiveResolveViewport(
@@ -2012,12 +2011,59 @@ UWidget* LiveResolveRef(const FString& Ref, UWorld* World, FCortexCommandResult&
 
 bool LiveIsRenderedVisibility(const UWidget* Widget)
 {
-    if (Widget == nullptr)
-    {
-        return false;
-    }
-    const ESlateVisibility Visibility = Widget->GetVisibility();
-    return Visibility != ESlateVisibility::Collapsed && Visibility != ESlateVisibility::Hidden;
+	if (Widget == nullptr)
+	{
+		return false;
+	}
+	const ESlateVisibility Visibility = Widget->GetVisibility();
+	return Visibility != ESlateVisibility::Collapsed && Visibility != ESlateVisibility::Hidden;
+}
+
+/**
+ * A Collapsed/Hidden ancestor removes the whole subtree from the screen, so the node's own
+ * visibility is not enough for geometry, visible_only or a hit-tested act.
+ */
+bool LiveFindHiddenAncestor(
+	const TMap<UWidget*, UWidget*>& Parents,
+	UWidget* Widget,
+	UWidget*& OutBlocker)
+{
+	OutBlocker = nullptr;
+	for (UWidget* Current = Widget; Current != nullptr;)
+	{
+		if (!LiveIsRenderedVisibility(Current))
+		{
+			OutBlocker = Current;
+			return true;
+		}
+		UWidget* const* Parent = Parents.Find(Current);
+		Current = Parent != nullptr ? *Parent : nullptr;
+	}
+	return false;
+}
+
+/**
+ * Slate truncates a hit path at the first disabled widget, which makes a child of a disabled
+ * container unreachable while its own EnabledStateAttribute still reads enabled. Walk to the root
+ * so `enabled` and the act refusal describe the effective state.
+ */
+bool LiveFindDisabledAncestor(
+	const TMap<UWidget*, UWidget*>& Parents,
+	UWidget* Widget,
+	UWidget*& OutBlocker)
+{
+	OutBlocker = nullptr;
+	for (UWidget* Current = Widget; Current != nullptr;)
+	{
+		if (!Current->GetIsEnabled())
+		{
+			OutBlocker = Current;
+			return true;
+		}
+		UWidget* const* Parent = Parents.Find(Current);
+		Current = Parent != nullptr ? *Parent : nullptr;
+	}
+	return false;
 }
 
 void LiveCollectRoots(UWorld* World, ULocalPlayer* Player, TArray<FLiveRootEntry>& OutRoots)
@@ -2068,57 +2114,99 @@ void LiveCollectRoots(UWorld* World, ULocalPlayer* Player, TArray<FLiveRootEntry
     });
 }
 
-void LiveCollectWidgetsInRoot(UUserWidget* Root, TArray<UWidget*>& OutWidgets)
+/**
+ * Direct children only: named-slot content, panel children and a UserWidget's own tree root.
+ * UWidgetTree::GetChildWidgets is a descendant walk; using it here rewrote every nested widget as
+ * a direct child and re-expanded it at each level, duplicating nodes in the tree, counters and find.
+ */
+void LiveDirectChildren(UWidget* Widget, TArray<UWidget*>& OutChildren)
 {
-    if (Root == nullptr)
-    {
-        return;
-    }
-    TSet<UWidget*> Seen;
-    TFunction<void(UWidget*)> Visit;
-    Visit = [&Seen, &OutWidgets, &Visit](UWidget* Widget)
-    {
-        if (Widget == nullptr || Seen.Contains(Widget))
-        {
-            return;
-        }
-        Seen.Add(Widget);
-        OutWidgets.Add(Widget);
+	OutChildren.Reset();
+	if (Widget == nullptr)
+	{
+		return;
+	}
+	if (INamedSlotInterface* NamedSlotHost = Cast<INamedSlotInterface>(Widget))
+	{
+		TArray<FName> SlotNames;
+		NamedSlotHost->GetSlotNames(SlotNames);
+		for (const FName& SlotName : SlotNames)
+		{
+			if (UWidget* SlotContent = NamedSlotHost->GetContentForSlot(SlotName))
+			{
+				OutChildren.AddUnique(SlotContent);
+			}
+		}
+	}
+	if (UPanelWidget* Panel = Cast<UPanelWidget>(Widget))
+	{
+		for (int32 Index = 0; Index < Panel->GetChildrenCount(); ++Index)
+		{
+			if (UWidget* Child = Panel->GetChildAt(Index))
+			{
+				OutChildren.AddUnique(Child);
+			}
+		}
+	}
+	if (UUserWidget* UserWidget = Cast<UUserWidget>(Widget))
+	{
+		if (UserWidget->WidgetTree != nullptr && UserWidget->WidgetTree->RootWidget != nullptr)
+		{
+			OutChildren.AddUnique(UserWidget->WidgetTree->RootWidget);
+		}
+	}
+}
 
-        TArray<UWidget*> Children;
-        UWidgetTree::GetChildWidgets(Widget, Children);
-        for (UWidget* Child : Children)
-        {
-            Visit(Child);
-        }
-        if (UUserWidget* UserWidget = Cast<UUserWidget>(Widget))
-        {
-            if (UserWidget->WidgetTree != nullptr && UserWidget->WidgetTree->RootWidget != nullptr)
-            {
-                Visit(UserWidget->WidgetTree->RootWidget);
-            }
-        }
-    };
-    Seen.Add(Root);
-    OutWidgets.Add(Root);
-    if (Root->WidgetTree != nullptr && Root->WidgetTree->RootWidget != nullptr)
-    {
-        Visit(Root->WidgetTree->RootWidget);
-    }
+void LiveCollectWidgetsInRoot(
+	UUserWidget* Root,
+	TArray<UWidget*>& OutWidgets,
+	TMap<UWidget*, UWidget*>* OutParents)
+{
+	if (Root == nullptr)
+	{
+		return;
+	}
+	TSet<UWidget*> Seen;
+	TFunction<void(UWidget*, UWidget*)> Visit;
+	Visit = [&Seen, &OutWidgets, OutParents, &Visit](UWidget* Widget, UWidget* Parent)
+	{
+		if (Widget == nullptr || Seen.Contains(Widget))
+		{
+			return;
+		}
+		Seen.Add(Widget);
+		OutWidgets.Add(Widget);
+		if (OutParents != nullptr)
+		{
+			OutParents->Add(Widget, Parent);
+		}
+		TArray<UWidget*> Children;
+		LiveDirectChildren(Widget, Children);
+		for (UWidget* Child : Children)
+		{
+			Visit(Child, Widget);
+		}
+	};
+	Visit(Root, nullptr);
 }
 
 void LiveCollectPopulation(
-    UWorld* World,
-    ULocalPlayer* Player,
-    TArray<FLiveRootEntry>& OutRoots,
-    TArray<UWidget*>& OutWidgets)
+	UWorld* World,
+	ULocalPlayer* Player,
+	TArray<FLiveRootEntry>& OutRoots,
+	TArray<UWidget*>& OutWidgets,
+	TMap<UWidget*, UWidget*>* OutParents = nullptr)
 {
-    LiveCollectRoots(World, Player, OutRoots);
-    OutWidgets.Reset();
-    for (const FLiveRootEntry& Root : OutRoots)
-    {
-        LiveCollectWidgetsInRoot(Root.Widget, OutWidgets);
-    }
+	LiveCollectRoots(World, Player, OutRoots);
+	OutWidgets.Reset();
+	if (OutParents != nullptr)
+	{
+		OutParents->Reset();
+	}
+	for (const FLiveRootEntry& Root : OutRoots)
+	{
+		LiveCollectWidgetsInRoot(Root.Widget, OutWidgets, OutParents);
+	}
 }
 
 void LiveBuildSlateMap(const TArray<UWidget*>& Widgets, TMap<const SWidget*, UWidget*>& OutMap)
@@ -2185,22 +2273,6 @@ UWidget* LiveResolveFocusedWidget(const int32 UserIndex, const TArray<UWidget*>&
     return nullptr;
 }
 
-void LiveDirectChildren(UWidget* Widget, TArray<UWidget*>& OutChildren)
-{
-    OutChildren.Reset();
-    if (Widget == nullptr)
-    {
-        return;
-    }
-    UWidgetTree::GetChildWidgets(Widget, OutChildren);
-    if (UUserWidget* UserWidget = Cast<UUserWidget>(Widget))
-    {
-        if (UserWidget->WidgetTree != nullptr && UserWidget->WidgetTree->RootWidget != nullptr)
-        {
-            OutChildren.AddUnique(UserWidget->WidgetTree->RootWidget);
-        }
-    }
-}
 
 TSharedPtr<FJsonObject> LiveWidgetIdentityJson(const UWidget* Widget)
 {
@@ -2219,122 +2291,138 @@ struct FLiveTreeCountState
     int32 Count = 0;
 };
 
-void LiveCountNode(UWidget* Widget, FLiveTreeCountState& State)
+void LiveCountNode(UWidget* Widget, const bool bParentRendered, FLiveTreeCountState& State)
 {
-    if (Widget == nullptr || (!State.bIncludeHidden && !LiveIsRenderedVisibility(Widget)))
-    {
-        return;
-    }
-    ++State.Count;
-    TArray<UWidget*> Children;
-    LiveDirectChildren(Widget, Children);
-    for (UWidget* Child : Children)
-    {
-        LiveCountNode(Child, State);
-    }
+	if (Widget == nullptr)
+	{
+		return;
+	}
+	const bool bRendered = bParentRendered && LiveIsRenderedVisibility(Widget);
+	if (!State.bIncludeHidden && !bRendered)
+	{
+		return;
+	}
+	++State.Count;
+	TArray<UWidget*> Children;
+	LiveDirectChildren(Widget, Children);
+	for (UWidget* Child : Children)
+	{
+		LiveCountNode(Child, bRendered, State);
+	}
 }
 
 TSharedPtr<FJsonObject> LiveBuildNodeJson(
-    const FLiveWidgetGeometryContext& GeometryContext,
-    UWorld* World,
-    UWidget* Widget,
-    const int32 Level,
-    const bool bIncludeHidden,
-    const int32 Depth,
-    const int32 MaxNodes,
-    const TSet<UWidget*>& Focused,
-    int32& InOutReturned,
-    bool& bOutDepthCut,
-    bool& bOutMaxCut)
+	const FLiveWidgetGeometryContext& GeometryContext,
+	UWorld* World,
+	UWidget* Widget,
+	const int32 Level,
+	const bool bIncludeHidden,
+	const bool bParentRendered,
+	const bool bParentEnabled,
+	const int32 Depth,
+	const int32 MaxNodes,
+	const TSet<UWidget*>& Focused,
+	int32& InOutReturned,
+	bool& bOutDepthCut,
+	bool& bOutMaxCut)
 {
-    if (Widget == nullptr || InOutReturned >= MaxNodes)
-    {
-        bOutMaxCut = true;
-        return nullptr;
-    }
-    ++InOutReturned;
+	if (Widget == nullptr || InOutReturned >= MaxNodes)
+	{
+		bOutMaxCut = true;
+		return nullptr;
+	}
+	const bool bRendered = bParentRendered && LiveIsRenderedVisibility(Widget);
+	if (!bIncludeHidden && !bRendered)
+	{
+		return nullptr;
+	}
+	const bool bEnabled = bParentEnabled && Widget->GetIsEnabled();
+	++InOutReturned;
 
-    TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
-    Json->SetStringField(TEXT("name"), Widget->GetName());
-    Json->SetStringField(TEXT("class"), Widget->GetClass() != nullptr ? Widget->GetClass()->GetName() : FString());
-    Json->SetStringField(TEXT("visibility"), VisibilityName(Widget->GetVisibility()));
-    const TSharedPtr<SWidget> SlateWidget = Widget->GetCachedWidget();
-    Json->SetBoolField(TEXT("enabled"), SlateWidget.IsValid() ? SlateWidget->IsEnabled() : Widget->GetIsEnabled());
-    Json->SetBoolField(TEXT("focusable"), SlateWidget.IsValid() ? SlateWidget->SupportsKeyboardFocus() : false);
-    Json->SetBoolField(TEXT("focused"), Focused.Contains(Widget));
-    Json->SetObjectField(TEXT("geometry"), BuildGeometryJson(Widget, GeometryContext));
-    FText Text;
-    if (TryGetWidgetText(Widget, Text))
-    {
-        Json->SetStringField(TEXT("text"), Text.ToString());
-    }
-    Json->SetStringField(TEXT("ref"), LiveEnsureRef(Widget, World));
+	TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+	Json->SetStringField(TEXT("name"), Widget->GetName());
+	Json->SetStringField(TEXT("class"), Widget->GetClass() != nullptr ? Widget->GetClass()->GetName() : FString());
+	Json->SetStringField(TEXT("visibility"), VisibilityName(Widget->GetVisibility()));
+	const TSharedPtr<SWidget> SlateWidget = Widget->GetCachedWidget();
+	Json->SetBoolField(TEXT("enabled"), bEnabled);
+	Json->SetBoolField(TEXT("focusable"), SlateWidget.IsValid() ? SlateWidget->SupportsKeyboardFocus() : false);
+	Json->SetBoolField(TEXT("focused"), Focused.Contains(Widget));
+	Json->SetObjectField(TEXT("geometry"), BuildGeometryJson(Widget, GeometryContext));
+	FText Text;
+	if (TryGetWidgetText(Widget, Text))
+	{
+		Json->SetStringField(TEXT("text"), Text.ToString());
+	}
+	Json->SetStringField(TEXT("ref"), LiveEnsureRef(Widget, World));
 
-    TArray<UWidget*> Children;
-    LiveDirectChildren(Widget, Children);
-    if (!bIncludeHidden)
-    {
-        Children.RemoveAll([](UWidget* Child) { return !LiveIsRenderedVisibility(Child); });
-    }
-    if (!Children.IsEmpty())
-    {
-        Json->SetNumberField(TEXT("child_count"), Children.Num());
-    }
+	TArray<UWidget*> Children;
+	LiveDirectChildren(Widget, Children);
+	if (!bIncludeHidden)
+	{
+		Children.RemoveAll([bRendered](UWidget* Child)
+		{
+			return !(bRendered && LiveIsRenderedVisibility(Child));
+		});
+	}
+	if (!Children.IsEmpty())
+	{
+		Json->SetNumberField(TEXT("child_count"), Children.Num());
+	}
 
-    if (Depth >= 0 && Level >= Depth)
-    {
-        bOutDepthCut = true;
-        Json->SetBoolField(TEXT("incomplete"), true);
-        return Json;
-    }
+	if (Depth >= 0 && Level >= Depth)
+	{
+		bOutDepthCut = true;
+		Json->SetBoolField(TEXT("incomplete"), true);
+		return Json;
+	}
 
-    TArray<TSharedPtr<FJsonValue>> ChildrenJson;
-    for (UWidget* Child : Children)
-    {
-        if (InOutReturned >= MaxNodes)
-        {
-            bOutMaxCut = true;
-            Json->SetBoolField(TEXT("incomplete"), true);
-            break;
-        }
-        const TSharedPtr<FJsonObject> ChildJson = LiveBuildNodeJson(
-            GeometryContext, World, Child, Level + 1, bIncludeHidden, Depth, MaxNodes,
-            Focused, InOutReturned, bOutDepthCut, bOutMaxCut);
-        if (ChildJson.IsValid())
-        {
-            ChildrenJson.Add(MakeShared<FJsonValueObject>(ChildJson));
-        }
-    }
-    if (!ChildrenJson.IsEmpty())
-    {
-        Json->SetArrayField(TEXT("children"), ChildrenJson);
-    }
-    return Json;
+	TArray<TSharedPtr<FJsonValue>> ChildrenJson;
+	for (UWidget* Child : Children)
+	{
+		if (InOutReturned >= MaxNodes)
+		{
+			bOutMaxCut = true;
+			Json->SetBoolField(TEXT("incomplete"), true);
+			break;
+		}
+		const TSharedPtr<FJsonObject> ChildJson = LiveBuildNodeJson(
+			GeometryContext, World, Child, Level + 1, bIncludeHidden, bRendered, bEnabled,
+			Depth, MaxNodes, Focused, InOutReturned, bOutDepthCut, bOutMaxCut);
+		if (ChildJson.IsValid())
+		{
+			ChildrenJson.Add(MakeShared<FJsonValueObject>(ChildJson));
+		}
+	}
+	if (!ChildrenJson.IsEmpty())
+	{
+		Json->SetArrayField(TEXT("children"), ChildrenJson);
+	}
+	return Json;
 }
 
 TSharedPtr<FJsonObject> LiveBuildFindMatchJson(
-    const FLiveWidgetGeometryContext& GeometryContext,
-    UWorld* World,
-    UWidget* Widget,
-    const TArray<FString>& Path,
-    const TSet<UWidget*>& Focused)
+	const FLiveWidgetGeometryContext& GeometryContext,
+	UWorld* World,
+	UWidget* Widget,
+	const TArray<FString>& Path,
+	const bool bEnabled,
+	const TSet<UWidget*>& Focused)
 {
-    TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
-    Json->SetStringField(TEXT("ref"), LiveEnsureRef(Widget, World));
-    Json->SetStringField(TEXT("name"), Widget->GetName());
-    Json->SetStringField(TEXT("class"), Widget->GetClass() != nullptr ? Widget->GetClass()->GetName() : FString());
-    TArray<TSharedPtr<FJsonValue>> PathJson;
-    for (const FString& Segment : Path)
-    {
-        PathJson.Add(MakeShared<FJsonValueString>(Segment));
-    }
-    Json->SetArrayField(TEXT("path"), PathJson);
-    Json->SetStringField(TEXT("visibility"), VisibilityName(Widget->GetVisibility()));
-    const TSharedPtr<SWidget> SlateWidget = Widget->GetCachedWidget();
-    Json->SetBoolField(TEXT("enabled"), SlateWidget.IsValid() ? SlateWidget->IsEnabled() : Widget->GetIsEnabled());
-    Json->SetBoolField(TEXT("focused"), Focused.Contains(Widget));
-    Json->SetObjectField(TEXT("geometry"), BuildGeometryJson(Widget, GeometryContext));
-    return Json;
+	TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+	Json->SetStringField(TEXT("ref"), LiveEnsureRef(Widget, World));
+	Json->SetStringField(TEXT("name"), Widget->GetName());
+	Json->SetStringField(TEXT("class"), Widget->GetClass() != nullptr ? Widget->GetClass()->GetName() : FString());
+	TArray<TSharedPtr<FJsonValue>> PathJson;
+	for (const FString& Segment : Path)
+	{
+		PathJson.Add(MakeShared<FJsonValueString>(Segment));
+	}
+	Json->SetArrayField(TEXT("path"), PathJson);
+	Json->SetStringField(TEXT("visibility"), VisibilityName(Widget->GetVisibility()));
+	Json->SetBoolField(TEXT("enabled"), bEnabled);
+	Json->SetBoolField(TEXT("focused"), Focused.Contains(Widget));
+	Json->SetObjectField(TEXT("geometry"), BuildGeometryJson(Widget, GeometryContext));
+	return Json;
 }
 
 TSharedPtr<FJsonObject> LiveHitPathJson(
@@ -2362,6 +2450,10 @@ TSharedPtr<FJsonObject> LiveHitPathJson(
     }
     TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
     Json->SetArrayField(TEXT("hit_path"), Entries);
+    if (Path.Widgets.Num() > Entries.Num())
+    {
+        Json->SetBoolField(TEXT("hit_path_truncated"), true);
+    }
     return Json;
 }
 
@@ -2782,6 +2874,10 @@ TSharedPtr<FJsonObject> LiveBuildActEnvelope(
         {
             Data->SetField(TEXT("hit_path"), HitPathValue);
         }
+        if (HitPath->GetBoolField(TEXT("hit_path_truncated")))
+        {
+            Data->SetBoolField(TEXT("hit_path_truncated"), true);
+        }
     }
     return Data;
 }
@@ -2859,13 +2955,38 @@ bool LivePrepareActTarget(
     OutContext.Widget = Widget;
 
     TArray<FLiveRootEntry> Roots;
-    LiveCollectPopulation(OutContext.Viewport.World, OutContext.Viewport.LocalPlayer, Roots, OutContext.Population);
+    LiveCollectPopulation(
+        OutContext.Viewport.World, OutContext.Viewport.LocalPlayer, Roots,
+        OutContext.Population, &OutContext.Parents);
     LiveBuildSlateMap(OutContext.Population, OutContext.SlateMap);
 
     if (!OutContext.Population.Contains(Widget))
     {
         OutContext.RefusalReason = TEXT("not_in_viewport");
         OutContext.RefusalDetail = TEXT("the widget is not under the selected player's viewport roots");
+        return true;
+    }
+
+    // Ancestor Collapsed/Hidden and disabled containers remove the subtree from the screen and from
+    // Slate's hit path. Refuse with the actual blocker instead of reporting an occluding parent.
+    UWidget* HiddenBlocker = nullptr;
+    if (LiveFindHiddenAncestor(OutContext.Parents, Widget, HiddenBlocker))
+    {
+        OutContext.RefusalReason = TEXT("hidden");
+        OutContext.RefusedBy = LiveWidgetIdentityJson(HiddenBlocker);
+        OutContext.RefusalDetail = FString::Printf(
+            TEXT("hidden by %s (visibility %s)"),
+            *LiveDescribeIdentity(OutContext.RefusedBy),
+            *VisibilityName(HiddenBlocker->GetVisibility()));
+        return true;
+    }
+    UWidget* DisabledBlocker = nullptr;
+    if (LiveFindDisabledAncestor(OutContext.Parents, Widget, DisabledBlocker))
+    {
+        OutContext.RefusalReason = TEXT("disabled");
+        OutContext.RefusedBy = LiveWidgetIdentityJson(DisabledBlocker);
+        OutContext.RefusalDetail = FString::Printf(
+            TEXT("disabled by %s"), *LiveDescribeIdentity(OutContext.RefusedBy));
         return true;
     }
 
@@ -3118,18 +3239,24 @@ void LiveSchedulePointerCompletion(
                     // reply is processed so capture/focus replies still take effect.
                     UWidget* Target = Pending->Widget.Get();
                     const TSharedPtr<SWidget> TargetSlate = Target != nullptr ? Target->GetCachedWidget() : nullptr;
-                    bool bDoubleHandled = false;
-                    if (TargetSlate.IsValid())
+                    if (!TargetSlate.IsValid())
                     {
-                        const FReply Reply = TargetSlate->OnMouseButtonDoubleClick(Target->GetCachedGeometry(), Event);
-                        FSlateApplication::Get().ProcessReply(DoublePath, Reply, &DoublePath, &Event, UserIndex);
-                        bDoubleHandled = Reply.IsEventHandled();
+                        State.PendingHandle.Reset();
+                        Pending->bCancelled = true;
+                        if (Pending->Callback)
+                        {
+                            Pending->Callback(FCortexCommandRouter::Error(
+                                CortexErrorCodes::WidgetRefStale,
+                                TEXT("the target Slate widget disappeared before the double click was delivered; re-query the live tree")));
+                        }
+                        State.Pending.Reset();
+                        return false;
                     }
-                    if (!bDoubleHandled)
-                    {
-                        bDoubleHandled = FSlateApplication::Get().RoutePointerDoubleClickEvent(DoublePath, Event).IsEventHandled();
-                    }
-                    Pending->bPressHandled = Pending->bPressHandled || bDoubleHandled;
+                    // Deliver once. Falling back to RoutePointerDoubleClickEvent after an Unhandled
+                    // direct call ran a side-effecting handler twice.
+                    const FReply Reply = TargetSlate->OnMouseButtonDoubleClick(Target->GetCachedGeometry(), Event);
+                    FSlateApplication::Get().ProcessReply(DoublePath, Reply, &DoublePath, &Event, UserIndex);
+                    Pending->bPressHandled = Pending->bPressHandled || Reply.IsEventHandled();
                 }
                 Pending->Stage = 2;
                 return true;
@@ -3164,11 +3291,6 @@ FCortexCommandResult LiveRunSyncAct(
             FLiveActTargetContext Refused = Context;
             LiveSetRefusal(Refused, TEXT("not_focusable"), TEXT("the widget does not support keyboard focus"));
             return LiveBuildRefusal(Request, Refused);
-        }
-        if (Request.bDryRun)
-        {
-            Data->SetBoolField(TEXT("refused"), false);
-            return FCortexCommandRouter::Success(Data);
         }
         if (!LiveFocusTarget(Context))
         {
@@ -3220,11 +3342,6 @@ FCortexCommandResult LiveRunSyncAct(
 
     if (Request.Action == ELiveActAction::Scroll)
     {
-        if (Request.bDryRun)
-        {
-            Data->SetBoolField(TEXT("refused"), false);
-            return FCortexCommandRouter::Success(Data);
-        }
         FSlateApplication& Slate = FSlateApplication::Get();
         FLiveActInputState& Input = LiveInput();
         const FWidgetPath DispatchPath = LiveTargetDispatchPath(Context);
@@ -3268,6 +3385,26 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
         return Error;
     }
 
+    // The 40k MCP response budget holds roughly 90 full nodes. out_path is the complete-tree route:
+    // the file carries every node up to the native safety cap and the response stays a summary.
+    FString OutPath;
+    FCortexResolvedFilePath ResolvedOutPath;
+    if (const TSharedPtr<FJsonValue> OutPathValue = GetPresentField(Params, TEXT("out_path")))
+    {
+        if (OutPathValue->Type != EJson::String || OutPathValue->AsString().IsEmpty())
+        {
+            return InvalidField(TEXT("out_path must be a non-empty string"));
+        }
+        OutPath = OutPathValue->AsString();
+        FString PathErrorCode;
+        FString PathErrorMessage;
+        if (!FCortexSafeFileContract::ResolveWritePath(OutPath, ResolvedOutPath, PathErrorCode, PathErrorMessage))
+        {
+            return FCortexCommandRouter::Error(PathErrorCode, PathErrorMessage);
+        }
+        MaxNodes = LiveMaximumTreeNodes;
+    }
+
     LiveEnsureRefsForWorld(Viewport.World);
     LivePruneRefs();
 
@@ -3276,14 +3413,14 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
     LiveCollectPopulation(Viewport.World, Viewport.LocalPlayer, Roots, Population);
     TSet<UWidget*> Focused;
     LiveCollectFocusedWidgets(Population, Focused);
-    const FLiveWidgetGeometryContext GeometryContext = LiveMakeGeometryContext(Viewport.World);
+	const FLiveWidgetGeometryContext GeometryContext = LiveMakeGeometryContext(Viewport);
 
     int32 TotalWidgets = 0;
     for (const FLiveRootEntry& Root : Roots)
     {
         FLiveTreeCountState CountState;
         CountState.bIncludeHidden = bIncludeHidden;
-        LiveCountNode(Root.Widget, CountState);
+        LiveCountNode(Root.Widget, /*bParentRendered=*/true, CountState);
         TotalWidgets += CountState.Count;
     }
 
@@ -3299,7 +3436,8 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
             break;
         }
         TSharedPtr<FJsonObject> Node = LiveBuildNodeJson(
-            GeometryContext, Viewport.World, Root.Widget, /*Level=*/0, bIncludeHidden, Depth, MaxNodes,
+            GeometryContext, Viewport.World, Root.Widget, /*Level=*/0, bIncludeHidden,
+            /*bParentRendered=*/true, /*bParentEnabled=*/true, Depth, MaxNodes,
             Focused, Returned, bDepthCut, bMaxCut);
         if (!Node.IsValid())
         {
@@ -3333,6 +3471,31 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
     Data->SetNumberField(TEXT("returned_widgets"), Returned);
     Data->SetBoolField(TEXT("tree_complete"), !bDepthCut && !bMaxCut);
     Data->SetArrayField(TEXT("reasons"), Reasons);
+
+    if (!OutPath.IsEmpty())
+    {
+        TSharedRef<FJsonObject> File = MakeShared<FJsonObject>();
+        File->SetNumberField(TEXT("format_version"), 1);
+        File->SetNumberField(TEXT("player"), PlayerIndex);
+        File->SetNumberField(TEXT("viewport_width"), Viewport.ViewportSize.X);
+        File->SetNumberField(TEXT("viewport_height"), Viewport.ViewportSize.Y);
+        File->SetNumberField(TEXT("root_count"), Roots.Num());
+        File->SetNumberField(TEXT("returned_roots"), RootsJson.Num());
+        File->SetNumberField(TEXT("total_widgets"), TotalWidgets);
+        File->SetNumberField(TEXT("returned_widgets"), Returned);
+        File->SetBoolField(TEXT("tree_complete"), !bDepthCut && !bMaxCut);
+        File->SetArrayField(TEXT("reasons"), Reasons);
+        File->SetArrayField(TEXT("roots"), RootsJson);
+        const FCortexJsonFileWriteResult Write = FCortexSafeFileContract::WriteJsonReportAtomic(ResolvedOutPath, File);
+        if (!Write.bWritten)
+        {
+            return FCortexCommandRouter::Error(Write.ErrorCode, Write.ErrorMessage);
+        }
+        Data->SetStringField(TEXT("out_path"), ResolvedOutPath.AbsolutePath);
+        Data->SetNumberField(TEXT("bytes_written"), static_cast<double>(Write.BytesWritten));
+        return FCortexCommandRouter::Success(Data);
+    }
+
     Data->SetArrayField(TEXT("roots"), RootsJson);
     return FCortexCommandRouter::Success(Data);
 }
@@ -3411,33 +3574,37 @@ bool LiveParseFindRequest(
 }
 
 void LiveFindWalk(
-    UWidget* Widget,
-    TArray<FString>& PathNames,
-    const FLiveFindRequest& Request,
-    const FLiveWidgetGeometryContext& GeometryContext,
-    UWorld* World,
-    const TSet<UWidget*>& Focused,
-    int32& InOutTotal,
-    TArray<TSharedPtr<FJsonValue>>& OutMatches)
+	UWidget* Widget,
+	TArray<FString>& PathNames,
+	const FLiveFindRequest& Request,
+	const FLiveWidgetGeometryContext& GeometryContext,
+	UWorld* World,
+	const bool bParentRendered,
+	const bool bParentEnabled,
+	const TSet<UWidget*>& Focused,
+	int32& InOutTotal,
+	TArray<TSharedPtr<FJsonValue>>& OutMatches)
 {
-    if (Widget == nullptr)
-    {
-        return;
-    }
-    PathNames.Add(Widget->GetName());
-    bool bMatches = true;
-    if (!Request.Name.IsEmpty() && !Widget->GetName().Equals(Request.Name, ESearchCase::IgnoreCase))
-    {
-        bMatches = false;
-    }
-    if (bMatches && Request.Class != nullptr && !Widget->IsA(Request.Class))
-    {
-        bMatches = false;
-    }
-    if (bMatches && Request.bVisibleOnly && !LiveIsRenderedVisibility(Widget))
-    {
-        bMatches = false;
-    }
+	if (Widget == nullptr)
+	{
+		return;
+	}
+	const bool bRendered = bParentRendered && LiveIsRenderedVisibility(Widget);
+	const bool bEnabled = bParentEnabled && Widget->GetIsEnabled();
+	PathNames.Add(Widget->GetName());
+	bool bMatches = true;
+	if (!Request.Name.IsEmpty() && !Widget->GetName().Equals(Request.Name, ESearchCase::IgnoreCase))
+	{
+		bMatches = false;
+	}
+	if (bMatches && Request.Class != nullptr && !Widget->IsA(Request.Class))
+	{
+		bMatches = false;
+	}
+	if (bMatches && Request.bVisibleOnly && !bRendered)
+	{
+		bMatches = false;
+	}
     if (bMatches && !Request.Text.IsEmpty())
     {
         FText Text;
@@ -3450,20 +3617,21 @@ void LiveFindWalk(
     if (bMatches)
     {
         ++InOutTotal;
-        if (OutMatches.Num() < Request.Limit)
-        {
-            OutMatches.Add(MakeShared<FJsonValueObject>(LiveBuildFindMatchJson(
-                GeometryContext, World, Widget, PathNames, Focused)));
-        }
-    }
+		if (OutMatches.Num() < Request.Limit)
+		{
+			OutMatches.Add(MakeShared<FJsonValueObject>(LiveBuildFindMatchJson(
+				GeometryContext, World, Widget, PathNames, bEnabled, Focused)));
+		}
+	}
 
-    TArray<UWidget*> Children;
-    LiveDirectChildren(Widget, Children);
-    for (UWidget* Child : Children)
-    {
-        LiveFindWalk(Child, PathNames, Request, GeometryContext, World, Focused, InOutTotal, OutMatches);
-    }
-    PathNames.Pop();
+	TArray<UWidget*> Children;
+	LiveDirectChildren(Widget, Children);
+	for (UWidget* Child : Children)
+	{
+		LiveFindWalk(Child, PathNames, Request, GeometryContext, World, bRendered, bEnabled,
+			Focused, InOutTotal, OutMatches);
+	}
+	PathNames.Pop();
 }
 }
 
@@ -3489,14 +3657,15 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::FindLive(const TSharedPtr<FJsonObj
     LiveCollectPopulation(Viewport.World, Viewport.LocalPlayer, Roots, Population);
     TSet<UWidget*> Focused;
     LiveCollectFocusedWidgets(Population, Focused);
-    const FLiveWidgetGeometryContext GeometryContext = LiveMakeGeometryContext(Viewport.World);
+	const FLiveWidgetGeometryContext GeometryContext = LiveMakeGeometryContext(Viewport);
 
     int32 Total = 0;
     TArray<TSharedPtr<FJsonValue>> Matches;
     for (const FLiveRootEntry& Root : Roots)
     {
         TArray<FString> PathNames;
-        LiveFindWalk(Root.Widget, PathNames, Request, GeometryContext, Viewport.World, Focused, Total, Matches);
+        LiveFindWalk(Root.Widget, PathNames, Request, GeometryContext, Viewport.World,
+            /*bParentRendered=*/true, /*bParentEnabled=*/true, Focused, Total, Matches);
     }
 
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
@@ -3525,10 +3694,21 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::Act(
 
     if (Request.Action == ELiveActAction::ReleaseHeld)
     {
-        int32 UserIndex = 0;
-        if (LiveInput().VirtualUser.IsValid())
+        FLiveActInputState& Input = LiveInput();
+        if (Request.bDryRun)
         {
-            UserIndex = LiveInput().VirtualUser->GetUserIndex();
+            TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+            Data->SetStringField(TEXT("action"), Request.ActionName);
+            Data->SetBoolField(TEXT("dry_run"), true);
+            Data->SetBoolField(TEXT("refused"), false);
+            Data->SetNumberField(TEXT("released"), 0);
+            Data->SetNumberField(TEXT("held_count"), Input.HeldButtons.Num());
+            return FCortexCommandRouter::Success(Data);
+        }
+        int32 UserIndex = 0;
+        if (Input.VirtualUser.IsValid())
+        {
+            UserIndex = Input.VirtualUser->GetUserIndex();
         }
         const int32 Released = LiveReleaseAllHeld(UserIndex);
         LiveCancelPendingForInterruption(Released);
@@ -3537,13 +3717,6 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::Act(
         Data->SetBoolField(TEXT("refused"), false);
         Data->SetNumberField(TEXT("released"), Released);
         return FCortexCommandRouter::Success(Data);
-    }
-
-    if (LiveActIsPointerAction(Request.Action) && !Request.bDryRun && !DeferredCallback)
-    {
-        return FCortexCommandRouter::Error(
-            CortexErrorCodes::InvalidOperation,
-            TEXT("umg.act pointer actions answer after their release and cannot run inside core.batch_query; call the command directly"));
     }
 
     FLiveActTargetContext Context;
@@ -3557,6 +3730,23 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::Act(
     }
     if (Request.bDryRun)
     {
+        // A preview has to answer the same validity questions as the real action, otherwise it
+        // reports a button as typeable that a real type would refuse.
+        if (Request.Action == ELiveActAction::Type
+            && Cast<UEditableText>(Context.Widget) == nullptr
+            && Cast<UEditableTextBox>(Context.Widget) == nullptr)
+        {
+            FLiveActTargetContext Refused = Context;
+            LiveSetRefusal(Refused, TEXT("not_text_entry"), TEXT("type accepts UEditableText or UEditableTextBox targets"));
+            return LiveBuildRefusal(Request, Refused);
+        }
+        if ((Request.Action == ELiveActAction::Focus || Request.Action == ELiveActAction::Type)
+            && !Context.SlateWidget->SupportsKeyboardFocus())
+        {
+            FLiveActTargetContext Refused = Context;
+            LiveSetRefusal(Refused, TEXT("not_focusable"), TEXT("the widget does not support keyboard focus"));
+            return LiveBuildRefusal(Request, Refused);
+        }
         TSharedPtr<FJsonObject> Data = LiveBuildActEnvelope(Request, Context);
         Data->SetBoolField(TEXT("refused"), false);
         if (Context.Handler.IsValid())
@@ -3569,6 +3759,23 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::Act(
     if (!LiveActIsPointerAction(Request.Action))
     {
         return LiveRunSyncAct(Request, Context);
+    }
+
+    // A refused target sends nothing, so its answer is synchronous even inside core.batch_query.
+    // Only an act that will actually press needs the deferred callback and the exclusive pointer state.
+    if (LiveInput().Pending.IsValid())
+    {
+        // One press/release pair at a time: the pending release and the captured hit path are shared
+        // state, so a second overlapping act would misroute the first caller's completion.
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidOperation,
+            TEXT("another umg.act pointer action is waiting for its release; wait for it to complete or call umg.act action=release_held"));
+    }
+    if (!DeferredCallback)
+    {
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidOperation,
+            TEXT("umg.act pointer actions answer after their release and cannot run inside core.batch_query; call the command directly"));
     }
 
     FKey Button = EKeys::LeftMouseButton;
