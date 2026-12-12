@@ -603,7 +603,7 @@ FCortexCommandResult FCortexQAWidgetOps::InteractWidget(const TSharedPtr<FJsonOb
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidOperation,
-			FString::Printf(TEXT("WidgetComponent '%s' is not world-space (Space=Screen); use editor.inject_mouse for viewport UI"),
+			FString::Printf(TEXT("WidgetComponent '%s' is not world-space (Space=Screen); drive screen-space UMG with umg.get_live_tree/umg.find_live/umg.act, or use editor.inject_mouse for raw coordinate input"),
 				*WidgetComp->GetName()));
 	}
 

@@ -50,7 +50,8 @@ FCortexCommandResult FCortexUMGCommandHandler::Execute(
         || Command == TEXT("check_native_bindings") || Command == TEXT("get_embedded_widget_values")
         || Command == TEXT("get_embedded_widget_diff") || Command == TEXT("get_commonui_info")
         || Command == TEXT("get_live_widgets") || Command == TEXT("snapshot_live_widgets")
-        || Command == TEXT("diff_live_widgets");
+        || Command == TEXT("diff_live_widgets") || Command == TEXT("get_live_tree")
+        || Command == TEXT("find_live");
     if (!bReadOnly)
     {
         FCortexCommandResult GuardError;
@@ -196,6 +197,18 @@ FCortexCommandResult FCortexUMGCommandHandler::Execute(
     if (Command == TEXT("diff_live_widgets"))
     {
         return FCortexUMGLiveWidgetOps::DiffLiveWidgets(Params);
+    }
+    if (Command == TEXT("get_live_tree"))
+    {
+        return FCortexUMGLiveWidgetOps::GetLiveTree(Params);
+    }
+    if (Command == TEXT("find_live"))
+    {
+        return FCortexUMGLiveWidgetOps::FindLive(Params);
+    }
+    if (Command == TEXT("act"))
+    {
+        return FCortexUMGLiveWidgetOps::Act(Params, MoveTemp(DeferredCallback));
     }
     if (Command == TEXT("set_animation_property_track"))
     {
@@ -421,6 +434,29 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
             .StrictParams(),
         FCortexCommandInfo{ TEXT("diff_live_widgets"), TEXT("Compare the live PIE widgets with a stored snapshot, re-reading with the snapshot's own selectors. Instances pair by order; extra instances are reported in added_instances/removed_instances and count as differing; complete/identical are false when either readback was truncated; differences are capped at 200. Requires PIE (read-only)") }
             .Required(TEXT("label"), TEXT("string"), TEXT("Label of the stored snapshot"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("get_live_tree"), TEXT("Read the live PIE screen tree rooted at viewport-managed UUserWidgets: per node name, class, visibility, effective enabled (a disabled ancestor disables the subtree), focusable, focused, ref, geometry (slate_built, absolute_position/absolute_size in Slate screen space, viewport_position in PIE viewport pixels), text for TextBlock/RichTextBlock/EditableText/EditableTextBox, root z_order/layer, child_count (direct children only)/children and incomplete; depth and max_nodes bound the traversal (root is level 0; omitted max_nodes uses the 5000-node safety cap), include_hidden keeps Collapsed/Hidden widgets and subtrees (default false), player selects the PIE local player (default 0). tree_complete is false with reasons when a bound cut the tree. The 40k MCP response budget cannot carry a full real screen; pass out_path to write the complete tree to a JSON file and receive a summary (out_path, bytes) instead. Refs are stable until the widget is destroyed; an expired ref returns WIDGET_REF_STALE. Requires PIE (read-only)") }
+            .Optional(TEXT("player"), TEXT("number"), TEXT("PIE local player index 0-255 (default 0)"))
+            .Optional(TEXT("include_hidden"), TEXT("boolean"), TEXT("Include Collapsed/Hidden widgets and subtrees (default false)"))
+            .Optional(TEXT("depth"), TEXT("number"), TEXT("Deepest retained level; root is 0; integer 0-64; omitted is unlimited"))
+            .Optional(TEXT("max_nodes"), TEXT("number"), TEXT("Maximum emitted widgets, root included; integer 1-5000 (default 5000)"))
+            .Optional(TEXT("out_path"), TEXT("string"), TEXT("Write the complete tree to this JSON path and return a summary without the inline roots; the native 5000-node safety cap still applies"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("find_live"), TEXT("Find live PIE widgets by name/class/text/visible_only and read their stable refs and geometry. Matches are returned in tree order (roots by effective viewport layer, then depth-first) with ref, name, class, path (root-to-node names), visibility, effective enabled, focused and geometry. count is the returned match count, total is every match, truncated reports the limit cut. visible_only tests effective visibility (a Collapsed/Hidden ancestor excludes the subtree). A class filter accepts a Widget Blueprint asset path, generated class path or native class name and matches subclasses; a filter that resolves to nothing is INVALID_FIELD. Requires PIE (read-only)") }
+            .Optional(TEXT("player"), TEXT("number"), TEXT("PIE local player index 0-255 (default 0)"))
+            .Optional(TEXT("name"), TEXT("string"), TEXT("Case-insensitive exact UObject name"))
+            .Optional(TEXT("class"), TEXT("string"), TEXT("Widget Blueprint asset path, generated class path or native class name; subclasses match"))
+            .Optional(TEXT("text"), TEXT("string"), TEXT("Case-insensitive substring of the widget's rendered text"))
+            .Optional(TEXT("visible_only"), TEXT("boolean"), TEXT("Keep only effectively rendered widgets; a Collapsed/Hidden ancestor excludes the subtree (default false)"))
+            .Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum matches returned; integer 1-200 (default 100); total and truncated describe the rest"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("act"), TEXT("Hit-tested input on a live PIE widget ref. Before sending, the widget must be built, effectively visible and enabled (Collapsed/Hidden or disabled ancestors refuse the subtree), non-zero sized, inside the PIE viewport and unoccluded on the PIE window's hit-test path; otherwise the result is success with refused=true, refused_reason (hidden, not_built, not_hit_test_visible, disabled, zero_size, offscreen, not_in_viewport, occluded, not_focusable, focus_failed, not_text_entry, text_not_consumed), refused_detail and refused_by naming the hidden/disabled ancestor or the occluding widget. Actions: click, double_click, right_click (press now, release on the next tick, deferred answer; not allowed in core.batch_query; a second overlapping pointer act is INVALID_OPERATION until the first releases), type (UEditableText/UEditableTextBox only; text required; reports text_applied/text_total), scroll (amount), focus, release_held. dry_run performs the same resolution, hit test and type/focusability validation without sending; release_held with dry_run reports held_count and releases nothing. handler names the deepest UWidget on the hit path; handled is Slate's aggregate reply. hit_path_truncated marks a hit path longer than the 32-entry report. A stale or unknown ref returns WIDGET_REF_STALE. Requires PIE") }
+            .Required(TEXT("action"), TEXT("string"), TEXT("click, double_click, right_click, type, scroll, focus, release_held"))
+            .Optional(TEXT("ref"), TEXT("string"), TEXT("Live ref from get_live_tree/find_live; required for every action except release_held"))
+            .Optional(TEXT("text"), TEXT("string"), TEXT("Text to type; required non-empty for type, forbidden for other actions"))
+            .Optional(TEXT("amount"), TEXT("number"), TEXT("Scroll wheel delta; finite non-zero; scroll only (default 1.0)"))
+            .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Resolve and hit-test without sending input (default false)"))
+            .Optional(TEXT("player"), TEXT("number"), TEXT("PIE local player index 0-255 (default 0)"))
             .StrictParams(),
     };
     return Infos;

@@ -214,12 +214,13 @@ class TestNativeOwnership:
         assert len(compact_json(payload)) <= MAX_RESPONSE_CHARS
 
     @pytest.mark.parametrize(
-        ("command", "params", "data"),
+        ("command", "params", "data", "array_key"),
         [
             (
                 "get_live_widgets",
                 {"widget_class": "/Game/UI/WBP_Test"},
                 {"count": 100, "truncated": False, "instances": [{"index": i, "blob": "x" * 900} for i in range(100)]},
+                "instances",
             ),
             (
                 "diff_live_widgets",
@@ -229,10 +230,33 @@ class TestNativeOwnership:
                     "differences_truncated": False,
                     "differences": [{"key": f"[0].k{i}", "before": "x" * 450, "after": "y"} for i in range(200)],
                 },
+                "differences",
+            ),
+            (
+                "get_live_tree",
+                {},
+                {
+                    "root_count": 1,
+                    "returned_roots": 1,
+                    "tree_complete": True,
+                    "roots": [{"name": f"W{i}", "blob": "x" * 900} for i in range(100)],
+                },
+                "roots",
+            ),
+            (
+                "find_live",
+                {},
+                {
+                    "count": 100,
+                    "total": 100,
+                    "truncated": False,
+                    "matches": [{"ref": f"uw-{i}", "blob": "x" * 900} for i in range(100)],
+                },
+                "matches",
             ),
         ],
     )
-    def test_umg_live_widget_reads_are_complete_or_refuse(self, command, params, data):
+    def test_umg_live_widget_reads_are_complete_or_refuse(self, command, params, data, array_key):
         """Live-widget counts and truncation flags describe the whole native result, so an
         oversized reply refuses instead of being silently sliced."""
         router, _ = _router("umg", data)
@@ -241,7 +265,7 @@ class TestNativeOwnership:
 
         assert payload["_error"] == "RESPONSE_TOO_LARGE"
         assert "_truncated" not in payload
-        assert "instances" not in payload and "differences" not in payload
+        assert array_key not in payload
         assert len(compact_json(payload)) <= MAX_RESPONSE_CHARS
 
     def test_umg_animation_bindings_detail_read_keeps_the_detailed_envelope(self):
