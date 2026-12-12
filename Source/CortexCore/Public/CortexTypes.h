@@ -55,6 +55,7 @@ namespace CortexErrorCodes
 	static const FString FunctionExists = TEXT("FUNCTION_EXISTS");
 	static const FString HasReferences = TEXT("HAS_REFERENCES");
 	static const FString WidgetNotFound = TEXT("WIDGET_NOT_FOUND");
+	static const FString WidgetRefStale = TEXT("WIDGET_REF_STALE");
 	static const FString WidgetNameExists = TEXT("WIDGET_NAME_EXISTS");
 	static const FString InvalidWidgetClass = TEXT("INVALID_WIDGET_CLASS");
 	static const FString InvalidParent = TEXT("INVALID_PARENT");

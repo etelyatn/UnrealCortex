@@ -1,0 +1,1232 @@
+// umg.get_live_tree / umg.find_live / umg.act: live PIE screen inspection and hit-tested input.
+// The fixtures are a test-only native UserWidget host (CortexUMGLiveInteractionTestTypes.h) whose
+// CanvasPanel root fills the viewport; each test places buttons, text widgets and overlays with
+// explicit canvas slots so absolute geometry and occlusion are deterministic.
+
+#include "Misc/AutomationTest.h"
+#include "Tests/AutomationCommon.h"
+#include "Tests/AutomationEditorCommon.h"
+#include "CortexCommandRouter.h"
+#include "CortexTypes.h"
+#include "CortexUMGCommandHandler.h"
+#include "CortexUMGLiveInteractionTestTypes.h"
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/Button.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/EditableText.h"
+#include "Components/EditableTextBox.h"
+#include "Components/TextBlock.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "Editor.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Slate/SceneViewport.h"
+#include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectGlobals.h"
+#include "Widgets/SWidget.h"
+
+namespace CortexLiveActTest
+{
+	constexpr double PIEWaitSeconds = 15.0;
+	constexpr double LayoutWaitSeconds = 0.1f;
+
+	struct FActTestState
+	{
+		// Strong refs keep the runtime widget rooted: the viewport subsystem stores only an object key,
+		// and Slate's SObjectWidget reference is not GC-visible.
+		TArray<TStrongObjectPtr<UUserWidget>> Widgets;
+		TArray<TSharedPtr<SWidget>> SlateHolds;
+		bool bSkipped = false;
+	};
+
+	struct FDeferredAct
+	{
+		FCortexCommandResult Immediate;
+		FCortexCommandResult Final;
+		bool bDone = false;
+	};
+
+	FCortexCommandResult RunUMG(const TCHAR* Command, const TSharedPtr<FJsonObject>& Params, FDeferredResponseCallback Callback = nullptr)
+	{
+		FCortexCommandRouter Router;
+		Router.RegisterDomain(TEXT("umg"), TEXT("Cortex UMG"), TEXT("1.0.1"), MakeShared<FCortexUMGCommandHandler>());
+		return Router.Execute(Command, Params, MoveTemp(Callback));
+	}
+
+	UWorld* GetPlayWorld()
+	{
+		return GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+	}
+
+	bool HasRenderedViewport()
+	{
+		UWorld* World = GetPlayWorld();
+		UGameViewportClient* ViewportClient = World != nullptr ? World->GetGameViewport() : nullptr;
+		const FSceneViewport* SceneViewport = ViewportClient != nullptr ? ViewportClient->GetGameViewport() : nullptr;
+		if (SceneViewport == nullptr)
+		{
+			return false;
+		}
+		const FIntPoint Size = SceneViewport->GetSizeXY();
+		return Size.X > 0 && Size.Y > 0;
+	}
+
+	TFunction<bool()> WaitForPIEPlaying(FAutomationTestBase* Test)
+	{
+		TSharedRef<double> StartTime = MakeShared<double>(0.0);
+		return [Test, StartTime]()
+		{
+			if (*StartTime == 0.0)
+			{
+				*StartTime = FPlatformTime::Seconds();
+			}
+			const UWorld* PlayWorld = GetPlayWorld();
+			if (PlayWorld != nullptr && PlayWorld->HasBegunPlay() && PlayWorld->GetFirstPlayerController() != nullptr)
+			{
+				return true;
+			}
+			if (FPlatformTime::Seconds() - *StartTime > PIEWaitSeconds)
+			{
+				Test->AddError(TEXT("Timed out waiting for PIE to start"));
+				return true;
+			}
+			return false;
+		};
+	}
+
+	TFunction<bool()> WaitForPIEStopped(FAutomationTestBase* Test)
+	{
+		TSharedRef<double> StartTime = MakeShared<double>(0.0);
+		return [Test, StartTime]()
+		{
+			if (*StartTime == 0.0)
+			{
+				*StartTime = FPlatformTime::Seconds();
+			}
+			if (GEditor == nullptr || GEditor->PlayWorld == nullptr)
+			{
+				return true;
+			}
+			if (FPlatformTime::Seconds() - *StartTime > PIEWaitSeconds)
+			{
+				Test->AddError(TEXT("Timed out waiting for PIE to stop"));
+				return true;
+			}
+			return false;
+		};
+	}
+
+	UCortexUMGLiveInteractionHostWidget* SpawnHost(FAutomationTestBase& Test, FActTestState& State)
+	{
+		UWorld* World = GetPlayWorld();
+		if (World == nullptr)
+		{
+			Test.AddError(TEXT("No PIE world to create the host widget in"));
+			return nullptr;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = CreateWidget<UCortexUMGLiveInteractionHostWidget>(
+			World, UCortexUMGLiveInteractionHostWidget::StaticClass());
+		if (Host == nullptr)
+		{
+			Test.AddError(TEXT("CreateWidget returned null for the interaction host"));
+			return nullptr;
+		}
+		State.Widgets.Emplace(Host);
+		Host->AddToViewport();
+		State.SlateHolds.Add(Host->TakeWidget());
+		return Host;
+	}
+
+	UCanvasPanel* GetCanvas(FAutomationTestBase& Test, UCortexUMGLiveInteractionHostWidget* Host)
+	{
+		UCanvasPanel* Canvas = Host != nullptr && Host->WidgetTree
+			? Cast<UCanvasPanel>(Host->WidgetTree->RootWidget) : nullptr;
+		if (Canvas == nullptr)
+		{
+			Test.AddError(TEXT("Interaction host has no CanvasPanel root"));
+		}
+		else
+		{
+			// The empty canvas must be hit-testable so a host-level act reaches the UserWidget root.
+			Canvas->SetVisibility(ESlateVisibility::Visible);
+		}
+		return Canvas;
+	}
+
+	template <typename TWidget>
+	TWidget* AddWidget(FAutomationTestBase& Test, UCanvasPanel* Canvas, const TCHAR* Name,
+		const FVector2D& Position, const FVector2D& Size, const int32 ZOrder = 0)
+	{
+		if (Canvas == nullptr)
+		{
+			return nullptr;
+		}
+		UWidgetTree* WidgetTree = Canvas != nullptr ? Canvas->GetTypedOuter<UWidgetTree>() : nullptr;
+		TWidget* Widget = WidgetTree != nullptr
+			? WidgetTree->ConstructWidget<TWidget>(TWidget::StaticClass(), FName(Name))
+			: nullptr;
+		if (Widget == nullptr)
+		{
+			Test.AddError(FString::Printf(TEXT("Could not create widget %s"), Name));
+			return nullptr;
+		}
+		UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Canvas->AddChild(Widget));
+		if (Slot == nullptr)
+		{
+			Test.AddError(FString::Printf(TEXT("Could not add widget %s to the canvas"), Name));
+			return nullptr;
+		}
+		Slot->SetPosition(Position);
+		Slot->SetSize(Size);
+		Slot->SetZOrder(ZOrder);
+		return Widget;
+	}
+
+	void Cleanup(FActTestState& State)
+	{
+		for (const TStrongObjectPtr<UUserWidget>& Strong : State.Widgets)
+		{
+			if (UUserWidget* Widget = Strong.Get())
+			{
+				Widget->RemoveFromParent();
+			}
+		}
+		State.SlateHolds.Empty();
+		State.Widgets.Empty();
+	}
+
+	TSharedPtr<FJsonObject> TreeParams()
+	{
+		return MakeShared<FJsonObject>();
+	}
+
+	TSharedPtr<FJsonObject> ActParams(const TCHAR* Action, const FString& Ref, const bool bDryRun = false)
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("action"), Action);
+		if (!Ref.IsEmpty())
+		{
+			Params->SetStringField(TEXT("ref"), Ref);
+		}
+		if (bDryRun)
+		{
+			Params->SetBoolField(TEXT("dry_run"), true);
+		}
+		return Params;
+	}
+
+	FString ErrorText(const FCortexCommandResult& Result)
+	{
+		return FString::Printf(TEXT("%s: %s"), *Result.ErrorCode, *Result.ErrorMessage);
+	}
+
+	bool ExpectSuccess(FAutomationTestBase& Test, const TCHAR* What, const FCortexCommandResult& Result)
+	{
+		const bool bOk = Result.bSuccess && Result.Data.IsValid();
+		Test.TestTrue(FString::Printf(TEXT("%s should succeed (%s)"), What, *ErrorText(Result)), bOk);
+		return bOk;
+	}
+
+	TSharedPtr<FJsonObject> SubObject(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field)
+	{
+		const TSharedPtr<FJsonObject>* Sub = nullptr;
+		return (Object.IsValid() && Object->TryGetObjectField(Field, Sub) && Sub != nullptr) ? *Sub : nullptr;
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* Array(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+		return (Object.IsValid() && Object->TryGetArrayField(Field, Values)) ? Values : nullptr;
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* Array(const FCortexCommandResult& Result, const TCHAR* Field)
+	{
+		return Array(Result.Data, Field);
+	}
+
+	bool ReadPoint(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, FVector2D& OutPoint)
+	{
+		const TSharedPtr<FJsonObject>* Point = nullptr;
+		double X = 0.0;
+		double Y = 0.0;
+		if (!Object.IsValid() || !Object->TryGetObjectField(Field, Point) || Point == nullptr
+			|| !(*Point)->TryGetNumberField(TEXT("x"), X) || !(*Point)->TryGetNumberField(TEXT("y"), Y))
+		{
+			return false;
+		}
+		OutPoint = FVector2D(X, Y);
+		return true;
+	}
+
+	TSharedPtr<FJsonObject> FindNodeByName(const TSharedPtr<FJsonObject>& Node, const FString& Name)
+	{
+		if (!Node.IsValid())
+		{
+			return nullptr;
+		}
+		FString NodeName;
+		if (Node->TryGetStringField(TEXT("name"), NodeName) && NodeName == Name)
+		{
+			return Node;
+		}
+		if (const TArray<TSharedPtr<FJsonValue>>* Children = Array(Node, TEXT("children")))
+		{
+			for (const TSharedPtr<FJsonValue>& Child : *Children)
+			{
+				if (TSharedPtr<FJsonObject> Found = FindNodeByName(Child->AsObject(), Name))
+				{
+					return Found;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	TSharedPtr<FJsonObject> FindNode(const FCortexCommandResult& Result, const FString& Name)
+	{
+		if (const TArray<TSharedPtr<FJsonValue>>* Roots = Array(Result.Data, TEXT("roots")))
+		{
+			for (const TSharedPtr<FJsonValue>& Root : *Roots)
+			{
+				if (TSharedPtr<FJsonObject> Found = FindNodeByName(Root->AsObject(), Name))
+				{
+					return Found;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	FString NodeRef(const FCortexCommandResult& Result, const FString& Name)
+	{
+		const TSharedPtr<FJsonObject> Node = FindNode(Result, Name);
+		FString Ref;
+		if (Node.IsValid())
+		{
+			Node->TryGetStringField(TEXT("ref"), Ref);
+		}
+		return Ref;
+	}
+
+	TSharedPtr<FJsonObject> FindMatch(const FCortexCommandResult& Result, const FString& Name)
+	{
+		if (const TArray<TSharedPtr<FJsonValue>>* Matches = Array(Result.Data, TEXT("matches")))
+		{
+			for (const TSharedPtr<FJsonValue>& Match : *Matches)
+			{
+				const TSharedPtr<FJsonObject> Object = Match->AsObject();
+				FString MatchName;
+				if (Object.IsValid() && Object->TryGetStringField(TEXT("name"), MatchName) && MatchName == Name)
+				{
+					return Object;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	TSharedPtr<FJsonObject> MakeFindParams()
+	{
+		return MakeShared<FJsonObject>();
+	}
+
+	void BeginDeferredAct(const TSharedPtr<FJsonObject>& Params, const TSharedRef<FDeferredAct>& State)
+	{
+		State->Immediate = RunUMG(
+			TEXT("umg.act"),
+			Params,
+			[State](FCortexCommandResult Result)
+			{
+				State->Final = MoveTemp(Result);
+				State->bDone = true;
+			});
+		if (!State->Immediate.bIsDeferred)
+		{
+			State->Final = State->Immediate;
+			State->bDone = true;
+		}
+	}
+
+	bool IsDeferredDone(const TSharedRef<FDeferredAct>& State)
+	{
+		return State->bDone;
+	}
+
+	void ReportSkipIfHeadless(FAutomationTestBase& Test, FActTestState& State)
+	{
+		if (!HasRenderedViewport())
+		{
+			Test.AddInfo(TEXT("NullRHI/headless PIE has no laid-out scene viewport; skipping live interaction assertions"));
+			State.bSkipped = true;
+		}
+	}
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionRequiresPIETest,
+	"Cortex.UMG.LiveInteraction.RequiresPIE",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionRequiresPIETest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	if (GEditor != nullptr && GEditor->PlayWorld != nullptr)
+	{
+		AddInfo(TEXT("PIE is already running; skipping the no-PIE gate test"));
+		return true;
+	}
+
+	const FCortexCommandResult Tree = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+	TestEqual(TEXT("get_live_tree without PIE"), Tree.ErrorCode, CortexErrorCodes::PIENotActive);
+
+	const FCortexCommandResult Find = RunUMG(TEXT("umg.find_live"), MakeFindParams());
+	TestEqual(TEXT("find_live without PIE"), Find.ErrorCode, CortexErrorCodes::PIENotActive);
+
+	const FCortexCommandResult Act = RunUMG(
+		TEXT("umg.act"), ActParams(TEXT("click"), TEXT("uw-unknown"), /*bDryRun=*/true));
+	TestEqual(TEXT("act without PIE"), Act.ErrorCode, CortexErrorCodes::PIENotActive);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionTreeTest,
+	"Cortex.UMG.LiveInteraction.TreeReportsFocusAndGeometry",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionTreeTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+	TSharedPtr<FCortexCommandResult> Layout = MakeShared<FCortexCommandResult>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = SpawnHost(*this, *State);
+		UCanvasPanel* Canvas = GetCanvas(*this, Host);
+		UButton* Button = AddWidget<UButton>(*this, Canvas, TEXT("Button"), FVector2D(40, 40), FVector2D(200, 60));
+		if (Button != nullptr && Host != nullptr)
+		{
+			Button->OnClicked.AddDynamic(Host, &UCortexUMGLiveInteractionHostWidget::HandleTestButtonClicked);
+		}
+		UEditableText* Edit = AddWidget<UEditableText>(*this, Canvas, TEXT("Edit"), FVector2D(300, 40), FVector2D(300, 60));
+		if (Edit != nullptr)
+		{
+			Edit->SetText(FText::FromString(TEXT("Initial")));
+		}
+		AddWidget<UEditableTextBox>(*this, Canvas, TEXT("Box"), FVector2D(40, 140), FVector2D(300, 60));
+		AddWidget<UBorder>(*this, Canvas, TEXT("Overlay"), FVector2D(0, 220), FVector2D(600, 100));
+		UTextBlock* Hidden = AddWidget<UTextBlock>(*this, Canvas, TEXT("HiddenLabel"), FVector2D(0, 360), FVector2D(100, 40));
+		if (Hidden != nullptr)
+		{
+			Hidden->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Layout]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		*Layout = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (!ExpectSuccess(*this, TEXT("get_live_tree"), *Layout))
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		const TSharedPtr<FJsonObject> Button = FindNode(*Layout, TEXT("Button"));
+		if (TestNotNull(TEXT("tree reports Button"), Button.Get()))
+		{
+			const TSharedPtr<FJsonObject> Geometry = SubObject(Button, TEXT("geometry"));
+			FVector2D Position;
+			FVector2D Size;
+			if (TestNotNull(TEXT("Button geometry"), Geometry.Get()))
+			{
+				TestTrue(TEXT("Button absolute_position"), ReadPoint(Geometry, TEXT("absolute_position"), Position));
+				TestTrue(TEXT("Button absolute_size"), ReadPoint(Geometry, TEXT("absolute_size"), Size));
+				TestTrue(TEXT("Button has positive geometry"), Size.X > 0.0 && Size.Y > 0.0);
+			}
+			TestTrue(TEXT("Button is enabled"), Button->GetBoolField(TEXT("enabled")));
+			TestTrue(TEXT("Button is focusable (SButton)"), Button->GetBoolField(TEXT("focusable")));
+			TestFalse(TEXT("Button is not focused"), Button->GetBoolField(TEXT("focused")));
+		}
+
+		const TArray<TSharedPtr<FJsonValue>>* Roots = Array(*Layout, TEXT("roots"));
+		if (TestNotNull(TEXT("roots array"), Roots) && TestTrue(TEXT("one viewport root"), Roots->Num() == 1))
+		{
+			const TSharedPtr<FJsonObject> Root = (*Roots)[0]->AsObject();
+			TestTrue(TEXT("root reports declared z_order"), Root->HasField(TEXT("z_order")));
+			TestTrue(TEXT("root reports effective layer"), Root->HasField(TEXT("layer")));
+		}
+
+		const TSharedPtr<FJsonObject> Edit = FindNode(*Layout, TEXT("Edit"));
+		const TSharedPtr<FJsonObject> Box = FindNode(*Layout, TEXT("Box"));
+		if (!TestNotNull(TEXT("tree reports Edit"), Edit.Get()) || !TestNotNull(TEXT("tree reports Box"), Box.Get()))
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		TestTrue(TEXT("Edit is focusable"), Edit->GetBoolField(TEXT("focusable")));
+		TestFalse(TEXT("Edit starts unfocused"), Edit->GetBoolField(TEXT("focused")));
+
+		const FString EditRef = NodeRef(*Layout, TEXT("Edit"));
+		const FString BoxRef = NodeRef(*Layout, TEXT("Box"));
+		TestFalse(TEXT("Edit has a ref"), EditRef.IsEmpty());
+		TestFalse(TEXT("Box has a ref"), BoxRef.IsEmpty());
+
+		const FCortexCommandResult FocusEdit = RunUMG(TEXT("umg.act"), ActParams(TEXT("focus"), EditRef));
+		ExpectSuccess(*this, TEXT("focus Edit"), FocusEdit);
+		TestTrue(TEXT("focus Edit handled"), FocusEdit.Data.IsValid() && FocusEdit.Data->GetBoolField(TEXT("handled")));
+
+		const FCortexCommandResult FocusBox = RunUMG(TEXT("umg.act"), ActParams(TEXT("focus"), BoxRef));
+		ExpectSuccess(*this, TEXT("focus Box"), FocusBox);
+
+		const FCortexCommandResult AfterFocus = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (ExpectSuccess(*this, TEXT("tree after focus"), AfterFocus))
+		{
+			const TSharedPtr<FJsonObject> FocusedBox = FindNode(AfterFocus, TEXT("Box"));
+			if (TestNotNull(TEXT("tree reports Box after focus"), FocusedBox.Get()))
+			{
+				TestTrue(TEXT("UEditableTextBox reports focused despite forwarding focus inward"),
+					FocusedBox->GetBoolField(TEXT("focused")));
+			}
+			const TSharedPtr<FJsonObject> UnfocusedEdit = FindNode(AfterFocus, TEXT("Edit"));
+			if (TestNotNull(TEXT("tree reports Edit after Box focus"), UnfocusedEdit.Get()))
+			{
+				TestFalse(TEXT("Edit is no longer focused"), UnfocusedEdit->GetBoolField(TEXT("focused")));
+			}
+		}
+
+		// find_live: name, class, text, visible_only and ref identity with the tree.
+		TSharedPtr<FJsonObject> FindByName = MakeFindParams();
+		FindByName->SetStringField(TEXT("name"), TEXT("Button"));
+		const FCortexCommandResult ByName = RunUMG(TEXT("umg.find_live"), FindByName);
+		if (ExpectSuccess(*this, TEXT("find_live by name"), ByName))
+		{
+			const TSharedPtr<FJsonObject> Match = FindMatch(ByName, TEXT("Button"));
+			if (TestNotNull(TEXT("find_live name match"), Match.Get()))
+			{
+				TestEqual(TEXT("find_live reuses the tree ref"), Match->GetStringField(TEXT("ref")), NodeRef(*Layout, TEXT("Button")));
+			}
+		}
+
+		TSharedPtr<FJsonObject> FindByClass = MakeFindParams();
+		FindByClass->SetStringField(TEXT("class"), TEXT("Button"));
+		const FCortexCommandResult ByClass = RunUMG(TEXT("umg.find_live"), FindByClass);
+		ExpectSuccess(*this, TEXT("find_live by class"), ByClass);
+		TestNotNull(TEXT("find_live class match"), FindMatch(ByClass, TEXT("Button")).Get());
+
+		TSharedPtr<FJsonObject> FindByText = MakeFindParams();
+		FindByText->SetStringField(TEXT("text"), TEXT("initial"));
+		const FCortexCommandResult ByText = RunUMG(TEXT("umg.find_live"), FindByText);
+		ExpectSuccess(*this, TEXT("find_live by text"), ByText);
+		TestNotNull(TEXT("find_live text match"), FindMatch(ByText, TEXT("Edit")).Get());
+
+		TSharedPtr<FJsonObject> VisibleOnly = MakeFindParams();
+		VisibleOnly->SetBoolField(TEXT("visible_only"), true);
+		const FCortexCommandResult Visible = RunUMG(TEXT("umg.find_live"), VisibleOnly);
+		if (ExpectSuccess(*this, TEXT("find_live visible_only"), Visible))
+		{
+			TestNull(TEXT("visible_only excludes the collapsed label"), FindMatch(Visible, TEXT("HiddenLabel")).Get());
+		}
+
+		TSharedPtr<FJsonObject> IncludeHidden = TreeParams();
+		IncludeHidden->SetBoolField(TEXT("include_hidden"), true);
+		const FCortexCommandResult HiddenTree = RunUMG(TEXT("umg.get_live_tree"), IncludeHidden);
+		if (ExpectSuccess(*this, TEXT("tree include_hidden"), HiddenTree))
+		{
+			TestNotNull(TEXT("include_hidden reports the collapsed label"), FindNode(HiddenTree, TEXT("HiddenLabel")).Get());
+		}
+
+		TSharedPtr<FJsonObject> DepthZero = TreeParams();
+		DepthZero->SetNumberField(TEXT("depth"), 0);
+		const FCortexCommandResult DepthTree = RunUMG(TEXT("umg.get_live_tree"), DepthZero);
+		if (ExpectSuccess(*this, TEXT("tree depth 0"), DepthTree))
+		{
+			const TArray<TSharedPtr<FJsonValue>>* DepthRoots = Array(DepthTree, TEXT("roots"));
+			if (TestNotNull(TEXT("depth roots"), DepthRoots) && TestTrue(TEXT("depth keeps the root"), DepthRoots->Num() == 1))
+			{
+				const TSharedPtr<FJsonObject> Root = (*DepthRoots)[0]->AsObject();
+				TestTrue(TEXT("depth cut marks the root incomplete"), Root->GetBoolField(TEXT("incomplete")));
+				TestNull(TEXT("depth cut has no children"), Array(Root, TEXT("children")));
+			}
+			TestFalse(TEXT("depth cut reports tree_complete=false"), DepthTree.Data->GetBoolField(TEXT("tree_complete")));
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionOverlayTest,
+	"Cortex.UMG.LiveInteraction.ClickRefusedByOverlay",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionOverlayTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+	TSharedPtr<FCortexCommandResult> Tree = MakeShared<FCortexCommandResult>();
+	TSharedRef<FDeferredAct> FirstClick = MakeShared<FDeferredAct>();
+	TSharedRef<FDeferredAct> SecondClick = MakeShared<FDeferredAct>();
+	TSharedPtr<FString> ButtonRef = MakeShared<FString>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = SpawnHost(*this, *State);
+		UCanvasPanel* Canvas = GetCanvas(*this, Host);
+		UButton* Button = AddWidget<UButton>(*this, Canvas, TEXT("Button"), FVector2D(100, 100), FVector2D(200, 60));
+		if (Button != nullptr && Host != nullptr)
+		{
+			Button->OnClicked.AddDynamic(Host, &UCortexUMGLiveInteractionHostWidget::HandleTestButtonClicked);
+		}
+		AddWidget<UBorder>(*this, Canvas, TEXT("Overlay"), FVector2D(0, 0), FVector2D(800, 600), 10);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Tree, FirstClick, ButtonRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		*Tree = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (!ExpectSuccess(*this, TEXT("tree before overlay click"), *Tree))
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		*ButtonRef = NodeRef(*Tree, TEXT("Button"));
+		if (ButtonRef->IsEmpty())
+		{
+			AddError(TEXT("Button ref missing"));
+			State->bSkipped = true;
+			return true;
+		}
+		BeginDeferredAct(ActParams(TEXT("click"), *ButtonRef), FirstClick);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, FirstClick]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		if (!FirstClick->bDone)
+		{
+			return false;
+		}
+		if (ExpectSuccess(*this, TEXT("occluded click"), FirstClick->Final))
+		{
+			TestTrue(TEXT("occluded click refused"), FirstClick->Final.Data->GetBoolField(TEXT("refused")));
+			TestEqual(TEXT("occluded click reason"), FirstClick->Final.Data->GetStringField(TEXT("refused_reason")), FString(TEXT("occluded")));
+			const TSharedPtr<FJsonObject> BlockedBy = SubObject(FirstClick->Final.Data, TEXT("refused_by"));
+			if (TestNotNull(TEXT("occluded click names the blocker"), BlockedBy.Get()))
+			{
+				TestEqual(TEXT("occluded click blocker name"), BlockedBy->GetStringField(TEXT("name")), FString(TEXT("Overlay")));
+			}
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		UCanvasPanel* Canvas = Host != nullptr ? GetCanvas(*this, Host) : nullptr;
+		UWidget* Overlay = Canvas != nullptr ? Canvas->GetChildAt(1) : nullptr;
+		if (TestNotNull(TEXT("overlay widget"), Overlay))
+		{
+			Overlay->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		TestTrue(TEXT("the button handler did not fire while occluded"), Host != nullptr && Host->ButtonClickCount == 0);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, SecondClick, ButtonRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		BeginDeferredAct(ActParams(TEXT("click"), *ButtonRef), SecondClick);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, SecondClick]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		if (!SecondClick->bDone)
+		{
+			return false;
+		}
+		if (ExpectSuccess(*this, TEXT("unoccluded click"), SecondClick->Final))
+		{
+			TestFalse(TEXT("unoccluded click is not refused"), SecondClick->Final.Data->GetBoolField(TEXT("refused")));
+			TestTrue(TEXT("unoccluded click handled"), SecondClick->Final.Data->GetBoolField(TEXT("handled")));
+			const TSharedPtr<FJsonObject> Handler = SubObject(SecondClick->Final.Data, TEXT("handler"));
+			if (TestNotNull(TEXT("unoccluded click names a handler"), Handler.Get()))
+			{
+				TestEqual(TEXT("handler is the button"), Handler->GetStringField(TEXT("name")), FString(TEXT("Button")));
+			}
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		TestEqual(TEXT("the button handler fired once"), Host != nullptr ? Host->ButtonClickCount : -1, 1);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionInputTest,
+	"Cortex.UMG.LiveInteraction.TypeAndFocus",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionInputTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+	TSharedPtr<FCortexCommandResult> Tree = MakeShared<FCortexCommandResult>();
+	TSharedPtr<FString> EditRef = MakeShared<FString>();
+	TSharedPtr<FString> LabelRef = MakeShared<FString>();
+	TSharedPtr<FString> HostRef = MakeShared<FString>();
+	TSharedRef<FDeferredAct> DoubleClick = MakeShared<FDeferredAct>();
+	TSharedRef<FDeferredAct> RightClick = MakeShared<FDeferredAct>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = SpawnHost(*this, *State);
+		UCanvasPanel* Canvas = GetCanvas(*this, Host);
+		AddWidget<UEditableText>(*this, Canvas, TEXT("Edit"), FVector2D(100, 100), FVector2D(300, 60));
+		AddWidget<UTextBlock>(*this, Canvas, TEXT("Label"), FVector2D(100, 200), FVector2D(300, 40));
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Tree, EditRef, LabelRef, HostRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		*Tree = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (!ExpectSuccess(*this, TEXT("tree before typing"), *Tree))
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		*EditRef = NodeRef(*Tree, TEXT("Edit"));
+		*LabelRef = NodeRef(*Tree, TEXT("Label"));
+		const TArray<TSharedPtr<FJsonValue>>* Roots = Array(*Tree, TEXT("roots"));
+		if (Roots != nullptr && Roots->Num() >= 1)
+		{
+			(*Roots)[0]->AsObject()->TryGetStringField(TEXT("ref"), *HostRef);
+		}
+		if (EditRef->IsEmpty() || LabelRef->IsEmpty() || HostRef->IsEmpty())
+		{
+			AddError(TEXT("Missing refs for the input test"));
+			State->bSkipped = true;
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, EditRef, LabelRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		const FCortexCommandResult Focus = RunUMG(TEXT("umg.act"), ActParams(TEXT("focus"), *EditRef));
+		if (ExpectSuccess(*this, TEXT("focus Edit"), Focus))
+		{
+			TestTrue(TEXT("focus handled"), Focus.Data->GetBoolField(TEXT("handled")));
+		}
+
+		TSharedPtr<FJsonObject> TypeParams = ActParams(TEXT("type"), *EditRef);
+		TypeParams->SetStringField(TEXT("text"), TEXT("Hello"));
+		const FCortexCommandResult Type = RunUMG(TEXT("umg.act"), TypeParams);
+		if (ExpectSuccess(*this, TEXT("type into Edit"), Type))
+		{
+			if (Type.Data->GetBoolField(TEXT("refused")))
+			{
+				AddError(FString::Printf(TEXT("type refused: %s (%s)"),
+					*Type.Data->GetStringField(TEXT("refused_reason")),
+					*Type.Data->GetStringField(TEXT("refused_detail"))));
+			}
+			TestTrue(TEXT("type handled"), Type.Data->GetBoolField(TEXT("handled")));
+			TestEqual(TEXT("all characters applied"), static_cast<int32>(Type.Data->GetNumberField(TEXT("text_applied"))), 5);
+			TestEqual(TEXT("all characters total"), static_cast<int32>(Type.Data->GetNumberField(TEXT("text_total"))), 5);
+		}
+
+		const FCortexCommandResult AfterType = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (ExpectSuccess(*this, TEXT("tree after typing"), AfterType))
+		{
+			const TSharedPtr<FJsonObject> Edit = FindNode(AfterType, TEXT("Edit"));
+			if (TestNotNull(TEXT("Edit after typing"), Edit.Get()))
+			{
+				TestEqual(TEXT("typed text is readable"), Edit->GetStringField(TEXT("text")), FString(TEXT("Hello")));
+				TestTrue(TEXT("typed widget is focused"), Edit->GetBoolField(TEXT("focused")));
+			}
+		}
+
+		TSharedPtr<FJsonObject> LabelType = ActParams(TEXT("type"), *LabelRef);
+		LabelType->SetStringField(TEXT("text"), TEXT("nope"));
+		const FCortexCommandResult LabelTyping = RunUMG(TEXT("umg.act"), LabelType);
+		if (ExpectSuccess(*this, TEXT("type into Label is a refusal"), LabelTyping))
+		{
+			TestTrue(TEXT("Label typing refused"), LabelTyping.Data->GetBoolField(TEXT("refused")));
+			TestEqual(TEXT("Label typing reason"), LabelTyping.Data->GetStringField(TEXT("refused_reason")), FString(TEXT("not_text_entry")));
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, HostRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		TSharedPtr<FJsonObject> Scroll = ActParams(TEXT("scroll"), *HostRef);
+		Scroll->SetNumberField(TEXT("amount"), 2.0);
+		const FCortexCommandResult Wheel = RunUMG(TEXT("umg.act"), Scroll);
+		if (ExpectSuccess(*this, TEXT("scroll host"), Wheel))
+		{
+			TestTrue(TEXT("scroll handled"), Wheel.Data->GetBoolField(TEXT("handled")));
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		TestEqual(TEXT("wheel reached the host"), Host != nullptr ? Host->MouseWheelCount : -1, 1);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, HostRef, DoubleClick]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		BeginDeferredAct(ActParams(TEXT("double_click"), *HostRef), DoubleClick);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, DoubleClick]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		if (!DoubleClick->bDone)
+		{
+			return false;
+		}
+		if (ExpectSuccess(*this, TEXT("double click"), DoubleClick->Final))
+		{
+			TestTrue(TEXT("double click handled"), DoubleClick->Final.Data->GetBoolField(TEXT("handled")));
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		TestEqual(TEXT("double click reached the host"), Host != nullptr ? Host->MouseDoubleClickCount : -1, 1);
+		TestEqual(TEXT("double click sends one plain down"), Host != nullptr ? Host->MouseDownCount : -1, 1);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, HostRef, RightClick]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		BeginDeferredAct(ActParams(TEXT("right_click"), *HostRef), RightClick);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, RightClick]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		if (!RightClick->bDone)
+		{
+			return false;
+		}
+		ExpectSuccess(*this, TEXT("right click"), RightClick->Final);
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		TestEqual(TEXT("right click button"), Host != nullptr ? Host->LastMouseDownButton : FString(), FString(TEXT("RightMouseButton")));
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, HostRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		const int32 DownsBeforeDryRun = Host != nullptr ? Host->MouseDownCount : -1;
+		const FCortexCommandResult DryRun = RunUMG(
+			TEXT("umg.act"), ActParams(TEXT("click"), *HostRef, /*bDryRun=*/true));
+		if (ExpectSuccess(*this, TEXT("dry-run click"), DryRun))
+		{
+			TestTrue(TEXT("dry-run flag"), DryRun.Data->GetBoolField(TEXT("dry_run")));
+			TestFalse(TEXT("dry-run is not refused"), DryRun.Data->GetBoolField(TEXT("refused")));
+			TestFalse(TEXT("dry-run does not report handled"), DryRun.Data->HasField(TEXT("handled")));
+		}
+		TestEqual(TEXT("dry-run sends no input"), Host != nullptr ? Host->MouseDownCount : -1, DownsBeforeDryRun);
+
+		const FCortexCommandResult Release = RunUMG(TEXT("umg.act"), ActParams(TEXT("release_held"), FString()));
+		if (ExpectSuccess(*this, TEXT("release_held"), Release))
+		{
+			TestEqual(TEXT("nothing is held"), static_cast<int32>(Release.Data->GetNumberField(TEXT("released"))), 0);
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionRefusalReasonsTest,
+	"Cortex.UMG.LiveInteraction.RefusalReasons",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionRefusalReasonsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+	TSharedPtr<FString> DisabledRef = MakeShared<FString>();
+	TSharedPtr<FString> HitTestInvisibleRef = MakeShared<FString>();
+	TSharedPtr<FString> ZeroRef = MakeShared<FString>();
+	TSharedPtr<FString> OffscreenRef = MakeShared<FString>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = SpawnHost(*this, *State);
+		UCanvasPanel* Canvas = GetCanvas(*this, Host);
+		UButton* Disabled = AddWidget<UButton>(*this, Canvas, TEXT("DisabledButton"), FVector2D(40, 40), FVector2D(200, 60));
+		if (Disabled != nullptr)
+		{
+			Disabled->SetIsEnabled(false);
+		}
+		UButton* Invisible = AddWidget<UButton>(*this, Canvas, TEXT("InvisibleButton"), FVector2D(40, 140), FVector2D(200, 60));
+		if (Invisible != nullptr)
+		{
+			Invisible->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+		AddWidget<UButton>(*this, Canvas, TEXT("ZeroButton"), FVector2D(40, 240), FVector2D(0, 0));
+		AddWidget<UButton>(*this, Canvas, TEXT("OffscreenButton"), FVector2D(5000, 5000), FVector2D(200, 60));
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, DisabledRef, HitTestInvisibleRef, ZeroRef, OffscreenRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		const FCortexCommandResult Tree = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (!ExpectSuccess(*this, TEXT("tree for refusals"), Tree))
+		{
+			return true;
+		}
+		*DisabledRef = NodeRef(Tree, TEXT("DisabledButton"));
+		*HitTestInvisibleRef = NodeRef(Tree, TEXT("InvisibleButton"));
+		*ZeroRef = NodeRef(Tree, TEXT("ZeroButton"));
+		*OffscreenRef = NodeRef(Tree, TEXT("OffscreenButton"));
+		if (DisabledRef->IsEmpty() || HitTestInvisibleRef->IsEmpty() || ZeroRef->IsEmpty() || OffscreenRef->IsEmpty())
+		{
+			AddError(TEXT("Missing refs for the refusal test"));
+			return true;
+		}
+
+		// Keep most of the offscreen button inside the canvas so Slate still arranges it, but put its
+		// center outside the PIE viewport pixels.
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		UCanvasPanel* Canvas = Host != nullptr ? GetCanvas(*this, Host) : nullptr;
+		UWidget* Offscreen = Canvas != nullptr && Canvas->GetChildrenCount() > 3 ? Canvas->GetChildAt(3) : nullptr;
+		if (TestNotNull(TEXT("offscreen button widget"), Offscreen))
+		{
+			UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Offscreen->Slot);
+			if (TestNotNull(TEXT("offscreen button slot"), Slot))
+			{
+				const double Width = Tree.Data->GetNumberField(TEXT("viewport_width"));
+				const double Height = Tree.Data->GetNumberField(TEXT("viewport_height"));
+				Slot->SetPosition(FVector2D(Width - 10.0, Height - 10.0));
+				Slot->SetSize(FVector2D(400.0, 400.0));
+			}
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, DisabledRef, HitTestInvisibleRef, ZeroRef, OffscreenRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		auto ExpectRefusal = [this](const TCHAR* What, const FString& Ref, const TCHAR* Reason)
+		{
+			const FCortexCommandResult Act = RunUMG(
+				TEXT("umg.act"), ActParams(TEXT("click"), Ref, /*bDryRun=*/true));
+			if (ExpectSuccess(*this, What, Act))
+			{
+				TestTrue(FString::Printf(TEXT("%s refused"), What), Act.Data->GetBoolField(TEXT("refused")));
+				TestEqual(FString::Printf(TEXT("%s reason"), What),
+					Act.Data->GetStringField(TEXT("refused_reason")), FString(Reason));
+			}
+		};
+		ExpectRefusal(TEXT("disabled button click"), *DisabledRef, TEXT("disabled"));
+		ExpectRefusal(TEXT("hit-test-invisible button click"), *HitTestInvisibleRef, TEXT("not_hit_test_visible"));
+		ExpectRefusal(TEXT("zero-size button click"), *ZeroRef, TEXT("zero_size"));
+		ExpectRefusal(TEXT("offscreen button click"), *OffscreenRef, TEXT("offscreen"));
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionDeferredClickTest,
+	"Cortex.UMG.LiveInteraction.DeferredClickSequencing",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionDeferredClickTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+	TSharedPtr<FString> HostRef = MakeShared<FString>();
+	TSharedRef<FDeferredAct> Click = MakeShared<FDeferredAct>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, HostRef]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = SpawnHost(*this, *State);
+		GetCanvas(*this, Host);
+		const FCortexCommandResult Tree = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (!ExpectSuccess(*this, TEXT("tree for deferred click"), Tree))
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Roots = Array(Tree, TEXT("roots"));
+		if (Roots != nullptr && Roots->Num() > 0)
+		{
+			(*Roots)[0]->AsObject()->TryGetStringField(TEXT("ref"), *HostRef);
+		}
+		if (HostRef->IsEmpty())
+		{
+			AddError(TEXT("host ref missing"));
+			State->bSkipped = true;
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, HostRef, Click]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		BeginDeferredAct(ActParams(TEXT("click"), *HostRef), Click);
+		if (Click->Immediate.Data.IsValid() && Click->Immediate.Data->GetBoolField(TEXT("refused")))
+		{
+			AddError(FString::Printf(TEXT("deferred click refused: %s (%s)"),
+				*Click->Immediate.Data->GetStringField(TEXT("refused_reason")),
+				*Click->Immediate.Data->GetStringField(TEXT("refused_detail"))));
+		}
+		TestTrue(TEXT("click answers deferred"), Click->Immediate.bIsDeferred);
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		TestEqual(TEXT("release has not happened in the press frame"), Host != nullptr ? Host->MouseUpCount : -1, 0);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Click]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		if (!Click->bDone)
+		{
+			return false;
+		}
+		if (ExpectSuccess(*this, TEXT("deferred click"), Click->Final))
+		{
+			TestTrue(TEXT("deferred click handled"), Click->Final.Data->GetBoolField(TEXT("handled")));
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		TestEqual(TEXT("release arrived"), Host != nullptr ? Host->MouseUpCount : -1, 1);
+		TestEqual(TEXT("press arrived once"), Host != nullptr ? Host->MouseDownCount : -1, 1);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionStaleRefTest,
+	"Cortex.UMG.LiveInteraction.StaleRefReturnsError",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionStaleRefTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+	TSharedPtr<FString> ButtonRef = MakeShared<FString>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = SpawnHost(*this, *State);
+		UCanvasPanel* Canvas = GetCanvas(*this, Host);
+		AddWidget<UButton>(*this, Canvas, TEXT("GoneButton"), FVector2D(100, 100), FVector2D(200, 60));
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, ButtonRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		const FCortexCommandResult Tree = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (!ExpectSuccess(*this, TEXT("tree before stale ref"), Tree))
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		*ButtonRef = NodeRef(Tree, TEXT("GoneButton"));
+		if (ButtonRef->IsEmpty())
+		{
+			AddError(TEXT("GoneButton ref missing"));
+			State->bSkipped = true;
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		UCanvasPanel* Canvas = Host != nullptr ? GetCanvas(*this, Host) : nullptr;
+		UWidget* Gone = Canvas != nullptr ? Canvas->GetChildAt(0) : nullptr;
+		if (TestNotNull(TEXT("widget to remove"), Gone))
+		{
+			Canvas->RemoveChild(Gone);
+			Gone->MarkAsGarbage();
+		}
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, ButtonRef]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		const FCortexCommandResult Stale = RunUMG(
+			TEXT("umg.act"), ActParams(TEXT("click"), *ButtonRef, /*bDryRun=*/true));
+		TestFalse(TEXT("collected ref fails"), Stale.bSuccess);
+		TestEqual(TEXT("collected ref error code"), Stale.ErrorCode, CortexErrorCodes::WidgetRefStale);
+		TestTrue(TEXT("collected ref names the re-query route"),
+			Stale.ErrorMessage.Contains(TEXT("get_live_tree")) || Stale.ErrorMessage.Contains(TEXT("re-query")));
+
+		const FCortexCommandResult Unknown = RunUMG(
+			TEXT("umg.act"), ActParams(TEXT("click"), TEXT("uw-does-not-exist"), /*bDryRun=*/true));
+		TestEqual(TEXT("unknown ref error code"), Unknown.ErrorCode, CortexErrorCodes::WidgetRefStale);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}

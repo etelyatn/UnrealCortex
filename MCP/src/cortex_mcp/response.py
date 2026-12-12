@@ -159,6 +159,13 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
         "Diff a snapshot taken with fewer 'widgets' or include_properties=false; the differences "
         "are never paged."
     ),
+    "umg.get_live_tree": (
+        "Lower 'depth' or 'max_nodes', set include_hidden=false, or use umg.find_live with "
+        "name/class/text filters."
+    ),
+    "umg.find_live": (
+        "Narrow with 'name'/'class'/'text', set visible_only=true, or lower 'limit'."
+    ),
 }
 
 

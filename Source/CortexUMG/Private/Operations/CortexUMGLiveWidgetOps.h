@@ -53,6 +53,29 @@ public:
     static FCortexCommandResult DiffLiveWidgets(const TSharedPtr<FJsonObject>& Params);
 
     /**
+     * umg.get_live_tree: the viewport-managed live UUserWidget roots for one PIE local player, walked
+     * depth-first with bounded depth/max_nodes, geometry, effective enabled/focus state, text and a
+     * stable live ref per emitted node. Requires PIE; read-only.
+     */
+    static FCortexCommandResult GetLiveTree(const TSharedPtr<FJsonObject>& Params);
+
+    /**
+     * umg.find_live: filter the same live population by name/class/text/visible_only, with a bounded
+     * match count and the same stable refs as get_live_tree. Requires PIE; read-only.
+     */
+    static FCortexCommandResult FindLive(const TSharedPtr<FJsonObject>& Params);
+
+    /**
+     * umg.act: hit-tested input on a live widget ref. Pointer actions resolve and hit-test before
+     * sending, press now and dispatch the release on the next core tick, then answer the deferred
+     * callback; focus/type/scroll answer synchronously. Refusals are successful results with
+     * refused=true so the blocker identity travels with them.
+     */
+    static FCortexCommandResult Act(
+        const TSharedPtr<FJsonObject>& Params,
+        FDeferredResponseCallback DeferredCallback = nullptr);
+
+    /**
      * Flattens a JSON value into leaf entries keyed by field path: object members join with '.', array elements
      * index as `[i]`, and '.', '[', ']' and '\\' inside object keys are backslash-escaped so a literal key "a.b"
      * never aliases the nested path a -> b. An empty object or array is kept as a leaf (an empty container value).
