@@ -9,11 +9,22 @@ from cortex_mcp.tool_output import (
     batch_step_warnings,
     canonical_failure,
     failed_step_code,
+    static_dry_run_failure,
+    static_dry_run_payload,
 )
 
 logger = logging.getLogger(__name__)
 
 _VALID_OPS = {"spawn", "modify", "delete", "duplicate", "attach", "detach"}
+
+_MAX_BATCH_SIZE = 200
+
+
+def _oversize_message(total_steps):
+    return (
+        f"Batch expands to {total_steps} commands, exceeding limit of "
+        f"{_MAX_BATCH_SIZE}. Split into smaller batches."
+    )
 
 
 def _check_ref(ref, defined_ids, op_index):
@@ -49,9 +60,13 @@ def _validate_level_batch_spec(operations):
 
     # Collect all ids in one pass to detect duplicates.
     all_ids = []
-    for op in operations:
+    for i, op in enumerate(operations):
+        if not isinstance(op, dict):
+            raise ValueError(f"Operation at index {i} must be an object")
         op_id = op.get("id")
-        if op_id:
+        if op_id is not None:
+            if not isinstance(op_id, str) or not op_id:
+                raise ValueError(f"Operation at index {i} 'id' must be a non-empty string")
             all_ids.append(op_id)
     if len(all_ids) != len(set(all_ids)):
         seen = set()
@@ -66,16 +81,67 @@ def _validate_level_batch_spec(operations):
         if "op" not in op:
             raise ValueError(f"Operation at index {i} missing 'op' field")
         op_type = op["op"]
-        if op_type not in _VALID_OPS:
+        if not isinstance(op_type, str) or op_type not in _VALID_OPS:
             raise ValueError(f"Operation at index {i} has unknown op type: '{op_type}'")
 
         # Validate actor field is non-empty where required.
         if op_type != "spawn" and "actor" in op and not op["actor"]:
             raise ValueError(f"Operation at index {i} has empty 'actor' field")
 
+        for field in (
+            "actor",
+            "parent",
+            "label",
+            "folder",
+            "data_layer",
+            "confirm_class",
+            "socket",
+            "material",
+            "mesh",
+            "anchor",
+        ):
+            if field in op and not isinstance(op[field], str):
+                raise ValueError(f"Operation at index {i} '{field}' must be a string")
+        if "properties" in op and not isinstance(op["properties"], dict):
+            raise ValueError(f"Operation at index {i} properties must be an object")
+        if "transform" in op and not isinstance(op["transform"], dict):
+            raise ValueError(f"Operation at index {i} transform must be an object")
+        for field in ("tags",):
+            if field in op and not isinstance(op[field], list):
+                raise ValueError(f"Operation at index {i} {field} must be an array")
+        for field in ("location", "rotation", "scale", "offset"):
+            if field in op:
+                value = op[field]
+                if (
+                    not isinstance(value, list)
+                    or len(value) != 3
+                    or any(
+                        isinstance(component, bool)
+                        or not isinstance(component, (int, float))
+                        for component in value
+                    )
+                ):
+                    raise ValueError(
+                        f"Operation at index {i} {field} must be an array of 3 numbers"
+                    )
+
         if op_type == "spawn":
             if "class" not in op:
                 raise ValueError(f"Spawn operation at index {i} missing 'class' field")
+            if not isinstance(op["class"], str) or not op["class"].strip():
+                raise ValueError(
+                    f"Spawn operation at index {i} 'class' must be a non-empty string"
+                )
+            if "anchor" in op and op["anchor"] not in {
+                "pivot",
+                "center",
+                "bottom_center",
+                "top_center",
+            }:
+                raise ValueError(
+                    f"Spawn operation at index {i} 'anchor' must be one of: "
+                    "pivot, center, bottom_center, top_center"
+                )
         elif op_type == "modify":
             if "actor" not in op:
                 raise ValueError(f"Modify operation at index {i} missing 'actor' field")
@@ -148,6 +214,11 @@ def _append_property_command(commands, actor_ref, prop_path, value):
                 "params": {"actor": actor_ref, "property": prop_path, "value": value},
             }
         )
+
+
+def _planned_level(operations, save):
+    """Describe the operations and save step a real level_compose call would execute."""
+    return {"operations": operations, "save": bool(save)}
 
 
 def _build_level_batch_commands(operations, save):
@@ -283,6 +354,7 @@ def register_level_composite_tools(mcp, connection: UEConnection):
         operations: list[dict],
         stop_on_error: bool = False,
         save: bool = True,
+        dry_run: bool = False,
     ) -> str:
         """Execute a batch of level operations in a single round-trip.
 
@@ -344,22 +416,32 @@ def register_level_composite_tools(mcp, connection: UEConnection):
                        Leave False for independent bulk modifications.
 
         save: call save_level at end of batch (default True).
+
+        dry_run: static validation only: returns the planned operations and save step
+                 without spawning or modifying anything, and never returns verification.
         """
         try:
             _validate_level_batch_spec(operations)
         except ValueError as exc:
-            return json.dumps(canonical_failure("INVALID_FIELD", f"Invalid spec: {exc}"))
+            message = f"Invalid spec: {exc}"
+            if dry_run:
+                return json.dumps(static_dry_run_failure(message))
+            return json.dumps(canonical_failure("INVALID_FIELD", message))
 
         commands, _id_to_step, step_to_op_info = _build_level_batch_commands(operations, save)
         total_steps = len(commands)
 
-        max_batch_size = 200
-        if total_steps > max_batch_size:
-            return json.dumps(canonical_failure(
-                "INVALID_OPERATION",
-                f"Batch expands to {total_steps} commands, exceeding limit of "
-                f"{max_batch_size}. Split into smaller batches.",
-            ))
+        if total_steps > _MAX_BATCH_SIZE:
+            message = _oversize_message(total_steps)
+            if dry_run:
+                return json.dumps(
+                    static_dry_run_failure(message, code="INVALID_OPERATION"), indent=2
+                )
+            return json.dumps(canonical_failure("INVALID_OPERATION", message))
+
+        if dry_run:
+            planned = _planned_level(operations, save)
+            return json.dumps(static_dry_run_payload(planned, total_steps), indent=2)
 
         timeout = max(60, len(commands) * 2)
         try:

@@ -176,7 +176,7 @@ class TestInstancesInGraphSpec:
             {
                 "name": "MI_Red",
                 "parameters": {
-                    "BaseColor": {"R": 1, "G": 0, "B": 0},
+                    "BaseColor": {"R": 1, "G": 0, "B": 0, "A": 1},
                     "Roughness": 0.5,
                 },
             },
@@ -360,7 +360,7 @@ class TestBatchCommandsWithInstances:
             {
                 "name": "MI_Red",
                 "parameters": {
-                    "BaseColor": {"R": 1, "G": 0, "B": 0},
+                    "BaseColor": {"R": 1, "G": 0, "B": 0, "A": 1},
                     "Roughness": 0.5,
                 },
             },
