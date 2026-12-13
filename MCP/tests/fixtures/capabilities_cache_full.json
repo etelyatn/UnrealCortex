@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.92",
+  "plugin_version": "0.4.93",
   "domains": {
     "core": {
       "name": "Cortex Core",
