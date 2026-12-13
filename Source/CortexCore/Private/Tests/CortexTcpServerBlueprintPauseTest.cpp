@@ -661,7 +661,10 @@ bool FCortexTcpServerBlueprintPauseBufferSurvivesTest::RunTest(const FString& Pa
 	FPlatformProcess::Sleep(0.1f);
 
 	FLineClient Client(ClientSocket);
-	// Both requests arrive in one read: the second is still in the buffer when the first one pauses.
+	// Both requests arrive in one read: the second is still in the buffer when the first one pauses. The
+	// paused pass consumes it (and refuses it); the blocked frame must then look the buffer up again, because
+	// promoting the extra sockets relocated the array it started from. A stale reference would find the
+	// already-consumed line again and answer it a second time.
 	TestTrue(TEXT("Pipelined requests are sent"), Client.SendLine(
 		TEXT("{\"id\":\"first\",\"command\":\"test.block\"}\n{\"id\":\"second\",\"command\":\"test.after\"}\n")));
 	FTSTicker::GetCoreTicker().Tick(0.016f);
@@ -669,7 +672,7 @@ bool FCortexTcpServerBlueprintPauseBufferSurvivesTest::RunTest(const FString& Pa
 	FString FirstLine;
 	FString SecondLine;
 	TestTrue(TEXT("The paused request is answered"), Client.ReceiveLine(5.0, FirstLine));
-	TestTrue(TEXT("The request pipelined behind it is answered after the resume"), Client.ReceiveLine(5.0, SecondLine));
+	TestTrue(TEXT("The request pipelined behind it is answered too"), Client.ReceiveLine(5.0, SecondLine));
 
 	TSharedPtr<FJsonObject> First;
 	if (TestTrue(TEXT("First frame is JSON"), ParseFrame(FirstLine, First)))
@@ -681,16 +684,120 @@ bool FCortexTcpServerBlueprintPauseBufferSurvivesTest::RunTest(const FString& Pa
 	if (TestTrue(TEXT("Second frame is JSON"), ParseFrame(SecondLine, Second)))
 	{
 		TestEqual(TEXT("Second frame belongs to the pipelined request"), StringField(Second, TEXT("id")), FString(TEXT("second")));
-		bool bSuccess = false;
-		Second->TryGetBoolField(TEXT("success"), bSuccess);
-		TestTrue(TEXT("The pipelined request ran normally after the resume"), bSuccess);
+		const TSharedPtr<FJsonObject>* Error = FindError(Second);
+		if (TestNotNull(TEXT("The pipelined request is refused while paused"), Error))
+		{
+			const TSharedPtr<FJsonObject>* Details = FindObject(*Error, TEXT("details"));
+			bool bDispatched = true;
+			if (Details != nullptr)
+			{
+				(*Details)->TryGetBoolField(TEXT("dispatched"), bDispatched);
+			}
+			TestFalse(TEXT("It never ran, so it is safe to retry"), bDispatched);
+		}
 	}
-	TestEqual(TEXT("Both requests reached the dispatcher exactly once"), Dispatched.Num(), 2);
+
+	// Nothing may be left to answer a third time, now or on a later tick.
+	FTSTicker::GetCoreTicker().Tick(0.016f);
+	FString ExtraLine;
+	TestFalse(TEXT("No third frame follows"), Client.ReceiveLine(0.4, ExtraLine));
+	TestEqual(TEXT("Only the blocked request reached the dispatcher"), Dispatched.Num(), 1);
+	for (const TPair<FSocket*, TArray<uint8>>& Buffer : Server.ReceiveBuffers)
+	{
+		TestTrue(TEXT("Every receive buffer is drained"), Buffer.Value.IsEmpty());
+	}
 
 	for (FSocket* Extra : ExtraSockets)
 	{
 		DestroyClient(Extra);
 	}
+	DestroyClient(ClientSocket);
+	Server.Stop();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexTcpServerBlueprintPauseServesBlockedSocketTest,
+	"Cortex.Core.TcpServer.BlueprintPause.BlockedRequestSocketIsServedWhilePaused",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexTcpServerBlueprintPauseServesBlockedSocketTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexTcpServerBlueprintPauseTestSupport;
+	(void)Parameters;
+
+	// The shipped MCP client keeps one connection: after the paused request is refused, its follow-up
+	// (resume, list) travels on that same socket and must be read while the request is still blocked.
+	constexpr int32 TestPort = 18767;
+	FCortexTcpServer Server;
+	Server.SetPausedCommandPredicate(GetStatusOnly());
+	TArray<FString> Dispatched;
+	FLineClient* BlockedClient = nullptr;
+	const bool bStarted = Server.Start(TestPort,
+		[&Server, &Dispatched, &BlockedClient](const FString& Command, const TSharedPtr<FJsonObject>&, FDeferredResponseCallback)
+		{
+			Dispatched.Add(Command);
+			if (Command == TEXT("test.block") && BlockedClient != nullptr)
+			{
+				TGuardValue<bool> PauseGuard(GIntraFrameDebuggingGameThread, true);
+				Server.OnSlatePreTick(0.016f);
+
+				// The client got its refusal and now talks on the same connection, while the debugger still holds the game thread.
+				BlockedClient->SendLine(TEXT("{\"id\":\"follow_safe\",\"command\":\"get_status\"}\n"));
+				BlockedClient->SendLine(TEXT("{\"id\":\"follow_unsafe\",\"command\":\"editor.run_python\"}\n"));
+				FPlatformProcess::Sleep(0.1f);
+				Server.OnSlatePreTick(0.016f);
+			}
+			TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+			Data->SetStringField(TEXT("marker"), Command);
+			return FCortexCommandResult(FCortexCommandRouter::Success(Data));
+		});
+	if (!TestTrue(TEXT("Server starts"), bStarted))
+	{
+		return true;
+	}
+
+	FSocket* ClientSocket = ConnectClient(TestPort);
+	if (!TestNotNull(TEXT("Client connects"), ClientSocket))
+	{
+		Server.Stop();
+		return true;
+	}
+	FPlatformProcess::Sleep(0.1f);
+
+	FLineClient Client(ClientSocket);
+	BlockedClient = &Client;
+	TestTrue(TEXT("Request is sent"), Client.SendLine(TEXT("{\"id\":\"blocked\",\"command\":\"test.block\"}\n")));
+	FTSTicker::GetCoreTicker().Tick(0.016f);
+
+	TSharedPtr<FJsonObject> Frames[3];
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		FString Line;
+		if (!TestTrue(*FString::Printf(TEXT("Frame %d arrives"), Index + 1), Client.ReceiveLine(5.0, Line)) || !ParseFrame(Line, Frames[Index]))
+		{
+			DestroyClient(ClientSocket);
+			Server.Stop();
+			return true;
+		}
+	}
+
+	TestEqual(TEXT("1: the blocked request is answered first"), StringField(Frames[0], TEXT("id")), FString(TEXT("blocked")));
+	TestNotNull(TEXT("1: as a breakpoint refusal"), FindError(Frames[0]));
+	TestEqual(TEXT("2: the paused-safe follow-up is answered on the same socket"), StringField(Frames[1], TEXT("id")), FString(TEXT("follow_safe")));
+	bool bSafeSucceeded = false;
+	Frames[1]->TryGetBoolField(TEXT("success"), bSafeSucceeded);
+	TestTrue(TEXT("2: and it ran"), bSafeSucceeded);
+	TestEqual(TEXT("3: the unsafe follow-up is answered on the same socket"), StringField(Frames[2], TEXT("id")), FString(TEXT("follow_unsafe")));
+	TestNotNull(TEXT("3: as a refusal"), FindError(Frames[2]));
+
+	// The blocked request's own late result must still be dropped after the nested dispatch on its socket.
+	FTSTicker::GetCoreTicker().Tick(0.016f);
+	FString ExtraLine;
+	TestFalse(TEXT("No fourth frame: the late result of the blocked request stays suppressed"), Client.ReceiveLine(0.4, ExtraLine));
+	TestEqual(TEXT("Dispatched: the blocked request and the safe follow-up"), Dispatched.Num(), 2);
+
 	DestroyClient(ClientSocket);
 	Server.Stop();
 	return true;

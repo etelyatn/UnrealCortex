@@ -130,6 +130,7 @@ private:
 	friend class FCortexTcpServerBlueprintPauseAnswersDeferredTest;
 	friend class FCortexTcpServerBlueprintPauseInFlightDeferredResultTest;
 	friend class FCortexTcpServerBlueprintPauseBufferSurvivesTest;
+	friend class FCortexTcpServerBlueprintPauseServesBlockedSocketTest;
 	friend class FCortexTcpServerBlueprintPauseNamesLocationTest;
 #endif
 

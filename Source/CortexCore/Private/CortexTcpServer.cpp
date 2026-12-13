@@ -581,6 +581,12 @@ bool FCortexTcpServer::ProcessSingleClient(FSocket* InClientSocket)
 		}
 		else
 		{
+			// The paused pass also serves the socket whose own request is blocked (the shipped client reuses one
+			// connection for its follow-up resume), so this dispatch can be nested inside that request's dispatch:
+			// set the outer record aside and put it back, or its answered flag would be lost and the late result
+			// of the blocked request would become a second frame.
+			FInFlightRequest Outer;
+			const bool bHadOuter = InFlightRequests.RemoveAndCopyValue(InClientSocket, Outer);
 			FInFlightRequest& InFlight = InFlightRequests.Add(InClientSocket);
 			InFlight.RequestId = RequestId;
 			InFlight.Command = Command;
@@ -604,6 +610,10 @@ bool FCortexTcpServer::ProcessSingleClient(FSocket* InClientSocket)
 			if (InFlightRequests.RemoveAndCopyValue(InClientSocket, Finished))
 			{
 				bAnsweredWhilePaused = Finished.bAnsweredWhilePaused;
+			}
+			if (bHadOuter)
+			{
+				InFlightRequests.Add(InClientSocket, MoveTemp(Outer));
 			}
 		}
 		if (bAnsweredWhilePaused)
@@ -858,11 +868,12 @@ void FCortexTcpServer::ProcessClientDataWhilePaused()
 
 	// A dispatcher further up the stack may be blocked inside this very pass, so work from a snapshot and
 	// never destroy a socket here: retire failures through PendingClientDisconnects for the normal pass.
+	// That includes the socket whose own request is blocked: its client has been answered and its next call
+	// (resume, list) arrives on the same connection.
 	const TArray<FSocket*> Snapshot = ClientSockets;
 	for (FSocket* Socket : Snapshot)
 	{
-		// The socket whose request paused the game thread is mid-dispatch; its reader is on the stack.
-		if (PendingClientDisconnects.Contains(Socket) || InFlightRequests.Contains(Socket))
+		if (PendingClientDisconnects.Contains(Socket))
 		{
 			continue;
 		}

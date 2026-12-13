@@ -21,9 +21,10 @@
 /**
  * Issue 351: Blueprint breakpoints persist per user and can silently stop an automated PIE run.
  * These tests exercise the pre-flight listing, the enable/disable command, the resume refusal and the
- * start_pie option through the editor command handler. Every test swaps the user's persisted breakpoint
- * map for an empty one and restores it afterwards, so a developer's own breakpoints are never read,
- * changed or counted.
+ * start_pie option through the editor command handler. Every test swaps the persisted breakpoint map for an
+ * empty one in memory and restores it when it ends normally, so a developer's own breakpoints are never read,
+ * changed or counted by a test. The engine saves the editor settings on every breakpoint change, so the ini
+ * holds the fixture entries for the duration of a test: a crash in the middle leaves them there.
  */
 namespace CortexEditorBlueprintDebuggerTestSupport
 {
@@ -179,6 +180,9 @@ bool FCortexEditorBlueprintDebuggerListTest::RunTest(const FString& Parameters)
 	const FString UnloadedBlueprint = TEXT("/Game/Temp/CortexEditorBlueprintDebuggerNotLoaded.CortexEditorBlueprintDebuggerNotLoaded");
 	const FString UnloadedNode = UnloadedBlueprint + TEXT(":EventGraph.K2Node_Event_0");
 	AddUnloadedBreakpoint(UnloadedBlueprint, UnloadedNode, true);
+	// A node inside a collapsed graph has a longer saved path; its graph is the segment before the node.
+	const FString NestedNode = UnloadedBlueprint + TEXT(":EventGraph.K2Node_Composite_0.BoundGraph.K2Node_CallFunction_3");
+	AddUnloadedBreakpoint(UnloadedBlueprint, NestedNode, false);
 
 	FCortexEditorCommandHandler Handler;
 	const FCortexCommandResult Result = Handler.Execute(TEXT("list_blueprint_breakpoints"), MakeShared<FJsonObject>());
@@ -189,8 +193,8 @@ bool FCortexEditorBlueprintDebuggerListTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("The editor is not paused"), Result.Data->GetBoolField(TEXT("paused")));
 		TestTrue(TEXT("paused_at is null while running"), Result.Data->HasTypedField<EJson::Null>(TEXT("paused_at")));
 		TestTrue(TEXT("The break-on-exceptions arming is reported"), Result.Data->HasField(TEXT("break_on_exceptions")));
-		TestEqual(TEXT("Both breakpoints are listed"), NumberField(Result.Data, TEXT("count")), 2);
-		TestEqual(TEXT("Both are enabled"), NumberField(Result.Data, TEXT("enabled_count")), 2);
+		TestEqual(TEXT("All three breakpoints are listed"), NumberField(Result.Data, TEXT("count")), 3);
+		TestEqual(TEXT("Two of them are enabled"), NumberField(Result.Data, TEXT("enabled_count")), 2);
 
 		const TSharedPtr<FJsonObject> Loaded = FindEntry(Result, Fixture.NodePath);
 		if (TestTrue(TEXT("The loaded breakpoint is listed by node path"), Loaded.IsValid()))
@@ -213,6 +217,15 @@ bool FCortexEditorBlueprintDebuggerListTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Enabled"), Unloaded->GetBoolField(TEXT("enabled")));
 			TestFalse(TEXT("Not loaded"), Unloaded->GetBoolField(TEXT("loaded")));
 			TestFalse(TEXT("No node title is invented for an unloaded node"), Unloaded->HasField(TEXT("node_title")));
+		}
+
+		const TSharedPtr<FJsonObject> Nested = FindEntry(Result, NestedNode);
+		if (TestTrue(TEXT("The breakpoint inside a nested graph is listed"), Nested.IsValid()))
+		{
+			TestEqual(TEXT("The graph is the segment right before the node, not the whole path"),
+				Nested->GetStringField(TEXT("graph_name")), FString(TEXT("BoundGraph")));
+			TestEqual(TEXT("Node name"), Nested->GetStringField(TEXT("node_name")), FString(TEXT("K2Node_CallFunction_3")));
+			TestFalse(TEXT("A disabled breakpoint is reported disabled"), Nested->GetBoolField(TEXT("enabled")));
 		}
 	}
 
@@ -407,9 +420,11 @@ bool FCortexEditorStartPIEDisableBreakpointsTest::RunTest(const FString& Paramet
 		return Breakpoints != nullptr && Breakpoints->Num() == 1 && (*Breakpoints)[0].IsEnabled();
 	};
 
-	FCortexEditorCommandHandler Handler;
+	// Declared before the handlers: a handler that is destroyed with a queued play session completes its
+	// pending callbacks, so what they capture must still be alive then.
 	bool bCallbackRan = false;
 	const auto Callback = [&bCallbackRan](FCortexCommandResult) { bCallbackRan = true; };
+	FCortexEditorCommandHandler Handler;
 
 	// Refusals happen before anything is disabled, deferred or queued.
 	TSharedPtr<FJsonObject> WrongType = MakeShared<FJsonObject>();

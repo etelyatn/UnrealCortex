@@ -96,11 +96,15 @@ TSharedPtr<FJsonObject> EntryToJson(const FBreakpointEntry& Entry)
 	Json->SetStringField(TEXT("blueprint_name"), FPackageName::ObjectPathToObjectName(Entry.BlueprintPath));
 	Json->SetStringField(TEXT("node_path"), Entry.NodePath);
 
-	// "EventGraph.K2Node_Event_0": the last segment is the node, the one before it the graph.
+	// "EventGraph.K2Node_Event_0": the last segment is the node, the one before it the graph. A node inside a
+	// collapsed or composite graph has a longer path ("EventGraph.K2Node_Composite_0.Graph.K2Node_X_1"); its
+	// graph is still the segment right before the node.
 	const FString SubPath = FSoftObjectPath(Entry.NodePath).GetSubPathString();
-	FString GraphName;
+	FString GraphPath;
 	FString NodeName = SubPath;
-	SubPath.Split(TEXT("."), &GraphName, &NodeName, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	SubPath.Split(TEXT("."), &GraphPath, &NodeName, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	FString GraphName = GraphPath;
+	GraphPath.Split(TEXT("."), nullptr, &GraphName, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
 	Json->SetStringField(TEXT("graph_name"), GraphName);
 	Json->SetStringField(TEXT("node_name"), NodeName);
 
