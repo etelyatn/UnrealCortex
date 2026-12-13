@@ -1622,6 +1622,18 @@ def test_dispatch_timeout_for_wait_for_transitions(command):
     assert _dispatch_timeout("umg.diff_live_widgets", {"wait_for_transitions": True}) is None
 
 
+def test_dispatch_timeout_for_record_live_widgets():
+    from cortex_mcp.tools.routers import _DEFERRED_TIMEOUT_MARGIN, _dispatch_timeout
+
+    # The answer arrives after the recording window, so the socket must outlast it (default window is 60 s).
+    assert _dispatch_timeout("umg.record_live_widgets", {"duration": 60}) == 60.0 + _DEFERRED_TIMEOUT_MARGIN
+    assert _dispatch_timeout("umg.record_live_widgets", {"duration": 2.5}) == 2.5 + _DEFERRED_TIMEOUT_MARGIN
+    # A missing or malformed duration is refused natively before any recording starts.
+    assert _dispatch_timeout("umg.record_live_widgets", {}) is None
+    assert _dispatch_timeout("umg.record_live_widgets", {"duration": "60"}) is None
+    assert _dispatch_timeout("umg.record_live_widgets", {"duration": -1}) is None
+
+
 def test_offline_discovery_exposes_issue330_commands():
     from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 
