@@ -34,12 +34,55 @@
 #include "Engine/World.h"
 #include "Engine/LevelScriptBlueprint.h"
 #include "UObject/ObjectRedirector.h"
+#include "UObject/UnrealType.h"
 
 namespace CortexBPAssetOpsPrivate
 {
 FString NormalizeBlueprintContentPath(const FString& AssetPath)
 {
 	return FCortexEditorUtils::NormalizeMountedContentPath(AssetPath);
+}
+
+/** The name a reflected enum property holds, or empty when the property or its enum is absent. */
+FString ReadReflectedEnumName(const UObject* Object, const TCHAR* PropertyName)
+{
+	const FEnumProperty* EnumProperty = Object != nullptr
+		? CastField<FEnumProperty>(Object->GetClass()->FindPropertyByName(PropertyName)) : nullptr;
+	if (EnumProperty == nullptr || EnumProperty->GetEnum() == nullptr || EnumProperty->GetUnderlyingProperty() == nullptr)
+	{
+		return FString();
+	}
+	return EnumProperty->GetEnum()->GetNameStringByValue(
+		EnumProperty->GetUnderlyingProperty()->GetSignedIntPropertyValue(
+			EnumProperty->ContainerPtrToValuePtr<void>(Object)));
+}
+
+/**
+ * The UMG compiler's tick prediction for a Widget Blueprint, read from the same UWidgetBlueprint properties the
+ * Asset Registry tags carry. graph_metrics.has_tick only measures Blueprint Tick events, so this is what makes a
+ * native parent without DisableNativeTick (which starts per-frame ticking) visible to inspection.
+ * Read-only: never compiles or dirties the asset; is_compiled already signals a stale value.
+ */
+void AppendWidgetTickInfo(const UBlueprint* Blueprint, const TSharedPtr<FJsonObject>& Info)
+{
+	if (!Info.IsValid() || !FCortexBPAssetOps::IsWidgetBlueprint(Blueprint))
+	{
+		return;
+	}
+	const FString Frequency = ReadReflectedEnumName(Blueprint, TEXT("TickFrequency"));
+	if (!Frequency.IsEmpty())
+	{
+		Info->SetStringField(TEXT("tick_frequency"), Frequency);
+	}
+	const FString Prediction = ReadReflectedEnumName(Blueprint, TEXT("TickPrediction"));
+	if (!Prediction.IsEmpty())
+	{
+		Info->SetStringField(TEXT("tick_prediction"), Prediction);
+	}
+	if (const FStrProperty* Reason = CastField<FStrProperty>(Blueprint->GetClass()->FindPropertyByName(TEXT("TickPredictionReason"))))
+	{
+		Info->SetStringField(TEXT("tick_prediction_reason"), Reason->GetPropertyValue_InContainer(Blueprint));
+	}
 }
 
 /** Batch mode names each target in items; a top-level asset_path would be silently ignored. */
@@ -527,6 +570,12 @@ FString FCortexBPAssetOps::DetermineBlueprintType(const UBlueprint* BP)
 	Input.ImmediateParent = BP->ParentClass;
 	Input.NativeParent = FindNativeAncestor(BP->ParentClass);
 	return ClassifyBlueprint(Input);
+}
+
+bool FCortexBPAssetOps::IsWidgetBlueprint(const UBlueprint* Blueprint)
+{
+	static const UClass* WidgetBlueprintClass = FindObject<UClass>(nullptr, TEXT("/Script/UMGEditor.WidgetBlueprint"));
+	return WidgetBlueprintClass != nullptr && Blueprint != nullptr && Blueprint->IsA(WidgetBlueprintClass);
 }
 
 namespace
@@ -1244,6 +1293,9 @@ FCortexCommandResult FCortexBPAssetOps::GetInfo(const TSharedPtr<FJsonObject>& P
 	// Compilation status
 	bool bIsCompiled = (BP->Status == BS_UpToDate || BP->Status == BS_UpToDateWithWarnings);
 	InfoObj->SetBoolField(TEXT("is_compiled"), bIsCompiled);
+
+	// Widget Blueprints: the UMG compiler's tick prediction (same values as the Asset Registry tags).
+	CortexBPAssetOpsPrivate::AppendWidgetTickInfo(BP, InfoObj);
 
 	// Variables
 	TArray<TSharedPtr<FJsonValue>> VariablesArray;
