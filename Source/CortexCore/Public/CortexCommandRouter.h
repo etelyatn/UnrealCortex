@@ -60,6 +60,9 @@ public:
 	/** Returns true if currently executing inside a batch. Thread-safe via stack depth. */
 	static bool IsInBatch();
 
+	/** Built-ins that only report status, plus declared commands that opted in with SafeWhilePaused(). */
+	bool IsCommandSafeWhilePaused(const FString& Command) const;
+
 private:
 	// Command implementations
 	FCortexCommandResult HandlePing(const TSharedPtr<FJsonObject>& Params);

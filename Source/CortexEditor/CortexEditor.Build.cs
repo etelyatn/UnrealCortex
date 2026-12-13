@@ -31,6 +31,8 @@ public class CortexEditor : ModuleRules
 			"AssetRegistry",
 			"Kismet",
 			"GraphEditor",
+			// UBlueprintEditorSettings: the persisted Blueprint breakpoints (issue 351).
+			"BlueprintGraph",
 		});
 
 		if (Target.Platform == UnrealTargetPlatform.Mac)

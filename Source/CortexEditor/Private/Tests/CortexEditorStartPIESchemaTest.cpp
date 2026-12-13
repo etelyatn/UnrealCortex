@@ -4,12 +4,12 @@
 #include "CortexTypes.h"
 
 /**
- * `editor.start_pie` declares what it accepts. It reads only `mode`, so publishing `map_name` and
- * `spawn_player` advertises parameters the command ignores.
+ * `editor.start_pie` declares what it accepts. It reads only `mode` and `disable_blueprint_breakpoints`, so
+ * publishing `map_name` and `spawn_player` advertises parameters the command ignores.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexEditorStartPIESchemaTest,
-    "Cortex.Editor.PIE.StartPIE.SchemaDeclaresOnlyMode",
+    "Cortex.Editor.PIE.StartPIE.SchemaDeclaresOnlyReadParams",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
 )
 
@@ -33,24 +33,35 @@ bool FCortexEditorStartPIESchemaTest::RunTest(const FString& Parameters)
         DeclaredParams.Add(Param.Name);
     }
 
-    TestEqual(TEXT("start_pie must declare exactly one parameter"), DeclaredParams.Num(), 1);
+    DeclaredParams.Sort();
     TestEqual(
-        *FString::Printf(TEXT("start_pie must declare only mode (got: %s)"), *FString::Join(DeclaredParams, TEXT(", "))),
-        DeclaredParams.Num() > 0 ? DeclaredParams[0] : FString(),
-        FString(TEXT("mode")));
+        *FString::Printf(TEXT("start_pie must declare only mode and disable_blueprint_breakpoints (got: %s)"), *FString::Join(DeclaredParams, TEXT(", "))),
+        FString::Join(DeclaredParams, TEXT(",")),
+        FString(TEXT("disable_blueprint_breakpoints,mode")));
 
-    // Both modes are listed in the published description, for start_pie and restart_pie alike.
+    // Both modes are listed in the published description, for start_pie and restart_pie alike, and both
+    // commands publish the breakpoint option that start_pie applies.
     for (const TCHAR* CommandName : { TEXT("start_pie"), TEXT("restart_pie") })
     {
         const FCortexCommandInfo* Command = Commands.FindByPredicate(
             [CommandName](const FCortexCommandInfo& Candidate) { return Candidate.Name == CommandName; });
-        if (TestNotNull(*FString::Printf(TEXT("%s must be declared"), CommandName), Command)
-            && TestEqual(*FString::Printf(TEXT("%s declares mode"), CommandName), Command->Params.Num(), 1))
+        if (!TestNotNull(*FString::Printf(TEXT("%s must be declared"), CommandName), Command))
         {
-            TestTrue(*FString::Printf(TEXT("%s lists selected_viewport"), CommandName),
-                Command->Params[0].Description.Contains(TEXT("selected_viewport")));
-            TestTrue(*FString::Printf(TEXT("%s lists new_window"), CommandName),
-                Command->Params[0].Description.Contains(TEXT("new_window")));
+            continue;
+        }
+        const FCortexParamInfo* Mode = Command->Params.FindByPredicate(
+            [](const FCortexParamInfo& Param) { return Param.Name == TEXT("mode"); });
+        if (TestNotNull(*FString::Printf(TEXT("%s declares mode"), CommandName), Mode))
+        {
+            TestTrue(*FString::Printf(TEXT("%s lists selected_viewport"), CommandName), Mode->Description.Contains(TEXT("selected_viewport")));
+            TestTrue(*FString::Printf(TEXT("%s lists new_window"), CommandName), Mode->Description.Contains(TEXT("new_window")));
+        }
+        const FCortexParamInfo* Breakpoints = Command->Params.FindByPredicate(
+            [](const FCortexParamInfo& Param) { return Param.Name == TEXT("disable_blueprint_breakpoints"); });
+        if (TestNotNull(*FString::Printf(TEXT("%s declares disable_blueprint_breakpoints"), CommandName), Breakpoints))
+        {
+            TestEqual(*FString::Printf(TEXT("%s declares the option as a boolean"), CommandName), Breakpoints->Type, FString(TEXT("boolean")));
+            TestFalse(*FString::Printf(TEXT("%s does not require the option"), CommandName), Breakpoints->bRequired);
         }
     }
 

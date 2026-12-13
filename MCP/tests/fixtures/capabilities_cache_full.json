@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.100",
+  "plugin_version": "0.4.101",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -5965,6 +5965,12 @@
               "type": "string",
               "required": false,
               "description": "PIE launch mode: selected_viewport (default; plays inside the active level viewport) or new_window (plays in a separate floating window). Any other value is refused with INVALID_FIELD"
+            },
+            {
+              "name": "disable_blueprint_breakpoints",
+              "type": "boolean",
+              "required": false,
+              "description": "Disable every enabled Blueprint breakpoint before the play session is requested (default false). Breakpoints are saved per user and restored on load, so one left by a person in an earlier session pauses the game thread of an automated run (BLUEPRINT_BREAKPOINT_HIT); the change is persisted. editor.list_blueprint_breakpoints first to record what was enabled; editor.set_blueprint_breakpoints_enabled with node_paths restores them. Not applied when the request is refused"
             }
           ]
         },
@@ -5993,6 +5999,12 @@
               "type": "string",
               "required": false,
               "description": "PIE launch mode: selected_viewport (default) or new_window (separate floating window). Any other value is refused with INVALID_FIELD before PIE is stopped"
+            },
+            {
+              "name": "disable_blueprint_breakpoints",
+              "type": "boolean",
+              "required": false,
+              "description": "Disable every enabled Blueprint breakpoint before the play session is requested (default false). Breakpoints are saved per user and restored on load, so one left by a person in an earlier session pauses the game thread of an automated run (BLUEPRINT_BREAKPOINT_HIT); the change is persisted. editor.list_blueprint_breakpoints first to record what was enabled; editor.set_blueprint_breakpoints_enabled with node_paths restores them. Not applied when the request is refused"
             }
           ]
         },
@@ -6449,6 +6461,40 @@
         {
           "name": "get_editor_state",
           "description": "Get general editor state"
+        },
+        {
+          "name": "list_blueprint_breakpoints",
+          "description": "Read-only pre-flight: every persisted Blueprint breakpoint (loaded or not) with blueprint_path, node_path, graph_name, node_name, enabled and loaded (node_title/node_class/node_guid when the node is loaded), count and enabled_count, break_on_exceptions, and paused/paused_at while the game thread is stopped in the Blueprint debugger. Breakpoints are saved per user and restored on load, so one left in an earlier session stops an automated PIE run. Answers while the debugger is paused"
+        },
+        {
+          "name": "set_blueprint_breakpoints_enabled",
+          "description": "Enable or disable persisted Blueprint breakpoints, all of them or only node_paths (as reported by list_blueprint_breakpoints; an unknown path refuses the whole call). Persisted to the user's editor settings. Replies changed, changed_node_paths (pass them back with enabled true to restore exactly what was disabled), count and enabled_count. Answers while the debugger is paused",
+          "params": [
+            {
+              "name": "enabled",
+              "type": "boolean",
+              "required": true,
+              "description": "true to enable, false to disable"
+            },
+            {
+              "name": "node_paths",
+              "type": "array",
+              "required": false,
+              "description": "Only these breakpoints (node_path values from list_blueprint_breakpoints); default all"
+            }
+          ]
+        },
+        {
+          "name": "resume_blueprint_debugger",
+          "description": "Continue a game thread stopped in the Blueprint debugger, through the engine's own Continue action, for callers that cannot press Resume. INVALID_OPERATION when not paused. Disables every enabled breakpoint first unless disable_breakpoints is false, and replies breakpoints_disabled (node paths). Break-on-exception stops are not breakpoints and can pause again (break_on_exceptions). Answers while the debugger is paused",
+          "params": [
+            {
+              "name": "disable_breakpoints",
+              "type": "boolean",
+              "required": false,
+              "description": "Disable every enabled breakpoint before resuming (default true); false resumes and keeps them armed"
+            }
+          ]
         },
         {
           "name": "get_world_info",

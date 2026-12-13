@@ -5,6 +5,7 @@
 #include "CortexEditorLogCapture.h"
 #include "Operations/CortexEditorPIEOps.h"
 #include "Operations/CortexEditorInputOps.h"
+#include "Operations/CortexEditorBlueprintDebuggerOps.h"
 #include "Operations/CortexEditorCursorOps.h"
 #include "Operations/CortexEditorTurnaroundOps.h"
 #include "Operations/CortexEditorUtilityOps.h"
@@ -156,6 +157,18 @@ FCortexCommandResult FCortexEditorCommandHandler::Execute(
 	{
 		return FCortexEditorTurnaroundOps::WaitReady(Params, MoveTemp(DeferredCallback));
 	}
+	if (Command == TEXT("list_blueprint_breakpoints"))
+	{
+		return FCortexEditorBlueprintDebuggerOps::ListBreakpoints();
+	}
+	if (Command == TEXT("set_blueprint_breakpoints_enabled"))
+	{
+		return FCortexEditorBlueprintDebuggerOps::SetBreakpointsEnabled(Params);
+	}
+	if (Command == TEXT("resume_blueprint_debugger"))
+	{
+		return FCortexEditorBlueprintDebuggerOps::ResumeDebugger(Params);
+	}
 	if (Command == TEXT("capture_stats"))
 	{
 		return FCortexEditorStatsOps::CaptureStats(Params, MoveTemp(DeferredCallback));
@@ -170,13 +183,15 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 {
 	return {
 		FCortexCommandInfo{ TEXT("start_pie"), TEXT("Start PIE session. Refuses with COMPILE_FAILED while a loaded Blueprint has compile errors, because the engine's pre-play compile-errors prompt is modal and would stall the deferred response") }
-			.Optional(TEXT("mode"), TEXT("string"), TEXT("PIE launch mode: selected_viewport (default; plays inside the active level viewport) or new_window (plays in a separate floating window). Any other value is refused with INVALID_FIELD")),
+			.Optional(TEXT("mode"), TEXT("string"), TEXT("PIE launch mode: selected_viewport (default; plays inside the active level viewport) or new_window (plays in a separate floating window). Any other value is refused with INVALID_FIELD"))
+			.Optional(TEXT("disable_blueprint_breakpoints"), TEXT("boolean"), TEXT("Disable every enabled Blueprint breakpoint before the play session is requested (default false). Breakpoints are saved per user and restored on load, so one left by a person in an earlier session pauses the game thread of an automated run (BLUEPRINT_BREAKPOINT_HIT); the change is persisted. editor.list_blueprint_breakpoints first to record what was enabled; editor.set_blueprint_breakpoints_enabled with node_paths restores them. Not applied when the request is refused")),
 		FCortexCommandInfo{ TEXT("stop_pie"), TEXT("Stop PIE session") },
 		FCortexCommandInfo{ TEXT("pause_pie"), TEXT("Pause PIE") },
 		FCortexCommandInfo{ TEXT("resume_pie"), TEXT("Resume PIE") },
 		FCortexCommandInfo{ TEXT("get_pie_state"), TEXT("Get PIE state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics") },
 		FCortexCommandInfo{ TEXT("restart_pie"), TEXT("Restart PIE session") }
-			.Optional(TEXT("mode"), TEXT("string"), TEXT("PIE launch mode: selected_viewport (default) or new_window (separate floating window). Any other value is refused with INVALID_FIELD before PIE is stopped")),
+			.Optional(TEXT("mode"), TEXT("string"), TEXT("PIE launch mode: selected_viewport (default) or new_window (separate floating window). Any other value is refused with INVALID_FIELD before PIE is stopped"))
+			.Optional(TEXT("disable_blueprint_breakpoints"), TEXT("boolean"), TEXT("Disable every enabled Blueprint breakpoint before the play session is requested (default false). Breakpoints are saved per user and restored on load, so one left by a person in an earlier session pauses the game thread of an automated run (BLUEPRINT_BREAKPOINT_HIT); the change is persisted. editor.list_blueprint_breakpoints first to record what was enabled; editor.set_blueprint_breakpoints_enabled with node_paths restores them. Not applied when the request is refused")),
 		FCortexCommandInfo{ TEXT("inject_key"), TEXT("Inject keyboard input into PIE. Keys bound to a PlayWorld editor command (Escape stops PIE, F8 ejects, F10 steps) are refused unless allow_editor_shortcut is true, so an injected key cannot silently end or alter the session. Replies press_handled for press and tap, release_handled for release: whether Slate handled the dispatched event (the tap release lands later and is not reported)") }
 			.Required(TEXT("key"), TEXT("string"), TEXT("Key to inject"))
 			.Optional(TEXT("action"), TEXT("string"), TEXT("tap, press, or release"))
@@ -255,6 +270,16 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 		FCortexCommandInfo{ TEXT("set_time_dilation"), TEXT("Set game time scale") }
 			.Required(TEXT("factor"), TEXT("number"), TEXT("Global time dilation factor")),
 		FCortexCommandInfo{ TEXT("get_editor_state"), TEXT("Get general editor state") },
+		FCortexCommandInfo{ TEXT("list_blueprint_breakpoints"), TEXT("Read-only pre-flight: every persisted Blueprint breakpoint (loaded or not) with blueprint_path, node_path, graph_name, node_name, enabled and loaded (node_title/node_class/node_guid when the node is loaded), count and enabled_count, break_on_exceptions, and paused/paused_at while the game thread is stopped in the Blueprint debugger. Breakpoints are saved per user and restored on load, so one left in an earlier session stops an automated PIE run. Answers while the debugger is paused") }
+			.SafeWhilePaused(),
+		FCortexCommandInfo{ TEXT("set_blueprint_breakpoints_enabled"), TEXT("Enable or disable persisted Blueprint breakpoints, all of them or only node_paths (as reported by list_blueprint_breakpoints; an unknown path refuses the whole call). Persisted to the user's editor settings. Replies changed, changed_node_paths (pass them back with enabled true to restore exactly what was disabled), count and enabled_count. Answers while the debugger is paused") }
+			.Required(TEXT("enabled"), TEXT("boolean"), TEXT("true to enable, false to disable"))
+			.Optional(TEXT("node_paths"), TEXT("array"), TEXT("Only these breakpoints (node_path values from list_blueprint_breakpoints); default all"))
+			.StrictParams()
+			.SafeWhilePaused(),
+		FCortexCommandInfo{ TEXT("resume_blueprint_debugger"), TEXT("Continue a game thread stopped in the Blueprint debugger, through the engine's own Continue action, for callers that cannot press Resume. INVALID_OPERATION when not paused. Disables every enabled breakpoint first unless disable_breakpoints is false, and replies breakpoints_disabled (node paths). Break-on-exception stops are not breakpoints and can pause again (break_on_exceptions). Answers while the debugger is paused") }
+			.Optional(TEXT("disable_breakpoints"), TEXT("boolean"), TEXT("Disable every enabled breakpoint before resuming (default true); false resumes and keeps them armed"))
+			.SafeWhilePaused(),
 		FCortexCommandInfo{ TEXT("get_world_info"), TEXT("Get PIE world metadata") },
 		FCortexCommandInfo{ TEXT("run_python"), TEXT("Run trusted editor Python as a high-trust escape hatch; prefer structured Cortex commands; can mutate assets/files") }
 			.Required(TEXT("code"), TEXT("string"), TEXT("Python code to execute inside the local editor process"))
