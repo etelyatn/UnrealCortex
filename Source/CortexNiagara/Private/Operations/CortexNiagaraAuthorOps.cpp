@@ -915,7 +915,9 @@ FCortexCommandResult FCortexNiagaraAuthorOps::Compile(
 	double TimeoutSeconds = 60.0;
 	if (Params.IsValid() && Params->HasField(TEXT("timeout_seconds")))
 	{
-		if (!Params->TryGetNumberField(TEXT("timeout_seconds"), TimeoutSeconds) || !FMath::IsFinite(TimeoutSeconds)
+		// A numeric string would make the editor wait longer than the Python router's window.
+		if (!Params->HasTypedField<EJson::Number>(TEXT("timeout_seconds"))
+			|| !Params->TryGetNumberField(TEXT("timeout_seconds"), TimeoutSeconds) || !FMath::IsFinite(TimeoutSeconds)
 			|| TimeoutSeconds <= 0.0 || TimeoutSeconds > 600.0)
 		{
 			return NiagaraAuthorInvalidFieldError(TEXT("timeout_seconds must be a number greater than 0 and at most 600"));
@@ -1086,8 +1088,41 @@ FCortexCommandResult FCortexNiagaraAuthorOps::SetComponentVar(const TSharedPtr<F
 	}
 
 	// The component's typed setters store a Position override as a 24-byte FVector; a raw
-	// FNiagaraPosition variant would be read back at the wrong width. An editor-world write also
-	// authors the level instance override, so it must be one undoable transaction.
+	// FNiagaraPosition variant would be read back at the wrong width. Validate the payload before
+	// opening the editor transaction so a rejected value cannot leave an empty undo entry.
+	const bool bPosition = Parameter->Type == FNiagaraTypeDefinition::GetPositionDef();
+	FVector PositionValue = FVector::ZeroVector;
+	FNiagaraVariant Variant;
+	if (bPosition)
+	{
+		const FNiagaraPosition* Position = ParsedValue.GetPtr<FNiagaraPosition>();
+		if (Position == nullptr)
+		{
+			return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
+		}
+		PositionValue = FVector(*Position);
+	}
+	else if (Parameter->Type.IsEnum())
+	{
+		const FNiagaraExt_VariableValue_Enum* EnumValue = ParsedValue.GetPtr<FNiagaraExt_VariableValue_Enum>();
+		if (EnumValue == nullptr || EnumValue->Enum == nullptr)
+		{
+			return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, TEXT("The enum value could not be resolved"));
+		}
+		const int32 RawValue = static_cast<int32>(EnumValue->Enum->GetValueByName(EnumValue->EnumName));
+		Variant.SetBytes(reinterpret_cast<const uint8*>(&RawValue), sizeof(RawValue));
+	}
+	else
+	{
+		const UScriptStruct* Struct = ParsedValue.GetScriptStruct();
+		if (Struct == nullptr || ParsedValue.GetMemory() == nullptr)
+		{
+			return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
+		}
+		Variant.SetBytes(ParsedValue.GetMemory(), Struct->GetStructureSize());
+	}
+
+	// An editor-world write authors the level instance override, so it is one undoable transaction.
 	const bool bEditorWorld = World->WorldType != EWorldType::PIE;
 	TUniquePtr<FScopedTransaction> Transaction;
 	if (bEditorWorld)
@@ -1098,38 +1133,12 @@ FCortexCommandResult FCortexNiagaraAuthorOps::SetComponentVar(const TSharedPtr<F
 
 	const FNiagaraVariableBase Variable(Parameter->Type, Parameter->Name);
 	const TSharedPtr<FJsonValue> PreviousValue = ReadAuthoredOverride(Component, Parameter->Type, Parameter->Name);
-	if (Parameter->Type == FNiagaraTypeDefinition::GetPositionDef())
+	if (bPosition)
 	{
-		const FNiagaraPosition* Position = ParsedValue.GetPtr<FNiagaraPosition>();
-		if (Position == nullptr)
-		{
-			return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
-		}
-		Component->SetVariablePosition(Parameter->Name, FVector(*Position));
+		Component->SetVariablePosition(Parameter->Name, PositionValue);
 	}
 	else
 	{
-		FNiagaraVariant Variant;
-		if (Parameter->Type.IsEnum())
-		{
-			const FNiagaraExt_VariableValue_Enum* EnumValue = ParsedValue.GetPtr<FNiagaraExt_VariableValue_Enum>();
-			if (EnumValue == nullptr || EnumValue->Enum == nullptr)
-			{
-				return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, TEXT("The enum value could not be resolved"));
-			}
-			const int32 RawValue = static_cast<int32>(EnumValue->Enum->GetValueByName(EnumValue->EnumName));
-			Variant.SetBytes(reinterpret_cast<const uint8*>(&RawValue), sizeof(RawValue));
-		}
-		else
-		{
-			const UScriptStruct* Struct = ParsedValue.GetScriptStruct();
-			if (Struct == nullptr || ParsedValue.GetMemory() == nullptr)
-			{
-				return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
-			}
-			Variant.SetBytes(ParsedValue.GetMemory(), Struct->GetStructureSize());
-		}
-
 		Component->SetVariable_InternalUseOnly(Variable, Variant);
 	}
 

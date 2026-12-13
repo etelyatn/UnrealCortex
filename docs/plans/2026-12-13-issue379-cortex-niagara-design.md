@@ -89,11 +89,12 @@ results and flushes a pending request, but its return value is "just completed",
 
 ### Writes use the engine's external edit utilities
 
-`UNiagaraExternalEditUtilities` (all `NIAGARAEDITOR_API`) owns the editor-native writers and their
-transactions; a system context is created **only for actual mutations** (`add_emitter`,
-`add_module`, `set_module_input`). Their context construction compiles once and reinitializes live
-instances of that system — exactly what an editor edit does; it is documented in the command
-descriptions. `create_system`, `set_user_parameter` and `set_component_var` use a default context
+`UNiagaraExternalEditUtilities` owns the editor-native writers and their transactions (only the
+functions used here are exported; the override-pin helpers are not, so the read model scans the
+parameter-map set node itself). A system context is created **only for actual mutations**
+(`add_emitter`, `add_module`, `set_module_input`). Their context construction asks for a compile and
+reinitializes live instances of that system — exactly what an editor edit does; the engine can skip
+a request while another compile is outstanding, which the command descriptions state. `create_system`, `set_user_parameter` and `set_component_var` use a default context
 (VM-free) because their entry points do not need the view model.
 
 | Need | Call |
@@ -286,8 +287,8 @@ editor does, so the write is persisted with its compiled data. The document stat
 
 ## Error codes
 
-`CortexNiagaraErrorCodes`: `EMITTER_NOT_FOUND`, `EMITTER_AMBIGUOUS`, `MODULE_NOT_FOUND`,
-`INPUT_NOT_FOUND`, `INPUT_NOT_LOCAL`, `UNSUPPORTED_VALUE_TYPE`, `TEMPLATE_NOT_FOUND`. Reused:
-`ASSET_NOT_FOUND`, `ASSET_ALREADY_EXISTS`, `INVALID_FIELD`, `INVALID_VALUE`, `STALE_PRECONDITION`,
-`SAVE_FAILED`, `VERIFICATION_FAILED`, `ACTOR_NOT_FOUND`, `COMPONENT_NOT_FOUND`,
-`AMBIGUOUS_COMPONENT`, `TYPE_MISMATCH`, `TIMEOUT`, `EDITOR_BUSY`, `PIE_NOT_ACTIVE`, `NOT_AVAILABLE`.
+`CortexNiagaraErrorCodes`: `EMITTER_NOT_FOUND`, `MODULE_NOT_FOUND`, `INPUT_NOT_FOUND`,
+`INPUT_NOT_LOCAL`, `UNSUPPORTED_VALUE_TYPE`. Reused: `ASSET_NOT_FOUND`, `ASSET_ALREADY_EXISTS`,
+`INVALID_FIELD`, `INVALID_OPERATION`, `STALE_PRECONDITION`, `SAVE_FAILED`, `SERIALIZATION_ERROR`,
+`VERIFICATION_FAILED`, `ACTOR_NOT_FOUND`, `COMPONENT_NOT_FOUND`, `AMBIGUOUS_COMPONENT`,
+`EDITOR_BUSY`, `NOT_AVAILABLE`.

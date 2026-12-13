@@ -10,7 +10,8 @@ Design: `docs/plans/2026-12-13-issue379-cortex-niagara-design.md`.
   scanning. VM-free external calls with a default `FNiagaraExternalEditContext`: `GetUserVariables`,
   `GetSystemSummary`, `GetSystemCompileState`.
 - **Write model.** A system context exists only inside `AddEmitter`, `AddModule`, `SetModuleInput`
-  (constructing it compiles once and reinitializes live instances — documented editor behavior).
+  (constructing it asks for a compile and reinitializes live instances — documented editor behavior;
+  the engine can coalesce the request while another compile is outstanding).
   `CreateSystem`, `SetUserParameter` and `SetComponentVar` use default contexts.
 
 ## Files

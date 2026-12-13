@@ -119,7 +119,7 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 **Guarded authoring:** Create a system (empty or from a template), add an emitter from a template, add a module to a stack with optional inputs, set one local module input value, and set a user parameter default. Mutations require `expected_fingerprint` (a Niagara content CRC over graph change IDs, rapid-iteration stores and exposed parameters), support `dry_run`, and default `save` to `false`. Structural edits run through Niagara's own external edit utilities, which request one compile and reinitialize that system's live instances exactly as the editor does.
 
-**Runtime:** List a component's user parameters, declared defaults and authored overrides; set a user parameter on a live component without recompiling; and request a compile with `compile wait=true` (deferred, non-blocking) that returns per-script diagnostics.
+**Runtime:** List a component's user parameters, declared defaults and authored overrides; set a user parameter on a live component without recompiling; and request a compile with `compile wait=true` (deferred, non-blocking) that returns per-script diagnostics. Structural edits ask for a compile; the engine can coalesce it while another compile is outstanding, so run `compile wait=true` after a structural batch.
 
 **Boundary:** Stateless emitter stacks, renderer authoring, emitter version merge, simulation-stage/event stack authoring, and data-interface/object/dynamic module input values are not exposed. Spawning stays in `level`/`editor`.
 
@@ -340,7 +340,7 @@ Representative command examples include `data.query_datatable`, `bp.create`, `gr
 
 ### Requirements
 
-- Unreal Engine 5.6+
+- Unreal Engine 5.6+ for the plugin core; CortexNiagara requires UE 5.8+ (experimental Niagara external-edit utilities)
 - Python 3.10+ with [uv](https://docs.astral.sh/uv/) (`pip install uv` or see [uv docs](https://docs.astral.sh/uv/getting-started/installation/))
 - An MCP-compatible AI assistant ([Claude Code](https://docs.anthropic.com/en/docs/claude-code), Cursor, OpenCode, etc.)
 

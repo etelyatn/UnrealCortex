@@ -301,6 +301,8 @@ bool FCortexNiagaraCompileAttributionTest::RunTest(const FString& Parameters)
 			}
 			if (!Test->TestTrue(*FString::Printf(TEXT("diagnostics compile succeeds: %s"), *State->Result.ErrorMessage), State->Result.bSuccess))
 			{
+				CortexNiagaraTest::DeleteAsset(AssetPath);
+				CortexNiagaraTest::DeleteFolder(AssetPath);
 				return true;
 			}
 			Test->TestTrue(TEXT("the invalid module produces compile errors"), State->Result.Data->GetBoolField(TEXT("has_errors")));
