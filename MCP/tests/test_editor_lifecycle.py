@@ -12,6 +12,7 @@ import psutil
 from cortex_mcp.tcp_client import UECommandError, UEConnection
 from tools.editor.composites import (
     do_restart_editor,
+    do_start_editor,
     do_shutdown_editor,
     register_editor_composite_tools,
 )
@@ -601,6 +602,165 @@ class TestRestartEditor:
         assert result["success"] is False
         assert result["_error"] == "INVALID_OPERATION"
         assert "OtherProject" in result["_message"]
+
+
+class StartHarness(RestartHarness):
+    """No editor running; a project with one .uproject whose EngineAssociation resolves to a fake engine."""
+
+    def __init__(self, tmp_path, *, project_name="Test", association="engine"):
+        super().__init__(tmp_path, old_pid=None, conn_pid=None)
+        self.engine_root = tmp_path / "engine"
+        exe = self.engine_root / "Engine" / "Binaries" / "Win64" / "UnrealEditor.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("")
+        if project_name:
+            (tmp_path / f"{project_name}.uproject").write_text(
+                json.dumps({"EngineAssociation": str(self.engine_root) if association == "engine" else association})
+            )
+        self.conn._project_path = None
+
+    def start(self, **kwargs):
+        env = {"CORTEX_PROJECT_DIR": str(self.tmp_path)}
+        with patch.dict(os.environ, env, clear=False), \
+                patch("tools.editor.composites._is_editor_alive", side_effect=lambda pid: pid in self.alive), \
+                patch("tools.editor.composites.subprocess.Popen", side_effect=self._popen), \
+                patch("tools.editor.composites._open_probe", side_effect=self._open_probe), \
+                patch("tools.editor.composites.time.sleep", side_effect=self._sleep):
+            return do_start_editor(self.conn, **kwargs)
+
+
+class TestStartEditor:
+    """do_start_editor: launch the project's editor when none is running."""
+
+    def test_start_launches_the_projects_editor_and_verifies_through_a_pinned_probe(self, tmp_path):
+        harness = StartHarness(tmp_path)
+
+        result = harness.start(timeout=30)
+
+        assert result["message"] == "Editor started successfully", result
+        assert result["state"] == "ready"
+        assert result["new_pid"] == NEW_PID
+        assert result["port"] == 8743
+        assert "old_pid" not in result
+        assert result["engine_path"] == str(harness.engine_root)
+        assert "start_time_seconds" in result
+        assert harness.launched[0][0] == str(harness.engine_root / "Engine" / "Binaries" / "Win64" / "UnrealEditor.exe")
+        assert harness.launched[0][1] == str(tmp_path / "Test.uproject")
+        assert harness.probe_ports == [8743]
+        harness.conn.retarget.assert_called_once()
+
+    def test_start_passes_the_startup_map_right_after_the_project(self, tmp_path):
+        harness = StartHarness(tmp_path)
+
+        result = harness.start(timeout=30, map_name="/Game/Maps/TestMap")
+
+        assert result["state"] == "ready", result
+        assert harness.launched[0][1:3] == [str(tmp_path / "Test.uproject"), "/Game/Maps/TestMap"]
+
+    def test_start_refuses_a_map_that_is_an_editor_switch(self, tmp_path):
+        harness = StartHarness(tmp_path)
+
+        result = harness.start(timeout=30, map_name="-ExecCmds=quit")
+
+        assert result["success"] is False
+        assert result["_error"] == "INVALID_FIELD"
+        assert harness.launched == []
+
+    def test_start_refuses_beside_a_live_editor_of_the_project(self, tmp_path):
+        harness = StartHarness(tmp_path)
+        harness.alive.add(4242)
+        (harness.saved_dir / "CortexPort-4242.txt").write_text(_port_file_text(4242, 8742))
+
+        result = harness.start(timeout=30)
+
+        assert result["success"] is False
+        assert result["_error"] == "INVALID_OPERATION"
+        assert "editor_restart" in result["_message"]
+        assert result["launch_attempted"] is False
+        assert result["editor_pids"] == [4242]
+        assert harness.launched == []
+
+    def test_start_ignores_a_stale_port_file_of_a_dead_editor(self, tmp_path):
+        harness = StartHarness(tmp_path)
+        (harness.saved_dir / "CortexPort-4242.txt").write_text(_port_file_text(4242, 8742))
+
+        result = harness.start(timeout=30)
+
+        assert result["state"] == "ready", result
+        assert len(harness.launched) == 1
+
+    def test_start_refuses_when_there_is_no_uproject(self, tmp_path):
+        harness = StartHarness(tmp_path, project_name=None)
+
+        result = harness.start(timeout=30)
+
+        assert result["success"] is False
+        assert result["_error"] == "INVALID_OPERATION"
+        assert result["candidates"] == []
+        assert harness.launched == []
+
+    def test_start_refuses_when_there_are_several_uprojects(self, tmp_path):
+        harness = StartHarness(tmp_path)
+        (tmp_path / "Other.uproject").write_text("{}")
+
+        result = harness.start(timeout=30)
+
+        assert result["success"] is False
+        assert result["_error"] == "INVALID_OPERATION"
+        assert len(result["candidates"]) == 2
+        assert harness.launched == []
+
+    def test_start_refuses_when_the_engine_association_does_not_resolve(self, tmp_path):
+        harness = StartHarness(tmp_path, association="9.99-not-installed")
+
+        with patch("tools.editor.composites._registry_engine_root", return_value=None):
+            result = harness.start(timeout=30)
+
+        assert result["success"] is False
+        assert result["_error"] == "INVALID_OPERATION"
+        assert result["launch_attempted"] is False
+        assert harness.launched == []
+
+    def test_start_reports_a_launched_editor_that_is_still_alive_but_unverified(self, tmp_path):
+        """E.g. stopped at a 'modules out of date, rebuild?' dialog: alive, no port file."""
+        harness = StartHarness(tmp_path)
+        harness.launch_plan = [{"pid": 4321, "writes_file": False}]
+
+        result = harness.start(timeout=0)
+
+        assert "_error" not in result
+        assert result["state"] == "starting"
+        assert "old_pid" not in result
+        assert result["editor_pid"] == 4321
+        assert result["editor_running"] is True
+        assert result["port_file"] == str(harness.saved_dir / "CortexPort-4321.txt")
+        assert len(harness.launched) == 1
+        harness.conn.retarget.assert_not_called()
+
+    def test_start_reports_the_pid_and_exit_when_the_editor_dies_on_launch(self, tmp_path):
+        harness = StartHarness(tmp_path)
+        harness.launch_plan = [{"pid": 4000, "exit_code": 3}, {"pid": 4001, "exit_code": 3}]
+
+        result = harness.start(timeout=30)
+
+        assert result["success"] is False
+        assert result["_error"] == "INVALID_OPERATION"
+        assert result["launch_attempted"] is True
+        assert "relaunch_attempted" not in result
+        assert result["editor_pid"] == 4001
+        assert result["editor_running"] is False
+        assert result["exit_code"] == 3
+        harness.conn.retarget.assert_not_called()
+
+    def test_start_fails_when_the_launched_editor_reports_another_project(self, tmp_path):
+        harness = StartHarness(tmp_path, project_name="Test")
+        harness.status_project = "OtherProject"
+
+        result = harness.start(timeout=30)
+
+        assert result["success"] is False
+        assert "OtherProject" in result["_message"]
+        harness.conn.retarget.assert_not_called()
 
 
 class TestDoShutdownEditor:

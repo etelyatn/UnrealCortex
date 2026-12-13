@@ -3,6 +3,7 @@
 import json
 import logging
 import pathlib
+import re
 import subprocess
 import threading
 import time
@@ -11,7 +12,7 @@ import psutil
 
 from cortex_mcp.project import resolve_project_dir
 from cortex_mcp.response import format_response
-from cortex_mcp.tcp_client import UECommandError, UEConnection
+from cortex_mcp.tcp_client import UECommandError, UEConnection, _is_editor_alive
 from cortex_mcp.tool_output import CONNECTION_ERROR_CODE, canonical_failure
 
 logger = logging.getLogger(__name__)
@@ -103,11 +104,12 @@ def _engine_from_association(project_path: str) -> tuple[pathlib.Path, pathlib.P
 _MAX_LAUNCH_ATTEMPTS = 2
 
 
-def _launch_editor(editor_exe: pathlib.Path, project_path: str) -> subprocess.Popen:
+def _launch_editor(editor_exe: pathlib.Path, project_path: str, map_name: str | None = None) -> subprocess.Popen:
     return subprocess.Popen(
         [
             str(editor_exe),
             project_path,
+            *([map_name] if map_name else []),
             "-nosplash",
             "-nopause",
             "-AutoDeclinePackageRecovery",
@@ -138,7 +140,7 @@ def _process_state(process: subprocess.Popen) -> dict:
 def _starting_result(
     *,
     process: subprocess.Popen,
-    old_pid: int,
+    old_pid: int | None,
     project: str,
     engine_root: pathlib.Path,
     port_file: pathlib.Path,
@@ -146,6 +148,7 @@ def _starting_result(
     elapsed: float,
     message: str,
     port: int | None = None,
+    time_key: str = "restart_time_seconds",
 ) -> dict:
     """A relaunch that is alive but not verified yet: a positive result with the poll handle.
 
@@ -155,15 +158,16 @@ def _starting_result(
     result = {
         "message": message,
         "state": "starting",
-        "old_pid": old_pid,
         "editor_pid": process.pid,
         "editor_running": True,
         "project": project,
         "engine_path": str(engine_root),
         "port_file": str(port_file),
         "launch_attempts": launch_attempts,
-        "restart_time_seconds": round(elapsed, 1),
+        time_key: round(elapsed, 1),
     }
+    if old_pid is not None:
+        result["old_pid"] = old_pid
     if port is not None:
         result["port"] = port
     return result
@@ -216,6 +220,206 @@ def _locate_running_editor(
             project_path = data.get("project_path")
 
     return pid, project_path
+
+
+def _launch_and_verify(
+    connection: UEConnection,
+    *,
+    mode: str,
+    editor_exe: pathlib.Path,
+    engine_root: pathlib.Path,
+    project_path: str,
+    saved_dir: pathlib.Path,
+    timeout: int,
+    start_time: float,
+    cancel: threading.Event | None,
+    old_pid: int | None = None,
+    map_name: str | None = None,
+) -> dict:
+    """Launch the editor, wait for its own port file and verify it through a pinned probe.
+
+    Shared by restart (``mode="restart"``, ``old_pid`` is the editor just shut down) and start
+    (``mode="start"``, no previous editor). The caller has already forgotten the old target.
+    """
+    restart = mode == "restart"
+    attempted_key = "relaunch_attempted" if restart else "launch_attempted"
+    verb = "Relaunched" if restart else "Started"
+    time_key = "restart_time_seconds" if restart else "start_time_seconds"
+    expected_project = pathlib.Path(project_path).stem
+    # Phase 2: launch the editor and wait for its own port file. If the launched process exits before it reports
+    # a port, relaunch once; a process that is still running is never launched twice. Other editors of the
+    # project publish port files into the same Saved/; only the launched process's own file counts.
+    remaining = timeout - (time.monotonic() - start_time)
+    launch_deadline = time.monotonic() + max(0.0, remaining)
+    process = None
+    launch_attempts = 0
+    new_port = None
+
+    while True:
+        if process is None:
+            launch_attempts += 1
+            try:
+                process = _launch_editor(editor_exe, project_path, map_name)
+            except OSError as exc:
+                return canonical_failure(
+                    "INVALID_OPERATION",
+                    (
+                        f"Editor relaunch failed: {exc}. No relaunched editor is running; launch the editor manually."
+                        if restart
+                        else f"Editor launch failed: {exc}. No editor was started; launch the editor manually."
+                    ),
+                    {
+                        "launch": "failed",
+                        attempted_key: True,
+                        "launch_attempts": launch_attempts,
+                        "editor_running": False,
+                        "engine_path": str(engine_root),
+                    },
+                )
+            if cancel and cancel.is_set():
+                return {"cancelled": True}
+
+        if time.monotonic() >= launch_deadline:
+            break
+        time.sleep(3)
+        if cancel and cancel.is_set():
+            return {"cancelled": True}
+        # Only the launched process's own port file counts, and only while that process is alive: a port file
+        # left by a launch that died is stale.
+        if process.poll() is None:
+            new_port = _read_launched_port(saved_dir, process.pid)
+            if new_port is not None:
+                break
+            continue
+        if launch_attempts >= _MAX_LAUNCH_ATTEMPTS:
+            break
+        # Relaunch even when the deadline has passed: a starting editor, reported as such, beats a closed one.
+        logger.warning(
+            "%s editor pid %s exited with code %s before ready; retrying once", verb, process.pid, process.poll()
+        )
+        process = None
+
+    if new_port is None:
+        state = _process_state(process)
+        port_file = saved_dir / f"CortexPort-{process.pid}.txt"
+        if state["editor_running"]:
+            return _starting_result(
+                process=process,
+                old_pid=old_pid,
+                project=expected_project,
+                engine_root=engine_root,
+                port_file=port_file,
+                launch_attempts=launch_attempts,
+                elapsed=time.monotonic() - start_time,
+                time_key=time_key,
+                message=(
+                    f"{verb} editor (pid {process.pid}) has not published its Cortex port within "
+                    f"{timeout}s; it is still starting. Wait for '{port_file}' and poll with any Cortex "
+                    "command instead of starting another editor; a port file that never appears means "
+                    "the Cortex TCP service failed to bind (check the editor log and Saved/)."
+                ),
+            )
+        return canonical_failure(
+            "INVALID_OPERATION",
+            f"{verb} editor exited with code {state['exit_code']} after {launch_attempts} launch "
+            f"attempt(s); no {'relaunched ' if restart else ''}editor is running. Launch the editor manually.",
+            {
+                "launch": "exited",
+                attempted_key: True,
+                "launch_attempts": launch_attempts,
+                **state,
+            },
+        )
+
+    new_pid = process.pid
+    if cancel and cancel.is_set():
+        return {"cancelled": True}
+
+    # Phase 4: verify through a probe pinned to the launched editor's port. The shared connection can rediscover
+    # and retarget on a transport failure (most recently started editor wins), so it must not be the verifier;
+    # it is retargeted only after the launched editor proved to be the expected project.
+    verify_details = {
+        "port": new_port,
+        "pid": new_pid,
+        attempted_key: True,
+        "launch_attempts": launch_attempts,
+        **_process_state(process),
+    }
+    probe = _open_probe(connection.host, new_port)
+    try:
+        status = probe.send_command("get_status")
+        status_data = status.get("data", {})
+        domains = status_data.get("subsystems", {})
+    except ConnectionError as exc:
+        # The editor published its port file (the listener is bound) but does not answer: a cold boot
+        # loading shaders holds the game thread. Re-poll instead of trusting the pre-probe sample,
+        # which can be a whole read timeout old.
+        state = _process_state(process)
+        if state["editor_running"]:
+            return _starting_result(
+                process=process,
+                old_pid=old_pid,
+                project=expected_project,
+                engine_root=engine_root,
+                port_file=saved_dir / f"CortexPort-{new_pid}.txt",
+                launch_attempts=launch_attempts,
+                elapsed=time.monotonic() - start_time,
+                time_key=time_key,
+                message=(
+                    f"{verb} editor (pid {new_pid}) published port {new_port} but does not answer "
+                    f"Cortex commands yet ({exc}); it is still starting. Poll again once it finishes "
+                    "loading."
+                ),
+                port=new_port,
+            )
+        return canonical_failure(
+            CONNECTION_ERROR_CODE,
+            f"Verification failed: {exc}",
+            {**verify_details, **state},
+        )
+    except RuntimeError as exc:
+        # A structured answer is not a boot delay.
+        return canonical_failure(
+            CONNECTION_ERROR_CODE,
+            f"Verification failed: {exc}",
+            verify_details,
+        )
+    finally:
+        probe.disconnect()
+
+    reported_project = status_data.get("project_name")
+    if reported_project != expected_project:
+        return canonical_failure(
+            "INVALID_OPERATION",
+            f"Verification failed: editor on port {new_port} reports project "
+            f"'{reported_project}', expected '{expected_project}'.",
+            verify_details,
+        )
+    reported_pid = status_data.get("pid")
+    if reported_pid is not None and reported_pid != new_pid:
+        return canonical_failure(
+            "INVALID_OPERATION",
+            f"Verification failed: editor on port {new_port} reports pid {reported_pid}, "
+            f"expected the launched pid {new_pid}.",
+            {**verify_details, "reported_pid": reported_pid},
+        )
+
+    connection.retarget(new_port, new_pid, expected_project, pin=False)
+    connection._project_path = project_path
+
+    elapsed = time.monotonic() - start_time
+    return {
+        "message": "Editor restarted successfully" if restart else "Editor started successfully",
+        "state": "ready",
+        "port": new_port,
+        **({"old_pid": old_pid} if restart else {}),
+        "new_pid": new_pid,
+        "engine_path": str(engine_root),
+        "project": expected_project,
+        "domains": domains,
+        "launch_attempts": launch_attempts,
+        time_key: round(elapsed, 1),
+    }
 
 
 def do_restart_editor(
@@ -301,7 +505,6 @@ def do_restart_editor(
             {"project_path": project_path, "shutdown": "not_attempted", "relaunch_attempted": False},
         )
     editor_exe, engine_root = engine
-    expected_project = pathlib.Path(project_path).stem
 
     try:
         lock_file.parent.mkdir(parents=True, exist_ok=True)
@@ -342,176 +545,132 @@ def do_restart_editor(
         # The editor this connection pointed at is gone; its port is free and may already belong to
         # another editor. Resolve a fresh target after the relaunch instead of reusing the address.
         connection.drop_target()
-        # Phase 2: launch the editor and wait for its own port file. If the launched process exits before it reports
-        # a port, relaunch once; a process that is still running is never launched twice. Other editors of the
-        # project publish port files into the same Saved/; only the launched process's own file counts.
-        remaining = timeout - (time.monotonic() - start_time)
-        launch_deadline = time.monotonic() + max(0.0, remaining)
-        process = None
-        launch_attempts = 0
-        new_port = None
-
-        while True:
-            if process is None:
-                launch_attempts += 1
-                try:
-                    process = _launch_editor(editor_exe, project_path)
-                except OSError as exc:
-                    return canonical_failure(
-                        "INVALID_OPERATION",
-                        f"Editor relaunch failed: {exc}. No relaunched editor is running; launch the editor manually.",
-                        {
-                            "launch": "failed",
-                            "relaunch_attempted": True,
-                            "launch_attempts": launch_attempts,
-                            "editor_running": False,
-                            "engine_path": str(engine_root),
-                        },
-                    )
-                if cancel and cancel.is_set():
-                    return {"cancelled": True}
-
-            if time.monotonic() >= launch_deadline:
-                break
-            time.sleep(3)
-            if cancel and cancel.is_set():
-                return {"cancelled": True}
-            # Only the launched process's own port file counts, and only while that process is alive: a port file
-            # left by a launch that died is stale.
-            if process.poll() is None:
-                new_port = _read_launched_port(saved_dir, process.pid)
-                if new_port is not None:
-                    break
-                continue
-            if launch_attempts >= _MAX_LAUNCH_ATTEMPTS:
-                break
-            # Relaunch even when the deadline has passed: a starting editor, reported as such, beats a closed one.
-            logger.warning(
-                "Relaunched editor pid %s exited with code %s before ready; retrying once", process.pid, process.poll()
-            )
-            process = None
-
-        if new_port is None:
-            state = _process_state(process)
-            port_file = saved_dir / f"CortexPort-{process.pid}.txt"
-            if state["editor_running"]:
-                return _starting_result(
-                    process=process,
-                    old_pid=old_pid,
-                    project=expected_project,
-                    engine_root=engine_root,
-                    port_file=port_file,
-                    launch_attempts=launch_attempts,
-                    elapsed=time.monotonic() - start_time,
-                    message=(
-                        f"Relaunched editor (pid {process.pid}) has not published its Cortex port within "
-                        f"{timeout}s; it is still starting. Wait for '{port_file}' and poll with any Cortex "
-                        "command instead of starting another editor; a port file that never appears means "
-                        "the Cortex TCP service failed to bind (check the editor log and Saved/)."
-                    ),
-                )
-            return canonical_failure(
-                "INVALID_OPERATION",
-                f"Relaunched editor exited with code {state['exit_code']} after {launch_attempts} launch "
-                "attempt(s); no relaunched editor is running. Launch the editor manually.",
-                {
-                    "launch": "exited",
-                    "relaunch_attempted": True,
-                    "launch_attempts": launch_attempts,
-                    **state,
-                },
-            )
-
-        new_pid = process.pid
-        if cancel and cancel.is_set():
-            return {"cancelled": True}
-
-        # Phase 4: verify through a probe pinned to the launched editor's port. The shared connection can rediscover
-        # and retarget on a transport failure (most recently started editor wins), so it must not be the verifier;
-        # it is retargeted only after the launched editor proved to be the expected project.
-        verify_details = {
-            "port": new_port,
-            "pid": new_pid,
-            "relaunch_attempted": True,
-            "launch_attempts": launch_attempts,
-            **_process_state(process),
-        }
-        probe = _open_probe(connection.host, new_port)
-        try:
-            status = probe.send_command("get_status")
-            status_data = status.get("data", {})
-            domains = status_data.get("subsystems", {})
-        except ConnectionError as exc:
-            # The editor published its port file (the listener is bound) but does not answer: a cold boot
-            # loading shaders holds the game thread. Re-poll instead of trusting the pre-probe sample,
-            # which can be a whole read timeout old.
-            state = _process_state(process)
-            if state["editor_running"]:
-                return _starting_result(
-                    process=process,
-                    old_pid=old_pid,
-                    project=expected_project,
-                    engine_root=engine_root,
-                    port_file=saved_dir / f"CortexPort-{new_pid}.txt",
-                    launch_attempts=launch_attempts,
-                    elapsed=time.monotonic() - start_time,
-                    message=(
-                        f"Relaunched editor (pid {new_pid}) published port {new_port} but does not answer "
-                        f"Cortex commands yet ({exc}); it is still starting. Poll again once it finishes "
-                        "loading."
-                    ),
-                    port=new_port,
-                )
-            return canonical_failure(
-                CONNECTION_ERROR_CODE,
-                f"Verification failed: {exc}",
-                {**verify_details, **state},
-            )
-        except RuntimeError as exc:
-            # A structured answer is not a boot delay.
-            return canonical_failure(
-                CONNECTION_ERROR_CODE,
-                f"Verification failed: {exc}",
-                verify_details,
-            )
-        finally:
-            probe.disconnect()
-
-        reported_project = status_data.get("project_name")
-        if reported_project != expected_project:
-            return canonical_failure(
-                "INVALID_OPERATION",
-                f"Verification failed: editor on port {new_port} reports project "
-                f"'{reported_project}', expected '{expected_project}'.",
-                verify_details,
-            )
-        reported_pid = status_data.get("pid")
-        if reported_pid is not None and reported_pid != new_pid:
-            return canonical_failure(
-                "INVALID_OPERATION",
-                f"Verification failed: editor on port {new_port} reports pid {reported_pid}, "
-                f"expected the launched pid {new_pid}.",
-                {**verify_details, "reported_pid": reported_pid},
-            )
-
-        connection.retarget(new_port, new_pid, expected_project, pin=False)
-        connection._project_path = project_path
-
-        elapsed = time.monotonic() - start_time
-        return {
-            "message": "Editor restarted successfully",
-            "state": "ready",
-            "port": new_port,
-            "old_pid": old_pid,
-            "new_pid": new_pid,
-            "engine_path": str(engine_root),
-            "project": expected_project,
-            "domains": domains,
-            "launch_attempts": launch_attempts,
-            "restart_time_seconds": round(elapsed, 1),
-        }
+        return _launch_and_verify(
+            connection,
+            mode="restart",
+            editor_exe=editor_exe,
+            engine_root=engine_root,
+            project_path=project_path,
+            saved_dir=saved_dir,
+            timeout=timeout,
+            start_time=start_time,
+            cancel=cancel,
+            old_pid=old_pid,
+        )
     finally:
         lock_file.unlink(missing_ok=True)
+
+
+def _find_project_file(project_dir: pathlib.Path) -> tuple[pathlib.Path | None, dict | None]:
+    """The single .uproject in ``project_dir``, or (None, failure) when there are none or several."""
+    candidates = sorted(project_dir.glob("*.uproject"))
+    if len(candidates) == 1:
+        return candidates[0], None
+    details = {"project_dir": str(project_dir), "candidates": [str(c) for c in candidates]}
+    if not candidates:
+        return None, canonical_failure(
+            "INVALID_OPERATION",
+            f"No .uproject found in the project directory '{project_dir}'. Nothing was launched.",
+            details,
+        )
+    return None, canonical_failure(
+        "INVALID_OPERATION",
+        f"Several .uproject files in the project directory '{project_dir}'; cannot choose one. "
+        "Point CORTEX_PROJECT_DIR at a folder with exactly one. Nothing was launched.",
+        details,
+    )
+
+
+def _live_project_editors(saved_dir: pathlib.Path) -> list[int]:
+    """Pids of live editors that published a port file in ``saved_dir``."""
+    pids = []
+    for port_file in sorted(saved_dir.glob("CortexPort-*.txt")):
+        data = _read_port_file(port_file)
+        pid = data.get("pid") if data else None
+        if not isinstance(pid, int):
+            suffix = port_file.stem.removeprefix("CortexPort-")
+            pid = int(suffix) if suffix.isdigit() else None
+        if pid and _is_editor_alive(pid):
+            pids.append(pid)
+    return pids
+
+
+# A startup map is a package path (/Game/Maps/Main) or a bare map name; never an editor switch.
+_MAP_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_/][A-Za-z0-9_/.\-]*$")
+
+
+def do_start_editor(
+    connection: UEConnection,
+    timeout: int = 120,
+    map_name: str | None = None,
+    cancel: threading.Event | None = None,
+) -> dict:
+    """Start the Unreal Editor of the configured project when none is running.
+
+    The project is the single ``.uproject`` in the resolved project directory and the engine is its
+    ``EngineAssociation``. Refuses, launching nothing, when an editor of the project is already
+    running (``editor_restart`` replaces a running one), when the project or engine cannot be
+    resolved, or when ``map_name`` is not a map path. The outcome mirrors ``do_restart_editor``:
+    ``state: "ready"`` once the launched process published its own port file and a probe pinned to
+    that port reported the project, ``state: "starting"`` while it is alive but not verified, and a
+    failure that says whether a process was launched, its pid and whether it still runs.
+    """
+    start_time = time.monotonic()
+
+    if map_name is not None and not _MAP_NAME_PATTERN.match(map_name):
+        return canonical_failure(
+            "INVALID_FIELD",
+            f"Invalid map '{map_name}': expected a map path such as /Game/Maps/Main. Nothing was launched.",
+            {"map": map_name},
+        )
+
+    resolved_dir = resolve_project_dir()
+    if resolved_dir is None:
+        return canonical_failure(
+            "INVALID_OPERATION",
+            "Cannot determine project directory. Set CORTEX_PROJECT_DIR or CLAUDE_PROJECT_DIR.",
+        )
+
+    project_file, failure = _find_project_file(resolved_dir)
+    if failure is not None:
+        return failure
+    project_path = str(project_file)
+
+    saved_dir = resolved_dir / "Saved"
+    live_pids = _live_project_editors(saved_dir)
+    if live_pids:
+        return canonical_failure(
+            "INVALID_OPERATION",
+            f"An editor of this project is already running (pid {live_pids[0]}). Nothing was launched; "
+            "use editor_restart to replace it, or poll any Cortex command while it finishes starting.",
+            {"editor_pids": live_pids, "launch_attempted": False, "saved_dir": str(saved_dir)},
+        )
+
+    engine = _engine_from_association(project_path)
+    if engine is None:
+        return canonical_failure(
+            "INVALID_OPERATION",
+            "Cannot resolve the Unreal Engine to launch: the .uproject EngineAssociation does not "
+            "resolve to an installed engine. Nothing was launched.",
+            {"project_path": project_path, "launch_attempted": False},
+        )
+    editor_exe, engine_root = engine
+
+    # Forget a target that points at an editor that is gone; the launched editor is rediscovered
+    # from its own port file.
+    connection.drop_target()
+    return _launch_and_verify(
+        connection,
+        mode="start",
+        editor_exe=editor_exe,
+        engine_root=engine_root,
+        project_path=project_path,
+        saved_dir=saved_dir,
+        timeout=timeout,
+        start_time=start_time,
+        cancel=cancel,
+        map_name=map_name,
+    )
 
 
 def register_editor_composite_tools(mcp, connection: UEConnection):
@@ -657,3 +816,8 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
     def restart_editor(timeout: int = 120, force: bool = False) -> str:
         """Restart the Unreal Editor: shutdown, relaunch, and verify MCP."""
         return json.dumps(do_restart_editor(connection, timeout, force=force), indent=2)
+
+    @mcp.tool()
+    def start_editor(timeout: int = 120, map: str | None = None) -> str:
+        """Start the Unreal Editor of the configured project when none is running, and verify MCP."""
+        return json.dumps(do_start_editor(connection, timeout, map_name=map), indent=2)
