@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.100",
+  "plugin_version": "0.4.101",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -11975,6 +11975,372 @@
               "type": "number",
               "required": false,
               "description": "Playback window in seconds; default 1.0, max 10"
+            }
+          ]
+        }
+      ]
+    },
+    "mvvm": {
+      "name": "Cortex MVVM",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "create_viewmodel",
+          "description": "Create a viewmodel Blueprint (parent MVVMViewModelBase unless given), compile it and save it. Mutating.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "New Blueprint asset path, e.g. /Game/UI/VM_Player"
+            },
+            {
+              "name": "parent",
+              "type": "string",
+              "required": false,
+              "description": "Parent viewmodel class path (/Script/... or Blueprint asset path); default MVVMViewModelBase"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the new package; default true"
+            }
+          ]
+        },
+        {
+          "name": "add_property",
+          "description": "Add a typed variable to a viewmodel Blueprint, field-notify by default so setters broadcast to bound widgets, then compile. Mutating.",
+          "params": [
+            {
+              "name": "viewmodel",
+              "type": "string",
+              "required": true,
+              "description": "Viewmodel Blueprint asset path"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": true,
+              "description": "New property name"
+            },
+            {
+              "name": "type",
+              "type": "string",
+              "required": true,
+              "description": "bool, int, float, double, string, name, text, a class or struct name, or array<T>"
+            },
+            {
+              "name": "notify",
+              "type": "boolean",
+              "required": false,
+              "description": "Mark the property Field Notify; default true"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the Blueprint; default false"
+            }
+          ]
+        },
+        {
+          "name": "attach",
+          "description": "Attach a viewmodel class or Blueprint to a Widget Blueprint's view (creating the view when needed). Mutating; compiles by default.",
+          "params": [
+            {
+              "name": "widget_blueprint",
+              "type": "string",
+              "required": true,
+              "description": "Widget Blueprint asset path"
+            },
+            {
+              "name": "viewmodel",
+              "type": "string",
+              "required": true,
+              "description": "Viewmodel Blueprint asset path or /Script class path"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": false,
+              "description": "Name of the viewmodel in the widget; default derived from the class"
+            },
+            {
+              "name": "creation_type",
+              "type": "string",
+              "required": false,
+              "description": "How the widget gets its viewmodel instance: manual (engine default; set it at runtime), create_instance (the widget creates one) or global (from the global viewmodel collection; needs global_identifier)"
+            },
+            {
+              "name": "global_identifier",
+              "type": "string",
+              "required": false,
+              "description": "Global viewmodel collection identifier; required for creation_type global"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after the change; default true"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save after the change (implies compile); default false"
+            }
+          ]
+        },
+        {
+          "name": "bind_property",
+          "description": "Bind a widget property (or one-argument function) to a viewmodel property. Refuses a type mismatch without a valid conversion function. Mutating; compiles by default and reports the binding's compile state.",
+          "params": [
+            {
+              "name": "widget_blueprint",
+              "type": "string",
+              "required": true,
+              "description": "Widget Blueprint asset path"
+            },
+            {
+              "name": "widget",
+              "type": "string",
+              "required": true,
+              "description": "Widget name in the widget tree"
+            },
+            {
+              "name": "widget_property",
+              "type": "string",
+              "required": true,
+              "description": "Widget property or function name, e.g. Text"
+            },
+            {
+              "name": "viewmodel",
+              "type": "string",
+              "required": true,
+              "description": "Attached viewmodel name"
+            },
+            {
+              "name": "vm_property",
+              "type": "string",
+              "required": true,
+              "description": "Viewmodel property or getter name"
+            },
+            {
+              "name": "conversion",
+              "type": "string",
+              "required": false,
+              "description": "Conversion function as ClassName:FunctionName; required when the types differ"
+            },
+            {
+              "name": "mode",
+              "type": "string",
+              "required": false,
+              "description": "one_time, one_way (default) or two_way; a conversion needs one_time or one_way"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after the change; default true"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save after the change (implies compile); default false"
+            }
+          ]
+        },
+        {
+          "name": "bind_event",
+          "description": "Bind a widget event delegate (e.g. OnClicked) to a viewmodel function. Mutating; compiles by default.",
+          "params": [
+            {
+              "name": "widget_blueprint",
+              "type": "string",
+              "required": true,
+              "description": "Widget Blueprint asset path"
+            },
+            {
+              "name": "widget",
+              "type": "string",
+              "required": true,
+              "description": "Widget name in the widget tree"
+            },
+            {
+              "name": "event",
+              "type": "string",
+              "required": true,
+              "description": "Widget event delegate name"
+            },
+            {
+              "name": "viewmodel",
+              "type": "string",
+              "required": true,
+              "description": "Attached viewmodel name"
+            },
+            {
+              "name": "handler",
+              "type": "string",
+              "required": true,
+              "description": "Viewmodel function name"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after the change; default true"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save after the change (implies compile); default false"
+            }
+          ]
+        },
+        {
+          "name": "add_list_extension",
+          "description": "Make a list view create one entry widget per item: set the list's entry widget class and bind each entry to one of the entry widget's viewmodels. Mutating; compiles by default.",
+          "params": [
+            {
+              "name": "widget_blueprint",
+              "type": "string",
+              "required": true,
+              "description": "Widget Blueprint asset path that contains the list"
+            },
+            {
+              "name": "list_widget",
+              "type": "string",
+              "required": true,
+              "description": "List view widget name"
+            },
+            {
+              "name": "entry_widget",
+              "type": "string",
+              "required": true,
+              "description": "Entry Widget Blueprint asset path (it must have a viewmodel)"
+            },
+            {
+              "name": "entry_viewmodel",
+              "type": "string",
+              "required": false,
+              "description": "Entry widget viewmodel name; required when it has several"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after the change; default true"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save after the change (implies compile); default false"
+            }
+          ]
+        },
+        {
+          "name": "add_condition",
+          "description": "Add a condition: a viewmodel numeric or bool value compared with a constant drives a widget field. Mutating; compiles by default.",
+          "params": [
+            {
+              "name": "widget_blueprint",
+              "type": "string",
+              "required": true,
+              "description": "Widget Blueprint asset path"
+            },
+            {
+              "name": "viewmodel",
+              "type": "string",
+              "required": true,
+              "description": "Attached viewmodel name"
+            },
+            {
+              "name": "vm_property",
+              "type": "string",
+              "required": true,
+              "description": "Numeric or bool viewmodel property"
+            },
+            {
+              "name": "op",
+              "type": "string",
+              "required": true,
+              "description": "equal, not_equal, more_than, more_than_or_equal, less_than, less_than_or_equal or between_inclusive (symbols == != > >= < <= accepted)"
+            },
+            {
+              "name": "value",
+              "type": "number",
+              "required": true,
+              "description": "Constant to compare with"
+            },
+            {
+              "name": "max_value",
+              "type": "number",
+              "required": false,
+              "description": "Upper bound for between_inclusive"
+            },
+            {
+              "name": "widget",
+              "type": "string",
+              "required": true,
+              "description": "Destination widget name"
+            },
+            {
+              "name": "widget_property",
+              "type": "string",
+              "required": true,
+              "description": "Destination widget property or function"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after the change; default true"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save after the change (implies compile); default false"
+            }
+          ]
+        },
+        {
+          "name": "repair",
+          "description": "Rebuild the binding wrapper graphs, report bindings whose widget, viewmodel or field no longer exists (they are left untouched), then compile. Mutating.",
+          "params": [
+            {
+              "name": "widget_blueprint",
+              "type": "string",
+              "required": true,
+              "description": "Widget Blueprint asset path"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save after the repair; default false"
+            }
+          ]
+        },
+        {
+          "name": "list_bindings",
+          "description": "List a Widget Blueprint's viewmodels, property bindings, event bindings, conditions and list extensions with source, destination, conversion, orphan state and compile state. Read-only unless compile=true.",
+          "params": [
+            {
+              "name": "widget_blueprint",
+              "type": "string",
+              "required": true,
+              "description": "Widget Blueprint asset path"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile first so the messages are current; default false"
             }
           ]
         }
