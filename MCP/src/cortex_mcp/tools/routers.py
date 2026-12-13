@@ -78,6 +78,7 @@ _LONG_SYNCHRONOUS_COMMANDS = frozenset({
     "blueprint.compile_all",
     "blueprint.export_migration_analysis",
     "level.export_class_instances",
+    "material.compile",
     "reflect.export_dependency_graph",
     "reflect.find_duplicate_graphs",
     "reflect.find_interface_implementers",

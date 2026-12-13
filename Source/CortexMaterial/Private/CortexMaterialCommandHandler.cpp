@@ -7,6 +7,7 @@
 #include "Operations/CortexMaterialDynamicOps.h"
 #include "Operations/CortexMaterialFunctionOps.h"
 #include "Operations/CortexMaterialStatisticsOps.h"
+#include "Operations/CortexMaterialCompileOps.h"
 
 FCortexCommandResult FCortexMaterialCommandHandler::Execute(
 	const FString& Command,
@@ -36,6 +37,8 @@ FCortexCommandResult FCortexMaterialCommandHandler::Execute(
 		return FCortexMaterialAssetOps::DeleteInstance(Params);
 	if (Command == TEXT("get_statistics"))
 		return FCortexMaterialStatisticsOps::GetStatistics(Params);
+	if (Command == TEXT("compile"))
+		return FCortexMaterialCompileOps::Compile(Params);
 
 	// Material function asset lifecycle (graph editing uses the shared graph commands)
 	if (Command == TEXT("create_material_function"))
@@ -165,6 +168,9 @@ TArray<FCortexCommandInfo> FCortexMaterialCommandHandler::GetSupportedCommands()
 			.Optional(TEXT("platform"), TEXT("string"), TEXT("EShaderPlatform name (for example PCD3D_SM6); defaults to the current maximum platform"))
 			.Optional(TEXT("quality"), TEXT("string"), TEXT("Quality level name (low, medium, high, epic) or index; defaults to high"))
 			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Synchronously compile a preview resource for the requested platform/quality before reading"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("compile"), TEXT("Synchronously compile a material or material instance for the active platform and scalability quality; reports compile_status and shader_errors") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material or material instance asset path"))
 			.StrictParams(),
 		FCortexCommandInfo{ TEXT("create_material_function"), TEXT("Create an empty UMaterialFunction asset") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Destination content path"))

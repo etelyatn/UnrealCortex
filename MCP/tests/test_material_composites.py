@@ -1550,3 +1550,208 @@ class TestMaterialVerificationIntegration:
         assert result["verification"]["verified"] is None
         assert result["verification"]["error_code"] == "READBACK_FAILED"
 
+
+
+# ---------------------------------------------------------------------------
+# Compiled compose (issue 371): material_compose / material_instance_compose
+# accept compile=True and report compile_status on applied success.
+# ---------------------------------------------------------------------------
+
+from cortex_mcp.tcp_client import UECommandError
+from cortex_mcp.tools.composites.material import register_material_compose_tools
+
+_MATERIAL_BATCH_RESULTS = [
+    {"index": 0, "success": True, "command": "material.create_material",
+     "data": {"asset_path": "/Game/M_Test"}},
+    {"index": 1, "success": True, "command": "material.add_node", "data": {"node_id": "Expr_0"}},
+    {"index": 2, "success": True, "command": "material.connect"},
+    {"index": 3, "success": True, "command": "material.auto_layout"},
+]
+
+_INSTANCE_BATCH_RESULTS = [
+    {"index": 0, "success": True, "command": "material.create_instance",
+     "data": {"asset_path": "/Game/MI_Test"}},
+]
+
+
+def _extract_compose_tools(connection):
+    """Register the consolidated compose tools through the real wrapper module."""
+    tools = {}
+
+    class MockMCP:
+        def tool(self, name=None, description=None, **_kwargs):
+            def decorator(fn):
+                tools[name or fn.__name__] = fn
+                return fn
+
+            return decorator
+
+    register_material_compose_tools(MockMCP(), connection)
+    return tools
+
+
+def _compile_aware_connection(batch_results, compile_reply=None, compile_exc=None):
+    """Fake editor connection; compile_* selects what material.compile answers or raises."""
+    calls = []
+
+    def send(command, params=None, timeout=None):
+        calls.append((command, params, timeout))
+        if command == "batch":
+            return {"success": True, "data": {"results": batch_results, "total_timing_ms": 7}}
+        if command == "material.compile":
+            if compile_exc is not None:
+                raise compile_exc
+            return compile_reply
+        if command == "material.get_material":
+            return {"data": {"node_count": 1, "blend_mode": None, "shading_model": None}}
+        if command == "material.list_nodes":
+            return {"data": {"nodes": [{"expression_class": "MaterialExpressionConstant"}]}}
+        if command == "material.list_connections":
+            return {"data": {"connections": []}}
+        if command == "material.get_instance":
+            return {"data": {"overrides": {}}}
+        if command in {"material.delete_material", "material.delete_instance"}:
+            return {"success": True, "data": {}}
+        raise AssertionError(f"unexpected command {command}")
+
+    connection = MagicMock()
+    connection.send_command.side_effect = send
+    return connection, calls
+
+
+def _compose_material(tools, compile=False, dry_run=False):
+    return json.loads(tools["material_compose"](
+        name="M_Test",
+        path="/Game/",
+        nodes=[{"name": "A", "class": "Constant"}],
+        connections=[{"from": "A.0", "to": "Material.BaseColor"}],
+        compile=compile,
+        dry_run=dry_run,
+    ))
+
+
+def _compose_instance(tools, compile=False, dry_run=False):
+    return json.loads(tools["material_instance_compose"](
+        name="MI_Test",
+        path="/Game/",
+        parent="/Game/M_Test",
+        parameters=[],
+        compile=compile,
+        dry_run=dry_run,
+    ))
+
+
+class TestComposeCompileMaterial:
+    def test_default_reports_deferred_without_compile_call(self):
+        connection, calls = _compile_aware_connection(_MATERIAL_BATCH_RESULTS)
+        result = _compose_material(_extract_compose_tools(connection))
+
+        assert result["success"] is True
+        assert result["compile_status"] == "deferred"
+        assert not any(call[0] == "material.compile" for call in calls)
+        assert "shader_errors" not in result
+        assert "compile_error" not in result
+
+    def test_compile_merges_compiled_status_and_targets_created_asset(self):
+        connection, calls = _compile_aware_connection(
+            _MATERIAL_BATCH_RESULTS,
+            compile_reply={"success": True, "data": {"compile_status": "compiled", "shader_errors": []}},
+        )
+        result = _compose_material(_extract_compose_tools(connection), compile=True)
+
+        assert result["success"] is True
+        assert result["compile_status"] == "compiled"
+        assert "shader_errors" not in result
+        assert "compile_error" not in result
+        compile_calls = [call for call in calls if call[0] == "material.compile"]
+        assert compile_calls == [("material.compile", {"asset_path": "/Game/M_Test"}, 1800.0)]
+
+    def test_shader_failure_merges_errors_and_keeps_the_asset(self):
+        connection, calls = _compile_aware_connection(
+            _MATERIAL_BATCH_RESULTS,
+            compile_reply={
+                "success": True,
+                "data": {"compile_status": "failed", "shader_errors": ["TextureSample> Missing input texture"]},
+            },
+        )
+        result = _compose_material(_extract_compose_tools(connection), compile=True)
+
+        assert result["success"] is True
+        assert result["asset_path"] == "/Game/M_Test"
+        assert result["compile_status"] == "failed"
+        assert result["shader_errors"] == ["TextureSample> Missing input texture"]
+        assert "compile_error" not in result
+        assert not any(call[0] == "material.delete_material" for call in calls)
+
+    def test_native_refusal_is_reported_as_compile_error(self):
+        connection, calls = _compile_aware_connection(
+            _MATERIAL_BATCH_RESULTS,
+            compile_exc=UECommandError("material.compile", "MATERIAL_NOT_FOUND", "not found"),
+        )
+        result = _compose_material(_extract_compose_tools(connection), compile=True)
+
+        assert result["success"] is True
+        assert result["asset_path"] == "/Game/M_Test"
+        assert result["compile_status"] == "failed"
+        assert "not found" in result["compile_error"]
+        assert "shader_errors" not in result
+        assert not any(call[0] == "material.delete_material" for call in calls)
+
+    def test_transport_failure_is_reported_as_compile_error(self):
+        connection, _calls = _compile_aware_connection(
+            _MATERIAL_BATCH_RESULTS, compile_exc=ConnectionError("TCP dropped"))
+        result = _compose_material(_extract_compose_tools(connection), compile=True)
+
+        assert result["success"] is True
+        assert result["compile_status"] == "failed"
+        assert "TCP dropped" in result["compile_error"]
+        assert "shader_errors" not in result
+
+    def test_dry_run_never_compiles(self):
+        connection, calls = _compile_aware_connection(_MATERIAL_BATCH_RESULTS)
+        result = _compose_material(_extract_compose_tools(connection), compile=True, dry_run=True)
+
+        assert result["success"] is True
+        assert calls == []
+        assert "compile_status" not in result
+
+
+class TestComposeCompileInstance:
+    def test_default_reports_deferred_without_compile_call(self):
+        connection, calls = _compile_aware_connection(_INSTANCE_BATCH_RESULTS)
+        result = _compose_instance(_extract_compose_tools(connection))
+
+        assert result["success"] is True
+        assert result["compile_status"] == "deferred"
+        assert not any(call[0] == "material.compile" for call in calls)
+
+    def test_compile_merges_compiled_status_and_targets_created_instance(self):
+        connection, calls = _compile_aware_connection(
+            _INSTANCE_BATCH_RESULTS,
+            compile_reply={"success": True, "data": {"compile_status": "compiled", "shader_errors": []}},
+        )
+        result = _compose_instance(_extract_compose_tools(connection), compile=True)
+
+        assert result["compile_status"] == "compiled"
+        compile_calls = [call for call in calls if call[0] == "material.compile"]
+        assert compile_calls == [("material.compile", {"asset_path": "/Game/MI_Test"}, 1800.0)]
+
+    def test_shader_failure_keeps_the_instance(self):
+        connection, calls = _compile_aware_connection(
+            _INSTANCE_BATCH_RESULTS,
+            compile_reply={"success": True, "data": {"compile_status": "failed", "shader_errors": ["bad shader"]}},
+        )
+        result = _compose_instance(_extract_compose_tools(connection), compile=True)
+
+        assert result["success"] is True
+        assert result["compile_status"] == "failed"
+        assert result["shader_errors"] == ["bad shader"]
+        assert not any(call[0] == "material.delete_instance" for call in calls)
+
+    def test_dry_run_never_compiles(self):
+        connection, calls = _compile_aware_connection(_INSTANCE_BATCH_RESULTS)
+        result = _compose_instance(_extract_compose_tools(connection), compile=True, dry_run=True)
+
+        assert result["success"] is True
+        assert calls == []
+        assert "compile_status" not in result

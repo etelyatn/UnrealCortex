@@ -20,6 +20,41 @@ from cortex_mcp.tool_output import (
 
 logger = logging.getLogger(__name__)
 
+# A synchronous shader compile blocks the editor until the shader compiler answers; a cold pass can
+# exceed the default socket window, so compose uses the same long window as material_cmd("compile").
+COMPILE_TIMEOUT = 1800.0
+
+
+def _apply_compile_result(connection, asset_path, response):
+    """Compile the composed asset and merge compile_status into an applied-success response.
+
+    A shader failure or an unanswered compile must not turn the compose into a failure: the asset
+    was authored successfully. Native refusals raise UECommandError and transport problems raise
+    ConnectionError, so both are reported as compile_error while shader_errors stay compiler
+    diagnostics.
+    """
+    try:
+        compile_result = connection.send_command(
+            "material.compile", {"asset_path": asset_path}, timeout=COMPILE_TIMEOUT
+        )
+    except Exception as exc:  # UECommandError, UECommandTimeoutError, ConnectionError, OSError
+        response["compile_status"] = "failed"
+        response["compile_error"] = str(exc)
+        return
+
+    data = compile_result.get("data", compile_result) if isinstance(compile_result, dict) else {}
+    if isinstance(data, dict) and data.get("compile_status") == "compiled":
+        response["compile_status"] = "compiled"
+        return
+
+    response["compile_status"] = "failed"
+    errors = data.get("shader_errors") if isinstance(data, dict) else None
+    if errors:
+        response["shader_errors"] = [str(error) for error in errors]
+    else:
+        response["compile_error"] = "material.compile did not report a compiled shader map"
+
+
 # Known pin names for common expression types.
 # outputs: list of output pin names (use index 0 if empty/single)
 # inputs: list of input pin names
@@ -583,6 +618,7 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         material_properties: dict | None = None,
         instances: list[dict] | None = None,
         dry_run: bool = False,
+        compile: bool = False,
     ) -> str:
         """Create a material with expression nodes and connections in a single operation.
 
@@ -629,9 +665,10 @@ def register_material_composite_tools(mcp, connection: UEConnection):
                   inferred from the material parameter node classes.
             dry_run: Static validation only: returns the planned create/nodes/connections
                 list without editing anything or returning verification.
+            compile: Compile shaders now; compile_status reports compiled/failed (default deferred).
 
         Returns:
-            JSON with asset_path, node_count, connection_count, timing.
+            JSON with asset_path, node_count, connection_count, timing and compile_status.
             On failure: summary, asset_path, completed_steps, failed_step, total_steps.
 
         Example:
@@ -878,6 +915,11 @@ def register_material_composite_tools(mcp, connection: UEConnection):
                 "error": f"Verification readback failed: {exc}",
             }
 
+        if compile:
+            _apply_compile_result(connection, asset_path, response)
+        else:
+            response["compile_status"] = "deferred"
+
         if warnings:
             response["warnings"] = warnings
 
@@ -890,6 +932,7 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         parent: str,
         parameters: list[dict] | None = None,
         dry_run: bool = False,
+        compile: bool = False,
     ) -> str:
         """Create a material instance with parameter overrides in a single operation.
 
@@ -904,9 +947,13 @@ def register_material_composite_tools(mcp, connection: UEConnection):
             parameters: Optional array of parameter overrides with {name,type,value}.
             dry_run: Static validation only: returns the planned create/parent/parameters
                 list without creating or verifying anything.
+            compile: Synchronously compile the created instance's shaders for the editor's
+                active platform and quality before returning. Default false keeps the fast
+                authoring path; the response still says compile_status="deferred".
 
         Returns:
-            JSON result including asset_path, parent_material, and parameter_count.
+            JSON result including asset_path, parent_material, parameter_count, and
+            compile_status ("deferred" unless compile=True).
             On failure returns error summary and failed step info.
         """
         params = parameters or []
@@ -1043,5 +1090,10 @@ def register_material_composite_tools(mcp, connection: UEConnection):
                 "error_code": "READBACK_FAILED",
                 "error": f"Verification readback failed: {exc}",
             }
+
+        if compile:
+            _apply_compile_result(connection, asset_path, response)
+        else:
+            response["compile_status"] = "deferred"
 
         return json.dumps(response, indent=2)

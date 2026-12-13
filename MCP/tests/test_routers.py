@@ -929,6 +929,12 @@ def test_material_get_statistics_compile_gets_the_long_window():
     assert _dispatch_timeout("material.get_statistics", {"compile": True}) == 1800.0
 
 
+def test_material_compile_gets_the_long_window():
+    from cortex_mcp.tools.routers import _dispatch_timeout
+
+    assert _dispatch_timeout("material.compile", {"asset_path": "/Game/M_A"}) == 1800.0
+
+
 @pytest.mark.parametrize(
     ("params", "expected_timeout"),
     [
