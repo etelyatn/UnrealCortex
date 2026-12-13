@@ -5,6 +5,7 @@
 #include "Operations/CortexQADelegateOps.h"
 #include "Operations/CortexQAAssertOps.h"
 #include "Operations/CortexQASetupOps.h"
+#include "Operations/CortexQASoundOps.h"
 #include "Operations/CortexQAWorldOps.h"
 #include "Operations/CortexQAWidgetOps.h"
 
@@ -68,6 +69,14 @@ FCortexCommandResult FCortexQACommandHandler::Execute(
     if (Command == TEXT("interact_widget"))
     {
         return FCortexQAWidgetOps::InteractWidget(Params);
+    }
+    if (Command == TEXT("start_sound_recording"))
+    {
+        return FCortexQASoundOps::StartSoundRecording(Params);
+    }
+    if (Command == TEXT("stop_sound_recording"))
+    {
+        return FCortexQASoundOps::StopSoundRecording(Params);
     }
 
     return FCortexCommandRouter::Error(
@@ -135,6 +144,12 @@ TArray<FCortexCommandInfo> FCortexQACommandHandler::GetSupportedCommands() const
             .Optional(TEXT("y"), TEXT("number"), TEXT("Widget-space Y coordinate"))
             .Optional(TEXT("button"), TEXT("string"), TEXT("left (default), right, or middle; for click/press/release"))
             .Optional(TEXT("scroll_delta"), TEXT("number"), TEXT("Finite non-zero scroll wheel delta; required for scroll"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("start_sound_recording"), TEXT("Start recording sound starts reported by the audio device, including 2D one-shot sounds that create no audio component. Not sampled: every start is announced, so short sounds are not missed. Does not require PIE. Only one recording is active at a time; end it with stop_sound_recording") }
+            .Optional(TEXT("duration"), TEXT("number"), TEXT("Window in seconds (> 0, <= 600) after which starts are no longer recorded; omit to record until stopped"))
+            .Optional(TEXT("max_events"), TEXT("number"), TEXT("Integer 1-10000, default 1000; starts beyond it are counted in dropped_count"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("stop_sound_recording"), TEXT("Stop the active sound recording and return its starts in order: sound (asset path), time_seconds since start_sound_recording, play_order, world (name, empty when the sound has no world), world_id, owner, audio_component. Also count, dropped_count, window_ended (a duration window had elapsed) and elapsed_seconds") }
             .StrictParams(),
     };
 }

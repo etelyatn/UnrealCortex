@@ -1338,6 +1338,218 @@ FCortexCommandResult WaitForTransitionsAndComplete(
     Deferred.DeferredTimeoutSeconds = FMath::Max(TimeoutSeconds, 0.0) + TransportGraceSeconds;
     return Deferred;
 }
+
+constexpr double MaximumRecordSeconds = 60.0;
+constexpr int32 DefaultMaxTransitions = 2000;
+constexpr int32 MaximumMaxTransitions = 20000;
+
+struct FLiveRecordOptions
+{
+    double DurationSeconds = 0.0;
+    TArray<FString> PathPrefixes;
+    bool bHasUntil = false;
+    FString UntilPath;
+    TSharedPtr<FJsonValue> UntilValue;
+    int32 MaxTransitions = DefaultMaxTransitions;
+};
+
+bool ParseRecordOptions(const TSharedPtr<FJsonObject>& Params, FLiveRecordOptions& OutOptions, FCortexCommandResult& OutError)
+{
+    const TSharedPtr<FJsonValue> DurationValue = GetPresentField(Params, TEXT("duration"));
+    if (!DurationValue.IsValid() || DurationValue->Type != EJson::Number
+        || !DurationValue->TryGetNumber(OutOptions.DurationSeconds)
+        || !FMath::IsFinite(OutOptions.DurationSeconds) || OutOptions.DurationSeconds <= 0.0
+        || OutOptions.DurationSeconds > MaximumRecordSeconds)
+    {
+        OutError = InvalidField(FString::Printf(
+            TEXT("duration is required: a finite number of seconds > 0 and <= %.0f"), MaximumRecordSeconds));
+        return false;
+    }
+
+    if (const TSharedPtr<FJsonValue> PathsValue = GetPresentField(Params, TEXT("paths")))
+    {
+        const TArray<TSharedPtr<FJsonValue>>* PathArray = nullptr;
+        if (!PathsValue->TryGetArray(PathArray) || PathArray == nullptr || PathArray->Num() == 0)
+        {
+            OutError = InvalidField(TEXT("paths must be a non-empty array of flattened path prefixes, e.g. [0].widgets.Title.text"));
+            return false;
+        }
+        for (const TSharedPtr<FJsonValue>& Entry : *PathArray)
+        {
+            FString Prefix;
+            if (!Entry.IsValid() || Entry->Type != EJson::String || !Entry->TryGetString(Prefix) || Prefix.IsEmpty())
+            {
+                OutError = InvalidField(TEXT("paths must contain only non-empty strings"));
+                return false;
+            }
+            OutOptions.PathPrefixes.AddUnique(Prefix);
+        }
+    }
+
+    if (const TSharedPtr<FJsonValue> UntilValue = GetPresentField(Params, TEXT("until")))
+    {
+        const TSharedPtr<FJsonObject>* UntilObject = nullptr;
+        if (!UntilValue->TryGetObject(UntilObject) || UntilObject == nullptr || !UntilObject->IsValid()
+            || !(*UntilObject)->TryGetStringField(TEXT("path"), OutOptions.UntilPath) || OutOptions.UntilPath.IsEmpty()
+            || !(*UntilObject)->HasField(TEXT("value")))
+        {
+            OutError = InvalidField(TEXT("until must be an object with a flattened leaf path and the value that stops the recording: {path, value}"));
+            return false;
+        }
+        OutOptions.bHasUntil = true;
+        OutOptions.UntilValue = (*UntilObject)->TryGetField(TEXT("value"));
+    }
+
+    if (OutOptions.bHasUntil && !OutOptions.PathPrefixes.IsEmpty())
+    {
+        bool bCovered = false;
+        for (const FString& Prefix : OutOptions.PathPrefixes)
+        {
+            bCovered |= OutOptions.UntilPath.StartsWith(Prefix, ESearchCase::CaseSensitive);
+        }
+        if (!bCovered)
+        {
+            OutError = InvalidField(TEXT("until.path must start with one of the paths prefixes, otherwise the paths filter drops the leaf and the condition can never be met"));
+            return false;
+        }
+    }
+
+    if (const TSharedPtr<FJsonValue> MaxValue = GetPresentField(Params, TEXT("max_transitions")))
+    {
+        double MaxTransitions = 0.0;
+        if (MaxValue->Type != EJson::Number || !MaxValue->TryGetNumber(MaxTransitions)
+            || FMath::FloorToDouble(MaxTransitions) != MaxTransitions
+            || MaxTransitions < 1.0 || MaxTransitions > static_cast<double>(MaximumMaxTransitions))
+        {
+            OutError = InvalidField(FString::Printf(TEXT("max_transitions must be an integer from 1 to %d"), MaximumMaxTransitions));
+            return false;
+        }
+        OutOptions.MaxTransitions = static_cast<int32>(MaxTransitions);
+    }
+    return true;
+}
+
+/** One readback flattened to path -> leaf, restricted to the requested path prefixes (all paths when none). */
+FFlatEntries SampleFlatEntries(UWorld* World, const FLiveWidgetRequest& Request, const TArray<FString>& PathPrefixes)
+{
+    const FLiveReadback Readback = ReadLiveWidgets(World, Request);
+    FFlatEntries All;
+    for (int32 Index = 0; Index < Readback.Instances.Num(); ++Index)
+    {
+        FlattenInstance(Index, Readback.Instances[Index], All);
+    }
+    if (PathPrefixes.IsEmpty())
+    {
+        return All;
+    }
+    FFlatEntries Filtered;
+    for (const auto& Pair : All)
+    {
+        for (const FString& Prefix : PathPrefixes)
+        {
+            if (Pair.Key.StartsWith(Prefix, ESearchCase::CaseSensitive))
+            {
+                Filtered.Add(Pair.Key, Pair.Value);
+                break;
+            }
+        }
+    }
+    return Filtered;
+}
+
+struct FLiveRecording
+{
+    TWeakObjectPtr<UWorld> World;
+    FLiveWidgetRequest Request;
+    FLiveRecordOptions Options;
+    double StartSeconds = 0.0;
+    double StartWorldSeconds = 0.0;
+    uint64 StartFrame = 0;
+    int32 SampleCount = 1;
+    FFlatEntries Initial;
+    FFlatEntries Previous;
+    TArray<TSharedPtr<FJsonValue>> Transitions;
+    bool bTruncated = false;
+    FTSTicker::FDelegateHandle Handle;
+    FDeferredResponseCallback Callback;
+};
+
+/** Appends the leaves that appeared, changed or vanished since the previous sample, ordered by path. */
+void AppendRecordTransitions(FLiveRecording& Recording, const FFlatEntries& Current, const double Time, const double WorldTime, const uint64 Frame)
+{
+    struct FChange
+    {
+        FString Path;
+        TSharedPtr<FJsonValue> From;
+        TSharedPtr<FJsonValue> To;
+    };
+    TArray<FChange> Changes;
+    for (const auto& Pair : Current)
+    {
+        const TSharedPtr<FJsonValue>* Before = Recording.Previous.Find(Pair.Key);
+        if (Before == nullptr)
+        {
+            Changes.Add({Pair.Key, nullptr, Pair.Value});
+        }
+        else if (!FCortexUMGLiveWidgetOps::LeavesEqual(*Before, Pair.Value))
+        {
+            Changes.Add({Pair.Key, *Before, Pair.Value});
+        }
+    }
+    for (const auto& Pair : Recording.Previous)
+    {
+        if (!Current.Contains(Pair.Key))
+        {
+            Changes.Add({Pair.Key, Pair.Value, nullptr});
+        }
+    }
+    Changes.Sort([](const FChange& A, const FChange& B)
+    {
+        return A.Path.Compare(B.Path, ESearchCase::CaseSensitive) < 0;
+    });
+
+    for (const FChange& Change : Changes)
+    {
+        if (Recording.Transitions.Num() >= Recording.Options.MaxTransitions)
+        {
+            Recording.bTruncated = true;
+            return;
+        }
+        TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+        Json->SetNumberField(TEXT("time"), Time);
+        Json->SetNumberField(TEXT("world_time"), WorldTime);
+        Json->SetNumberField(TEXT("frame"), static_cast<double>(Frame));
+        Json->SetStringField(TEXT("path"), Change.Path);
+        if (Change.From.IsValid())
+        {
+            Json->SetField(TEXT("from"), Change.From);
+        }
+        if (Change.To.IsValid())
+        {
+            Json->SetField(TEXT("to"), Change.To);
+        }
+        Recording.Transitions.Add(MakeShared<FJsonValueObject>(Json));
+    }
+}
+
+FCortexCommandResult BuildRecordResult(const FLiveRecording& Recording, const TCHAR* StoppedBy)
+{
+    TSharedPtr<FJsonObject> Initial = MakeShared<FJsonObject>();
+    for (const auto& Pair : Recording.Initial)
+    {
+        Initial->SetField(Pair.Key, Pair.Value);
+    }
+    TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+    Data->SetStringField(TEXT("stopped_by"), StoppedBy);
+    Data->SetNumberField(TEXT("duration"), Recording.Options.DurationSeconds);
+    Data->SetNumberField(TEXT("elapsed_seconds"), FPlatformTime::Seconds() - Recording.StartSeconds);
+    Data->SetNumberField(TEXT("sample_count"), Recording.SampleCount);
+    Data->SetNumberField(TEXT("transition_count"), Recording.Transitions.Num());
+    Data->SetBoolField(TEXT("truncated"), Recording.bTruncated);
+    Data->SetObjectField(TEXT("initial"), Initial);
+    Data->SetArrayField(TEXT("transitions"), Recording.Transitions);
+    return FCortexCommandRouter::Success(Data);
+}
 }
 
 void FCortexUMGLiveWidgetOps::Shutdown()
@@ -1348,6 +1560,108 @@ void FCortexUMGLiveWidgetOps::Shutdown()
         FTSTicker::GetCoreTicker().RemoveTicker(Handle);
     }
     ActiveTransitionWaitHandles().Empty();
+}
+
+FCortexCommandResult FCortexUMGLiveWidgetOps::RecordLiveWidgets(
+    const TSharedPtr<FJsonObject>& Params,
+    FDeferredResponseCallback DeferredCallback)
+{
+    FLiveWidgetRequest Request;
+    FCortexCommandResult Error;
+    if (!ParseRequest(Params, Request, Error))
+    {
+        return Error;
+    }
+    FLiveRecordOptions Options;
+    if (!ParseRecordOptions(Params, Options, Error))
+    {
+        return Error;
+    }
+
+    UWorld* World = FCortexPIEUtils::GetPIEWorld();
+    if (!World)
+    {
+        return FCortexPIEUtils::PIENotActiveError();
+    }
+    if (!DeferredCallback)
+    {
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidOperation,
+            TEXT("umg.record_live_widgets answers after the recording window and requires a deferred execution context (not core.batch)"));
+    }
+
+    const TSharedRef<FLiveRecording> Recording = MakeShared<FLiveRecording>();
+    Recording->World = World;
+    Recording->Request = Request;
+    Recording->Options = Options;
+    Recording->StartSeconds = FPlatformTime::Seconds();
+    Recording->StartWorldSeconds = World->GetTimeSeconds();
+    Recording->StartFrame = GFrameCounter;
+    Recording->Initial = SampleFlatEntries(World, Request, Options.PathPrefixes);
+    Recording->Previous = Recording->Initial;
+    Recording->Callback = MoveTemp(DeferredCallback);
+
+    Recording->Handle = FTSTicker::GetCoreTicker().AddTicker(
+        FTickerDelegate::CreateLambda([Recording](float DeltaTime)
+        {
+            (void)DeltaTime;
+            auto Finish = [&Recording](FCortexCommandResult Result) -> bool
+            {
+                UntrackTransitionWaitHandle(Recording->Handle);
+                Recording->Callback(MoveTemp(Result));
+                return false;
+            };
+
+            UWorld* PIEWorld = Recording->World.Get();
+            if (PIEWorld == nullptr || PIEWorld != FCortexPIEUtils::GetPIEWorld())
+            {
+                return Finish(BuildRecordResult(*Recording, TEXT("pie_ended")));
+            }
+            if (!IsValid(Recording->Request.WidgetClass.Get()))
+            {
+                return Finish(FCortexCommandRouter::Error(
+                    CortexErrorCodes::InvalidOperation,
+                    TEXT("Target widget class was unloaded or garbage collected while recording")));
+            }
+
+            const double Elapsed = FPlatformTime::Seconds() - Recording->StartSeconds;
+            const double WorldElapsed = PIEWorld->GetTimeSeconds() - Recording->StartWorldSeconds;
+            const uint64 Frame = GFrameCounter - Recording->StartFrame;
+            const FFlatEntries Current = SampleFlatEntries(PIEWorld, Recording->Request, Recording->Options.PathPrefixes);
+            ++Recording->SampleCount;
+            AppendRecordTransitions(*Recording, Current, Elapsed, WorldElapsed, Frame);
+
+            bool bConditionMet = false;
+            if (Recording->Options.bHasUntil)
+            {
+                const TSharedPtr<FJsonValue>* Leaf = Current.Find(Recording->Options.UntilPath);
+                bConditionMet = Leaf != nullptr
+                    && FCortexUMGLiveWidgetOps::LeavesEqual(*Leaf, Recording->Options.UntilValue);
+            }
+            Recording->Previous = Current;
+
+            if (bConditionMet)
+            {
+                return Finish(BuildRecordResult(*Recording, TEXT("condition")));
+            }
+            if (Recording->bTruncated)
+            {
+                return Finish(BuildRecordResult(*Recording, TEXT("max_transitions")));
+            }
+            if (Elapsed >= Recording->Options.DurationSeconds)
+            {
+                return Finish(BuildRecordResult(*Recording, TEXT("duration")));
+            }
+            return true;
+        }),
+        0.0f);
+    ActiveTransitionWaitHandles().Add(Recording->Handle);
+
+    constexpr double TransportGraceSeconds = 5.0;
+    FCortexCommandResult Deferred;
+    Deferred.bIsDeferred = true;
+    Deferred.DeferredTimeoutSeconds = Options.DurationSeconds + TransportGraceSeconds;
+    return Deferred;
 }
 
 FCortexCommandResult FCortexUMGLiveWidgetOps::GetLiveWidgets(

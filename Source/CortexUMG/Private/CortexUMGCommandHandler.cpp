@@ -51,7 +51,7 @@ FCortexCommandResult FCortexUMGCommandHandler::Execute(
         || Command == TEXT("get_embedded_widget_diff") || Command == TEXT("get_commonui_info")
         || Command == TEXT("get_live_widgets") || Command == TEXT("snapshot_live_widgets")
         || Command == TEXT("diff_live_widgets") || Command == TEXT("get_live_tree")
-        || Command == TEXT("find_live");
+        || Command == TEXT("find_live") || Command == TEXT("record_live_widgets");
     if (!bReadOnly)
     {
         FCortexCommandResult GuardError;
@@ -197,6 +197,10 @@ FCortexCommandResult FCortexUMGCommandHandler::Execute(
     if (Command == TEXT("diff_live_widgets"))
     {
         return FCortexUMGLiveWidgetOps::DiffLiveWidgets(Params);
+    }
+    if (Command == TEXT("record_live_widgets"))
+    {
+        return FCortexUMGLiveWidgetOps::RecordLiveWidgets(Params, MoveTemp(DeferredCallback));
     }
     if (Command == TEXT("get_live_tree"))
     {
@@ -434,6 +438,16 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
             .StrictParams(),
         FCortexCommandInfo{ TEXT("diff_live_widgets"), TEXT("Compare the live PIE widgets with a stored snapshot, re-reading with the snapshot's own selectors. Instances pair by order; extra instances are reported in added_instances/removed_instances and count as differing; complete/identical are false when either readback was truncated; differences are capped at 200. Requires PIE (read-only)") }
             .Required(TEXT("label"), TEXT("string"), TEXT("Label of the stored snapshot"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("record_live_widgets"), TEXT("Record how live PIE widgets change over time without per-frame client round trips: takes the get_live_widgets readback once as the baseline, then every frame for `duration` seconds (or until the `until` leaf equals its value) and answers once with stopped_by (duration, condition, max_transitions or pie_ended), elapsed_seconds, sample_count, initial (flattened path -> value, e.g. \"[0].widgets.Title.text\": instance index, then the readback fields) and transitions in time order: time (real seconds since start), world_time (PIE seconds since start), frame (frames since start), path, from (absent when the leaf appeared), to (absent when it vanished). Instances pair by order. Use `paths` to keep only leaves under the given prefixes (geometry otherwise changes often). Deferred answer: not allowed in core.batch. Requires PIE (read-only: no asset is modified)") }
+            .Required(TEXT("widget_class"), TEXT("string"), TEXT("Widget Blueprint asset path, generated class path or native class name"))
+            .Required(TEXT("duration"), TEXT("number"), TEXT("Recording window in seconds, > 0 and <= 60"))
+            .Optional(TEXT("widgets"), TEXT("array"), TEXT("Child widget names to read (non-empty); omitted reads every named widget in the instance tree"))
+            .Optional(TEXT("include_properties"), TEXT("boolean"), TEXT("Include reflected instance properties (default: true)"))
+            .Optional(TEXT("max_instances"), TEXT("number"), TEXT("Maximum instances sampled, integer 1-100 (default: 10)"))
+            .Optional(TEXT("paths"), TEXT("array"), TEXT("Flattened path prefixes to record, e.g. [\"[0].widgets.Title.text\"]; omitted records every leaf"))
+            .Optional(TEXT("until"), TEXT("object"), TEXT("Stop early when a leaf equals a value: {path, value}; the sample that met it is included"))
+            .Optional(TEXT("max_transitions"), TEXT("number"), TEXT("Integer 1-20000 (default 2000); reaching it stops the recording with truncated=true"))
             .StrictParams(),
         FCortexCommandInfo{ TEXT("get_live_tree"), TEXT("Read the live PIE screen tree rooted at viewport-managed UUserWidgets: per node name, class, visibility, effective enabled (a disabled ancestor disables the subtree), focusable, focused, ref, geometry (slate_built, absolute_position/absolute_size in Slate screen space, viewport_position in PIE viewport pixels), text for TextBlock/RichTextBlock/EditableText/EditableTextBox, root z_order/layer, child_count (direct children only)/children and incomplete; depth and max_nodes bound the traversal (root is level 0; omitted max_nodes uses the 5000-node safety cap), include_hidden keeps Collapsed/Hidden widgets and subtrees (default false), player selects the PIE local player (default 0). tree_complete is false with reasons when a bound cut the tree. The 40k MCP response budget cannot carry a full real screen; pass out_path to write the complete tree to a JSON file and receive a summary (out_path, bytes) instead. Refs are stable until the widget is destroyed; an expired ref returns WIDGET_REF_STALE. Requires PIE (read-only)") }
             .Optional(TEXT("player"), TEXT("number"), TEXT("PIE local player index 0-255 (default 0)"))

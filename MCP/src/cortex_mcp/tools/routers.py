@@ -123,6 +123,12 @@ def _dispatch_timeout(qualified: str, params: dict) -> float | None:
             _requested_seconds(params.get("timeout_seconds"), _NIAGARA_COMPILE_DEFAULT_SECONDS)
             + _DEFERRED_TIMEOUT_MARGIN
         )
+    if qualified == "umg.record_live_widgets":
+        # Answers after the recording window; a missing or malformed duration is refused natively first.
+        duration = params.get("duration")
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
+            return None
+        return float(duration) + _DEFERRED_TIMEOUT_MARGIN
     if qualified in {"umg.get_live_widgets", "umg.snapshot_live_widgets"} and params.get("wait_for_transitions") is True:
         return (
             _requested_seconds(params.get("transition_timeout"), _WAIT_FOR_TRANSITIONS_DEFAULT_SECONDS)

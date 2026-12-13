@@ -5777,6 +5777,60 @@
           ]
         },
         {
+          "name": "record_live_widgets",
+          "description": "Record how live PIE widgets change over time without per-frame client round trips: takes the get_live_widgets readback once as the baseline, then every frame for `duration` seconds (or until the `until` leaf equals its value) and answers once with stopped_by (duration, condition, max_transitions or pie_ended), elapsed_seconds, sample_count, initial (flattened path -> value, e.g. \"[0].widgets.Title.text\": instance index, then the readback fields) and transitions in time order: time (real seconds since start), world_time (PIE seconds since start), frame (frames since start), path, from (absent when the leaf appeared), to (absent when it vanished). Instances pair by order. Use `paths` to keep only leaves under the given prefixes (geometry otherwise changes often). Deferred answer: not allowed in core.batch. Requires PIE (read-only: no asset is modified)",
+          "params": [
+            {
+              "name": "widget_class",
+              "type": "string",
+              "required": true,
+              "description": "Widget Blueprint asset path, generated class path or native class name"
+            },
+            {
+              "name": "duration",
+              "type": "number",
+              "required": true,
+              "description": "Recording window in seconds, > 0 and <= 60"
+            },
+            {
+              "name": "widgets",
+              "type": "array",
+              "required": false,
+              "description": "Child widget names to read (non-empty); omitted reads every named widget in the instance tree"
+            },
+            {
+              "name": "include_properties",
+              "type": "boolean",
+              "required": false,
+              "description": "Include reflected instance properties (default: true)"
+            },
+            {
+              "name": "max_instances",
+              "type": "number",
+              "required": false,
+              "description": "Maximum instances sampled, integer 1-100 (default: 10)"
+            },
+            {
+              "name": "paths",
+              "type": "array",
+              "required": false,
+              "description": "Flattened path prefixes to record, e.g. [\"[0].widgets.Title.text\"]; omitted records every leaf"
+            },
+            {
+              "name": "until",
+              "type": "object",
+              "required": false,
+              "description": "Stop early when a leaf equals a value: {path, value}; the sample that met it is included"
+            },
+            {
+              "name": "max_transitions",
+              "type": "number",
+              "required": false,
+              "description": "Integer 1-20000 (default 2000); reaching it stops the recording with truncated=true"
+            }
+          ]
+        },
+        {
           "name": "get_live_tree",
           "description": "Read the live PIE screen tree rooted at viewport-managed UUserWidgets: per node name, class, visibility, effective enabled (a disabled ancestor disables the subtree), focusable, focused, ref, geometry (slate_built, absolute_position/absolute_size in Slate screen space, viewport_position in PIE viewport pixels), text for TextBlock/RichTextBlock/EditableText/EditableTextBox, root z_order/layer, child_count (direct children only)/children and incomplete; depth and max_nodes bound the traversal (root is level 0; omitted max_nodes uses the 5000-node safety cap), include_hidden keeps Collapsed/Hidden widgets and subtrees (default false), player selects the PIE local player (default 0). tree_complete is false with reasons when a bound cut the tree. The 40k MCP response budget cannot carry a full real screen; pass out_path to write the complete tree to a JSON file and receive a summary (out_path, bytes) instead. Refs are stable until the widget is destroyed; an expired ref returns WIDGET_REF_STALE. Requires PIE (read-only)",
           "params": [
@@ -9249,6 +9303,28 @@
               "description": "Finite non-zero scroll wheel delta; required for scroll"
             }
           ]
+        },
+        {
+          "name": "start_sound_recording",
+          "description": "Start recording sound starts reported by the audio device, including 2D one-shot sounds that create no audio component. Not sampled: every start is announced, so short sounds are not missed. Does not require PIE. Only one recording is active at a time; end it with stop_sound_recording",
+          "params": [
+            {
+              "name": "duration",
+              "type": "number",
+              "required": false,
+              "description": "Window in seconds (> 0, <= 600) after which starts are no longer recorded; omit to record until stopped"
+            },
+            {
+              "name": "max_events",
+              "type": "number",
+              "required": false,
+              "description": "Integer 1-10000, default 1000; starts beyond it are counted in dropped_count"
+            }
+          ]
+        },
+        {
+          "name": "stop_sound_recording",
+          "description": "Stop the active sound recording and return its starts in order: sound (asset path), time_seconds since start_sound_recording, play_order, world (name, empty when the sound has no world), world_id, owner, audio_component. Also count, dropped_count, window_ended (a duration window had elapsed) and elapsed_seconds"
         }
       ]
     },
