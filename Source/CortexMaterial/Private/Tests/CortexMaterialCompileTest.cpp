@@ -175,6 +175,7 @@ bool FCortexMaterialCompileMaterialAndInstanceTest::RunTest(const FString& Param
 	const FCortexCommandResult InstanceCompile = Router.Execute(
 		TEXT("material.compile"), MakeCompileParams(Fixture.InstancePath));
 	TestTrue(TEXT("compile succeeds for a material instance"), InstanceCompile.bSuccess);
+	TestTrue(TEXT("instance compile returns data"), InstanceCompile.Data.IsValid());
 	if (InstanceCompile.Data.IsValid())
 	{
 		FString InstanceKind;
@@ -220,6 +221,7 @@ bool FCortexMaterialCompileMaterialAndInstanceTest::RunTest(const FString& Param
 	const FCortexCommandResult InstanceRecompile = Router.Execute(
 		TEXT("material.compile"), MakeCompileParams(Fixture.InstancePath));
 	TestTrue(TEXT("instance compile still answers after a parent change"), InstanceRecompile.bSuccess);
+	TestTrue(TEXT("instance recompile returns data"), InstanceRecompile.Data.IsValid());
 	if (InstanceRecompile.Data.IsValid())
 	{
 		FString BrokenStatus;
@@ -269,6 +271,91 @@ bool FCortexMaterialCompileRefusalTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("compile of a missing asset is refused"), UnknownAsset.bSuccess);
 	TestEqual(TEXT("missing asset is MATERIAL_NOT_FOUND"),
 		UnknownAsset.ErrorCode, CortexErrorCodes::MaterialNotFound);
+
+	// A compile inside a batch can read a shader map keyed before the batch's deferred
+	// PostEditChange, so the command refuses batch execution instead of reporting stale shaders.
+	TSharedPtr<FJsonObject> BatchCompileCommand = MakeShared<FJsonObject>();
+	BatchCompileCommand->SetStringField(TEXT("command"), TEXT("material.compile"));
+	BatchCompileCommand->SetObjectField(TEXT("params"), MakeCompileParams(Fixture.MaterialPath));
+	TArray<TSharedPtr<FJsonValue>> BatchCommands;
+	BatchCommands.Add(MakeShared<FJsonValueObject>(BatchCompileCommand));
+	TSharedPtr<FJsonObject> BatchParams = MakeShared<FJsonObject>();
+	BatchParams->SetBoolField(TEXT("stop_on_error"), true);
+	BatchParams->SetArrayField(TEXT("commands"), BatchCommands);
+	const FCortexCommandResult BatchCompile = Router.Execute(TEXT("batch"), BatchParams);
+	TestTrue(TEXT("batch transport answers for a refused inner compile"), BatchCompile.bSuccess);
+	if (BatchCompile.Data.IsValid())
+	{
+		const TArray<TSharedPtr<FJsonValue>>* BatchResults = nullptr;
+		TestTrue(TEXT("batch reports a result for the compile step"),
+			BatchCompile.Data->TryGetArrayField(TEXT("results"), BatchResults) && BatchResults);
+		if (BatchResults && BatchResults->Num() == 1)
+		{
+			const TSharedPtr<FJsonObject>* Entry = nullptr;
+			if ((*BatchResults)[0].IsValid() && (*BatchResults)[0]->TryGetObject(Entry) && Entry)
+			{
+				bool bStepSuccess = true;
+				FString StepCode;
+				(*Entry)->TryGetBoolField(TEXT("success"), bStepSuccess);
+				(*Entry)->TryGetStringField(TEXT("error_code"), StepCode);
+				TestFalse(TEXT("compile inside a batch is refused"), bStepSuccess);
+				TestEqual(TEXT("batch compile refusal is INVALID_OPERATION"),
+					StepCode, CortexErrorCodes::InvalidOperation);
+			}
+		}
+	}
+
+	// A chain whose instances never reach a base material must be refused, not compiled as the
+	// engine's default surface fallback.
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	const FString MiddlePath = FString::Printf(TEXT("%s/MI_CompileMiddle_%s"), *Fixture.Dir, *Suffix);
+	const FString ChildPath = FString::Printf(TEXT("%s/MI_CompileChild_%s"), *Fixture.Dir, *Suffix);
+
+	TSharedPtr<FJsonObject> CreateMiddleParams = MakeShared<FJsonObject>();
+	CreateMiddleParams->SetStringField(TEXT("asset_path"), Fixture.Dir);
+	CreateMiddleParams->SetStringField(TEXT("name"), FPackageName::GetShortName(MiddlePath));
+	CreateMiddleParams->SetStringField(TEXT("parent_material"), Fixture.MaterialPath);
+	const FCortexCommandResult CreateMiddle =
+		Router.Execute(TEXT("material.create_instance"), CreateMiddleParams);
+	TestTrue(TEXT("middle instance is created"), CreateMiddle.bSuccess);
+
+	TSharedPtr<FJsonObject> CreateChildParams = MakeShared<FJsonObject>();
+	CreateChildParams->SetStringField(TEXT("asset_path"), Fixture.Dir);
+	CreateChildParams->SetStringField(TEXT("name"), FPackageName::GetShortName(ChildPath));
+	CreateChildParams->SetStringField(TEXT("parent_material"), MiddlePath);
+	const FCortexCommandResult CreateChild =
+		Router.Execute(TEXT("material.create_instance"), CreateChildParams);
+	TestTrue(TEXT("child instance is created"), CreateChild.bSuccess);
+
+	UMaterialInstanceConstant* Middle = FindObject<UMaterialInstanceConstant>(
+		nullptr, *FString::Printf(TEXT("%s.%s"), *MiddlePath, *FPackageName::GetShortName(MiddlePath)));
+	UMaterialInstanceConstant* Child = FindObject<UMaterialInstanceConstant>(
+		nullptr, *FString::Printf(TEXT("%s.%s"), *ChildPath, *FPackageName::GetShortName(ChildPath)));
+	TestNotNull(TEXT("middle instance is loaded"), Middle);
+	TestNotNull(TEXT("child instance is loaded"), Child);
+	if (Middle && Child)
+	{
+		Middle->Parent = nullptr;
+		const FCortexCommandResult OrphanChain =
+			Router.Execute(TEXT("material.compile"), MakeCompileParams(ChildPath));
+		TestFalse(TEXT("compile of an indirectly parentless instance is refused"), OrphanChain.bSuccess);
+		TestEqual(TEXT("orphaned instance chain is INVALID_FIELD"),
+			OrphanChain.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+
+	TArray<UObject*> OrphanAssets;
+	if (Child)
+	{
+		OrphanAssets.Add(Child);
+	}
+	if (Middle)
+	{
+		OrphanAssets.Add(Middle);
+	}
+	if (OrphanAssets.Num() > 0)
+	{
+		FCortexEditorUtils::DeleteLoadedAssets(OrphanAssets);
+	}
 
 	// A material function is a UMaterialInterface subset that cannot be compiled as a surface.
 	const FString FunctionName = FString::Printf(TEXT("MF_Compile_%s"),

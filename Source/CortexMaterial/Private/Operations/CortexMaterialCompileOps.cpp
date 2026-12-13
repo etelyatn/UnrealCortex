@@ -11,6 +11,7 @@
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInterface.h"
 #include "RHI.h"
+#include "ShaderCompiler.h"
 #include "UnrealEngine.h"
 
 namespace
@@ -36,6 +37,16 @@ namespace
 
 FCortexCommandResult FCortexMaterialCompileOps::Compile(const TSharedPtr<FJsonObject>& Params)
 {
+	// Batch edits defer PostEditChange (and with it the material id regeneration that keys the shader
+	// map) until the batch ends, so a compile inside a batch can read a stale map and miss the edit.
+	if (FCortexCommandRouter::IsInBatch())
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			TEXT("material.compile cannot run inside a batch: batch edits defer PostEditChange, so the "
+				 "shader map key can be stale. Run it as a separate call after the batch."));
+	}
+
 	FString AssetPath;
 	if (!Params.IsValid() || !Params->TryGetStringField(TEXT("asset_path"), AssetPath))
 	{
@@ -54,15 +65,26 @@ FCortexCommandResult FCortexMaterialCompileOps::Compile(const TSharedPtr<FJsonOb
 	UMaterialInstance* Instance = Cast<UMaterialInstance>(MaterialInterface);
 	if (BaseMaterial == nullptr && Instance != nullptr)
 	{
-		// GetMaterial() silently falls back to the default surface material for a parentless
-		// instance; refuse explicitly instead of compiling an asset that is not what was asked for.
-		if (Instance->Parent == nullptr)
+		// GetMaterial() silently falls back to the default surface material when the chain has no
+		// base material, so walk the chain instead of trusting the fallback.
+		UMaterialInterface* Cursor = Instance->Parent;
+		while (Cursor != nullptr && !Cursor->IsA<UMaterial>())
+		{
+			const UMaterialInstance* CursorInstance = Cast<UMaterialInstance>(Cursor);
+			if (CursorInstance == nullptr)
+			{
+				Cursor = nullptr;
+				break;
+			}
+			Cursor = CursorInstance->Parent;
+		}
+		BaseMaterial = Cast<UMaterial>(Cursor);
+		if (BaseMaterial == nullptr)
 		{
 			return FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidField,
-				FString::Printf(TEXT("Material instance has no parent material: %s"), *AssetPath));
+				FString::Printf(TEXT("Material instance chain has no base material: %s"), *AssetPath));
 		}
-		BaseMaterial = Instance->GetMaterial();
 	}
 	if (BaseMaterial == nullptr)
 	{
@@ -81,6 +103,15 @@ FCortexCommandResult FCortexMaterialCompileOps::Compile(const TSharedPtr<FJsonOb
 
 	const EShaderPlatform ShaderPlatform = GMaxRHIShaderPlatform;
 
+	// The renderer delegates an instance without its own static permutation to the nearest ancestor
+	// that has one (or to the base material). Resolve that same owner: an instance-owned shader map
+	// would hash base-property overrides the renderer never asks for.
+	UMaterialInstance* ResourceInstance = Instance;
+	while (ResourceInstance != nullptr && !ResourceInstance->bHasStaticPermutationResource)
+	{
+		ResourceInstance = Cast<UMaterialInstance>(ResourceInstance->Parent);
+	}
+
 	// Allocate the same resource the renderer would: the engine normalizes the quality level to Num
 	// when the asset needs no explicit quality permutation, and the quality is part of the shader map
 	// key, so a hardcoded level could compile a map no render uses.
@@ -88,7 +119,7 @@ FCortexCommandResult FCortexMaterialCompileOps::Compile(const TSharedPtr<FJsonOb
 	FMaterialResource* Resource = FindOrCreateMaterialResource(
 		ResourcesToCompile,
 		BaseMaterial,
-		Instance,
+		ResourceInstance,
 		ShaderPlatform,
 		GetCachedScalabilityCVars().MaterialQualityLevel);
 	if (Resource == nullptr)
@@ -108,10 +139,23 @@ FCortexCommandResult FCortexMaterialCompileOps::Compile(const TSharedPtr<FJsonOb
 		FMaterial::DeleteMaterialsOnRenderThread(MaterialsToDeleteOnRenderThread);
 	};
 
-	// Background mode still submits the compile jobs; the explicit wait below blocks on them. The
+	// Background mode still submits the compile jobs; the explicit wait below blocks on them.
 	// Synchronous mode is not used: with the editor's per-shader job cache it clears the shader map
-	// the compiler published because full-map DDC success is not recorded (UE 5.8).
-	Resource->CacheShaders(EMaterialShaderPrecompileMode::Default);
+	// the compiler published because full-map DDC success is not recorded (UE 5.8). The engine also
+	// converts Default to Synchronous when asynchronous compiling is disabled, so that configuration
+	// prepares the map instead and submits its jobs explicitly.
+	if (GShaderCompilingManager->AllowAsynchronousShaderCompiling())
+	{
+		Resource->CacheShaders(EMaterialShaderPrecompileMode::Default);
+	}
+	else
+	{
+		Resource->CacheShaders(EMaterialShaderPrecompileMode::None);
+		if (!Resource->IsGameThreadShaderMapComplete())
+		{
+			Resource->SubmitCompileJobs_GameThread(EShaderCompileJobPriority::High);
+		}
+	}
 	{
 		TArray<FMaterial*> MaterialsToFinish;
 		MaterialsToFinish.Add(Resource);
