@@ -11,6 +11,7 @@
 #include "K2Node_Variable.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/CompilerResultsLog.h"
+#include "Misc/AssertionMacros.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 namespace
@@ -23,6 +24,47 @@ namespace
 
 namespace
 {
+	struct FCortexBPCompileEnsure
+	{
+		FString Expression;
+		FString Message;
+	};
+
+	/**
+	 * Captures ensures raised synchronously on this thread and restores any pre-existing handler.
+	 * The engine calls the handler under its non-recursive format mutex with a shared message buffer,
+	 * so the body only deep-copies and chains; it never logs or raises another ensure.
+	 */
+	class FCortexBPEnsureCaptureScope
+	{
+	public:
+		FCortexBPEnsureCaptureScope()
+		{
+			PreviousHandler = SetEnsureHandler([this](const FEnsureHandlerArgs& Args)
+			{
+				FCortexBPCompileEnsure Entry;
+				Entry.Expression = Args.Expression ? FString(ANSI_TO_TCHAR(Args.Expression)) : FString();
+				Entry.Message = Args.Message ? FString(Args.Message) : FString();
+				Captured.Add(MoveTemp(Entry));
+				return PreviousHandler ? PreviousHandler(Args) : false;
+			});
+		}
+
+		~FCortexBPEnsureCaptureScope()
+		{
+			SetEnsureHandler(MoveTemp(PreviousHandler));
+		}
+
+		FCortexBPEnsureCaptureScope(const FCortexBPEnsureCaptureScope&) = delete;
+		FCortexBPEnsureCaptureScope& operator=(const FCortexBPEnsureCaptureScope&) = delete;
+
+		const TArray<FCortexBPCompileEnsure>& GetCaptured() const { return Captured; }
+
+	private:
+		TArray<FCortexBPCompileEnsure> Captured;
+		TFunction<bool(const FEnsureHandlerArgs&)> PreviousHandler;
+	};
+
 	FString ToSeverity(const UEdGraphNode* Node)
 	{
 		if (!Node)
@@ -140,6 +182,8 @@ TSharedPtr<FJsonObject> FCortexBPCompileOutcome::ToPayload(const FString& AssetP
 	Payload->SetNumberField(TEXT("error_count"), ErrorCount);
 	Payload->SetNumberField(TEXT("warning_count"), WarningCount);
 	Payload->SetArrayField(TEXT("diagnostics"), Diagnostics);
+	Payload->SetNumberField(TEXT("ensure_count"), Ensures.Num());
+	Payload->SetArrayField(TEXT("ensures"), Ensures);
 	return Payload;
 }
 
@@ -165,6 +209,8 @@ void FCortexBPCompileSupport::Compile(UBlueprint* Blueprint, EBlueprintCompileOp
 	Options |= EBlueprintCompileOptions::SkipSave;
 	OutOutcome.EffectiveOptions = Options;
 
+	FCortexBPEnsureCaptureScope EnsureCapture;
+
 #if WITH_DEV_AUTOMATION_TESTS
 	if (GCompileObserverForTest)
 	{
@@ -176,6 +222,15 @@ void FCortexBPCompileSupport::Compile(UBlueprint* Blueprint, EBlueprintCompileOp
 	CompilerResults.bSilentMode = true;
 	CompilerResults.bAnnotateMentionedNodes = true;
 	FKismetEditorUtilities::CompileBlueprint(Blueprint, Options, &CompilerResults);
+
+	OutOutcome.Ensures.Reserve(EnsureCapture.GetCaptured().Num());
+	for (const FCortexBPCompileEnsure& Ensure : EnsureCapture.GetCaptured())
+	{
+		TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+		Entry->SetStringField(TEXT("expression"), Ensure.Expression);
+		Entry->SetStringField(TEXT("message"), Ensure.Message);
+		OutOutcome.Ensures.Add(MakeShared<FJsonValueObject>(Entry));
+	}
 
 	OutOutcome.ErrorCount = CompilerResults.NumErrors;
 	OutOutcome.WarningCount = CompilerResults.NumWarnings;
