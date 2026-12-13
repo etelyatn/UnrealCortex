@@ -1,5 +1,6 @@
 #include "Operations/CortexUMGCommonUIOps.h"
 #include "CortexTypes.h"
+#include "CortexEditorUtils.h"
 #include "CortexSerializer.h"
 #include "WidgetBlueprint.h"
 #include "Blueprint/WidgetTree.h"
@@ -327,13 +328,19 @@ FCortexCommandResult FCortexUMGCommonUIOps::GetCommonUIInfo(const TSharedPtr<FJs
 {
     const FString AssetPath = Params->GetStringField(TEXT("asset_path"));
 
-    const FString PackageName = FPackageName::ObjectPathToPackageName(AssetPath);
-    if (!FindPackage(nullptr, *PackageName) && !FPackageName::DoesPackageExist(PackageName))
+    // Package path, Blueprint object path and generated class path of the same asset are accepted.
+    UObject* LoadedAsset = nullptr;
+    FString ResolvedPath;
+    const FCortexEditorUtils::EAssetPathStatus Status =
+        FCortexEditorUtils::FindAssetObject(AssetPath, UBlueprint::StaticClass(), LoadedAsset, ResolvedPath);
+    if (Status == FCortexEditorUtils::EAssetPathStatus::Empty
+        || Status == FCortexEditorUtils::EAssetPathStatus::InvalidPackage
+        || Status == FCortexEditorUtils::EAssetPathStatus::PackageNotFound)
     {
         return FCortexCommandRouter::Error(CortexErrorCodes::BlueprintNotFound,
             FString::Printf(TEXT("Blueprint package not found: %s"), *AssetPath));
     }
-    UBlueprint* Blueprint = Cast<UBlueprint>(StaticLoadObject(UBlueprint::StaticClass(), nullptr, *AssetPath));
+    UBlueprint* Blueprint = Cast<UBlueprint>(LoadedAsset);
     if (!Blueprint)
     {
         return FCortexCommandRouter::Error(CortexErrorCodes::BlueprintNotFound,

@@ -9,6 +9,7 @@
 #include "CortexAssetFingerprint.h"
 #include "CortexBatchMutation.h"
 #include "CortexCommandRouter.h"
+#include "CortexEditorUtils.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Blueprint.h"
@@ -268,7 +269,9 @@ bool FCortexAnimAssetUtils::ResolveRequiredAsset(
 		? CortexErrorCodes::BlueprintNotFound
 		: CortexErrorCodes::AssetNotFound;
 
-	const FString PackageName = FPackageName::ObjectPathToPackageName(OutResolved.RequestedPath);
+	// Package path, asset object path and generated class path of the same asset are accepted.
+	const FString ResolvedPath = FCortexEditorUtils::ResolveAssetObjectPath(OutResolved.RequestedPath);
+	const FString PackageName = FPackageName::ObjectPathToPackageName(ResolvedPath);
 	if (!FPackageName::IsValidLongPackageName(PackageName))
 	{
 		OutError = FCortexCommandRouter::Error(
@@ -295,9 +298,9 @@ bool FCortexAnimAssetUtils::ResolveRequiredAsset(
 	}
 
 	FAssetData AssetData;
-	if (HasObjectSuffix(OutResolved.RequestedPath))
+	if (HasObjectSuffix(ResolvedPath))
 	{
-		AssetData = AssetRegistry->GetAssetByObjectPath(FSoftObjectPath(OutResolved.RequestedPath));
+		AssetData = AssetRegistry->GetAssetByObjectPath(FSoftObjectPath(ResolvedPath));
 	}
 	else
 	{

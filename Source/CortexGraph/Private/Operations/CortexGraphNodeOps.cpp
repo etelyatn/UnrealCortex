@@ -82,21 +82,6 @@ FString GetGraphNodeWritableValidationPath(const FString& AssetPath)
 	return FPackageName::ObjectPathToPackageName(NormalizeGraphBlueprintAssetPath(BlueprintPath));
 }
 
-bool DoesGraphBlueprintPackageExist(const FString& PackagePath)
-{
-	if (FindPackage(nullptr, *PackagePath) != nullptr)
-	{
-		return true;
-	}
-
-	FString PackageFilename;
-	return FPackageName::TryConvertLongPackageNameToFilename(
-			PackagePath,
-			PackageFilename,
-			FPackageName::GetAssetPackageExtension())
-		&& FPackageName::DoesPackageExist(PackagePath);
-}
-
 bool ValidateWritableGraphNodeBlueprintAssetPath(const FString& AssetPath, FCortexCommandResult& OutError)
 {
 	FString ValidationError;
@@ -558,30 +543,29 @@ UBlueprint* FCortexGraphNodeOps::LoadBlueprint(const FString& AssetPath, FCortex
 		return LSB;
 	}
 
-	const FString NormalizedPath = NormalizeGraphBlueprintAssetPath(AssetPath);
-
-	// Check if package exists before LoadObject to avoid SkipPackage warnings
-	const FString PkgName = FPackageName::ObjectPathToPackageName(NormalizedPath);
-	if (!DoesGraphBlueprintPackageExist(PkgName))
+	// Package path, Blueprint object path and generated class path of the same asset are accepted.
+	UObject* LoadedAsset = nullptr;
+	FString ResolvedPath;
+	const FCortexEditorUtils::EAssetPathStatus Status =
+		FCortexEditorUtils::FindAssetObject(AssetPath, UBlueprint::StaticClass(), LoadedAsset, ResolvedPath);
+	if (Status == FCortexEditorUtils::EAssetPathStatus::WrongClass)
 	{
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::BlueprintNotFound,
-			FString::Printf(TEXT("Blueprint not found: %s"), *NormalizedPath)
+			FString::Printf(TEXT("Asset at path %s is not a Blueprint"), *AssetPath)
+		);
+		return nullptr;
+	}
+	if (Status != FCortexEditorUtils::EAssetPathStatus::Found)
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::BlueprintNotFound,
+			FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath)
 		);
 		return nullptr;
 	}
 
-	// A package path (/Game/X/BP_A) names the asset like every other Blueprint command accepts it: its object is the package's short name.
-	const FString ObjectPath = NormalizedPath.Contains(TEXT(".")) ? NormalizedPath : NormalizedPath + TEXT(".") + FPackageName::GetShortName(NormalizedPath);
-	UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *ObjectPath);
-	if (Blueprint == nullptr)
-	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::BlueprintNotFound,
-			FString::Printf(TEXT("Blueprint not found: %s"), *NormalizedPath)
-		);
-	}
-	return Blueprint;
+	return Cast<UBlueprint>(LoadedAsset);
 }
 
 void FCortexGraphNodeOps::EnumerateUserGraphs(const UBlueprint* Blueprint, TArray<FCortexGraphEntry>& OutEntries)

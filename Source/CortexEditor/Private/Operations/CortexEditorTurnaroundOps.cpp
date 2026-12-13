@@ -294,7 +294,8 @@ bool FCortexEditorTurnaroundOps::IsEditorReady(FString& OutBlocker)
 
 UObject* FCortexEditorTurnaroundOps::OpenAssetInEditor(const FString& Path, FString& OutErrorCode, FString& OutFailure)
 {
-	FString ObjectPath = FCortexEditorUtils::NormalizeMountedContentPath(Path);
+	// A generated class path names the asset whose editor is opened.
+	FString ObjectPath = FCortexEditorUtils::ResolveAssetObjectPath(Path);
 	if (!ObjectPath.Contains(TEXT(".")))
 	{
 		ObjectPath += TEXT(".") + FPackageName::GetShortName(ObjectPath);

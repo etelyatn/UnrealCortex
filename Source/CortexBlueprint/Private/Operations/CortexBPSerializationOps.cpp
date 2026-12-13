@@ -1,6 +1,7 @@
 #include "Operations/CortexBPSerializationOps.h"
 
 #include "CortexBlueprintModule.h"
+#include "CortexEditorUtils.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
@@ -19,20 +20,17 @@
 
 UBlueprint* FCortexBPSerializationOps::LoadBlueprintSafe(const FString& AssetPath, FString& OutError)
 {
-	const FString PkgName = FPackageName::ObjectPathToPackageName(AssetPath);
-	if (!FindPackage(nullptr, *PkgName) && !FPackageName::DoesPackageExist(PkgName))
+	// Package path, Blueprint object path and generated class path of the same asset are accepted.
+	UObject* LoadedAsset = nullptr;
+	FString ResolvedPath;
+	const FCortexEditorUtils::EAssetPathStatus Status =
+		FCortexEditorUtils::FindAssetObject(AssetPath, UBlueprint::StaticClass(), LoadedAsset, ResolvedPath);
+	if (Status != FCortexEditorUtils::EAssetPathStatus::Found)
 	{
 		OutError = FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath);
 		return nullptr;
 	}
-
-	UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *AssetPath);
-	if (!Blueprint)
-	{
-		OutError = FString::Printf(TEXT("Failed to load Blueprint: %s"), *AssetPath);
-		return nullptr;
-	}
-	return Blueprint;
+	return Cast<UBlueprint>(LoadedAsset);
 }
 
 void FCortexBPSerializationOps::Serialize(const FCortexSerializationRequest& Request, FOnSerializationComplete Callback)
