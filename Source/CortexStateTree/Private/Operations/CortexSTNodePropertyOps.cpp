@@ -227,12 +227,15 @@ bool IsNodePropSafeValueType(const FProperty* Property, int32 Depth, FString& Ou
 		return false;
 	}
 	if (CastField<FBoolProperty>(Property)
-		|| CastField<FNumericProperty>(Property)
+		|| CastField<FIntProperty>(Property)
+		|| CastField<FInt64Property>(Property)
+		|| CastField<FFloatProperty>(Property)
+		|| CastField<FDoubleProperty>(Property)
+		|| CastField<FByteProperty>(Property)
 		|| CastField<FStrProperty>(Property)
 		|| CastField<FNameProperty>(Property)
 		|| CastField<FTextProperty>(Property)
-		|| CastField<FEnumProperty>(Property)
-		|| CastField<FByteProperty>(Property))
+		|| CastField<FEnumProperty>(Property))
 	{
 		return true;
 	}
@@ -427,7 +430,7 @@ void DispatchNodePropInstanceEdit(
 	{
 		EditChain.AddTail(Property);
 	}
-	EditChain.SetActiveMemberPropertyNode(InstanceMember);
+	EditChain.SetActiveMemberPropertyNode(Chain[0]);
 	EditChain.SetActivePropertyNode(Leaf);
 
 	FPropertyChangedEvent ChangedEvent(Leaf, EPropertyChangeType::ValueSet);
@@ -551,6 +554,7 @@ FCortexCommandResult RecoverNodeProps(
 		FailureData->SetBoolField(TEXT("applied"), false);
 		const TSharedPtr<FJsonObject> RestoredFingerprint = CortexST::MakeFingerprint(Context.StateTree);
 		FailureData->SetObjectField(TEXT("fingerprint"), RestoredFingerprint);
+		FailureData->SetObjectField(TEXT("validation"), CortexST::BuildValidationPayload(Context.StateTree));
 		if (FailureData->HasTypedField<EJson::Object>(TEXT("compile")))
 		{
 			FailureData->GetObjectField(TEXT("compile"))->SetObjectField(TEXT("fingerprint"), RestoredFingerprint);
@@ -688,8 +692,28 @@ FCortexCommandResult FCortexSTNodePropertyOps::SetNodeProperties(const TSharedPt
 	TArray<TUniquePtr<FCortexSTNodePropStaged>> Staged;
 	Staged.Reserve(Paths.Num());
 	TArray<FCortexSTNodePropFailure> Failures;
+	TArray<FString> StagedPaths;
 	for (const FString& Path : Paths)
 	{
+		// A container and its nested leaf cannot both be staged: applying both makes the second
+		// value overwrite the first, so the readback could never match both requested values.
+		FString Overlap;
+		for (const FString& Other : StagedPaths)
+		{
+			if (Path.StartsWith(Other + TEXT("."), ESearchCase::IgnoreCase)
+				|| Other.StartsWith(Path + TEXT("."), ESearchCase::IgnoreCase))
+			{
+				Overlap = Other;
+				break;
+			}
+		}
+		if (!Overlap.IsEmpty())
+		{
+			Failures.Add({ Path, CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("property '%s' overlaps '%s'; request only one of them"), *Path, *Overlap),
+				FString(), FString(), FString() });
+			continue;
+		}
 		const TSharedPtr<FJsonValue> Value = Properties->TryGetField(Path);
 		TArray<FProperty*> Chain;
 		FProperty* Property = nullptr;
@@ -736,6 +760,7 @@ FCortexCommandResult FCortexSTNodePropertyOps::SetNodeProperties(const TSharedPt
 		Entry->NewText = NodePropExportText(Entry->Property, Entry->NewValue, InstanceObject);
 		Entry->bChanged = Entry->OldText != Entry->NewText;
 		Staged.Add(MoveTemp(Entry));
+		StagedPaths.Add(Path);
 	}
 
 	if (Failures.Num() > 0)
@@ -770,6 +795,15 @@ FCortexCommandResult FCortexSTNodePropertyOps::SetNodeProperties(const TSharedPt
 		AppendNodePropRows(Staged, Data);
 		Data->SetBoolField(TEXT("package_dirty"), Context.StateTree->GetOutermost()->IsDirty());
 		UE_LOG(LogCortexStateTree, Log, TEXT("Dry-ran StateTree node properties %s"), *Node.GetName().ToString());
+		return FCortexCommandRouter::Success(Data);
+	}
+	if (ChangedCount == 0 && !bCompile && !bSave)
+	{
+		TSharedPtr<FJsonObject> Data = MakeNodePropBaseData(Context, Location, InstanceKind, InstanceTypeName, false, 0);
+		Data->SetBoolField(TEXT("applied"), false);
+		AppendNodePropRows(Staged, Data);
+		Data->SetBoolField(TEXT("package_dirty"), Context.StateTree->GetOutermost()->IsDirty());
+		UE_LOG(LogCortexStateTree, Log, TEXT("StateTree node properties already match %s"), *Node.GetName().ToString());
 		return FCortexCommandRouter::Success(Data);
 	}
 

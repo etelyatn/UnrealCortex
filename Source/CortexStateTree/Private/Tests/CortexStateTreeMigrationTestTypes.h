@@ -454,6 +454,10 @@ struct FCortexSTTestHookTaskInstanceData
 
 	UPROPERTY(EditAnywhere, Category = "Parameter")
 	int32 Watched = 0;
+
+	/** JsonToProperty has no uint32 branch; the command must refuse it, not fail import late. */
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	uint32 UnsignedValue = 0;
 };
 
 /** Records the engine's node instance-edit reaction, so the command can prove it mirrors a Details-panel edit. */

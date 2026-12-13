@@ -527,7 +527,124 @@ bool FCortexStateTreeNodePropertiesTest::RunTest(const FString& Parameters)
 		Fixture.TaskBlueprint = nullptr;
 	}
 
-	// ── (h) The engine's node reaction hook runs for the apply and again for a restore ──
+	// ── (h) Refusals for the addressing and aggregate cases ──
+	{
+		FMigrationFixture Fixture;
+		if (!Fixture.Build(*this, /*bCompile=*/true))
+		{
+			return false;
+		}
+		const int32 UndoBefore = NodePropUndoLength();
+
+		{
+			TSharedPtr<FJsonObject> Params = NodePropParams(Fixture, Fixture.BpTaskId);
+			Params->SetObjectField(TEXT("properties"), MakeShared<FJsonObject>());
+			const FCortexCommandResult Result = Fixture.Run(TEXT("set_node_properties"), Params);
+			TestFalse(TEXT("an empty properties object refuses"), Result.bSuccess);
+			TestEqual(TEXT("an empty properties object code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
+		}
+		{
+			const FGuid Unknown = FGuid::NewGuid();
+			TSharedPtr<FJsonObject> Params = NodePropParams(Fixture, Unknown);
+			NodePropProps(Params)->SetNumberField(TEXT("Count"), 1);
+			const FCortexCommandResult Result = Fixture.Run(TEXT("set_node_properties"), Params);
+			TestFalse(TEXT("an unknown node refuses"), Result.bSuccess);
+			TestEqual(TEXT("an unknown node code"), Result.ErrorCode, CortexErrorCodes::NodeNotFound);
+		}
+		{
+			FStateTreeEditorNode& EmptyNode = Fixture.StateA()->Tasks.AddDefaulted_GetRef();
+			EmptyNode.ID = FGuid::NewGuid();
+			TSharedPtr<FJsonObject> Params = NodePropParams(Fixture, EmptyNode.ID);
+			NodePropProps(Params)->SetNumberField(TEXT("Count"), 1);
+			const FCortexCommandResult Result = Fixture.Run(TEXT("set_node_properties"), Params);
+			TestFalse(TEXT("a node without instance data refuses"), Result.bSuccess);
+			TestEqual(TEXT("a node without instance data code"), Result.ErrorCode, CortexErrorCodes::InvalidOperation);
+			Fixture.StateA()->Tasks.Pop();
+		}
+		{
+			TSharedPtr<FJsonObject> Params = NodePropParams(Fixture, Fixture.BpTaskId);
+			NodePropProps(Params)->SetStringField(TEXT("Count"), TEXT("not a number"));
+			NodePropProps(Params)->SetNumberField(TEXT("Nope"), 1);
+			const FCortexCommandResult Result = Fixture.Run(TEXT("set_node_properties"), Params);
+			TestFalse(TEXT("a multi-failure patch refuses"), Result.bSuccess);
+			TestEqual(TEXT("the alphabetically first failure code is used"), Result.ErrorCode,
+				CortexErrorCodes::InvalidPropertyValue);
+			const TArray<TSharedPtr<FJsonValue>>* Failures = nullptr;
+			TestTrue(TEXT("every failure is listed"),
+				Result.ErrorDetails.IsValid() && Result.ErrorDetails->TryGetArrayField(TEXT("failures"), Failures)
+				&& Failures != nullptr);
+			TestEqual(TEXT("both failures are listed"), Failures != nullptr ? Failures->Num() : 0, 2);
+			if (Failures != nullptr && Failures->Num() == 2)
+			{
+				TestEqual(TEXT("the first failure is the alphabetically first path"),
+					(*Failures)[0]->AsObject()->GetStringField(TEXT("property_path")), FString(TEXT("Count")));
+			}
+			TestEqual(TEXT("the parallel value is not written"), NodePropInt(*Fixture.NodePtr(Fixture.BpTaskId), TEXT("Count")), 0);
+		}
+		{
+			FStateTreeEditorNode* NativeNode = Fixture.NodePtr(Fixture.NativeAId);
+			TSharedPtr<FJsonObject> Params = NodePropParams(Fixture, Fixture.NativeAId);
+			TSharedPtr<FJsonObject> Offset = MakeShared<FJsonObject>();
+			Offset->SetNumberField(TEXT("X"), 1.0);
+			Offset->SetNumberField(TEXT("Y"), 2.0);
+			Offset->SetNumberField(TEXT("Z"), 3.0);
+			NodePropProps(Params)->SetObjectField(TEXT("Offset"), Offset);
+			NodePropProps(Params)->SetNumberField(TEXT("Offset.X"), 5.0);
+			const FCortexCommandResult Result = Fixture.Run(TEXT("set_node_properties"), Params);
+			TestFalse(TEXT("overlapping paths refuse"), Result.bSuccess);
+			TestEqual(TEXT("overlapping paths code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
+			TestEqual(TEXT("an overlapping patch writes nothing"),
+				NativeNode->Instance.GetMutable<FCortexSTTestNativeTaskInstanceData>().Offset.Y, 0.0);
+		}
+		{
+			FStateTreeEditorNode& HookNode = Fixture.StateA()->AddTask<FCortexSTTestHookTask>();
+			HookNode.SetNodeName(TEXT("Hook"));
+			TSharedPtr<FJsonObject> Params = NodePropParams(Fixture, HookNode.ID);
+			NodePropProps(Params)->SetNumberField(TEXT("UnsignedValue"), 1);
+			const FCortexCommandResult Result = Fixture.Run(TEXT("set_node_properties"), Params);
+			TestFalse(TEXT("a numeric type the importer cannot write refuses"), Result.bSuccess);
+			TestEqual(TEXT("an unsupported numeric type code"), Result.ErrorCode, CortexErrorCodes::UnsupportedType);
+			Fixture.StateA()->Tasks.Pop();
+		}
+		TestEqual(TEXT("no addressing refusal adds an undo entry"), NodePropUndoLength(), UndoBefore);
+	}
+
+	// ── (i) Repeating an applied patch is a no-op, not a new transaction ──
+	{
+		FMigrationFixture Fixture;
+		if (!Fixture.Build(*this, /*bCompile=*/true))
+		{
+			return false;
+		}
+		FStateTreeEditorNode* BpNode = Fixture.NodePtr(Fixture.BpTaskId);
+		TSharedPtr<FJsonObject> Params = NodePropParams(Fixture, Fixture.BpTaskId);
+		NodePropProps(Params)->SetStringField(TEXT("Label"), TEXT("Same"));
+		if (!TestTrue(TEXT("the first patch applies"), Fixture.Run(TEXT("set_node_properties"), Params).bSuccess))
+		{
+			return false;
+		}
+		UPackage* Package = Fixture.Context.StateTree->GetOutermost();
+		Package->SetDirtyFlag(false);
+		const int32 UndoBefore = NodePropUndoLength();
+		const TSharedPtr<FJsonObject> FingerprintBefore = CortexST::MakeFingerprint(Fixture.Context.StateTree);
+
+		TSharedPtr<FJsonObject> Repeat = NodePropParams(Fixture, Fixture.BpTaskId);
+		NodePropProps(Repeat)->SetStringField(TEXT("Label"), TEXT("Same"));
+		const FCortexCommandResult Result = Fixture.Run(TEXT("set_node_properties"), Repeat);
+		if (!TestTrue(TEXT("a repeated patch succeeds"), Result.bSuccess) || !TestTrue(TEXT("the repeat has data"), Result.Data.IsValid()))
+		{
+			return false;
+		}
+		TestFalse(TEXT("a repeat reports no application"), Result.Data->GetBoolField(TEXT("applied")));
+		TestEqual(TEXT("a repeat changes nothing"), static_cast<int32>(Result.Data->GetNumberField(TEXT("changed_count"))), 0);
+		TestEqual(TEXT("a repeat adds no undo entry"), NodePropUndoLength(), UndoBefore);
+		TestFalse(TEXT("a repeat does not dirty the package"), Package->IsDirty());
+		TestFalse(TEXT("a repeat does not move the fingerprint"),
+			NodePropFingerprintDiffers(FingerprintBefore, CortexST::MakeFingerprint(Fixture.Context.StateTree)));
+		TestEqual(TEXT("a repeat keeps the value"), NodePropString(*BpNode, TEXT("Label")), FString(TEXT("Same")));
+	}
+
+	// ── (j) The engine's node reaction hook runs for the apply and again for a restore ──
 	{
 		FMigrationFixture Fixture;
 		if (!Fixture.Build(*this, /*bCompile=*/true))
@@ -617,6 +734,8 @@ bool FCortexStateTreeNodePropertiesTest::RunTest(const FString& Parameters)
 					Result.ErrorDetails->GetStringField(TEXT("rollback_status")), FString(TEXT("restored")));
 				TestEqual(TEXT("a value-only failure needs no recovery compile"),
 					Result.ErrorDetails->GetStringField(TEXT("recovery_compile")), FString(TEXT("not_needed")));
+				TestTrue(TEXT("a restore refreshes the validation payload"),
+					Result.ErrorDetails->HasTypedField<EJson::Object>(TEXT("validation")));
 			}
 			TestEqual(TEXT("a readback failure restores Label"), NodePropString(*BpNode, TEXT("Label")), FString());
 		}
