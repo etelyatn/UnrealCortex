@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "CortexCommandRouter.h"
+#include "CortexEditorUtils.h"
 #include "CortexPropertyUtils.h"
 #include "WidgetBlueprint.h"
 #include "Animation/WidgetAnimation.h"
@@ -15,8 +16,14 @@ namespace CortexUMGUtils
     inline UWidgetBlueprint* LoadWidgetBlueprint(
         const FString& AssetPath, FCortexCommandResult& OutError)
     {
-        FString PkgName = FPackageName::ObjectPathToPackageName(AssetPath);
-        if (!FindPackage(nullptr, *PkgName) && !FPackageName::DoesPackageExist(PkgName))
+        // Package path, Widget Blueprint object path and generated class path are accepted.
+        UObject* LoadedAsset = nullptr;
+        FString ResolvedPath;
+        const FCortexEditorUtils::EAssetPathStatus Status =
+            FCortexEditorUtils::FindAssetObject(AssetPath, UWidgetBlueprint::StaticClass(), LoadedAsset, ResolvedPath);
+        if (Status == FCortexEditorUtils::EAssetPathStatus::Empty
+            || Status == FCortexEditorUtils::EAssetPathStatus::InvalidPackage
+            || Status == FCortexEditorUtils::EAssetPathStatus::PackageNotFound)
         {
             OutError = FCortexCommandRouter::Error(
                 CortexErrorCodes::BlueprintNotFound,
@@ -24,8 +31,7 @@ namespace CortexUMGUtils
             return nullptr;
         }
 
-        UObject* Obj = StaticLoadObject(UWidgetBlueprint::StaticClass(), nullptr, *AssetPath);
-        UWidgetBlueprint* WBP = Cast<UWidgetBlueprint>(Obj);
+        UWidgetBlueprint* WBP = Cast<UWidgetBlueprint>(LoadedAsset);
         if (!WBP)
         {
             OutError = FCortexCommandRouter::Error(

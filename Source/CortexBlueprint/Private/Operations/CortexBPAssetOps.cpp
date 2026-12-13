@@ -60,13 +60,6 @@ FString NormalizeBlueprintDirectoryPath(const FString& DirectoryPath)
 	return FCortexEditorUtils::NormalizeMountedContentPath(DirectoryPath);
 }
 
-bool IsGeneratedClassPath(const FString& AssetPath)
-{
-	const FString ObjectPath = FPackageName::ExportTextPathToObjectPath(AssetPath);
-	const FString ObjectName = FPackageName::ObjectPathToObjectName(ObjectPath);
-	return ObjectPath.Contains(TEXT(".")) && ObjectName.EndsWith(TEXT("_C"));
-}
-
 bool TryResolveLevelBlueprintMapPackagePath(const FString& AssetPath, FString& OutMapPackagePath)
 {
 	static const FString LevelBPPrefix = TEXT("__level_bp__:");
@@ -327,67 +320,29 @@ UBlueprint* FCortexBPAssetOps::LoadBlueprint(const FString& AssetPath, FString& 
 		return LSB;
 	}
 
-	if (CortexBPAssetOpsPrivate::IsGeneratedClassPath(AssetPath))
+	// Package path, Blueprint object path and generated class path of the same asset are accepted.
+	UObject* LoadedAsset = nullptr;
+	FString ResolvedPath;
+	const FCortexEditorUtils::EAssetPathStatus Status =
+		FCortexEditorUtils::FindAssetObject(AssetPath, UBlueprint::StaticClass(), LoadedAsset, ResolvedPath);
+	if (Status == FCortexEditorUtils::EAssetPathStatus::WrongClass)
 	{
-		OutError = FString::Printf(TEXT("Generated Blueprint class paths are not Blueprint asset paths: %s"), *AssetPath);
+		OutError = FString::Printf(TEXT("Asset at path %s is not a Blueprint"), *AssetPath);
+		return nullptr;
+	}
+	if (Status != FCortexEditorUtils::EAssetPathStatus::Found)
+	{
+		OutError = FString::Printf(
+			TEXT("Blueprint not found at path: %s (accepted: package path, Blueprint object path, or generated class path)"),
+			*AssetPath);
 		return nullptr;
 	}
 
-	const FString NormalizedPath = CortexBPAssetOpsPrivate::NormalizeBlueprintContentPath(AssetPath);
-	if (NormalizedPath.IsEmpty())
-	{
-		OutError = TEXT("Blueprint asset path is empty");
-		return nullptr;
-	}
-
-	// Check if the asset is already in memory at the original path (e.g. transient BPs in tests)
-	// before disk lookup, while preserving explicit mounted roots.
-	if (NormalizedPath.StartsWith(TEXT("/")))
-	{
-		const FString OrigPkgName = FPackageName::ObjectPathToPackageName(NormalizedPath);
-		if (FindPackage(nullptr, *OrigPkgName))
-		{
-			UBlueprint* InMemoryBP = FindObject<UBlueprint>(nullptr, *NormalizedPath);
-			if (InMemoryBP)
-			{
-				return InMemoryBP;
-			}
-		}
-	}
-
-	// Check if package exists before LoadObject to avoid SkipPackage warnings
-	const FString PkgName = FPackageName::ObjectPathToPackageName(NormalizedPath);
-	if (!CortexBPAssetOpsPrivate::DoesBlueprintPackageExist(PkgName))
-	{
-		OutError = FString::Printf(TEXT("Blueprint not found at path: %s"), *NormalizedPath);
-		return nullptr;
-	}
-
-	UObject* LoadedAsset = LoadObject<UBlueprint>(nullptr, *NormalizedPath);
-	if (!LoadedAsset)
-	{
-		OutError = FString::Printf(TEXT("Blueprint not found at path: %s"), *NormalizedPath);
-		return nullptr;
-	}
-
-	UBlueprint* BP = Cast<UBlueprint>(LoadedAsset);
-	if (!BP)
-	{
-		OutError = FString::Printf(TEXT("Asset at path %s is not a Blueprint"), *NormalizedPath);
-		return nullptr;
-	}
-
-	return BP;
+	return Cast<UBlueprint>(LoadedAsset);
 }
 
 bool FCortexBPAssetOps::ValidateWritableBlueprintAssetPath(const FString& AssetPath, FString& OutError)
 {
-	if (CortexBPAssetOpsPrivate::IsGeneratedClassPath(AssetPath))
-	{
-		OutError = FString::Printf(TEXT("Generated Blueprint class paths are not Blueprint asset paths: %s"), *AssetPath);
-		return false;
-	}
-
 	const FString PackagePath = FPackageName::ObjectPathToPackageName(
 		CortexBPAssetOpsPrivate::NormalizeBlueprintContentPath(AssetPath));
 	return CortexBPAssetOpsPrivate::ValidateWritableBlueprintPath(PackagePath, OutError);

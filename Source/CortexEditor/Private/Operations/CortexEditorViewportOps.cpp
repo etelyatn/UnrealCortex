@@ -1,6 +1,7 @@
 #include "Operations/CortexEditorViewportOps.h"
 #include "Operations/CortexEditorCursorOps.h"
 #include "CortexEditorModule.h"
+#include "CortexEditorUtils.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -1117,21 +1118,18 @@ FCortexCommandResult FCortexEditorViewportOps::FocusNode(const TSharedPtr<FJsonO
 			TEXT("Missing required params: asset_path and node_id"));
 	}
 
-	const FString PkgName = FPackageName::ObjectPathToPackageName(AssetPath);
-	if (!FindPackage(nullptr, *PkgName) && !FPackageName::DoesPackageExist(PkgName))
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::BlueprintNotFound,
-			FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
-	}
-
-	UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *AssetPath);
-	if (Blueprint == nullptr)
+	// Package path, Blueprint object path and generated class path of the same asset are accepted.
+	UObject* LoadedAsset = nullptr;
+	FString ResolvedPath;
+	const FCortexEditorUtils::EAssetPathStatus Status =
+		FCortexEditorUtils::FindAssetObject(AssetPath, UBlueprint::StaticClass(), LoadedAsset, ResolvedPath);
+	if (Status != FCortexEditorUtils::EAssetPathStatus::Found)
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::BlueprintNotFound,
 			FString::Printf(TEXT("Could not load Blueprint: %s"), *AssetPath));
 	}
+	UBlueprint* Blueprint = Cast<UBlueprint>(LoadedAsset);
 
 	UEdGraph* TargetGraph = nullptr;
 	UEdGraphNode* TargetNode = nullptr;

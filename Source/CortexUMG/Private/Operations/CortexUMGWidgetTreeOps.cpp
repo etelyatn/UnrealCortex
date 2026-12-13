@@ -186,13 +186,30 @@ UClass* FCortexUMGWidgetTreeOps::ResolveWidgetClass(const FString& ClassName)
         }
     }
 
-    // Tier 3: Widget Blueprint asset path resolution.
+    // Tier 3: Widget Blueprint asset path resolution (package path, object path or generated class path).
     if (ClassName.StartsWith(TEXT("/")) || ClassName.Contains(TEXT(".")))
     {
-        const FString PkgName = FPackageName::ObjectPathToPackageName(ClassName);
+        FString ObjectPath = ClassName;
+        if (!ObjectPath.Contains(TEXT(".")))
+        {
+            ObjectPath += TEXT(".") + FPackageName::GetShortName(ObjectPath);
+        }
+        const FString PkgName = FPackageName::ObjectPathToPackageName(ObjectPath);
         if (FindPackage(nullptr, *PkgName) || FPackageName::DoesPackageExist(PkgName))
         {
-            UObject* Obj = StaticLoadObject(UWidgetBlueprint::StaticClass(), nullptr, *ClassName);
+            UObject* Obj = FindObject<UObject>(nullptr, *ObjectPath);
+            if (Obj == nullptr)
+            {
+                // LOAD_NoWarn: a wrong object name or class path must not log a Failed to find object warning.
+                Obj = LoadObject<UObject>(nullptr, *ObjectPath, nullptr, LOAD_NoWarn);
+            }
+            if (UClass* WidgetClass = Cast<UClass>(Obj))
+            {
+                return WidgetClass->IsChildOf(UWidget::StaticClass())
+                    && !WidgetClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)
+                    ? WidgetClass
+                    : nullptr;
+            }
             UWidgetBlueprint* WBP = Cast<UWidgetBlueprint>(Obj);
             if (WBP && WBP->GeneratedClass && WBP->GeneratedClass->IsChildOf(UUserWidget::StaticClass()))
             {

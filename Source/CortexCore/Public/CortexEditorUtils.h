@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+class UClass;
 class UObject;
 
 /** Shared editor utility functions for the UnrealCortex plugin.
@@ -10,6 +11,34 @@ class UObject;
 class CORTEXCORE_API FCortexEditorUtils
 {
 public:
+	/** How a caller-supplied asset path resolved to an asset object. */
+	enum class EAssetPathStatus : uint8
+	{
+		Found,
+		Empty,
+		InvalidPackage,
+		PackageNotFound,
+		ObjectNotFound,
+		WrongClass,
+	};
+
+	/** Resolve an asset path that may be a package path, an asset object path or the generated class
+	 *  path of that asset (trailing _C). A trailing _C is the generated-class convention only when no
+	 *  asset object of that exact name exists, so an asset whose own name ends in _C keeps priority.
+	 *  Returns the normalized path unchanged when it names a package, an object path or a missing
+	 *  package, so the caller's own not-found error still applies. */
+	static FString ResolveAssetObjectPath(const FString& InPath);
+
+	/** Find the top-level asset object of AssetClass named by a package path, asset object path or
+	 *  generated class path. Loads the package only when it exists, follows a redirector, and never
+	 *  emits a load warning for a missing object or a wrong class. On Found, OutObject and
+	 *  OutResolvedObjectPath receive the asset and its object path. */
+	static EAssetPathStatus FindAssetObject(
+		const FString& InPath,
+		UClass* AssetClass,
+		UObject*& OutObject,
+		FString& OutResolvedObjectPath);
+
 	/** Notify the editor that an asset was modified via MCP.
 	 *  Broadcasts asset update events so the Content Browser and open editors refresh. */
 	static void NotifyAssetModified(UObject* Asset);

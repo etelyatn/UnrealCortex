@@ -8,7 +8,10 @@
 #include "Misc/TextBuffer.h"
 #include "Modules/ModuleManager.h"
 #include "ObjectTools.h"
+#include "UObject/Class.h"
+#include "UObject/ObjectRedirector.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace
 {
@@ -192,6 +195,125 @@ FString FCortexEditorUtils::NormalizeMountedContentPath(const FString& InPath)
 	}
 
 	return TrimTrailingSlashExceptRoot(Path);
+}
+
+FString FCortexEditorUtils::ResolveAssetObjectPath(const FString& InPath)
+{
+	const FString Path = NormalizeMountedContentPath(InPath);
+	const int32 LastSlash = Path.Find(TEXT("/"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	if (Path.IsEmpty() || LastSlash == INDEX_NONE)
+	{
+		return Path;
+	}
+
+	const FString ObjectSegment = Path.Mid(LastSlash + 1);
+	if (!ObjectSegment.Contains(TEXT(".")) || !ObjectSegment.EndsWith(TEXT("_C"), ESearchCase::CaseSensitive))
+	{
+		return Path;
+	}
+
+	// The trailing _C is the generated-class convention only when the literal object is not a real
+	// asset: try the literal name first so an asset whose own name ends in _C still resolves.
+	const FString PackagePath = FPackageName::ObjectPathToPackageName(Path);
+	UPackage* Package = FindPackage(nullptr, *PackagePath);
+	if (Package == nullptr && FPackageName::DoesPackageExist(PackagePath))
+	{
+		Package = LoadPackage(nullptr, *PackagePath, LOAD_None);
+	}
+	if (Package != nullptr)
+	{
+		const UObject* LiteralObject = FindObject<UObject>(Package, *FPackageName::ObjectPathToObjectName(Path));
+		if (LiteralObject == nullptr || LiteralObject->IsA<UClass>())
+		{
+			return Path.LeftChop(2);
+		}
+		// A consolidated/moved class leaves a redirector named <Asset>_C whose destination is the
+		// class; strip to the owning asset instead of treating the redirector as a real asset.
+		if (const UObjectRedirector* Redirector = Cast<UObjectRedirector>(LiteralObject))
+		{
+			if (Redirector->DestinationObject != nullptr && Redirector->DestinationObject->IsA<UClass>())
+			{
+				return Path.LeftChop(2);
+			}
+		}
+	}
+
+	return Path;
+}
+
+FCortexEditorUtils::EAssetPathStatus FCortexEditorUtils::FindAssetObject(
+	const FString& InPath,
+	UClass* AssetClass,
+	UObject*& OutObject,
+	FString& OutResolvedObjectPath)
+{
+	OutObject = nullptr;
+	OutResolvedObjectPath.Reset();
+
+	if (AssetClass == nullptr)
+	{
+		return EAssetPathStatus::InvalidPackage;
+	}
+
+	const FString ObjectPath = ResolveAssetObjectPath(InPath);
+	if (ObjectPath.IsEmpty())
+	{
+		return EAssetPathStatus::Empty;
+	}
+
+	const FString PackagePath = FPackageName::ObjectPathToPackageName(ObjectPath);
+	if (PackagePath.IsEmpty())
+	{
+		return EAssetPathStatus::InvalidPackage;
+	}
+
+	UPackage* Package = FindPackage(nullptr, *PackagePath);
+	if (Package == nullptr)
+	{
+		if (!FPackageName::DoesPackageExist(PackagePath))
+		{
+			return EAssetPathStatus::PackageNotFound;
+		}
+		Package = LoadPackage(nullptr, *PackagePath, LOAD_None);
+		if (Package == nullptr)
+		{
+			return EAssetPathStatus::PackageNotFound;
+		}
+	}
+
+	const int32 LastSlash = ObjectPath.Find(TEXT("/"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	const bool bHasObjectName = LastSlash != INDEX_NONE && ObjectPath.Mid(LastSlash + 1).Contains(TEXT("."));
+	const FString ObjectName = bHasObjectName
+		? FPackageName::ObjectPathToObjectName(ObjectPath)
+		: FPackageName::GetShortName(PackagePath);
+
+	UObject* Exact = FindObject<UObject>(Package, *ObjectName);
+	if (Exact == nullptr)
+	{
+		return EAssetPathStatus::ObjectNotFound;
+	}
+
+	if (Exact->IsA(AssetClass))
+	{
+		OutObject = Exact;
+		OutResolvedObjectPath = ObjectPath;
+		return EAssetPathStatus::Found;
+	}
+
+	if (Exact->IsA<UObjectRedirector>())
+	{
+		// The literal object exists, so the load cannot warn; StaticLoadObject follows the redirector
+		// only when its destination is an AssetClass.
+		UObject* Redirected = StaticLoadObject(AssetClass, nullptr, *ObjectPath, FStringView(), LOAD_NoWarn);
+		if (Redirected != nullptr)
+		{
+			OutObject = Redirected;
+			OutResolvedObjectPath = ObjectPath;
+			return EAssetPathStatus::Found;
+		}
+	}
+
+	return EAssetPathStatus::WrongClass;
 }
 
 bool FCortexEditorUtils::IsWritableMountedContentPath(const FString& InPath, FString& OutError)
