@@ -1636,3 +1636,20 @@ def test_offline_discovery_exposes_issue330_commands():
     for name in ("get_live_widgets", "snapshot_live_widgets"):
         param_names = {p["name"] for p in umg_cmds[name]["params"]}
         assert {"wait_for_transitions", "transition_timeout"}.issubset(param_names)
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_timeout"),
+    [
+        ({}, 90.0),
+        ({"wait": True}, 90.0),
+        ({"wait": False}, None),
+        ({"timeout_seconds": 300}, 330.0),
+        ({"timeout_seconds": 600}, 630.0),
+        ({"timeout_seconds": "300"}, 90.0),
+    ],
+)
+def test_niagara_compile_receive_window_covers_the_deferred_wait(params, expected_timeout):
+    from cortex_mcp.tools.routers import _dispatch_timeout
+
+    assert _dispatch_timeout("niagara.compile", params) == expected_timeout

@@ -67,6 +67,7 @@ _WAIT_READY_DEFAULT_SECONDS = 120.0
 _SAMPLE_RUNTIME_POSE_DEFAULT_SECONDS = 60.0
 _CAPTURE_STATS_DEFAULT_SECONDS = 30.0
 _WAIT_FOR_TRANSITIONS_DEFAULT_SECONDS = 5.0
+_NIAGARA_COMPILE_DEFAULT_SECONDS = 60.0
 _DEFERRED_TIMEOUT_MARGIN = 30.0
 _LIVE_CODING_COMPILE_WINDOW = 1830.0
 _LONG_SYNCHRONOUS_WINDOW = 1800.0
@@ -113,6 +114,13 @@ def _dispatch_timeout(qualified: str, params: dict) -> float | None:
     if qualified == "editor.capture_stats":
         return (
             _requested_seconds(params.get("timeout_seconds"), _CAPTURE_STATS_DEFAULT_SECONDS)
+            + _DEFERRED_TIMEOUT_MARGIN
+        )
+    if qualified == "niagara.compile" and params.get("wait") is not False:
+        # niagara.compile is deferred: the editor answers after the engine compile or its own
+        # `timeout_seconds` budget (default 60, max 600), so the socket cannot use the 60 s default.
+        return (
+            _requested_seconds(params.get("timeout_seconds"), _NIAGARA_COMPILE_DEFAULT_SECONDS)
             + _DEFERRED_TIMEOUT_MARGIN
         )
     if qualified in {"umg.get_live_widgets", "umg.snapshot_live_widgets"} and params.get("wait_for_transitions") is True:
