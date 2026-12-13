@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "Misc/AssertionMacros.h"
 
 #include "CortexAdoptTestHelpers.h"
 #include "CortexBPAdoptTestTypes.h"
@@ -43,6 +44,15 @@ namespace
 		Test.TestEqual(TEXT("error_count value"), static_cast<int32>(Errors), Outcome.ErrorCount);
 		Test.TestEqual(TEXT("warning_count value"), static_cast<int32>(Warnings), Outcome.WarningCount);
 		Test.TestTrue(TEXT("diagnostics"), Payload->TryGetArrayField(TEXT("diagnostics"), Diagnostics));
+
+		double EnsureCount = -1;
+		const TArray<TSharedPtr<FJsonValue>>* Ensures = nullptr;
+		Test.TestTrue(TEXT("ensure_count"), Payload->TryGetNumberField(TEXT("ensure_count"), EnsureCount));
+		Test.TestTrue(TEXT("ensures"), Payload->TryGetArrayField(TEXT("ensures"), Ensures));
+		if (Ensures != nullptr)
+		{
+			Test.TestEqual(TEXT("ensure_count matches ensures"), static_cast<int32>(EnsureCount), Ensures->Num());
+		}
 		return true;
 	}
 
@@ -80,12 +90,15 @@ bool FCortexBPCompileSupportTest::RunTest(const FString& Parameters)
 	UBlueprint* Clean = MakeBlueprint(TEXT("BP_CompileSupportClean"), AActor::StaticClass());
 	if (TestNotNull(TEXT("Clean Blueprint"), Clean))
 	{
+		const bool bEnsureHandlerBeforeCompile = static_cast<bool>(GetEnsureHandler());
 		FCortexBPCompileOutcome Outcome;
 		FCortexBPCompileSupport::Compile(Clean, EBlueprintCompileOptions::None, Outcome);
 		TestEqual(TEXT("Clean status"), Outcome.Status, FString(TEXT("success")));
 		TestEqual(TEXT("Clean errors"), Outcome.ErrorCount, 0);
 		TestEqual(TEXT("Clean warnings"), Outcome.WarningCount, 0);
 		TestFalse(TEXT("Clean has no errors"), Outcome.HasErrors());
+		TestEqual(TEXT("Clean compile restores the ensure handler"),
+			static_cast<bool>(GetEnsureHandler()), bEnsureHandlerBeforeCompile);
 		PayloadMatches(*this, TEXT("clean"), Outcome.ToPayload(Clean->GetPathName()), Outcome, Clean->GetPathName());
 
 		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
@@ -96,6 +109,67 @@ bool FCortexBPCompileSupportTest::RunTest(const FString& Parameters)
 		{
 			PayloadMatches(*this, TEXT("clean command"), Command.Data, Outcome, Clean->GetPathName());
 		}
+	}
+
+	// Synchronous ensures during the compiler are reported separately from compiler counts.
+	if (TestNotNull(TEXT("Ensure capture Blueprint"), Clean))
+	{
+		int32 PriorHandlerCalls = 0;
+		TFunction<bool(const FEnsureHandlerArgs&)> PriorHandler = SetEnsureHandler(
+			[&PriorHandlerCalls](const FEnsureHandlerArgs&) { ++PriorHandlerCalls; return true; });
+
+		FCortexBPCompileSupport::SetCompileObserverForTest([](UBlueprint*, EBlueprintCompileOptions)
+		{
+			ensureAlwaysMsgf(false, TEXT("Cortex compile ensure capture marker"));
+		});
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), Clean->GetPathName());
+		const FCortexCommandResult Command = FCortexBPAssetOps::Compile(Params);
+		FCortexBPCompileSupport::ClearCompileObserverForTest();
+
+		TestTrue(TEXT("ensure capture command succeeds"), Command.bSuccess);
+		TestEqual(TEXT("compile chained the existing ensure handler"), PriorHandlerCalls, 1);
+		if (TestTrue(TEXT("ensure capture data"), Command.Data.IsValid()))
+		{
+			double Errors = -1;
+			double Warnings = -1;
+			double EnsureCount = -1;
+			const TArray<TSharedPtr<FJsonValue>>* Diagnostics = nullptr;
+			const TArray<TSharedPtr<FJsonValue>>* Ensures = nullptr;
+			TestTrue(TEXT("ensure capture error_count"),
+				Command.Data->TryGetNumberField(TEXT("error_count"), Errors));
+			TestEqual(TEXT("ensure capture keeps errors separate"), static_cast<int32>(Errors), 0);
+			TestTrue(TEXT("ensure capture warning_count"),
+				Command.Data->TryGetNumberField(TEXT("warning_count"), Warnings));
+			TestEqual(TEXT("ensure capture keeps warnings separate"), static_cast<int32>(Warnings), 0);
+			TestTrue(TEXT("ensure capture diagnostics"),
+				Command.Data->TryGetArrayField(TEXT("diagnostics"), Diagnostics));
+			TestEqual(TEXT("ensure capture keeps diagnostics empty"),
+				Diagnostics ? Diagnostics->Num() : -1, 0);
+			TestTrue(TEXT("ensure capture ensure_count"),
+				Command.Data->TryGetNumberField(TEXT("ensure_count"), EnsureCount));
+			TestEqual(TEXT("ensure capture counts the ensure"), static_cast<int32>(EnsureCount), 1);
+			TestTrue(TEXT("ensure capture ensures array"),
+				Command.Data->TryGetArrayField(TEXT("ensures"), Ensures));
+			if (Ensures != nullptr && Ensures->Num() == 1)
+			{
+				const TSharedPtr<FJsonObject> Entry = (*Ensures)[0]->AsObject();
+				FString Expression;
+				FString Message;
+				TestTrue(TEXT("ensure expression"),
+					Entry.IsValid() && Entry->TryGetStringField(TEXT("expression"), Expression));
+				TestEqual(TEXT("ensure expression value"), Expression, FString(TEXT("false")));
+				TestTrue(TEXT("ensure message"),
+					Entry.IsValid() && Entry->TryGetStringField(TEXT("message"), Message));
+				TestTrue(TEXT("ensure message contains the marker"),
+					Message.Contains(TEXT("Cortex compile ensure capture marker")));
+			}
+		}
+
+		// The restored handler still controls a later ensure site.
+		ensureAlwaysMsgf(false, TEXT("Cortex compile ensure restore marker"));
+		TestEqual(TEXT("previous ensure handler remains installed"), PriorHandlerCalls, 2);
+		SetEnsureHandler(MoveTemp(PriorHandler));
 	}
 
 	// Error Blueprint: same counts through the command, COMPILE_FAILED with the payload as details.

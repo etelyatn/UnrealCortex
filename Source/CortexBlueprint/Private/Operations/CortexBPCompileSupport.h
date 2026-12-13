@@ -17,10 +17,12 @@ struct FCortexBPCompileOutcome
 	EBlueprintCompileOptions EffectiveOptions = EBlueprintCompileOptions::None;
 	int32 WarningCount = 0;
 	TArray<TSharedPtr<FJsonValue>> Diagnostics;
+	/** Synchronous ensures raised on the compiling thread; {expression, message} each. */
+	TArray<TSharedPtr<FJsonValue>> Ensures;
 
 	bool HasErrors() const { return ErrorCount > 0; }
 
-	/** {asset_path, compile_status, status, error_count, warning_count, diagnostics} */
+	/** {asset_path, compile_status, status, error_count, warning_count, diagnostics, ensure_count, ensures} */
 	TSharedPtr<FJsonObject> ToPayload(const FString& AssetPath) const;
 };
 
