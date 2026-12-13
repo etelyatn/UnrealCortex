@@ -55,6 +55,7 @@ bool FCortexEditorGetEditorStateTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("Project name should not be empty"), ProjectName.IsEmpty());
 
 		TestTrue(TEXT("Should have current_map"), Result.Data->HasField(TEXT("current_map")));
+		TestTrue(TEXT("Should summarize the Blueprint breakpoints"), Result.Data->HasField(TEXT("blueprint_breakpoints")));
 	}
 
 	return true;

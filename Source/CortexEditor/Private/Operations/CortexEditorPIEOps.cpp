@@ -1,5 +1,6 @@
 #include "Operations/CortexEditorPIEOps.h"
 #include "Operations/CortexEditorCursorOps.h"
+#include "Operations/CortexEditorBlueprintDebuggerOps.h"
 #include "CortexEditorPIEState.h"
 #include "CortexEditorModule.h"
 #include "CortexCommandRouter.h"
@@ -123,6 +124,13 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 		return ModeError;
 	}
 
+	bool bDisableBlueprintBreakpoints = false;
+	if (!FCortexEditorBlueprintDebuggerOps::TryReadBoolParam(
+			Params, TEXT("disable_blueprint_breakpoints"), false, bDisableBlueprintBreakpoints, ModeError))
+	{
+		return ModeError;
+	}
+
 	if (GEditor == nullptr)
 	{
 		return FCortexCommandRouter::Error(
@@ -203,6 +211,14 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 	// ID unused: PIE lifecycle completes all general callbacks via broadcast
 	const uint32 CallbackId = PIEState.RegisterPendingCallback(MoveTemp(DeferredCallback));
 	(void)CallbackId;
+
+	// Every refusal is behind us. The persisted breakpoints are the user's, so they are only changed for a
+	// session that really starts; an enabled one would stop the game thread and stall the deferred response.
+	if (bDisableBlueprintBreakpoints)
+	{
+		const TArray<FString> Disabled = FCortexEditorBlueprintDebuggerOps::DisableAllBreakpoints();
+		UE_LOG(LogCortexEditor, Log, TEXT("start_pie disabled %d Blueprint breakpoint(s)"), Disabled.Num());
+	}
 
 	FRequestPlaySessionParams RequestParams;
 	if (LaunchMode == ECortexPIELaunchMode::SelectedViewport)
@@ -331,6 +347,14 @@ FCortexCommandResult FCortexEditorPIEOps::RestartPIE(
 	ECortexPIELaunchMode LaunchMode = ECortexPIELaunchMode::SelectedViewport;
 	FCortexCommandResult ModeError;
 	if (!TryReadLaunchMode(Params, LaunchMode, ModeError))
+	{
+		return ModeError;
+	}
+
+	// Validate the option up front so a bad value is refused before PIE is stopped; StartPIE applies it.
+	bool bDisableBlueprintBreakpoints = false;
+	if (!FCortexEditorBlueprintDebuggerOps::TryReadBoolParam(
+			Params, TEXT("disable_blueprint_breakpoints"), false, bDisableBlueprintBreakpoints, ModeError))
 	{
 		return ModeError;
 	}

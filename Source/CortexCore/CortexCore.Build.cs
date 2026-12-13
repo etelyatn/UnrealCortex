@@ -23,6 +23,10 @@ public class CortexCore : ModuleRules
             "JsonUtilities",
             "GameplayTags",
             "UnrealEd",
+            // The TCP server rebinds its request pass to the Slate pre-tick while the Blueprint
+            // debugger holds the game thread in intra-frame debugging (issue 351).
+            "Slate",
+            "SlateCore",
             // Shared asset registry access is used by asset operations and fingerprinting.
             "AssetRegistry",
             // Test-only: required for CortexSerializerInstancedSubObjectTest.cpp (InputMappingContext, InputModifiers)

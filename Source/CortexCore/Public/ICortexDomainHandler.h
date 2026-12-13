@@ -30,6 +30,12 @@ struct CORTEXCORE_API FCortexCommandInfo
 	TArray<FCortexParamInfo> BatchItemParams;
 	/** Single-target field accepted inside items as an alias of target. */
 	FString BatchTargetAlias;
+	/**
+	 * May run while a Blueprint breakpoint holds the game thread (see FCortexTcpServer). Only for commands
+	 * that report status or drive the debugger itself: the Blueprint VM is suspended mid-frame, and an
+	 * in-flight batch may still be on the stack, so the handler must not touch assets, worlds, PIE or batch state.
+	 */
+	bool bSafeWhilePaused = false;
 
 	FCortexCommandInfo& Param(
 		const FString& ParamName,
@@ -137,6 +143,13 @@ struct CORTEXCORE_API FCortexCommandInfo
 	FCortexCommandInfo& StrictParams()
 	{
 		bStrictParams = true;
+		return *this;
+	}
+
+	/** Opt in to running while the Blueprint debugger holds the game thread; see bSafeWhilePaused. */
+	FCortexCommandInfo& SafeWhilePaused()
+	{
+		bSafeWhilePaused = true;
 		return *this;
 	}
 };

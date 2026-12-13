@@ -1,4 +1,5 @@
 #include "Operations/CortexEditorUtilityOps.h"
+#include "Operations/CortexEditorBlueprintDebuggerOps.h"
 #include "CortexDeferredExec.h"
 #include "CortexEditorPIEState.h"
 #include "CortexEditorLogCapture.h"
@@ -439,6 +440,7 @@ FCortexCommandResult FCortexEditorUtilityOps::GetEditorState(const FCortexEditor
 		}
 	}
 	Data->SetStringField(TEXT("current_map"), CurrentMap);
+	FCortexEditorBlueprintDebuggerOps::WriteBreakpointSummary(Data);
 
 	return FCortexCommandRouter::Success(Data);
 }

@@ -28,6 +28,13 @@ void FCortexCoreModule::StartupModule()
             return CommandRouter->Execute(Command, Params, MoveTemp(DeferredCallback));
         }
     );
+    // Which commands may run while a Blueprint breakpoint holds the game thread comes from each
+    // command's SafeWhilePaused() declaration; the router outlives the server (see ShutdownModule).
+    TcpServer->SetPausedCommandPredicate(
+        [this](const FString& Command)
+        {
+            return CommandRouter.IsValid() && CommandRouter->IsCommandSafeWhilePaused(Command);
+        });
 
     UE_LOG(LogCortex, Log, TEXT("CortexCore TCP server started on port %d"), Settings->Port);
 
@@ -137,6 +144,26 @@ void FCortexCoreModule::SetClientDisconnectCallback(FCortexTcpServer::FClientDis
     else
     {
         UE_LOG(LogCortex, Warning, TEXT("SetClientDisconnectCallback: TcpServer not ready — callback dropped"));
+    }
+}
+
+void FCortexCoreModule::SetBlueprintPauseLocationProvider(FCortexTcpServer::FPauseLocationProvider Provider)
+{
+    if (TcpServer.IsValid())
+    {
+        TcpServer->SetPauseLocationProvider(MoveTemp(Provider));
+    }
+    else
+    {
+        UE_LOG(LogCortex, Warning, TEXT("SetBlueprintPauseLocationProvider: TcpServer not ready — provider dropped"));
+    }
+}
+
+void FCortexCoreModule::ClearBlueprintPauseLocationProvider()
+{
+    if (TcpServer.IsValid())
+    {
+        TcpServer->ClearPauseLocationProvider();
     }
 }
 

@@ -133,6 +133,7 @@ namespace CortexErrorCodes
 	static const FString GameModeNotFound = TEXT("GAME_MODE_NOT_FOUND");
 	static const FString Timeout = TEXT("TIMEOUT");
 	static const FString NotAvailable = TEXT("NOT_AVAILABLE");
+	static const FString BlueprintBreakpointHit = TEXT("BLUEPRINT_BREAKPOINT_HIT");
 	// QA errors
 	static const FString NavigationFailed = TEXT("NAVIGATION_FAILED");
 	static const FString InteractionFailed = TEXT("INTERACTION_FAILED");

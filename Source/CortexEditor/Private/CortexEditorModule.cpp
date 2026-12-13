@@ -1,6 +1,7 @@
 #include "CortexEditorModule.h"
 #include "CortexCoreModule.h"
 #include "CortexEditorCommandHandler.h"
+#include "Operations/CortexEditorBlueprintDebuggerOps.h"
 #include "Operations/CortexEditorCursorOps.h"
 #include "Operations/CortexEditorStatsOps.h"
 
@@ -27,12 +28,23 @@ void FCortexEditorModule::StartupModule()
 		Handler->OnTcpClientDisconnected();
 	});
 
+	// BLUEPRINT_BREAKPOINT_HIT refusals name the Blueprint and node the debugger is stopped at.
+	CoreModule.SetBlueprintPauseLocationProvider([]()
+	{
+		return FCortexEditorBlueprintDebuggerOps::DescribePauseLocation();
+	});
+
 	UE_LOG(LogCortexEditor, Log, TEXT("CortexEditor registered with CortexCore"));
 }
 
 void FCortexEditorModule::ShutdownModule()
 {
 	UE_LOG(LogCortexEditor, Log, TEXT("CortexEditor module shutting down"));
+
+	if (FCortexCoreModule* CoreModule = FModuleManager::GetModulePtr<FCortexCoreModule>(TEXT("CortexCore")))
+	{
+		CoreModule->ClearBlueprintPauseLocationProvider();
+	}
 	FCortexEditorStatsOps::Shutdown();
 	FCortexEditorCursorOps::Shutdown();
 }

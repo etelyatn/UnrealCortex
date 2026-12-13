@@ -321,6 +321,24 @@ bool FCortexCommandRouter::IsRollbackSafeCommand(const FString& Command) const
 	return Info != nullptr && Info->bRollbackSafe;
 }
 
+bool FCortexCommandRouter::IsCommandSafeWhilePaused(const FString& Command) const
+{
+	if (Command == TEXT("ping") || Command == TEXT("get_status") || Command == TEXT("get_capabilities"))
+	{
+		return true;
+	}
+
+	FString Namespace;
+	FString DomainCommand;
+	if (!Command.Split(TEXT("."), &Namespace, &DomainCommand) || Namespace.IsEmpty() || DomainCommand.IsEmpty())
+	{
+		return false;
+	}
+
+	const FCortexCommandInfo* Info = FindCommandInfo(Namespace, DomainCommand);
+	return Info != nullptr && Info->bSafeWhilePaused;
+}
+
 const FCortexCommandInfo* FCortexCommandRouter::FindCommandInfo(const FString& Namespace, const FString& SubCommand) const
 {
 	for (const FCortexRegisteredDomain& Domain : RegisteredDomains)
