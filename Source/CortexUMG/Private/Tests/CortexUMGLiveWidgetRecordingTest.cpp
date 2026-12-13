@@ -434,6 +434,16 @@ bool FCortexUMGRecordLiveWidgetsValidationTest::RunTest(const FString& Parameter
 	Result = Run(BadUntil);
 	TestEqual(TEXT("until needs path and value"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
+	// An until leaf the paths filter drops can never be observed, so the combination is refused, not run silently.
+	TSharedPtr<FJsonObject> UntilOutsidePaths = RecParams(1.0);
+	RecSetPaths(UntilOutsidePaths, TEXT("[0].geometry"));
+	TSharedPtr<FJsonObject> OutsideUntil = MakeShared<FJsonObject>();
+	OutsideUntil->SetStringField(TEXT("path"), RecTitleTextPath);
+	OutsideUntil->SetStringField(TEXT("value"), TEXT("Done"));
+	UntilOutsidePaths->SetObjectField(TEXT("until"), OutsideUntil);
+	Result = Run(UntilOutsidePaths);
+	TestEqual(TEXT("until.path must fall under a paths prefix"), Result.ErrorCode, CortexErrorCodes::InvalidField);
+
 	TSharedPtr<FJsonObject> BadPaths = RecParams(1.0);
 	TArray<TSharedPtr<FJsonValue>> Paths;
 	Paths.Add(MakeShared<FJsonValueNumber>(3));

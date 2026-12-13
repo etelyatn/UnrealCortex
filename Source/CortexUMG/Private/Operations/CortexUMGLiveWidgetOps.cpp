@@ -1400,6 +1400,20 @@ bool ParseRecordOptions(const TSharedPtr<FJsonObject>& Params, FLiveRecordOption
         OutOptions.UntilValue = (*UntilObject)->TryGetField(TEXT("value"));
     }
 
+    if (OutOptions.bHasUntil && !OutOptions.PathPrefixes.IsEmpty())
+    {
+        bool bCovered = false;
+        for (const FString& Prefix : OutOptions.PathPrefixes)
+        {
+            bCovered |= OutOptions.UntilPath.StartsWith(Prefix, ESearchCase::CaseSensitive);
+        }
+        if (!bCovered)
+        {
+            OutError = InvalidField(TEXT("until.path must start with one of the paths prefixes, otherwise the paths filter drops the leaf and the condition can never be met"));
+            return false;
+        }
+    }
+
     if (const TSharedPtr<FJsonValue> MaxValue = GetPresentField(Params, TEXT("max_transitions")))
     {
         double MaxTransitions = 0.0;
