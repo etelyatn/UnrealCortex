@@ -97,7 +97,7 @@ TArray<FCortexCommandInfo> FCortexNiagaraCommandHandler::GetSupportedCommands() 
 			TEXT("Inspect one emitter's stacks: modules per script usage with input names, types, value modes and local values. Read-only.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Niagara system asset path"))
-			.Required(TEXT("emitter"), TEXT("string"), TEXT("Emitter handle name, emitter name or zero-based index"))
+			.Required(TEXT("emitter"), TEXT("string"), TEXT("Emitter id GUID, id name or handle name"))
 			.Optional(TEXT("usage"), TEXT("string"), TEXT("emitter_spawn, emitter_update, particle_spawn or particle_update; absent reads every script"))
 			.Optional(TEXT("module_limit"), TEXT("number"), TEXT("Maximum modules per stack returned; default 100, max 300"))
 			.Optional(TEXT("input_limit"), TEXT("number"), TEXT("Maximum inputs per module returned; default 64, max 200"))
@@ -136,7 +136,7 @@ TArray<FCortexCommandInfo> FCortexNiagaraCommandHandler::GetSupportedCommands() 
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("add_emitter"),
-			TEXT("Add an emitter from a template asset to a Niagara system. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context requests one compile.")
+			TEXT("Add an emitter from a template asset to a Niagara system. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context asks for a compile, which it may coalesce while another is outstanding.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Niagara system asset path"))
 			.Optional(TEXT("template"), TEXT("string"), TEXT("Emitter template path or short name under /Niagara/DefaultAssets/Templates/Emitters; default Minimal"))
@@ -149,7 +149,7 @@ TArray<FCortexCommandInfo> FCortexNiagaraCommandHandler::GetSupportedCommands() 
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("add_module"),
-			TEXT("Add a module script to one emitter stack usage and apply optional input values. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context requests one compile.")
+			TEXT("Add a module script to one emitter stack usage and apply optional input values. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context asks for a compile, which it may coalesce while another is outstanding.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Niagara system asset path"))
 			.Required(TEXT("emitter"), TEXT("string"), TEXT("Emitter handle name or id GUID"))
@@ -166,7 +166,7 @@ TArray<FCortexCommandInfo> FCortexNiagaraCommandHandler::GetSupportedCommands() 
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("set_module_input"),
-			TEXT("Write one local module input value using the editor's rapid-iteration or override-pin path. Refuses linked, data, object and dynamic inputs. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context requests one compile.")
+			TEXT("Write one local module input value using the editor's rapid-iteration or override-pin path. Refuses linked, data, object and dynamic inputs. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context asks for a compile, which it may coalesce while another is outstanding.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Niagara system asset path"))
 			.Required(TEXT("emitter"), TEXT("string"), TEXT("Emitter handle name or id GUID"))
