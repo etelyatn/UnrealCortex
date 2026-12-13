@@ -1,6 +1,7 @@
 #include "Tests/CortexStateTreeMigrationTestTypes.h"
 
 #include "StateTreeExecutionContext.h"
+#include "UObject/UnrealType.h"
 #include "StateTreeExecutionTypes.h"
 
 namespace CortexSTTest
@@ -52,4 +53,33 @@ UCortexSTTestTwoContextSchema::UCortexSTTestTwoContextSchema()
 		FName(TEXT("AIController")),
 		ContextStruct,
 		FGuid::NewDeterministicGuid(TEXT("CortexStateTreeTestContextController")));
+}
+
+#if WITH_EDITOR
+void FCortexSTTestHookTask::PostEditInstanceDataChangeChainProperty(
+	const FPropertyChangedChainEvent& PropertyChangedEvent,
+	FStateTreeDataView InstanceDataView)
+{
+	const FInstanceDataType* Data = InstanceDataView.GetPtr<FInstanceDataType>();
+	CortexSTTest::FCortexSTTestHookRecord& Record = CortexSTTest::GetHookRecord();
+	Record.ActiveProperties.Add(PropertyChangedEvent.Property != nullptr
+		? PropertyChangedEvent.Property->GetFName() : NAME_None);
+	Record.ObservedWatched.Add(Data != nullptr ? Data->Watched : -1);
+}
+#endif
+
+namespace CortexSTTest
+{
+FCortexSTTestHookRecord& GetHookRecord()
+{
+	static FCortexSTTestHookRecord Record;
+	return Record;
+}
+
+void ResetHookRecord()
+{
+	FCortexSTTestHookRecord& Record = GetHookRecord();
+	Record.ActiveProperties.Reset();
+	Record.ObservedWatched.Reset();
+}
 }

@@ -157,6 +157,7 @@ bool FCortexStateTreeModuleRegistrationTest::RunTest(const FString& Parameters)
 		TEXT("set_transition_properties"),
 		TEXT("get_node_bindings"),
 		TEXT("replace_node"),
+		TEXT("set_node_properties"),
 		TEXT("get_runtime_state"),
 	};
 
@@ -171,18 +172,21 @@ bool FCortexStateTreeModuleRegistrationTest::RunTest(const FString& Parameters)
 	const TSharedPtr<FJsonObject>* AddTransition = FindCommandByName(*Commands, TEXT("add_transition"));
 	const TSharedPtr<FJsonObject>* RemoveTransition = FindCommandByName(*Commands, TEXT("remove_transition"));
 	const TSharedPtr<FJsonObject>* SetTransitionProperties = FindCommandByName(*Commands, TEXT("set_transition_properties"));
+	const TSharedPtr<FJsonObject>* SetNodeProperties = FindCommandByName(*Commands, TEXT("set_node_properties"));
 
 	TestTrue(TEXT("rename_state metadata present"), RenameState != nullptr);
 	TestTrue(TEXT("add_state metadata present"), AddState != nullptr);
 	TestTrue(TEXT("add_transition metadata present"), AddTransition != nullptr);
 	TestTrue(TEXT("remove_transition metadata present"), RemoveTransition != nullptr);
 	TestTrue(TEXT("set_transition_properties metadata present"), SetTransitionProperties != nullptr);
+	TestTrue(TEXT("set_node_properties metadata present"), SetNodeProperties != nullptr);
 
 	if (RenameState == nullptr
 		|| AddState == nullptr
 		|| AddTransition == nullptr
 		|| RemoveTransition == nullptr
-		|| SetTransitionProperties == nullptr)
+		|| SetTransitionProperties == nullptr
+		|| SetNodeProperties == nullptr)
 	{
 		return false;
 	}
@@ -192,6 +196,7 @@ bool FCortexStateTreeModuleRegistrationTest::RunTest(const FString& Parameters)
 	const TArray<TSharedPtr<FJsonValue>>* AddTransitionParams = nullptr;
 	const TArray<TSharedPtr<FJsonValue>>* RemoveTransitionParams = nullptr;
 	const TArray<TSharedPtr<FJsonValue>>* SetTransitionPropertiesParams = nullptr;
+	const TArray<TSharedPtr<FJsonValue>>* SetNodePropertiesParams = nullptr;
 
 	TestTrue(TEXT("rename_state params present"),
 		(*RenameState)->TryGetArrayField(TEXT("params"), RenameStateParams) && RenameStateParams != nullptr);
@@ -204,12 +209,16 @@ bool FCortexStateTreeModuleRegistrationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("set_transition_properties params present"),
 		(*SetTransitionProperties)->TryGetArrayField(TEXT("params"), SetTransitionPropertiesParams)
 		&& SetTransitionPropertiesParams != nullptr);
+	TestTrue(TEXT("set_node_properties params present"),
+		(*SetNodeProperties)->TryGetArrayField(TEXT("params"), SetNodePropertiesParams)
+		&& SetNodePropertiesParams != nullptr);
 
 	if (RenameStateParams == nullptr
 		|| AddStateParams == nullptr
 		|| AddTransitionParams == nullptr
 		|| RemoveTransitionParams == nullptr
-		|| SetTransitionPropertiesParams == nullptr)
+		|| SetTransitionPropertiesParams == nullptr
+		|| SetNodePropertiesParams == nullptr)
 	{
 		return false;
 	}
@@ -282,6 +291,21 @@ bool FCortexStateTreeModuleRegistrationTest::RunTest(const FString& Parameters)
 		HasParam(*SetTransitionPropertiesParams, TEXT("save"), TEXT("boolean"), false));
 	TestTrue(TEXT("set_transition_properties requires expected_fingerprint"),
 		HasParam(*SetTransitionPropertiesParams, TEXT("expected_fingerprint"), TEXT("object"), true));
+
+	TestTrue(TEXT("set_node_properties requires asset_path"),
+		HasParam(*SetNodePropertiesParams, TEXT("asset_path"), TEXT("string"), true));
+	TestTrue(TEXT("set_node_properties requires node_id"),
+		HasParam(*SetNodePropertiesParams, TEXT("node_id"), TEXT("string"), true));
+	TestTrue(TEXT("set_node_properties requires properties"),
+		HasParam(*SetNodePropertiesParams, TEXT("properties"), TEXT("object"), true));
+	TestTrue(TEXT("set_node_properties requires expected_fingerprint"),
+		HasParam(*SetNodePropertiesParams, TEXT("expected_fingerprint"), TEXT("object"), true));
+	TestTrue(TEXT("set_node_properties exposes dry_run"),
+		HasParam(*SetNodePropertiesParams, TEXT("dry_run"), TEXT("boolean"), false));
+	TestTrue(TEXT("set_node_properties exposes compile"),
+		HasParam(*SetNodePropertiesParams, TEXT("compile"), TEXT("boolean"), false));
+	TestTrue(TEXT("set_node_properties exposes save"),
+		HasParam(*SetNodePropertiesParams, TEXT("save"), TEXT("boolean"), false));
 
 	return true;
 }
