@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 116,
-  "VersionName": "0.4.95",
+  "Version": 117,
+  "VersionName": "0.4.96",
   "FriendlyName": "Unreal Cortex",
   "Description": "Modular MCP plugin for AI-powered Unreal Engine development",
   "Category": "Developer Tools",
@@ -37,6 +37,10 @@
     },
     {
       "Name": "Niagara",
+      "Enabled": true
+    },
+    {
+      "Name": "Metasound",
       "Enabled": true
     }
   ],
@@ -123,6 +127,11 @@
     },
     {
       "Name": "CortexNiagara",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "CortexMetaSound",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit"
     }

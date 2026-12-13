@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Unreal%20Engine-5.8%2B-blue?style=flat-square&logo=unrealengine" alt="UE 5.8+">
   <img src="https://img.shields.io/badge/Type-Editor%20Only-green?style=flat-square" alt="Editor Only">
-  <img src="https://img.shields.io/badge/Modules-17-lightgrey?style=flat-square" alt="17 Modules">
+  <img src="https://img.shields.io/badge/Modules-18-lightgrey?style=flat-square" alt="18 Modules">
   <img src="https://img.shields.io/badge/Python-3.10%2B-yellow?style=flat-square&logo=python" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT">
 </p>
@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.95 Beta — All 17 modules shipped and tested.
+> **Status:** v0.4.96 Beta — All 18 modules shipped and tested.
 
 ---
 
@@ -124,6 +124,25 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 **Boundary:** Stateless emitter stacks, renderer authoring, emitter version merge, simulation-stage/event stack authoring, and data-interface/object/dynamic module input values are not exposed. Spawning stays in `level`/`editor`.
 
 **Example tasks:** *"What modules run in this emitter's particle update stack and with what values?"* · *"Add a spawn-rate module to the emitter update stack at 25/s and compile"* · *"Set the effect's User.Color to red and show me the result in PIE"*
+
+</details>
+
+<details>
+<summary><strong>MetaSound — CortexMetaSound</strong> &nbsp;·&nbsp; Build procedural, parameter-driven Sources and Patches with the engine Builder API</summary>
+
+<br>
+
+**Creation:** `create_source` builds a source with an output `format` (`mono`, `stereo`, `quad`, `5.1`, `7.1`) and `one_shot` (false for a loop); `create_patch` builds a callable patch. Both save by default and refuse an existing package.
+
+**Graph authoring:** `get_graph` returns one page's canonical document — nodes with their class and per-pin literals, edges, graph inputs/outputs and a write fingerprint. `add_node` resolves `Namespace.Name[.Variant]` classes (the standard sine is `UE.Sine.Audio`) or a unique bare name; `connect`, `set_input`, `add_graph_input` and `add_graph_output` take lists and are all-or-nothing. Multi-page documents require an explicit `page`; an already-connected input is refused rather than silently rewired.
+
+**Guarded writes:** Every mutation requires `expected_fingerprint` from `get_graph` (a content CRC over every page), supports `dry_run`, and defaults `save` to false. A refusal leaves the document unchanged.
+
+**Compile and audition:** `compile` reports structural diagnostics with the node and pin named (`MISSING_REQUIRED_INPUT`, `UNKNOWN_NODE_CLASS`, `BROKEN_EDGE`). `audition` plays a source for a bounded window on a real audio component and reports `generator_created`, proving the graph reached a MetaSound generator; it refuses compile-broken sources before playback.
+
+**Boundary:** Page authoring/removal, graph variables, node/connection removal, presets and custom native node classes are not exposed. Audition needs a live audio device; a patch has no playback surface.
+
+**Example tasks:** *"Create a looping mono engine source with a frequency graph input and a sine oscillator wired to the output"* · *"Why doesn't this MetaSound compile? Name the missing pin"* · *"Audition this source for two seconds and tell me whether a generator was created"*
 
 </details>
 
@@ -575,6 +594,7 @@ void FMyDomainModule::StartupModule()
 | **CortexGen** | CortexCore | `HTTP` · `Json` · `JsonUtilities` · `AssetTools` · `DeveloperSettings` · `ImageWrapper` · `UnrealEd` |
 | **CortexAnimation** | CortexCore · CortexGraph (shared infrastructure) | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `UnrealEd` · `AssetRegistry` · `AnimGraph` · `BlueprintGraph` · `Kismet` · `SlateCore` |
 | **CortexNiagara** | CortexCore · CortexEditor (shared infrastructure) | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `Niagara` · `NiagaraCore` · `NiagaraShader` · `NiagaraEditor` |
+| **CortexMetaSound** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `MetasoundEngine` · `MetasoundFrontend` · `MetasoundEditor` |
 | **CortexFrontend** | CortexCore · CortexGen | `Slate` · `SlateCore` · `GraphEditor` · `BlueprintGraph` · `Kismet` · `ImageWrapper` · `EditorScriptingUtilities` · `DesktopPlatform` |
 | **CortexReplay** | CortexCore · CortexEditor | `Slate` · `SlateCore` · `InputCore` · `UnrealEd` · `LevelEditor` · `ToolMenus` · `Json` |
 
@@ -582,7 +602,7 @@ Domain modules depend only on CortexCore (and shared infrastructure: CortexGraph
 
 ### Cook and Packaging Safety
 
-All 15 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
+All 18 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
 
 ### Generic Serialization
 
