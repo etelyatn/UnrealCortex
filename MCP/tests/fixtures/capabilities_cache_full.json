@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.96",
+  "plugin_version": "0.4.97",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -10509,6 +10509,54 @@
               "type": "number",
               "required": false,
               "description": "Nodes to skip, default 0"
+            }
+          ]
+        },
+        {
+          "name": "set_node_properties",
+          "description": "Set selected reflected properties of one StateTree node's stored instance data (value-only; keeps the node, its type and every binding)",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Asset path"
+            },
+            {
+              "name": "node_id",
+              "type": "string",
+              "required": true,
+              "description": "Editor node ID (the stable node GUID inspection reports)"
+            },
+            {
+              "name": "properties",
+              "type": "object",
+              "required": true,
+              "description": "Dot-delimited instance property path -> JSON value; nested struct members only, no indexed paths or object references"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Stage and report old/new values without mutating (default false)"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after applying; a failure restores the old values (default false)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Persist the package after a successful apply/compile (default false)"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Required stale-write guard"
             }
           ]
         },

@@ -446,3 +446,45 @@ public:
 private:
 	TArray<FStateTreeExternalDataDesc> ContextDataDescs;
 };
+
+USTRUCT()
+struct FCortexSTTestHookTaskInstanceData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	int32 Watched = 0;
+
+	/** JsonToProperty has no uint32 branch; the command must refuse it, not fail import late. */
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	uint32 UnsignedValue = 0;
+};
+
+/** Records the engine's node instance-edit reaction, so the command can prove it mirrors a Details-panel edit. */
+USTRUCT(meta = (Hidden))
+struct FCortexSTTestHookTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+
+	using FInstanceDataType = FCortexSTTestHookTaskInstanceData;
+
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+
+#if WITH_EDITOR
+	virtual void PostEditInstanceDataChangeChainProperty(
+		const FPropertyChangedChainEvent& PropertyChangedEvent,
+		FStateTreeDataView InstanceDataView) override;
+#endif
+};
+
+namespace CortexSTTest
+{
+struct FCortexSTTestHookRecord
+{
+	TArray<FName> ActiveProperties;
+	TArray<int32> ObservedWatched;
+};
+
+FCortexSTTestHookRecord& GetHookRecord();
+void ResetHookRecord();
+}
