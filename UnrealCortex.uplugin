@@ -42,6 +42,10 @@
     {
       "Name": "Metasound",
       "Enabled": true
+    },
+    {
+      "Name": "ModelViewViewModel",
+      "Enabled": true
     }
   ],
   "Modules": [
@@ -132,6 +136,11 @@
     },
     {
       "Name": "CortexMetaSound",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "CortexMVVM",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit"
     }

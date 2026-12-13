@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Unreal%20Engine-5.8%2B-blue?style=flat-square&logo=unrealengine" alt="UE 5.8+">
   <img src="https://img.shields.io/badge/Type-Editor%20Only-green?style=flat-square" alt="Editor Only">
-  <img src="https://img.shields.io/badge/Modules-18-lightgrey?style=flat-square" alt="18 Modules">
+  <img src="https://img.shields.io/badge/Modules-19-lightgrey?style=flat-square" alt="19 Modules">
   <img src="https://img.shields.io/badge/Python-3.10%2B-yellow?style=flat-square&logo=python" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT">
 </p>
@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.99 Beta — All 18 modules shipped and tested.
+> **Status:** v0.4.99 Beta — All 19 modules shipped and tested.
 
 ---
 
@@ -143,6 +143,23 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 **Boundary:** Page authoring/removal, graph variables, node/connection removal, presets and custom native node classes are not exposed. Audition needs a live audio device; a patch has no playback surface.
 
 **Example tasks:** *"Create a looping mono engine source with a frequency graph input and a sine oscillator wired to the output"* · *"Why doesn't this MetaSound compile? Name the missing pin"* · *"Audition this source for two seconds and tell me whether a generator was created"*
+
+</details>
+
+<details>
+<summary><strong>MVVM — CortexMVVM</strong> &nbsp;·&nbsp; Data-driven Widget Blueprints through the engine's ModelViewViewModel plugin</summary>
+
+<br>
+
+**Viewmodels:** `create_viewmodel` makes a viewmodel Blueprint (parent `MVVMViewModelBase`); `add_property` adds a typed variable that is Field Notify by default and verifies the compiled class registers it, so a setter broadcasts to bound widgets. `attach` adds the viewmodel to a Widget Blueprint with a `name` and a `creation_type` (`manual` is the engine default, `create_instance` makes the widget own one).
+
+**Bindings:** `bind_property` binds a widget property (or one-argument function such as a list's `SetListItems`) to a viewmodel property. A type mismatch is refused with `CONVERSION_REQUIRED` and the candidate `Class:Function` names; a conversion is checked against the types before anything is written. `bind_event` calls a viewmodel function from a widget event delegate, `add_condition` drives a widget field from a viewmodel number or bool compared with a constant, and `add_list_extension` creates one entry widget per list item.
+
+**Compile and repair:** Mutators compile by default and return the compile result, because a bound-but-uncompiled widget does nothing. `list_bindings` shows every binding's source, destination, conversion, compile messages and orphan state; `repair` recreates the wrapper graphs of healthy bindings and reports orphans (a deleted widget, a detached viewmodel, a removed field) without deleting them.
+
+**Boundary:** Instanced viewmodels, resolvers, execution-mode overrides, pin splitting and removing bindings are not exposed.
+
+**Example tasks:** *"Create a player viewmodel with a Health int and a Name text, attach it to the HUD and bind the health text with a conversion"* · *"Which bindings in this widget are broken after I deleted the title text?"* · *"Make this list view create one entry widget per viewmodel"*
 
 </details>
 
@@ -595,6 +612,7 @@ void FMyDomainModule::StartupModule()
 | **CortexAnimation** | CortexCore · CortexGraph (shared infrastructure) | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `UnrealEd` · `AssetRegistry` · `AnimGraph` · `BlueprintGraph` · `Kismet` · `SlateCore` |
 | **CortexNiagara** | CortexCore · CortexEditor (shared infrastructure) | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `Niagara` · `NiagaraCore` · `NiagaraShader` · `NiagaraEditor` |
 | **CortexMetaSound** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `MetasoundEngine` · `MetasoundFrontend` · `MetasoundEditor` |
+| **CortexMVVM** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `BlueprintGraph` · `Kismet` · `KismetCompiler` · `UMG` · `UMGEditor` · `FieldNotification` · `ModelViewViewModel` · `ModelViewViewModelBlueprint` · `ModelViewViewModelEditor` · `Slate` · `SlateCore` |
 | **CortexFrontend** | CortexCore · CortexGen | `Slate` · `SlateCore` · `GraphEditor` · `BlueprintGraph` · `Kismet` · `ImageWrapper` · `EditorScriptingUtilities` · `DesktopPlatform` |
 | **CortexReplay** | CortexCore · CortexEditor | `Slate` · `SlateCore` · `InputCore` · `UnrealEd` · `LevelEditor` · `ToolMenus` · `Json` |
 
@@ -602,7 +620,7 @@ Domain modules depend only on CortexCore (and shared infrastructure: CortexGraph
 
 ### Cook and Packaging Safety
 
-All 18 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
+All 19 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
 
 ### Generic Serialization
 
