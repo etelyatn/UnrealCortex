@@ -89,16 +89,6 @@ struct FCortexNiagaraStackReader
 		FString& OutScriptPath,
 		FCortexCommandResult& OutError);
 
-	/** Resolves one module input's declared type through the read model. */
-	static bool FindInputType(
-		UNiagaraSystem* System,
-		const FNiagaraEmitterHandle& Handle,
-		const FName& ScriptName,
-		const FName& ModuleName,
-		const FString& InputName,
-		FNiagaraTypeDefinition& OutType,
-		FCortexCommandResult& OutError);
-
 	/** Resolves one module input's declared type, current mode and static-switch flag. */
 	static bool ReadInputState(
 		UNiagaraSystem* System,

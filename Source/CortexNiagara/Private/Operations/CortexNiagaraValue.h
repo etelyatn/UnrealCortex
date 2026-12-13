@@ -39,15 +39,9 @@ struct FCortexNiagaraValue
 	/** Renders a parameter-store variant for a declared type (bytes, enum, object or data interface). */
 	static TSharedPtr<FJsonValue> VariantToJson(const FNiagaraTypeDefinition& Type, const FNiagaraVariant& Variant);
 
-	/** True when the struct is one of the scalar/vector types the JSON builder supports. */
-	static bool IsSupportedStruct(const UScriptStruct* Struct);
-
 	/** nil-severity compile-status name ("up_to_date", "error", ...). */
 	static FString CompileStatusName(uint8 Status);
 
 	/** Compile event severity name ("error", "warning", "log", "display"). */
 	static FString EventSeverityName(uint8 Severity);
-
-	/** Stack issue severity name ("error", "warning", "info", "none"). */
-	static FString IssueSeverityName(uint8 Severity);
 };

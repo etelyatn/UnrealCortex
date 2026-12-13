@@ -268,7 +268,7 @@
         },
         {
           "name": "batch_query",
-          "description": "Alias for batch \u2014 execute multiple commands in a single transaction with optional graph rollback",
+          "description": "Alias for batch — execute multiple commands in a single transaction with optional graph rollback",
           "params": [
             {
               "name": "label",
@@ -8286,7 +8286,7 @@
               "name": "pattern",
               "type": "string",
               "required": true,
-              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal \u2014 this is not a regex"
+              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal — this is not a regex"
             },
             {
               "name": "include_components",
@@ -11008,13 +11008,25 @@
               "name": "include",
               "type": "array",
               "required": false,
-              "description": "Opt-in sections: emitters, user_params, bounds, compile. Unknown entries are INVALID_FIELD; absent returns every section"
+              "description": "Opt-in sections: emitters, stacks, user_params, bounds, compile. Unknown entries are INVALID_FIELD; absent returns every section"
             },
             {
               "name": "emitter_limit",
               "type": "number",
               "required": false,
               "description": "Maximum emitters returned; default 50, max 200"
+            },
+            {
+              "name": "module_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum modules per stack returned; default 100, max 300"
+            },
+            {
+              "name": "input_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum inputs per module returned; default 64, max 200"
             },
             {
               "name": "param_limit",
@@ -11038,13 +11050,13 @@
               "name": "emitter",
               "type": "string",
               "required": true,
-              "description": "Emitter handle name or id GUID"
+              "description": "Emitter handle name, emitter name or zero-based index"
             },
             {
               "name": "usage",
               "type": "string",
               "required": false,
-              "description": "emitter_spawn, emitter_update, particle_spawn, particle_update, simulation_stage or event; absent reads every script"
+              "description": "emitter_spawn, emitter_update, particle_spawn or particle_update; absent reads every script"
             },
             {
               "name": "module_limit",
@@ -11104,7 +11116,7 @@
               "name": "world",
               "type": "string",
               "required": false,
-              "description": "pie or editor; default pie when PIE is active, else editor"
+              "description": "pie, editor or auto; default auto (pie when PIE is active, else editor)"
             }
           ]
         },
@@ -11380,7 +11392,7 @@
         },
         {
           "name": "set_component_var",
-          "description": "Set a user parameter on a live Niagara component with the type-directed runtime setter; never recompiles the system. Runtime only.",
+          "description": "Set a user parameter on a Niagara component with the type-directed setter; never recompiles the system. A PIE write drives the running instance; an editor-world write is one undoable level instance override.",
           "params": [
             {
               "name": "actor",
@@ -11404,13 +11416,13 @@
               "name": "value",
               "type": "any",
               "required": true,
-              "description": "Value: number, boolean, or array of two to four numbers"
+              "description": "Value: number, boolean, enum entry name, or array of two to four numbers"
             },
             {
               "name": "world",
               "type": "string",
               "required": false,
-              "description": "pie or editor; default pie when PIE is active, else editor"
+              "description": "pie, editor or auto; default auto (pie when PIE is active, else editor)"
             },
             {
               "name": "restart",

@@ -112,7 +112,7 @@ _COMPOSITE_HINTS: dict[str, str] = {
     "statetree": "For creating or updating a full StateTree structure, use statetree_compose instead of chaining statetree_cmd calls.\n",
     "gen": "AI asset generation. Submit with start_mesh/start_image/start_texturing, then poll with job_status until status is 'imported' or 'failed'. Generation takes 30-180 seconds. On download_failed or import_failed, call retry_import.\n",
     "sequencer": "Pass the fingerprint object from sequencer.get as expected_fingerprint. Every frame input requires time_unit (tick or display); conversions are exact and never rounded, and readback reports both units with an exact flag. Event keys require an existing zero-parameter UFUNCTION on the bound object. Run validate before saving.\n",
-    "niagara": "Inspect with niagara.get_system or get_emitter and pass the fingerprint object as expected_fingerprint. Mutations accept dry_run, save defaults to false, and the engine context requests one compile per structural edit. compile wait=true answers when the compile completes; get_compile_state reports the last applied result plus whether a recompile is requested.\n",
+    "niagara": "Inspect with get_system or get_emitter and pass the fingerprint object as expected_fingerprint. Mutations accept dry_run and save defaults to false; run compile wait=true after structural edits because the engine may not request a second compile while one is outstanding. get_compile_state reports the last applied result plus whether a recompile is requested.\n",
 }
 
 _ANIM_INSPECTION_COMMANDS = {

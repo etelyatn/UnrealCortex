@@ -6,6 +6,7 @@
 #include "Dom/JsonValue.h"
 #include "Misc/PackageName.h"
 #include "NiagaraSystem.h"
+#include "NiagaraUserRedirectionParameterStore.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -111,60 +112,6 @@ namespace
 		return nullptr;
 	}
 
-	TSharedPtr<FJsonObject> FirstSupportedUserParameter(const TSharedPtr<FJsonObject>& SystemData, FString& OutName, FString& OutType)
-	{
-		const TArray<TSharedPtr<FJsonValue>>* UserParams = nullptr;
-		if (!SystemData.IsValid() || !SystemData->TryGetArrayField(TEXT("user_params"), UserParams) || UserParams == nullptr)
-		{
-			return nullptr;
-		}
-		for (const TSharedPtr<FJsonValue>& Value : *UserParams)
-		{
-			const TSharedPtr<FJsonObject> Param = Value.IsValid() ? Value->AsObject() : nullptr;
-			FString Name;
-			FString Type;
-			if (!Param.IsValid() || !Param->TryGetStringField(TEXT("name"), Name) || !Param->TryGetStringField(TEXT("type"), Type))
-			{
-				continue;
-			}
-			if (Type == TEXT("float") || Type == TEXT("int32") || Type == TEXT("bool")
-				|| Type == TEXT("Vector") || Type == TEXT("Position") || Type == TEXT("LinearColor"))
-			{
-				OutName = Name;
-				OutType = Type;
-				return Param;
-			}
-		}
-		return nullptr;
-	}
-
-	TSharedPtr<FJsonValue> ValueForType(const FString& Type)
-	{
-		if (Type == TEXT("float") || Type == TEXT("int32"))
-		{
-			return MakeShared<FJsonValueNumber>(3.5);
-		}
-		if (Type == TEXT("bool"))
-		{
-			return MakeShared<FJsonValueBoolean>(true);
-		}
-		if (Type == TEXT("Vector") || Type == TEXT("Position"))
-		{
-			return MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{
-				MakeShared<FJsonValueNumber>(1.0),
-				MakeShared<FJsonValueNumber>(2.0),
-				MakeShared<FJsonValueNumber>(3.0)});
-		}
-		if (Type == TEXT("LinearColor"))
-		{
-			return MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{
-				MakeShared<FJsonValueNumber>(1.0),
-				MakeShared<FJsonValueNumber>(0.0),
-				MakeShared<FJsonValueNumber>(0.0),
-				MakeShared<FJsonValueNumber>(1.0)});
-		}
-		return nullptr;
-	}
 } // namespace
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -373,6 +320,32 @@ bool FCortexNiagaraAuthorModuleTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("set_module_input reads back 40"), Value.IsValid() && FMath::IsNearlyEqual(Value->AsNumber(), 40.0, 1.0e-3));
 	}
 
+	// Enum input write: ScaleVelocity's Coordinate Space is an engine enum. The readback verifies
+	// the written value against the same JSON conversion the reader uses.
+	if (TestNotNull(TEXT("ScaleVelocity is added"),
+		CortexNiagaraTest::AddModule(*this, Handler, AssetPath, EmitterName,
+			TEXT("/Niagara/Modules/Update/Velocity/ScaleVelocity"), TEXT("particle_update"), nullptr).Get()))
+	{
+		TSharedPtr<FJsonObject> EnumParams = CortexNiagaraTest::ParamsWithPath(AssetPath);
+		EnumParams->SetStringField(TEXT("emitter"), EmitterName);
+		EnumParams->SetStringField(TEXT("module"), TEXT("ScaleVelocity"));
+		EnumParams->SetStringField(TEXT("input"), TEXT("Coordinate Space"));
+		EnumParams->SetStringField(TEXT("value"), TEXT("World"));
+		CortexNiagaraTest::WithFingerprint(EnumParams, CortexNiagaraTest::FingerprintOf(
+			CortexNiagaraTest::ReadSystem(*this, Handler, AssetPath)));
+		const FCortexCommandResult EnumResult = CortexNiagaraTest::Run(Handler, TEXT("set_module_input"), EnumParams);
+		TestTrue(*FString::Printf(TEXT("an enum module input writes without a verification failure: %s"), *EnumResult.ErrorMessage), EnumResult.bSuccess);
+		const TSharedPtr<FJsonObject> UpdateData = ReadEmitter(*this, Handler, AssetPath, EmitterName, TEXT("particle_update"));
+		const TSharedPtr<FJsonObject> ScaleVelocity = FindModuleInEmitter(UpdateData, TEXT("particle_update"), TEXT("ScaleVelocity"));
+		const TSharedPtr<FJsonObject> EnumInput = FindInputInModule(ScaleVelocity, TEXT("Coordinate Space"));
+		if (TestNotNull(TEXT("the enum input reads back"), EnumInput.Get()))
+		{
+			const TSharedPtr<FJsonValue> EnumValue = EnumInput->TryGetField(TEXT("value"));
+			TestTrue(TEXT("the enum value reads back its entry name"),
+				EnumValue.IsValid() && EnumValue->AsString().Contains(TEXT("World")));
+		}
+	}
+
 	// Unknown input and wrong value shape are refused.
 	TSharedPtr<FJsonObject> UnknownParams = CortexNiagaraTest::ParamsWithPath(AssetPath);
 	UnknownParams->SetStringField(TEXT("emitter"), EmitterName);
@@ -409,6 +382,113 @@ bool FCortexNiagaraAuthorModuleTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("a bad anchor leaves the stack unchanged"),
 		FindModuleInEmitter(EmitterData, TEXT("emitter_update"), TEXT("SpawnRate")).Get());
 
+	// Type mismatch: SpawnRate is a float input.
+	TSharedPtr<FJsonObject> MismatchParams = CortexNiagaraTest::ParamsWithPath(AssetPath);
+	MismatchParams->SetStringField(TEXT("emitter"), EmitterName);
+	MismatchParams->SetStringField(TEXT("module"), TEXT("SpawnRate"));
+	MismatchParams->SetStringField(TEXT("input"), TEXT("SpawnRate"));
+	MismatchParams->SetStringField(TEXT("value"), TEXT("fast"));
+	CortexNiagaraTest::WithFingerprint(MismatchParams, CortexNiagaraTest::FingerprintOf(
+		CortexNiagaraTest::ReadSystem(*this, Handler, AssetPath)));
+	const FCortexCommandResult MismatchResult = CortexNiagaraTest::Run(Handler, TEXT("set_module_input"), MismatchParams);
+	TestEqual(TEXT("a string for a float input reports UNSUPPORTED_VALUE_TYPE"), MismatchResult.ErrorCode, TEXT("UNSUPPORTED_VALUE_TYPE"));
+
+	// A different stack receives its own modules.
+	if (TestNotNull(TEXT("AddVelocity is added to particle spawn"),
+		CortexNiagaraTest::AddModule(*this, Handler, AssetPath, EmitterName,
+			CortexNiagaraTest::ModuleAddVelocity, TEXT("particle_spawn"), nullptr).Get()))
+	{
+		const TSharedPtr<FJsonObject> ParticleData = ReadEmitter(*this, Handler, AssetPath, EmitterName, TEXT("particle_spawn"));
+		TestNotNull(TEXT("AddVelocity is in the particle spawn stack"),
+			FindModuleInEmitter(ParticleData, TEXT("particle_spawn"), TEXT("AddVelocity")).Get());
+		const TSharedPtr<FJsonObject> EmitterUpdateData = ReadEmitter(*this, Handler, AssetPath, EmitterName, TEXT("emitter_update"));
+		TestTrue(TEXT("AddVelocity is not in the emitter update stack"),
+			FindModuleInEmitter(EmitterUpdateData, TEXT("emitter_update"), TEXT("AddVelocity")).Get() == nullptr);
+	}
+
+	// `after` selects the insertion point, not the end of the stack.
+	if (TestNotNull(TEXT("DragForce is added"),
+		CortexNiagaraTest::AddModule(*this, Handler, AssetPath, EmitterName,
+			TEXT("/Niagara/Modules/Update/Forces/DragForce"), TEXT("particle_update"), nullptr).Get())
+		&& TestNotNull(TEXT("GravityForce is added after it"),
+		CortexNiagaraTest::AddModule(*this, Handler, AssetPath, EmitterName,
+			TEXT("/Niagara/Modules/Update/Forces/GravityForce"), TEXT("particle_update"), nullptr).Get()))
+	{
+		TSharedPtr<FJsonObject> InsertParams = CortexNiagaraTest::ParamsWithPath(AssetPath);
+		InsertParams->SetStringField(TEXT("emitter"), EmitterName);
+		InsertParams->SetStringField(TEXT("usage"), TEXT("particle_update"));
+		InsertParams->SetStringField(TEXT("source"), TEXT("/Niagara/Modules/Update/Color/ScaleColor"));
+		InsertParams->SetStringField(TEXT("after"), TEXT("DragForce"));
+		CortexNiagaraTest::WithFingerprint(InsertParams, CortexNiagaraTest::FingerprintOf(
+			CortexNiagaraTest::ReadSystem(*this, Handler, AssetPath)));
+		const FCortexCommandResult InsertResult = CortexNiagaraTest::Run(Handler, TEXT("add_module"), InsertParams);
+		TestTrue(*FString::Printf(TEXT("add_module with an anchor succeeds: %s"), *InsertResult.ErrorMessage), InsertResult.bSuccess);
+		const TSharedPtr<FJsonObject> ParticleData = ReadEmitter(*this, Handler, AssetPath, EmitterName, TEXT("particle_update"));
+		const TArray<TSharedPtr<FJsonValue>>* Stacks = nullptr;
+		const bool bHasStacks = ParticleData.IsValid()
+			&& ParticleData->TryGetArrayField(TEXT("stacks"), Stacks)
+			&& Stacks != nullptr;
+		TestTrue(TEXT("particle update returns its stacks"), bHasStacks);
+		const TArray<TSharedPtr<FJsonValue>>* Modules = nullptr;
+		if (bHasStacks)
+		{
+			for (const TSharedPtr<FJsonValue>& StackValue : *Stacks)
+			{
+				const TSharedPtr<FJsonObject> Stack = StackValue.IsValid() ? StackValue->AsObject() : nullptr;
+				FString ScriptName;
+				if (Stack.IsValid() && Stack->TryGetStringField(TEXT("script"), ScriptName)
+					&& FString(FCortexNiagaraStackReader::StackScriptName(FName(*ScriptName))) == TEXT("particle_update"))
+				{
+					Stack->TryGetArrayField(TEXT("modules"), Modules);
+					break;
+				}
+			}
+		}
+		if (TestNotNull(TEXT("the particle update stack has modules"), Modules) && Modules != nullptr)
+		{
+			TArray<FString> Names;
+			for (const TSharedPtr<FJsonValue>& ModuleValue : *Modules)
+			{
+				const TSharedPtr<FJsonObject> Module = ModuleValue.IsValid() ? ModuleValue->AsObject() : nullptr;
+				FString Name;
+				if (Module.IsValid() && Module->TryGetStringField(TEXT("name"), Name))
+				{
+					Names.Add(Name);
+				}
+			}
+			const int32 DragIndex = Names.IndexOfByKey(TEXT("DragForce"));
+			const int32 ColorIndex = Names.IndexOfByKey(TEXT("ScaleColor"));
+			const int32 GravityIndex = Names.IndexOfByKey(TEXT("GravityForce"));
+			TestTrue(TEXT("ScaleColor is inserted after DragForce"), DragIndex != INDEX_NONE && ColorIndex == DragIndex + 1);
+			TestTrue(TEXT("GravityForce follows the inserted module"), GravityIndex > ColorIndex);
+		}
+	}
+
+	// Dry-run set_module_input neither writes nor dirties.
+	{
+		const TSharedPtr<FJsonObject> Fresh = CortexNiagaraTest::ReadSystem(*this, Handler, AssetPath);
+		UNiagaraSystem* Loaded = LoadObject<UNiagaraSystem>(nullptr, *AssetPath);
+		const bool bDirtyBeforeDryRun = Loaded != nullptr && Loaded->GetPackage()->IsDirty();
+		TSharedPtr<FJsonObject> DryParams = CortexNiagaraTest::ParamsWithPath(AssetPath);
+		DryParams->SetStringField(TEXT("emitter"), EmitterName);
+		DryParams->SetStringField(TEXT("module"), TEXT("SpawnRate"));
+		DryParams->SetStringField(TEXT("input"), TEXT("SpawnRate"));
+		DryParams->SetNumberField(TEXT("value"), 99.0);
+		DryParams->SetBoolField(TEXT("dry_run"), true);
+		CortexNiagaraTest::WithFingerprint(DryParams, CortexNiagaraTest::FingerprintOf(Fresh));
+		const FCortexCommandResult DryResult = CortexNiagaraTest::Run(Handler, TEXT("set_module_input"), DryParams);
+		TestTrue(*FString::Printf(TEXT("dry-run set_module_input succeeds: %s"), *DryResult.ErrorMessage), DryResult.bSuccess);
+		const TSharedPtr<FJsonObject> AfterDry = ReadEmitter(*this, Handler, AssetPath, EmitterName, TEXT("emitter_update"));
+		const TSharedPtr<FJsonObject> Input = FindInputInModule(
+			FindModuleInEmitter(AfterDry, TEXT("emitter_update"), TEXT("SpawnRate")), TEXT("SpawnRate"));
+		const TSharedPtr<FJsonValue> Value = Input.IsValid() ? Input->TryGetField(TEXT("value")) : nullptr;
+		TestTrue(TEXT("dry run leaves the value unchanged"), Value.IsValid() && FMath::IsNearlyEqual(Value->AsNumber(), 40.0, 1.0e-3));
+		if (Loaded != nullptr)
+		{
+			TestEqual(TEXT("dry run leaves the dirty state unchanged"), Loaded->GetPackage()->IsDirty(), bDirtyBeforeDryRun);
+		}
+	}
+
 	CortexNiagaraTest::DeleteAsset(AssetPath);
 	CortexNiagaraTest::DeleteFolder(AssetPath);
 	return true;
@@ -440,33 +520,49 @@ bool FCortexNiagaraAuthorUserParameterTest::RunTest(const FString& Parameters)
 	System->WaitForCompilationComplete(true);
 	TestFalse(TEXT("the creation compile is complete"), System->NeedsRequestCompile());
 
+	// Engine templates ship no user parameters; add one to the copied asset so the write path runs.
+	FNiagaraUserRedirectionParameterStore& Exposed = System->GetExposedParameters();
+	const FNiagaraVariable FloatVariable(FNiagaraTypeDefinition::GetFloatDef(), FName(TEXT("User.TestFloat")));
+	TestTrue(TEXT("the float user parameter is added"), Exposed.AddParameter(FloatVariable));
+	Exposed.SetParameterValue(0.25f, FloatVariable);
+	System->RequestCompile(false);
+	System->WaitForCompilationComplete(true);
+
 	TSharedPtr<FJsonObject> SystemData = CortexNiagaraTest::ReadSystem(*this, Handler, AssetPath);
-	FString ParamName;
-	FString ParamType;
-	if (FirstSupportedUserParameter(SystemData, ParamName, ParamType) == nullptr)
+	const TSharedPtr<FJsonObject> FloatParam = ReadUserParameter(SystemData, TEXT("User.TestFloat"));
+	if (!TestNotNull(TEXT("the added user parameter is reported"), FloatParam.Get()))
 	{
-		AddInfo(TEXT("the template has no supported scalar user parameter; user parameter write skipped"));
 		CortexNiagaraTest::DeleteAsset(AssetPath);
 		CortexNiagaraTest::DeleteFolder(AssetPath);
-		return true;
+		return false;
 	}
 
-	const TSharedPtr<FJsonValue> Value = ValueForType(ParamType);
+	const TSharedPtr<FJsonObject> Fingerprint = CortexNiagaraTest::FingerprintOf(SystemData);
 	TSharedPtr<FJsonObject> SetParams = CortexNiagaraTest::ParamsWithPath(AssetPath);
-	SetParams->SetStringField(TEXT("name"), ParamName);
-	SetParams->SetField(TEXT("value"), Value);
-	CortexNiagaraTest::WithFingerprint(SetParams, CortexNiagaraTest::FingerprintOf(SystemData));
+	SetParams->SetStringField(TEXT("name"), TEXT("User.TestFloat"));
+	SetParams->SetNumberField(TEXT("value"), 3.5);
+	CortexNiagaraTest::WithFingerprint(SetParams, Fingerprint);
 	const FCortexCommandResult SetResult = CortexNiagaraTest::Run(Handler, TEXT("set_user_parameter"), SetParams);
 	TestTrue(*FString::Printf(TEXT("set_user_parameter succeeds: %s"), *SetResult.ErrorMessage), SetResult.bSuccess);
 	TestFalse(TEXT("set_user_parameter does not request a compile"), System->NeedsRequestCompile());
 
 	SystemData = CortexNiagaraTest::ReadSystem(*this, Handler, AssetPath);
-	const TSharedPtr<FJsonObject> ReadParam = ReadUserParameter(SystemData, ParamName);
+	const TSharedPtr<FJsonObject> ReadParam = ReadUserParameter(SystemData, TEXT("User.TestFloat"));
 	if (TestNotNull(TEXT("the user parameter is still reported"), ReadParam.Get()))
 	{
 		const TSharedPtr<FJsonValue> Default = ReadParam->TryGetField(TEXT("default"));
-		TestTrue(TEXT("the user parameter default reads back the written value"), Default.IsValid());
+		TestTrue(TEXT("the user parameter default reads back the written value"),
+			Default.IsValid() && FMath::IsNearlyEqual(Default->AsNumber(), 3.5, 1.0e-4));
 	}
+
+	// The write changed the content CRC, so the pre-write fingerprint is now stale.
+	TSharedPtr<FJsonObject> StaleParams = CortexNiagaraTest::ParamsWithPath(AssetPath);
+	StaleParams->SetStringField(TEXT("name"), TEXT("User.TestFloat"));
+	StaleParams->SetNumberField(TEXT("value"), 1.0);
+	CortexNiagaraTest::WithFingerprint(StaleParams, Fingerprint);
+	const FCortexCommandResult StaleResult = CortexNiagaraTest::Run(Handler, TEXT("set_user_parameter"), StaleParams);
+	TestFalse(TEXT("a pre-write fingerprint is stale after the value change"), StaleResult.bSuccess);
+	TestEqual(TEXT("the stale write reports STALE_PRECONDITION"), StaleResult.ErrorCode, TEXT("STALE_PRECONDITION"));
 
 	CortexNiagaraTest::DeleteAsset(AssetPath);
 	CortexNiagaraTest::DeleteFolder(AssetPath);

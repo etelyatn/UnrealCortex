@@ -60,10 +60,13 @@ namespace
 		int32 Frames = 0;
 	};
 
-	bool AnyEventMentions(
+	bool FindAttributedEvent(
 		const TSharedPtr<FJsonObject>& CompileData,
 		const FString& Needle,
-		FString& OutModule)
+		FString& OutModule,
+		FString& OutStackPath,
+		FString& OutPinName,
+		FString& OutInput)
 	{
 		const TArray<TSharedPtr<FJsonValue>>* Scripts = nullptr;
 		if (!CompileData.IsValid() || !CompileData->TryGetArrayField(TEXT("scripts"), Scripts) || Scripts == nullptr)
@@ -86,13 +89,16 @@ namespace
 					continue;
 				}
 				FString Message;
-				FString Module;
 				FString ShortDescription;
+				FString Module;
 				Event->TryGetStringField(TEXT("message"), Message);
 				Event->TryGetStringField(TEXT("short_description"), ShortDescription);
 				Event->TryGetStringField(TEXT("module"), Module);
 				if (Message.Contains(Needle) || ShortDescription.Contains(Needle) || Module.Equals(Needle))
 				{
+					Event->TryGetStringField(TEXT("stack_path"), OutStackPath);
+					Event->TryGetStringField(TEXT("pin_name"), OutPinName);
+					Event->TryGetStringField(TEXT("input"), OutInput);
 					OutModule = Module;
 					return true;
 				}
@@ -100,6 +106,7 @@ namespace
 		}
 		return false;
 	}
+
 } // namespace
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -286,6 +293,8 @@ bool FCortexNiagaraCompileAttributionTest::RunTest(const FString& Parameters)
 				if (Frames > 1200)
 				{
 					Test->AddError(TEXT("niagara.compile diagnostics did not answer"));
+					CortexNiagaraTest::DeleteAsset(AssetPath);
+					CortexNiagaraTest::DeleteFolder(AssetPath);
 					return true;
 				}
 				return false;
@@ -296,8 +305,15 @@ bool FCortexNiagaraCompileAttributionTest::RunTest(const FString& Parameters)
 			}
 			Test->TestTrue(TEXT("the invalid module produces compile errors"), State->Result.Data->GetBoolField(TEXT("has_errors")));
 			FString Module;
-			Test->TestTrue(TEXT("a compile event names the module or its message"),
-				AnyEventMentions(State->Result.Data, TEXT("SpawnRate"), Module));
+			FString StackPath;
+			FString PinName;
+			FString Input;
+			const bool bAttributed = FindAttributedEvent(
+				State->Result.Data, TEXT("SpawnRate"), Module, StackPath, PinName, Input);
+			Test->TestTrue(TEXT("a compile event names the module"), bAttributed);
+			Test->TestEqual(TEXT("the event attributes the calling module"), Module, TEXT("SpawnRate"));
+			Test->TestFalse(TEXT("the event reports its stack path"), StackPath.IsEmpty());
+			Test->TestFalse(TEXT("the event attributes a pin/input"), PinName.IsEmpty() && Input.IsEmpty());
 			CortexNiagaraTest::DeleteAsset(AssetPath);
 			CortexNiagaraTest::DeleteFolder(AssetPath);
 			return true;

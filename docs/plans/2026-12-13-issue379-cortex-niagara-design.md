@@ -70,10 +70,12 @@ VM-free reads:
     `RapidIterationParameters` using `FNiagaraParameterUtilities::ConvertVariableToRapidIterationConstantName`
     (exported) with the aliased name from
     `FNiagaraParameterHandle::{CreateModuleParameterHandle,CreateAliasedModuleParameterHandle}`
-    (exported). Otherwise the override pin is located by following the module's output parameter-map
-    pin to the next node and scanning its pins for the aliased name (the unexported
-    `GetStackFunctionInputPin` can be replicated this way); the pin's `DefaultValue`/links give the
-    local/linked/data/object mode. Unresolved inputs report mode `default` with no value.
+    (exported). Otherwise the static-switch pin or the override pin on the function's parameter-map
+    set node is located by its aliased name (a graph-wide scan of the script graph, matching the
+    editor-private node class by name; the unexported `GetStackFunctionInputOverridePin` cannot be
+    linked); the pin's `DefaultValue`/links give the local/linked/data/object mode. Stacks are
+    traversed through the script's equivalent output node, so an interpolated spawn script reports
+    as the particle spawn stack. Unresolved inputs report mode `default` with no value.
   - Compile attribution: `FNiagaraExt_CompileEvent.NodeGuid` matches `UEdGraphNode::NodeGuid`;
     `PinGuid` matches `UEdGraphPin::PersistentGuid` (falling back to `PinId`). Searches run over the
     system graph, every emitter graph and the called graphs reachable through
@@ -112,7 +114,8 @@ stack values and native writes; recorded in `docs/tech-debt/cortex-niagara-tech-
 Conventions: required `asset_path`; asset mutations require `expected_fingerprint` (shared
 fingerprint + Niagara content CRC), `dry_run` default false, `save` default false. There is no
 `compile` flag: creating a system and the three structural stack edits construct the engine context,
-which requests exactly one compile itself; `set_user_parameter` requests none.
+which requests a compile; the engine can skip a second request while one is outstanding, so callers
+run `compile {wait:true}` after a structural batch. `set_user_parameter` requests none.
 
 ### list_systems
 
@@ -258,10 +261,13 @@ matching receive window). `wait=false` requests and answers with the current las
 ```
 
 Resolves the declared type from the system's user parameters, builds a `FNiagaraVariant` and calls
-`SetVariable_InternalUseOnly` (the typed setters are thin wrappers over it; the internal form also
-supports enums and queues to a live instance). Never calls `RequestCompile`. `restart=true` calls
-`ReinitializeSystem`. Readback uses `FindParameterOverride`/`GetCurrentParameterValue`.
-Data-interface/object parameters are `UNSUPPORTED_TYPE`.
+`SetVariable_InternalUseOnly` for local types and enums; Position uses `SetVariablePosition` because
+the engine stores its override as a 24-byte `FVector` (readback decodes Position at that width, while
+stack data stays `FNiagaraPosition`). Never calls `RequestCompile`. `restart=true` calls
+`ReinitializeSystem`. An editor-world write (no PIE) runs inside one `FScopedTransaction` with
+`Component->Modify()` because it authors the level instance override; a PIE write drives the running
+instance. Readback uses `FindParameterOverride`/`GetCurrentParameterValue`. Data-interface/object
+parameters are `UNSUPPORTED_VALUE_TYPE`.
 
 ## Fingerprint
 

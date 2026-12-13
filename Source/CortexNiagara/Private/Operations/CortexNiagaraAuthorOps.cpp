@@ -21,6 +21,7 @@
 #include "Operations/CortexNiagaraComponentAccess.h"
 #include "Operations/CortexNiagaraStackReader.h"
 #include "Operations/CortexNiagaraValue.h"
+#include "ScopedTransaction.h"
 #include "UObject/Package.h"
 
 namespace
@@ -139,10 +140,9 @@ namespace
 			return false;
 		}
 
-		FNiagaraExternalEditContext ReadContext(System);
 		FNiagaraExt_StackInputValue Readback;
-		UNiagaraExternalEditUtilities::GetStackInputData(InputRef, Readback, ReadContext);
-		if (ReadContext.HasErrors())
+		UNiagaraExternalEditUtilities::GetStackInputData(InputRef, Readback, Context);
+		if (Context.HasErrors())
 		{
 			OutErrorCode = CortexErrorCodes::VerificationFailed;
 			OutErrorMessage = TEXT("The module input could not be read back after the write");
@@ -151,7 +151,8 @@ namespace
 
 		const TSharedPtr<FJsonObject> ReadJson = FCortexNiagaraStackReader::StackInputValueToJson(FName(*InputName), InputType, Readback);
 		const TSharedPtr<FJsonValue> ReadValue = ReadJson.IsValid() ? ReadJson->TryGetField(TEXT("value")) : nullptr;
-		const TSharedPtr<FJsonValue> WrittenValue = FCortexNiagaraValue::InstancedValueToJson(Value);
+		const TSharedPtr<FJsonObject> WrittenJson = FCortexNiagaraStackReader::StackInputValueToJson(FName(*InputName), InputType, Value);
+		const TSharedPtr<FJsonValue> WrittenValue = WrittenJson.IsValid() ? WrittenJson->TryGetField(TEXT("value")) : nullptr;
 		if (WrittenValue.IsValid() && ReadValue.IsValid() && !ValuesApproximatelyEqual(WrittenValue, ReadValue))
 		{
 			OutErrorCode = CortexErrorCodes::VerificationFailed;
@@ -318,7 +319,7 @@ FCortexCommandResult FCortexNiagaraAuthorOps::CreateSystem(const TSharedPtr<FJso
 	AddSavedPackages(Data, SavedPackages);
 	Data->SetObjectField(TEXT("fingerprint"), FCortexNiagaraAssetUtils::MakeFingerprint(System));
 	Data->SetNumberField(TEXT("num_emitters"), System->GetEmitterHandles().Num());
-	Data->SetBoolField(TEXT("compile_requested"), true);
+	Data->SetBoolField(TEXT("compile_requested"), System->NeedsRequestCompile());
 	return FCortexCommandRouter::Success(Data);
 }
 
@@ -690,18 +691,18 @@ FCortexCommandResult FCortexNiagaraAuthorOps::SetModuleInput(const TSharedPtr<FJ
 		return Error;
 	}
 
-	FNiagaraExt_StackInputValue IgnoredValue;
-	FString BuildError;
-	if (!FCortexNiagaraValue::TryBuildStackInputValue(InputType, RequestedValue, IgnoredValue, BuildError))
-	{
-		return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
-	}
-
 	if (InputMode == TEXT("linked") || InputMode == TEXT("expression") || InputMode == TEXT("data") || InputMode == TEXT("dynamic"))
 	{
 		return FCortexCommandRouter::Error(
 			CortexNiagaraErrorCodes::InputNotLocal,
 			FString::Printf(TEXT("Module input '%s' is %s, not a local value"), *InputName, *InputMode));
+	}
+
+	FNiagaraExt_StackInputValue IgnoredValue;
+	FString BuildError;
+	if (!FCortexNiagaraValue::TryBuildStackInputValue(InputType, RequestedValue, IgnoredValue, BuildError))
+	{
+		return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
 	}
 
 	if (Options.bDryRun)
@@ -1084,31 +1085,53 @@ FCortexCommandResult FCortexNiagaraAuthorOps::SetComponentVar(const TSharedPtr<F
 		return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
 	}
 
-	FNiagaraVariant Variant;
-	if (Parameter->Type.IsEnum())
+	// The component's typed setters store a Position override as a 24-byte FVector; a raw
+	// FNiagaraPosition variant would be read back at the wrong width. An editor-world write also
+	// authors the level instance override, so it must be one undoable transaction.
+	const bool bEditorWorld = World->WorldType != EWorldType::PIE;
+	TUniquePtr<FScopedTransaction> Transaction;
+	if (bEditorWorld)
 	{
-		const FNiagaraExt_VariableValue_Enum* EnumValue = ParsedValue.GetPtr<FNiagaraExt_VariableValue_Enum>();
-		if (EnumValue == nullptr || EnumValue->Enum == nullptr)
-		{
-			return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, TEXT("The enum value could not be resolved"));
-		}
-		const int32 RawValue = static_cast<int32>(EnumValue->Enum->GetValueByName(EnumValue->EnumName));
-		Variant.SetBytes(reinterpret_cast<const uint8*>(&RawValue), sizeof(RawValue));
-	}
-	else
-	{
-		const UScriptStruct* Struct = ParsedValue.GetScriptStruct();
-		if (Struct == nullptr || ParsedValue.GetMemory() == nullptr)
-		{
-			return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
-		}
-		Variant.SetBytes(ParsedValue.GetMemory(), Struct->GetStructureSize());
+		Transaction = MakeUnique<FScopedTransaction>(FText::FromString(TEXT("Cortex: Set Niagara Component Variable")));
+		Component->Modify();
 	}
 
 	const FNiagaraVariableBase Variable(Parameter->Type, Parameter->Name);
 	const TSharedPtr<FJsonValue> PreviousValue = ReadAuthoredOverride(Component, Parameter->Type, Parameter->Name);
+	if (Parameter->Type == FNiagaraTypeDefinition::GetPositionDef())
+	{
+		const FNiagaraPosition* Position = ParsedValue.GetPtr<FNiagaraPosition>();
+		if (Position == nullptr)
+		{
+			return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
+		}
+		Component->SetVariablePosition(Parameter->Name, FVector(*Position));
+	}
+	else
+	{
+		FNiagaraVariant Variant;
+		if (Parameter->Type.IsEnum())
+		{
+			const FNiagaraExt_VariableValue_Enum* EnumValue = ParsedValue.GetPtr<FNiagaraExt_VariableValue_Enum>();
+			if (EnumValue == nullptr || EnumValue->Enum == nullptr)
+			{
+				return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, TEXT("The enum value could not be resolved"));
+			}
+			const int32 RawValue = static_cast<int32>(EnumValue->Enum->GetValueByName(EnumValue->EnumName));
+			Variant.SetBytes(reinterpret_cast<const uint8*>(&RawValue), sizeof(RawValue));
+		}
+		else
+		{
+			const UScriptStruct* Struct = ParsedValue.GetScriptStruct();
+			if (Struct == nullptr || ParsedValue.GetMemory() == nullptr)
+			{
+				return FCortexCommandRouter::Error(CortexNiagaraErrorCodes::UnsupportedValueType, BuildError);
+			}
+			Variant.SetBytes(ParsedValue.GetMemory(), Struct->GetStructureSize());
+		}
 
-	Component->SetVariable_InternalUseOnly(Variable, Variant);
+		Component->SetVariable_InternalUseOnly(Variable, Variant);
+	}
 
 	if (bRestart)
 	{

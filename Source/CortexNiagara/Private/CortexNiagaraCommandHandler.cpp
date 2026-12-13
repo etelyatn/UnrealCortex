@@ -84,8 +84,10 @@ TArray<FCortexCommandInfo> FCortexNiagaraCommandHandler::GetSupportedCommands() 
 			TEXT("Inspect a Niagara system: emitters with versions and per-script compile status, user parameters with defaults, fixed bounds, warmup, effect type and fingerprint. Read-only.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Niagara system asset path"))
-			.Optional(TEXT("include"), TEXT("array"), TEXT("Opt-in sections: emitters, user_params, bounds, compile. Unknown entries are INVALID_FIELD; absent returns every section"))
+			.Optional(TEXT("include"), TEXT("array"), TEXT("Opt-in sections: emitters, stacks, user_params, bounds, compile. Unknown entries are INVALID_FIELD; absent returns every section"))
 			.Optional(TEXT("emitter_limit"), TEXT("number"), TEXT("Maximum emitters returned; default 50, max 200"))
+			.Optional(TEXT("module_limit"), TEXT("number"), TEXT("Maximum modules per stack returned; default 100, max 300"))
+			.Optional(TEXT("input_limit"), TEXT("number"), TEXT("Maximum inputs per module returned; default 64, max 200"))
 			.Optional(TEXT("param_limit"), TEXT("number"), TEXT("Maximum user parameters returned; default 200, max 500"))
 	);
 
@@ -95,8 +97,8 @@ TArray<FCortexCommandInfo> FCortexNiagaraCommandHandler::GetSupportedCommands() 
 			TEXT("Inspect one emitter's stacks: modules per script usage with input names, types, value modes and local values. Read-only.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Niagara system asset path"))
-			.Required(TEXT("emitter"), TEXT("string"), TEXT("Emitter handle name or id GUID"))
-			.Optional(TEXT("usage"), TEXT("string"), TEXT("emitter_spawn, emitter_update, particle_spawn, particle_update, simulation_stage or event; absent reads every script"))
+			.Required(TEXT("emitter"), TEXT("string"), TEXT("Emitter handle name, emitter name or zero-based index"))
+			.Optional(TEXT("usage"), TEXT("string"), TEXT("emitter_spawn, emitter_update, particle_spawn or particle_update; absent reads every script"))
 			.Optional(TEXT("module_limit"), TEXT("number"), TEXT("Maximum modules per stack returned; default 100, max 300"))
 			.Optional(TEXT("input_limit"), TEXT("number"), TEXT("Maximum inputs per module returned; default 64, max 200"))
 	);
@@ -118,7 +120,7 @@ TArray<FCortexCommandInfo> FCortexNiagaraCommandHandler::GetSupportedCommands() 
 		}
 			.Required(TEXT("actor"), TEXT("string"), TEXT("Actor label, object name or path; PIE world first when PIE is active"))
 			.Optional(TEXT("component"), TEXT("string"), TEXT("Niagara component name; default: the actor's only Niagara component"))
-			.Optional(TEXT("world"), TEXT("string"), TEXT("pie or editor; default pie when PIE is active, else editor"))
+			.Optional(TEXT("world"), TEXT("string"), TEXT("pie, editor or auto; default auto (pie when PIE is active, else editor)"))
 	);
 
 	Commands.Add(
@@ -205,13 +207,13 @@ TArray<FCortexCommandInfo> FCortexNiagaraCommandHandler::GetSupportedCommands() 
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("set_component_var"),
-			TEXT("Set a user parameter on a live Niagara component with the type-directed runtime setter; never recompiles the system. Runtime only.")
+			TEXT("Set a user parameter on a Niagara component with the type-directed setter; never recompiles the system. A PIE write drives the running instance; an editor-world write is one undoable level instance override.")
 		}
 			.Required(TEXT("actor"), TEXT("string"), TEXT("Actor label, object name or path; PIE world first when PIE is active"))
 			.Optional(TEXT("component"), TEXT("string"), TEXT("Niagara component name; default: the actor's only Niagara component"))
 			.Required(TEXT("name"), TEXT("string"), TEXT("User parameter name, User.Foo or Foo"))
-			.Required(TEXT("value"), TEXT("any"), TEXT("Value: number, boolean, or array of two to four numbers"))
-			.Optional(TEXT("world"), TEXT("string"), TEXT("pie or editor; default pie when PIE is active, else editor"))
+			.Required(TEXT("value"), TEXT("any"), TEXT("Value: number, boolean, enum entry name, or array of two to four numbers"))
+			.Optional(TEXT("world"), TEXT("string"), TEXT("pie, editor or auto; default auto (pie when PIE is active, else editor)"))
 			.Optional(TEXT("restart"), TEXT("boolean"), TEXT("Reinitialize the component system after the write; default false"))
 	);
 

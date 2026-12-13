@@ -12,6 +12,7 @@
 #include "NiagaraGraph.h"
 #include "NiagaraNodeAssignment.h"
 #include "NiagaraNodeFunctionCall.h"
+#include "NiagaraNodeOutput.h"
 #include "NiagaraParameterMapHistory.h"
 #include "NiagaraParameterStore.h"
 #include "NiagaraScript.h"
@@ -58,7 +59,9 @@ namespace
 		{
 			for (UNiagaraScript* Script : Scripts)
 			{
-				if (Script != nullptr && Script->GetUsage() == Entry.Usage)
+				// A newly created spawn script can carry ParticleSpawnScriptInterpolated; the engine's
+				// stack queries treat it as the particle spawn stack.
+				if (Script != nullptr && Script->IsEquivalentUsage(Entry.Usage))
 				{
 					FStackScript& Added = OutScripts.AddDefaulted_GetRef();
 					Added.Script = Script;
@@ -89,8 +92,15 @@ namespace
 			return;
 		}
 
+		// An interpolated spawn script's graph output is the plain particle spawn output; traverse
+		// with the output's own usage or the stack would read as empty.
+		ENiagaraScriptUsage TargetUsage = Script->GetUsage();
+		if (UNiagaraNodeOutput* Output = Graph->FindEquivalentOutputNode(TargetUsage, Script->GetUsageId()))
+		{
+			TargetUsage = Output->GetUsage();
+		}
 		TArray<UNiagaraNode*> Traversal;
-		Graph->BuildTraversal(Traversal, Script->GetUsage(), Script->GetUsageId(), false);
+		Graph->BuildTraversal(Traversal, TargetUsage, Script->GetUsageId(), false);
 
 		for (UNiagaraNode* Node : Traversal)
 		{
@@ -119,27 +129,6 @@ namespace
 			if (Pin != nullptr && Pin->Direction == EGPD_Input && Pin->PinName.ToString().Equals(Name, ESearchCase::CaseSensitive))
 			{
 				return Pin;
-			}
-		}
-		return nullptr;
-	}
-
-	UEdGraphPin* FindOverridePin(UNiagaraNodeFunctionCall* ModuleNode, const FString& AliasedName)
-	{
-		if (ModuleNode == nullptr)
-		{
-			return nullptr;
-		}
-		for (UEdGraphPin* Pin : ModuleNode->Pins)
-		{
-			if (Pin == nullptr || Pin->Direction != EGPD_Output || Pin->LinkedTo.Num() == 0)
-			{
-				continue;
-			}
-			UEdGraphNode* NextNode = Pin->LinkedTo[0] != nullptr ? Pin->LinkedTo[0]->GetOwningNode() : nullptr;
-			if (UEdGraphPin* OverridePin = FindPinByName(NextNode, AliasedName))
-			{
-				return OverridePin;
 			}
 		}
 		return nullptr;
@@ -231,7 +220,26 @@ namespace
 		OutState.bStaticSwitch = ValuePin != nullptr;
 		if (ValuePin == nullptr)
 		{
-			ValuePin = FindOverridePin(ModuleNode, AliasedName);
+			// The override pin lives on the parameter-map set node that follows this module. Its
+			// aliased name embeds the module name, so a graph-wide lookup is unambiguous.
+			UNiagaraGraph* Graph = ModuleNode != nullptr ? Cast<UNiagaraGraph>(ModuleNode->GetGraph()) : nullptr;
+			if (Graph != nullptr)
+			{
+				// The node class is editor-private; match it by class name instead of including it.
+				static const FName ParameterMapSetClass(TEXT("NiagaraNodeParameterMapSet"));
+				for (UEdGraphNode* Node : Graph->Nodes)
+				{
+					if (Node == nullptr || Node->GetClass()->GetFName() != ParameterMapSetClass)
+					{
+						continue;
+					}
+					ValuePin = FindPinByName(Node, AliasedName);
+					if (ValuePin != nullptr)
+					{
+						break;
+					}
+				}
+			}
 		}
 
 		if (ValuePin != nullptr)
@@ -988,65 +996,6 @@ bool FCortexNiagaraStackReader::FindModuleNode(
 	OutError = FCortexCommandRouter::Error(
 		CortexNiagaraErrorCodes::ModuleNotFound,
 		FString::Printf(TEXT("Module '%s' was not found in emitter '%s'"), *ModuleName, *Handle.GetName().ToString()));
-	return false;
-}
-
-bool FCortexNiagaraStackReader::FindInputType(
-	UNiagaraSystem* System,
-	const FNiagaraEmitterHandle& Handle,
-	const FName& ScriptName,
-	const FName& ModuleName,
-	const FString& InputName,
-	FNiagaraTypeDefinition& OutType,
-	FCortexCommandResult& OutError)
-{
-	(void)System;
-
-	TArray<FStackScript> Scripts;
-	CollectStackScripts(Handle, Scripts);
-
-	for (const FStackScript& StackScript : Scripts)
-	{
-		if (StackScript.StackName != ScriptName)
-		{
-			continue;
-		}
-
-		UNiagaraGraph* Graph = GetScriptGraph(StackScript.Script);
-		TArray<UNiagaraNodeFunctionCall*> Modules;
-		CollectModuleNodes(StackScript.Script, Graph, Modules);
-		for (UNiagaraNodeFunctionCall* Module : Modules)
-		{
-			if (Module == nullptr || !Module->GetFunctionName().Equals(ModuleName.ToString(), ESearchCase::IgnoreCase))
-			{
-				continue;
-			}
-
-			TArray<FNiagaraVariable> Inputs;
-			FCompileConstantResolver Resolver(Handle.GetInstance(), StackScript.Script->GetUsage());
-			FNiagaraStackGraphUtilities::GetStackFunctionInputs(
-				*Module, Inputs, Resolver, FNiagaraStackGraphUtilities::ENiagaraGetStackFunctionInputPinsOptions::ModuleInputsOnly);
-			for (const FNiagaraVariable& Input : Inputs)
-			{
-				const FString ShortInputName = FNiagaraParameterHandle(Input.GetName()).GetName().ToString();
-				if (ShortInputName.Equals(InputName, ESearchCase::IgnoreCase)
-					|| Input.GetName().ToString().Equals(InputName, ESearchCase::IgnoreCase))
-				{
-					OutType = Input.GetType();
-					return true;
-				}
-			}
-
-			OutError = FCortexCommandRouter::Error(
-				CortexNiagaraErrorCodes::InputNotFound,
-				FString::Printf(TEXT("Module '%s' has no input named '%s'"), *ModuleName.ToString(), *InputName));
-			return false;
-		}
-	}
-
-	OutError = FCortexCommandRouter::Error(
-		CortexNiagaraErrorCodes::ModuleNotFound,
-		FString::Printf(TEXT("Module '%s' was not found in emitter '%s'"), *ModuleName.ToString(), *Handle.GetName().ToString()));
 	return false;
 }
 

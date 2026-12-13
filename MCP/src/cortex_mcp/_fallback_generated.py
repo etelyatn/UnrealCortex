@@ -1544,6 +1544,8 @@ FALLBACK_COMMANDS: dict[str, list[dict]] = {   'blueprint': [   {   'name': 'cre
                        'params': [   {'name': 'asset_path', 'required': True, 'type': 'string'},
                                      {'name': 'include', 'required': False, 'type': 'array'},
                                      {'name': 'emitter_limit', 'required': False, 'type': 'number'},
+                                     {'name': 'module_limit', 'required': False, 'type': 'number'},
+                                     {'name': 'input_limit', 'required': False, 'type': 'number'},
                                      {'name': 'param_limit', 'required': False, 'type': 'number'}]},
                    {   'name': 'get_emitter',
                        'params': [   {'name': 'asset_path', 'required': True, 'type': 'string'},

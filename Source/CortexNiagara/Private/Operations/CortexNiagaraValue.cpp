@@ -255,26 +255,6 @@ FString FCortexNiagaraValue::TypeName(const FNiagaraTypeDefinition& Type)
 	return Type.GetName();
 }
 
-bool FCortexNiagaraValue::IsSupportedStruct(const UScriptStruct* Struct)
-{
-	if (Struct == nullptr)
-	{
-		return false;
-	}
-	return Struct == FNiagaraFloat::StaticStruct()
-		|| Struct == FNiagaraInt32::StaticStruct()
-		|| Struct == FNiagaraBool::StaticStruct()
-		|| Struct == CortexMathStruct(TEXT("Vector2f"))
-		|| Struct == CortexMathStruct(TEXT("Vector2D"))
-		|| Struct == CortexMathStruct(TEXT("Vector3f"))
-		|| Struct == FNiagaraPosition::StaticStruct()
-		|| Struct == CortexMathStruct(TEXT("Vector"))
-		|| Struct == CortexMathStruct(TEXT("Vector4f"))
-		|| Struct == CortexMathStruct(TEXT("Vector4"))
-		|| Struct == CortexMathStruct(TEXT("LinearColor"))
-		|| Struct == CortexMathStruct(TEXT("Quat4f"));
-}
-
 bool FCortexNiagaraValue::TryBuildStackInputValue(
 	const FNiagaraTypeDefinition& Type,
 	const TSharedPtr<FJsonValue>& Json,
@@ -477,6 +457,33 @@ TSharedPtr<FJsonValue> FCortexNiagaraValue::VariantToJson(const FNiagaraTypeDefi
 			}
 			return nullptr;
 		}
+		if (Type == FNiagaraTypeDefinition::GetPositionDef())
+		{
+			if (Bytes == nullptr)
+			{
+				return nullptr;
+			}
+			// Component overrides store Position as FVector (24 bytes); stack data uses FNiagaraPosition.
+			FVector Value;
+			if (NumBytes >= static_cast<int32>(sizeof(FVector)))
+			{
+				Value = *reinterpret_cast<const FVector*>(Bytes);
+			}
+			else if (NumBytes >= static_cast<int32>(sizeof(FVector3f)))
+			{
+				const FVector3f Narrow = *reinterpret_cast<const FVector3f*>(Bytes);
+				Value = FVector(Narrow);
+			}
+			else
+			{
+				return nullptr;
+			}
+			TArray<TSharedPtr<FJsonValue>> Numbers;
+			Numbers.Add(MakeShared<FJsonValueNumber>(Value.X));
+			Numbers.Add(MakeShared<FJsonValueNumber>(Value.Y));
+			Numbers.Add(MakeShared<FJsonValueNumber>(Value.Z));
+			return MakeShared<FJsonValueArray>(Numbers);
+		}
 		if (const UScriptStruct* Struct = Type.GetScriptStruct())
 		{
 			if (Bytes != nullptr && NumBytes >= Struct->GetStructureSize())
@@ -531,17 +538,3 @@ FString FCortexNiagaraValue::EventSeverityName(const uint8 Severity)
 	}
 }
 
-FString FCortexNiagaraValue::IssueSeverityName(const uint8 Severity)
-{
-	switch (static_cast<ENiagaraExt_StackIssueSeverity>(Severity))
-	{
-	case ENiagaraExt_StackIssueSeverity::Error:
-		return TEXT("error");
-	case ENiagaraExt_StackIssueSeverity::Warning:
-		return TEXT("warning");
-	case ENiagaraExt_StackIssueSeverity::Info:
-		return TEXT("info");
-	default:
-		return TEXT("none");
-	}
-}
