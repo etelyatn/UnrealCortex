@@ -1,7 +1,7 @@
 # UnrealCortex
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Unreal%20Engine-5.6%2B-blue?style=flat-square&logo=unrealengine" alt="UE 5.6+">
+  <img src="https://img.shields.io/badge/Unreal%20Engine-5.8%2B-blue?style=flat-square&logo=unrealengine" alt="UE 5.8+">
   <img src="https://img.shields.io/badge/Type-Editor%20Only-green?style=flat-square" alt="Editor Only">
   <img src="https://img.shields.io/badge/Modules-17-lightgrey?style=flat-square" alt="17 Modules">
   <img src="https://img.shields.io/badge/Python-3.10%2B-yellow?style=flat-square&logo=python" alt="Python 3.10+">
@@ -340,7 +340,7 @@ Representative command examples include `data.query_datatable`, `bp.create`, `gr
 
 ### Requirements
 
-- Unreal Engine 5.6+ for the plugin core; CortexNiagara requires UE 5.8+ (experimental Niagara external-edit utilities)
+- Unreal Engine 5.8+ as packaged: CortexNiagara uses the 5.8+ Niagara external-edit utilities and ships as an unconditional module. The other modules still compile on 5.6+ if the `CortexNiagara` module entry is removed.
 - Python 3.10+ with [uv](https://docs.astral.sh/uv/) (`pip install uv` or see [uv docs](https://docs.astral.sh/uv/getting-started/installation/))
 - An MCP-compatible AI assistant ([Claude Code](https://docs.anthropic.com/en/docs/claude-code), Cursor, OpenCode, etc.)
 

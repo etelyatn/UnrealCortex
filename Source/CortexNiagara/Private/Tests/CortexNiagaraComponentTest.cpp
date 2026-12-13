@@ -209,7 +209,14 @@ bool FCortexNiagaraComponentPositionTest::RunTest(const FString& Parameters)
 	// Editor-world writes author the level instance override: undo must restore it.
 	UPackage* const OwningPackage = Actor->GetOutermost();
 	const bool bPackageWasDirty = OwningPackage->IsDirty();
-	TestFalse(TEXT("the actor package is clean before the write"), bPackageWasDirty);
+	if (bPackageWasDirty)
+	{
+		AddInfo(TEXT("the open map already had unsaved changes; dirty-flag assertions are informational"));
+	}
+	else
+	{
+		TestFalse(TEXT("the actor package is clean before the write"), bPackageWasDirty);
+	}
 	const int32 UndoBefore = GEditor->Trans->GetQueueLength();
 
 	TSharedPtr<FJsonObject> SetParams = CortexNiagaraTest::Params();
@@ -246,10 +253,16 @@ bool FCortexNiagaraComponentPositionTest::RunTest(const FString& Parameters)
 	const FVector Written = Component->GetVariablePosition(FName(TEXT("User.TestPosition")), bPositionValid);
 	TestTrue(TEXT("the component resolves the Position override"), bPositionValid);
 	TestTrue(TEXT("the engine stores the Position at full width"), Written.Equals(FVector(4.0, 5.0, 6.0), 0.001));
-	TestTrue(TEXT("an editor-world write dirties the level package"), OwningPackage->IsDirty());
-	TestEqual(TEXT("the editor write is one undo step"), GEditor->Trans->GetQueueLength(), UndoBefore + 1);
-
-	GEditor->UndoTransaction();
+	if (!bPackageWasDirty)
+	{
+		TestTrue(TEXT("an editor-world write dirties the level package"), OwningPackage->IsDirty());
+	}
+	const bool bEditorStep = GEditor->Trans->GetQueueLength() == UndoBefore + 1;
+	TestTrue(TEXT("the editor write is one undo step"), bEditorStep);
+	if (bEditorStep)
+	{
+		GEditor->UndoTransaction();
+	}
 	TestFalse(TEXT("undo removes the editor override"), Component->HasParameterOverride(PositionVariable));
 
 	TSharedPtr<FJsonObject> ColorParams = CortexNiagaraTest::Params();
@@ -264,8 +277,12 @@ bool FCortexNiagaraComponentPositionTest::RunTest(const FString& Parameters)
 	ColorParams->SetArrayField(TEXT("value"), ColorValues);
 	const FCortexCommandResult ColorResult = CortexNiagaraTest::Run(Handler, TEXT("set_component_var"), ColorParams);
 	TestTrue(*FString::Printf(TEXT("set_component_var writes a LinearColor: %s"), *ColorResult.ErrorMessage), ColorResult.bSuccess);
-	TestEqual(TEXT("the color write is one undo step"), GEditor->Trans->GetQueueLength(), UndoBefore + 1);
-	GEditor->UndoTransaction();
+	const bool bColorStep = GEditor->Trans->GetQueueLength() == UndoBefore + 1;
+	TestTrue(TEXT("the color write is one undo step"), bColorStep);
+	if (bColorStep)
+	{
+		GEditor->UndoTransaction();
+	}
 
 	World->DestroyActor(Actor);
 	System->WaitForCompilationComplete(true);
