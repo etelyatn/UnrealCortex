@@ -46,3 +46,22 @@ def register_editor_standalone_tools(mcp, connection) -> None:
     )
     def editor_restart(timeout: int = 120, force: bool = False) -> str:
         return captured["restart_editor"](timeout=timeout, force=force)
+
+    @mcp.tool(
+        name="editor_start",
+        description=(
+            "Start the Unreal Editor of this project when none is running, then verify the MCP endpoint. "
+            "Project: the single .uproject in CORTEX_PROJECT_DIR; engine: its EngineAssociation. Refuses "
+            "and launches nothing when an editor of the project is already running (use `editor_restart` "
+            "to replace it), when there is no or more than one .uproject, or when the engine does not "
+            "resolve. `map` is an optional startup map path such as /Game/Maps/Main. Returns the same "
+            "`state` contract as `editor_restart`: `ready` means the launched process published its own "
+            "port file and a probe pinned to that port reported the project (`new_pid`, `port`, "
+            "`engine_path`, `domains`); `starting` is a positive result, not an error: the editor is "
+            "alive but not verified within `timeout` (a cold boot, or a dialog such as \"modules out of "
+            "date, rebuild?\" waiting for a person), and `editor_pid`/`port_file` name what to poll. A "
+            "failure reports `launch_attempted`, `launch_attempts`, `editor_pid` and `editor_running`."
+        ),
+    )
+    def editor_start(timeout: int = 120, map: str | None = None) -> str:
+        return captured["start_editor"](timeout=timeout, map=map)

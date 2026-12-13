@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.97",
+  "plugin_version": "0.4.99",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -268,7 +268,7 @@
         },
         {
           "name": "batch_query",
-          "description": "Alias for batch \u2014 execute multiple commands in a single transaction with optional graph rollback",
+          "description": "Alias for batch — execute multiple commands in a single transaction with optional graph rollback",
           "params": [
             {
               "name": "label",
@@ -8352,7 +8352,7 @@
               "name": "pattern",
               "type": "string",
               "required": true,
-              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal \u2014 this is not a regex"
+              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal — this is not a regex"
             },
             {
               "name": "include_components",
@@ -9325,6 +9325,46 @@
         {
           "name": "stop_sound_recording",
           "description": "Stop the active sound recording and return its starts in order: sound (asset path), time_seconds since start_sound_recording, play_order, world (name, empty when the sound has no world), world_id, owner, audio_component. Also count, dropped_count, window_ended (a duration window had elapsed) and elapsed_seconds"
+        },
+        {
+          "name": "start_call_watch",
+          "description": "Start recording calls of chosen UFUNCTIONs on live objects (call watch), for parity checks of calls that leave no readable state. Recorded: calls that reach UFunction::Invoke, i.e. ProcessEvent (native code calling a UFUNCTION or a Blueprint event) and script-VM calls to native functions. Not recorded: a Blueprint function called from Blueprint script, direct C++-to-C++ calls, calls off the game thread; the response lists these limitations. Output and non-const reference parameters, interface functions and custom-thunk functions are refused. Does not require PIE. Only one watch is active at a time; end it with stop_call_watch, which restores the functions",
+          "params": [
+            {
+              "name": "class",
+              "type": "string",
+              "required": false,
+              "description": "Class path whose instances (and subclass instances, including subclass overrides) are watched; exactly one of class or object"
+            },
+            {
+              "name": "object",
+              "type": "string",
+              "required": false,
+              "description": "Object path of the single object to watch; exactly one of class or object"
+            },
+            {
+              "name": "functions",
+              "type": "array",
+              "required": true,
+              "description": "Names of UFUNCTIONs to watch"
+            },
+            {
+              "name": "duration",
+              "type": "number",
+              "required": false,
+              "description": "Window in seconds (> 0, <= 600) after which calls are no longer recorded; omit to record until stopped"
+            },
+            {
+              "name": "max_events",
+              "type": "number",
+              "required": false,
+              "description": "Integer 1-10000, default 1000; calls beyond it are counted in dropped_count"
+            }
+          ]
+        },
+        {
+          "name": "stop_call_watch",
+          "description": "Stop the active call watch, restore the watched functions and return the calls in order: order, function, target (object path), target_class, time_seconds since start_call_watch, frame (relative to the start frame), world_time_seconds (null without a world), caller (object and function when a script caller is known, else null) and args (parameter values serialized like the readbacks). Also count, dropped_count, window_ended, elapsed_seconds and start_frame"
         }
       ]
     },

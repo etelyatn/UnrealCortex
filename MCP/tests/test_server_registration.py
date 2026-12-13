@@ -57,6 +57,7 @@ def test_explicit_registration_adds_router_composite_and_standalone_tools():
     assert "statetree_compose" in mcp.tools
     assert "qa_test_step" in mcp.tools
     assert "editor_restart" in mcp.tools
+    assert "editor_start" in mcp.tools
     assert "schema_generate" in mcp.tools
 
 
