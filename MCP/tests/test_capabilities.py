@@ -59,7 +59,7 @@ def test_capabilities_fixture_reports_current_plugin_version():
     fixture = json.loads(
         (FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8")
     )
-    assert fixture["plugin_version"] == "0.4.98"
+    assert fixture["plugin_version"] == "0.4.99"
 
 
 def test_load_capabilities_cache_reads_saved_cortex_file(tmp_path):
@@ -863,25 +863,25 @@ REMOVED_REFLECT_WRAPPERS = frozenset({
 })
 
 # ui: core/data/blueprint/graph/umg/editor routers; blueprint_compose, widget_compose;
-# profile_operation_schema, schema_generate, editor_restart.
+# profile_operation_schema, schema_generate, editor_restart, editor_start.
 UI_TOOLSET = frozenset({
     "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "umg_cmd", "editor_cmd",
     "blueprint_compose", "widget_compose",
-    "profile_operation_schema", "schema_generate", "editor_restart",
+    "profile_operation_schema", "schema_generate", "editor_restart", "editor_start",
 })
 
 # blueprint: core/data/blueprint/graph/editor/reflect routers; blueprint_compose; all 11
-# Reflect standalone tools; profile_operation_schema, schema_generate, editor_restart.
+# Reflect standalone tools; profile_operation_schema, schema_generate, editor_restart, editor_start.
 BLUEPRINT_TOOLSET = frozenset({
     "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "editor_cmd", "reflect_cmd",
     "blueprint_compose",
-    "profile_operation_schema", "schema_generate", "editor_restart",
+    "profile_operation_schema", "schema_generate", "editor_restart", "editor_start",
 }) | REFLECT_STANDALONE_TOOL_NAMES
 
-# data: core/data/editor routers; apply_import_ops_json, schema_generate, editor_restart.
+# data: core/data/editor routers; apply_import_ops_json, schema_generate, editor_restart, editor_start.
 DATA_TOOLSET = frozenset({
     "core_cmd", "object_cmd", "data_cmd", "editor_cmd",
-    "apply_import_ops_json", "schema_generate", "editor_restart",
+    "apply_import_ops_json", "schema_generate", "editor_restart", "editor_start",
 })
 
 # ``all`` (the default) is the full registered surface for a project without optional domains.
@@ -890,7 +890,7 @@ DEFAULT_TOOLSET_SURFACE = frozenset(
     | {
         "blueprint_compose", "material_compose", "material_instance_compose",
         "widget_compose", "level_compose", "scenario_compose", "statetree_compose",
-        "editor_restart", "profile_operation_schema", "qa_test_step", "schema_generate",
+        "editor_restart", "editor_start", "profile_operation_schema", "qa_test_step", "schema_generate",
         "apply_import_ops_json",
     }
     | REFLECT_STANDALONE_TOOL_NAMES

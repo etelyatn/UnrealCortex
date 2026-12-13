@@ -271,26 +271,26 @@ _REFLECT_STANDALONE_TOOLS = frozenset({
 })
 
 # ui: core/data/blueprint/graph/umg/editor routers; blueprint_compose, widget_compose;
-# profile_operation_schema, schema_generate, editor_restart.
+# profile_operation_schema, schema_generate, editor_restart, editor_start.
 _UI_TOOLSET = frozenset({
     "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "umg_cmd", "editor_cmd",
     "blueprint_compose", "widget_compose",
-    "profile_operation_schema", "schema_generate", "editor_restart",
+    "profile_operation_schema", "schema_generate", "editor_restart", "editor_start",
 })
 
 # blueprint: core/data/blueprint/graph/editor/reflect routers; blueprint_compose; the Reflect
 # standalone tools (the thin wrappers over reflect_cmd commands were removed in issue #225);
-# profile_operation_schema, schema_generate, editor_restart.
+# profile_operation_schema, schema_generate, editor_restart, editor_start.
 _BLUEPRINT_TOOLSET = frozenset({
     "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "editor_cmd", "reflect_cmd",
     "blueprint_compose",
-    "profile_operation_schema", "schema_generate", "editor_restart",
+    "profile_operation_schema", "schema_generate", "editor_restart", "editor_start",
 }) | _REFLECT_STANDALONE_TOOLS
 
-# data: core/data/editor routers; apply_import_ops_json, schema_generate, editor_restart.
+# data: core/data/editor routers; apply_import_ops_json, schema_generate, editor_restart, editor_start.
 _DATA_TOOLSET = frozenset({
     "core_cmd", "object_cmd", "data_cmd", "editor_cmd",
-    "apply_import_ops_json", "schema_generate", "editor_restart",
+    "apply_import_ops_json", "schema_generate", "editor_restart", "editor_start",
 })
 
 _TOOLSETS: dict[str, frozenset[str]] = {
