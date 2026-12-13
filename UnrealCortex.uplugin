@@ -38,6 +38,10 @@
     {
       "Name": "Niagara",
       "Enabled": true
+    },
+    {
+      "Name": "Metasound",
+      "Enabled": true
     }
   ],
   "Modules": [
@@ -123,6 +127,11 @@
     },
     {
       "Name": "CortexNiagara",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "CortexMetaSound",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit"
     }

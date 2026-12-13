@@ -11569,6 +11569,330 @@
           ]
         }
       ]
+    },
+    "metasound": {
+      "name": "Cortex MetaSound",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "create_source",
+          "description": "Create a MetaSound Source from the engine source builder with an explicit output format and one-shot/loop mode, then save it. Mutating.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "New source object or package path"
+            },
+            {
+              "name": "format",
+              "type": "string",
+              "required": false,
+              "description": "mono, stereo, quad, 5.1 or 7.1; default mono"
+            },
+            {
+              "name": "one_shot",
+              "type": "boolean",
+              "required": false,
+              "description": "Create a one-shot source; false creates a looping source. Default true"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the new package to disk; default true"
+            }
+          ]
+        },
+        {
+          "name": "create_patch",
+          "description": "Create a MetaSound Patch from the engine patch builder, then save it. Mutating.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "New patch object or package path"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the new package to disk; default true"
+            }
+          ]
+        },
+        {
+          "name": "get_graph",
+          "description": "Read one page of a MetaSound graph: nodes with pins and literals, edges, graph inputs/outputs, pages and the write fingerprint. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "MetaSound source or patch asset path"
+            },
+            {
+              "name": "page",
+              "type": "string",
+              "required": false,
+              "description": "Page name or page GUID; required when the document has more than one page"
+            }
+          ]
+        },
+        {
+          "name": "add_node",
+          "description": "Add nodes by registered class to one page and apply optional input literals. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "MetaSound source or patch asset path"
+            },
+            {
+              "name": "page",
+              "type": "string",
+              "required": false,
+              "description": "Page name or page GUID; required when the document has more than one page"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from metasound_cmd get_graph"
+            },
+            {
+              "name": "nodes",
+              "type": "array",
+              "required": true,
+              "description": "Nodes to add: {class, inputs?}; class is Namespace.Name[.Variant] or a unique bare class name"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating, dirtying or saving; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; default false"
+            }
+          ]
+        },
+        {
+          "name": "connect",
+          "description": "Connect node outputs to node inputs on one page. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. An input that already has an edge is refused, never silently rewired.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "MetaSound source or patch asset path"
+            },
+            {
+              "name": "page",
+              "type": "string",
+              "required": false,
+              "description": "Page name or page GUID; required when the document has more than one page"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from metasound_cmd get_graph"
+            },
+            {
+              "name": "connections",
+              "type": "array",
+              "required": true,
+              "description": "Connections: {from:{node,output}, to:{node,input}}; node is a node GUID or unique node name"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating, dirtying or saving; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; default false"
+            }
+          ]
+        },
+        {
+          "name": "set_input",
+          "description": "Set node input literals on one page. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "MetaSound source or patch asset path"
+            },
+            {
+              "name": "page",
+              "type": "string",
+              "required": false,
+              "description": "Page name or page GUID; required when the document has more than one page"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from metasound_cmd get_graph"
+            },
+            {
+              "name": "inputs",
+              "type": "array",
+              "required": true,
+              "description": "Inputs: {node, input, value}; value must match the pin data type"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating, dirtying or saving; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; default false"
+            }
+          ]
+        },
+        {
+          "name": "add_graph_input",
+          "description": "Add graph inputs with a data type and default literal on one page. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "MetaSound source or patch asset path"
+            },
+            {
+              "name": "page",
+              "type": "string",
+              "required": false,
+              "description": "Page name or page GUID; required when the document has more than one page"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from metasound_cmd get_graph"
+            },
+            {
+              "name": "inputs",
+              "type": "array",
+              "required": true,
+              "description": "Graph inputs: {name, type, default}"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating, dirtying or saving; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; default false"
+            }
+          ]
+        },
+        {
+          "name": "add_graph_output",
+          "description": "Add graph outputs with a data type and optional default on one page; a patch needs outputs to be callable. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "MetaSound source or patch asset path"
+            },
+            {
+              "name": "page",
+              "type": "string",
+              "required": false,
+              "description": "Page name or page GUID; required when the document has more than one page"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from metasound_cmd get_graph"
+            },
+            {
+              "name": "outputs",
+              "type": "array",
+              "required": true,
+              "description": "Graph outputs: {name, type, default?}"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating, dirtying or saving; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; default false"
+            }
+          ]
+        },
+        {
+          "name": "compile",
+          "description": "Run the structural compile check on one page and return diagnostics with node and pin names. Read-only; it does not build an operator.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "MetaSound source or patch asset path"
+            },
+            {
+              "name": "page",
+              "type": "string",
+              "required": false,
+              "description": "Page name or page GUID; required when the document has more than one page"
+            },
+            {
+              "name": "diagnostic_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum diagnostics returned; default 200, max 1000"
+            }
+          ]
+        },
+        {
+          "name": "audition",
+          "description": "Play a MetaSound Source for a bounded window on a real audio component and report whether a generator was created. Answers after the window; never blocks the game thread.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "MetaSound Source asset path"
+            },
+            {
+              "name": "seconds",
+              "type": "number",
+              "required": false,
+              "description": "Playback window in seconds; default 1.0, max 10"
+            }
+          ]
+        }
+      ]
     }
   }
 }
