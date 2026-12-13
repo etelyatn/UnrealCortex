@@ -53,6 +53,15 @@ public:
     static FCortexCommandResult DiffLiveWidgets(const TSharedPtr<FJsonObject>& Params);
 
     /**
+     * umg.record_live_widgets: samples the get_live_widgets readback every frame for `duration` seconds (or
+     * until the `until` leaf equals its value) and answers with the initial values and the timestamped
+     * transitions (a leaf appearing, changing or vanishing). Deferred; requires PIE; read-only.
+     */
+    static FCortexCommandResult RecordLiveWidgets(
+        const TSharedPtr<FJsonObject>& Params,
+        FDeferredResponseCallback DeferredCallback = nullptr);
+
+    /**
      * umg.get_live_tree: the viewport-managed live UUserWidget roots for one PIE local player, walked
      * depth-first with bounded depth/max_nodes, geometry, effective enabled/focus state, text and a
      * stable live ref per emitted node. Requires PIE; read-only.
