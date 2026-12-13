@@ -371,7 +371,7 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 			TEXT("Optional array of Blueprint types to omit (same vocabulary as type); combines with type"))
 		.Optional(TEXT("name_filter"), TEXT("string"),
 			TEXT("Optional case-insensitive substring of the Blueprint asset name; combines with path, type and exclude_types")));
-	Commands.Add(FCortexCommandInfo{TEXT("get_info"), TEXT("Get Blueprint info: variables, functions, graphs and interfaces (the interfaces this Blueprint itself implements: {name, path, is_blueprint, implementation_graphs}; interfaces inherited from the parent are not listed)")}
+	Commands.Add(FCortexCommandInfo{TEXT("get_info"), TEXT("Get Blueprint info: variables, functions, graphs and interfaces (the interfaces this Blueprint itself implements: {name, path, is_blueprint, implementation_graphs}; interfaces inherited from the parent are not listed). Widget Blueprints also carry the UMG compiler's tick prediction: tick_frequency (Auto|Never), tick_prediction (WontTick|OnDemand|WillTick) and tick_prediction_reason (empty, or Script|Native|Anim|Latent from the last compile); graph_metrics.has_tick only measures Blueprint Tick events")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
 		.Optional(TEXT("include_inherited"), TEXT("boolean"), TEXT("Include inherited C++ functions (default: false)"))
 		.Optional(TEXT("compact"), TEXT("boolean"), TEXT("Omit empty inputs/outputs arrays (default: true); source is emitted when inherited functions are listed")));
