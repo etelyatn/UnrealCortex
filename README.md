@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Unreal%20Engine-5.6%2B-blue?style=flat-square&logo=unrealengine" alt="UE 5.6+">
   <img src="https://img.shields.io/badge/Type-Editor%20Only-green?style=flat-square" alt="Editor Only">
-  <img src="https://img.shields.io/badge/Modules-15-lightgrey?style=flat-square" alt="15 Modules">
+  <img src="https://img.shields.io/badge/Modules-17-lightgrey?style=flat-square" alt="17 Modules">
   <img src="https://img.shields.io/badge/Python-3.10%2B-yellow?style=flat-square&logo=python" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT">
 </p>
@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.90 Beta — All 16 modules shipped and tested.
+> **Status:** v0.4.91 Beta — All 17 modules shipped and tested.
 
 ---
 
@@ -106,6 +106,24 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 **Boundary:** Object notifies and notify states are sequence-only and use canonical selectors. The only Animation Blueprint mutation is `anim.rebind_function` (guarded function retarget, `dry_run` default `true`); variables move through `blueprint.adopt_native_member`. Blendspaces, retargeting, runtime preview, Sequencer, and Control Rig are not supported. There is no `anim.save_asset` command; use a mutation's `save=true` option, or `core.save_asset` where appropriate.
 
 **Example tasks:** *"Inspect a montage's sections and slots"* · *"Dry-run a curve-key update using the current fingerprint"* · *"Add a socket to the hand bone, then save only after the preview is correct"*
+
+</details>
+
+
+<details>
+<summary><strong>Niagara — CortexNiagara</strong> &nbsp;·&nbsp; Inspect and author Niagara systems, emitters, modules and runtime parameters</summary>
+
+<br>
+
+**Inspection:** List system assets; read emitters with their version, sim target and per-script compile status; read each emitter's four script stacks with module inputs, value modes and resolved values; read user parameters and their defaults; read the last compile result with events attributed to the calling module and pin. Read paths never construct a Niagara view model, so they never request a compile or restart a live instance.
+
+**Guarded authoring:** Create a system (empty or from a template), add an emitter from a template, add a module to a stack with optional inputs, set one local module input value, and set a user parameter default. Mutations require `expected_fingerprint` (a Niagara content CRC over graph change IDs, rapid-iteration stores and exposed parameters), support `dry_run`, and default `save` to `false`. Structural edits run through Niagara's own external edit utilities, which request one compile and reinitialize that system's live instances exactly as the editor does.
+
+**Runtime:** List a component's user parameters, declared defaults and authored overrides; set a user parameter on a live component without recompiling; and request a compile with `compile wait=true` (deferred, non-blocking) that returns per-script diagnostics.
+
+**Boundary:** Stateless emitter stacks, renderer authoring, emitter version merge, simulation-stage/event stack authoring, and data-interface/object/dynamic module input values are not exposed. Spawning stays in `level`/`editor`.
+
+**Example tasks:** *"What modules run in this emitter's particle update stack and with what values?"* · *"Add a spawn-rate module to the emitter update stack at 25/s and compile"* · *"Set the effect's User.Color to red and show me the result in PIE"*
 
 </details>
 
@@ -556,6 +574,7 @@ void FMyDomainModule::StartupModule()
 | **CortexReflect** | CortexCore | `AssetRegistry` · `BlueprintGraph` · `Kismet` · `UMG` |
 | **CortexGen** | CortexCore | `HTTP` · `Json` · `JsonUtilities` · `AssetTools` · `DeveloperSettings` · `ImageWrapper` · `UnrealEd` |
 | **CortexAnimation** | CortexCore · CortexGraph (shared infrastructure) | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `UnrealEd` · `AssetRegistry` · `AnimGraph` · `BlueprintGraph` · `Kismet` · `SlateCore` |
+| **CortexNiagara** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `Niagara` · `NiagaraCore` · `NiagaraShader` · `NiagaraEditor` |
 | **CortexFrontend** | CortexCore · CortexGen | `Slate` · `SlateCore` · `GraphEditor` · `BlueprintGraph` · `Kismet` · `ImageWrapper` · `EditorScriptingUtilities` · `DesktopPlatform` |
 | **CortexReplay** | CortexCore · CortexEditor | `Slate` · `SlateCore` · `InputCore` · `UnrealEd` · `LevelEditor` · `ToolMenus` · `Json` |
 
@@ -588,14 +607,6 @@ These are the current boundaries of the beta. They're on the roadmap but not yet
 - **Concurrent input sequences:** `run_input_sequence` works correctly for single-agent use; concurrent sequences from multiple agents may route callbacks incorrectly
 - **Reflect coverage:** `reflect_cmd` hierarchy and usage reads only see Blueprint classes loaded in memory; unloaded Blueprints are silently skipped
 - **Batch pipeline:** No transactional rollback; if a batch step fails, completed steps are not undone
-
----
-
-## What's Next
-
-| Domain | What AI will be able to do |
-|--------|---------------------------|
-| **CortexNiagara** | Modify particle system parameters, emitter configuration |
 
 ---
 

@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.90",
+  "plugin_version": "0.4.91",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -10961,6 +10961,462 @@
               "type": "number",
               "required": false,
               "description": "Maximum findings returned; default 200, max 1000"
+            }
+          ]
+        }
+      ]
+    },
+    "niagara": {
+      "name": "Cortex Niagara",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "list_systems",
+          "description": "List Niagara system assets by path and query through the Asset Registry. Read-only.",
+          "params": [
+            {
+              "name": "path_filter",
+              "type": "string",
+              "required": false,
+              "description": "Package path prefix such as /Game/VFX"
+            },
+            {
+              "name": "query",
+              "type": "string",
+              "required": false,
+              "description": "Case-insensitive substring matched against the object and package path"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum systems returned; default 50, max 200"
+            }
+          ]
+        },
+        {
+          "name": "get_system",
+          "description": "Inspect a Niagara system: emitters with versions and per-script compile status, user parameters with defaults, fixed bounds, warmup, effect type and fingerprint. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Niagara system asset path"
+            },
+            {
+              "name": "include",
+              "type": "array",
+              "required": false,
+              "description": "Opt-in sections: emitters, user_params, bounds, compile. Unknown entries are INVALID_FIELD; absent returns every section"
+            },
+            {
+              "name": "emitter_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum emitters returned; default 50, max 200"
+            },
+            {
+              "name": "param_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum user parameters returned; default 200, max 500"
+            }
+          ]
+        },
+        {
+          "name": "get_emitter",
+          "description": "Inspect one emitter's stacks: modules per script usage with input names, types, value modes and local values. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Niagara system asset path"
+            },
+            {
+              "name": "emitter",
+              "type": "string",
+              "required": true,
+              "description": "Emitter handle name or id GUID"
+            },
+            {
+              "name": "usage",
+              "type": "string",
+              "required": false,
+              "description": "emitter_spawn, emitter_update, particle_spawn, particle_update, simulation_stage or event; absent reads every script"
+            },
+            {
+              "name": "module_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum modules per stack returned; default 100, max 300"
+            },
+            {
+              "name": "input_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum inputs per module returned; default 64, max 200"
+            }
+          ]
+        },
+        {
+          "name": "get_compile_state",
+          "description": "Read per-script compile status and compile events attributed to their module and pin. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Niagara system asset path"
+            },
+            {
+              "name": "severity",
+              "type": "string",
+              "required": false,
+              "description": "error, warning or all; default all"
+            },
+            {
+              "name": "event_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum events returned across all scripts; default 100, max 500"
+            }
+          ]
+        },
+        {
+          "name": "list_component_vars",
+          "description": "List a Niagara component's system user parameters, their declared defaults and the current runtime overrides. Read-only.",
+          "params": [
+            {
+              "name": "actor",
+              "type": "string",
+              "required": true,
+              "description": "Actor label, object name or path; PIE world first when PIE is active"
+            },
+            {
+              "name": "component",
+              "type": "string",
+              "required": false,
+              "description": "Niagara component name; default: the actor's only Niagara component"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "pie or editor; default pie when PIE is active, else editor"
+            }
+          ]
+        },
+        {
+          "name": "create_system",
+          "description": "Create a Niagara system asset, empty or duplicated from a system template. Saves by default. Mutating.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "New system object or package path"
+            },
+            {
+              "name": "template",
+              "type": "string",
+              "required": false,
+              "description": "Existing Niagara system asset to duplicate"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the new package to disk; default true"
+            }
+          ]
+        },
+        {
+          "name": "add_emitter",
+          "description": "Add an emitter from a template asset to a Niagara system. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context requests one compile.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Niagara system asset path"
+            },
+            {
+              "name": "template",
+              "type": "string",
+              "required": false,
+              "description": "Emitter template path or short name under /Niagara/DefaultAssets/Templates/Emitters; default Minimal"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": false,
+              "description": "Emitter handle name; default derived from the template"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Shared Cortex asset fingerprint from niagara.get_system"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating or dirtying; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; default false"
+            }
+          ]
+        },
+        {
+          "name": "add_module",
+          "description": "Add a module script to one emitter stack usage and apply optional input values. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context requests one compile.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Niagara system asset path"
+            },
+            {
+              "name": "emitter",
+              "type": "string",
+              "required": true,
+              "description": "Emitter handle name or id GUID"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "required": true,
+              "description": "Module script path or short name under /Niagara/Modules"
+            },
+            {
+              "name": "usage",
+              "type": "string",
+              "required": false,
+              "description": "Target stack: emitter_spawn, emitter_update, particle_spawn or particle_update; default emitter_update"
+            },
+            {
+              "name": "after",
+              "type": "string",
+              "required": false,
+              "description": "Existing module name in that stack to insert after; absent appends"
+            },
+            {
+              "name": "enabled",
+              "type": "boolean",
+              "required": false,
+              "description": "Module enabled state; default true"
+            },
+            {
+              "name": "inputs",
+              "type": "object",
+              "required": false,
+              "description": "Input name to value map applied after the module is added"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Shared Cortex asset fingerprint from niagara.get_system"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating or dirtying; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; default false"
+            }
+          ]
+        },
+        {
+          "name": "set_module_input",
+          "description": "Write one local module input value using the editor's rapid-iteration or override-pin path. Refuses linked, data, object and dynamic inputs. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context requests one compile.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Niagara system asset path"
+            },
+            {
+              "name": "emitter",
+              "type": "string",
+              "required": true,
+              "description": "Emitter handle name or id GUID"
+            },
+            {
+              "name": "module",
+              "type": "string",
+              "required": true,
+              "description": "Module function name in the emitter stack"
+            },
+            {
+              "name": "input",
+              "type": "string",
+              "required": true,
+              "description": "Module input name"
+            },
+            {
+              "name": "value",
+              "type": "any",
+              "required": true,
+              "description": "Local value: number, boolean, enum entry name, or array of two to four numbers"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Shared Cortex asset fingerprint from niagara.get_system"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating or dirtying; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; default false"
+            }
+          ]
+        },
+        {
+          "name": "set_user_parameter",
+          "description": "Write a system user parameter's default value. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Niagara system asset path"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": true,
+              "description": "User parameter name, User.Foo or Foo"
+            },
+            {
+              "name": "value",
+              "type": "any",
+              "required": true,
+              "description": "Value: number, boolean, enum entry name, or array of two to four numbers"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Shared Cortex asset fingerprint from niagara.get_system"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating or dirtying; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; default false"
+            }
+          ]
+        },
+        {
+          "name": "compile",
+          "description": "Request a Niagara system compile and optionally wait for it without blocking the game thread, returning per-script diagnostics. Mutating only through the compile request.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Niagara system asset path"
+            },
+            {
+              "name": "wait",
+              "type": "boolean",
+              "required": false,
+              "description": "Wait for completion through a game-thread-safe poll; default true"
+            },
+            {
+              "name": "force",
+              "type": "boolean",
+              "required": false,
+              "description": "Force a full recompile; default false"
+            },
+            {
+              "name": "timeout_seconds",
+              "type": "number",
+              "required": false,
+              "description": "Wait budget in seconds; default 60, max 600"
+            },
+            {
+              "name": "severity",
+              "type": "string",
+              "required": false,
+              "description": "error, warning or all; default all"
+            },
+            {
+              "name": "event_limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum events returned across all scripts; default 100, max 500"
+            }
+          ]
+        },
+        {
+          "name": "set_component_var",
+          "description": "Set a user parameter on a live Niagara component with the type-directed runtime setter; never recompiles the system. Runtime only.",
+          "params": [
+            {
+              "name": "actor",
+              "type": "string",
+              "required": true,
+              "description": "Actor label, object name or path; PIE world first when PIE is active"
+            },
+            {
+              "name": "component",
+              "type": "string",
+              "required": false,
+              "description": "Niagara component name; default: the actor's only Niagara component"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": true,
+              "description": "User parameter name, User.Foo or Foo"
+            },
+            {
+              "name": "value",
+              "type": "any",
+              "required": true,
+              "description": "Value: number, boolean, or array of two to four numbers"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "pie or editor; default pie when PIE is active, else editor"
+            },
+            {
+              "name": "restart",
+              "type": "boolean",
+              "required": false,
+              "description": "Reinitialize the component system after the write; default false"
             }
           ]
         }

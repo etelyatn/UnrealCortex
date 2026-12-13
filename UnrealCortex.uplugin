@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 111,
-  "VersionName": "0.4.90",
+  "Version": 112,
+  "VersionName": "0.4.91",
   "FriendlyName": "Unreal Cortex",
   "Description": "Modular MCP plugin for AI-powered Unreal Engine development",
   "Category": "Developer Tools",
@@ -33,6 +33,10 @@
     },
     {
       "Name": "LevelSequenceEditor",
+      "Enabled": true
+    },
+    {
+      "Name": "Niagara",
       "Enabled": true
     }
   ],
@@ -114,6 +118,11 @@
     },
     {
       "Name": "CortexSequencer",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "CortexNiagara",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit"
     }
