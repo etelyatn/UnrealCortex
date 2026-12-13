@@ -83,13 +83,7 @@ namespace CortexBPSnapshotPrivate
 		return Values;
 	}
 
-	// ---- reflection helpers (CortexBlueprint has no UMG dependency; see CortexBPAnalysisOps) ----
-
-	bool IsWidgetBlueprint(const UBlueprint* Blueprint)
-	{
-		static const UClass* WidgetBlueprintClass = FindObject<UClass>(nullptr, TEXT("/Script/UMGEditor.WidgetBlueprint"));
-		return WidgetBlueprintClass && Blueprint && Blueprint->IsA(WidgetBlueprintClass);
-	}
+	// ---- reflection helpers (CortexBlueprint has no UMG dependency; see FCortexBPAssetOps::IsWidgetBlueprint) ----
 
 	UObject* ReadObjectProperty(const UObject* Owner, const TCHAR* Name)
 	{
@@ -376,7 +370,7 @@ namespace CortexBPSnapshotPrivate
 	{
 		FRecords Records;
 		static const UClass* WidgetClass = FindObject<UClass>(nullptr, TEXT("/Script/UMG.Widget"));
-		const UObject* WidgetTree = IsWidgetBlueprint(Blueprint) ? ReadObjectProperty(Blueprint, TEXT("WidgetTree")) : nullptr;
+		const UObject* WidgetTree = FCortexBPAssetOps::IsWidgetBlueprint(Blueprint) ? ReadObjectProperty(Blueprint, TEXT("WidgetTree")) : nullptr;
 		if (!WidgetTree || !WidgetClass)
 		{
 			return {};
@@ -400,7 +394,7 @@ namespace CortexBPSnapshotPrivate
 	TArray<TSharedPtr<FJsonValue>> BuildBindings(const UBlueprint* Blueprint)
 	{
 		FRecords Records;
-		const FArrayProperty* BindingsProperty = IsWidgetBlueprint(Blueprint)
+		const FArrayProperty* BindingsProperty = FCortexBPAssetOps::IsWidgetBlueprint(Blueprint)
 			? CastField<FArrayProperty>(Blueprint->GetClass()->FindPropertyByName(TEXT("Bindings"))) : nullptr;
 		const FStructProperty* BindingStruct = BindingsProperty ? CastField<FStructProperty>(BindingsProperty->Inner) : nullptr;
 		if (!BindingStruct)
@@ -432,7 +426,7 @@ namespace CortexBPSnapshotPrivate
 	TArray<TSharedPtr<FJsonValue>> BuildAnimations(const UBlueprint* Blueprint)
 	{
 		FRecords Records;
-		const FArrayProperty* AnimationsProperty = IsWidgetBlueprint(Blueprint)
+		const FArrayProperty* AnimationsProperty = FCortexBPAssetOps::IsWidgetBlueprint(Blueprint)
 			? CastField<FArrayProperty>(Blueprint->GetClass()->FindPropertyByName(TEXT("Animations"))) : nullptr;
 		const FObjectProperty* AnimationInner = AnimationsProperty ? CastField<FObjectProperty>(AnimationsProperty->Inner) : nullptr;
 		if (!AnimationInner)

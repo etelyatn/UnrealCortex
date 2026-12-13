@@ -613,12 +613,6 @@ FString ResolveTypeAssetPath(const FEdGraphPinType& PinType)
 	return TEXT("");
 }
 
-bool IsWidgetBlueprint(const UBlueprint* BP)
-{
-	static UClass* WidgetBlueprintClass = FindObject<UClass>(nullptr, TEXT("/Script/UMGEditor.WidgetBlueprint"));
-	return WidgetBlueprintClass && BP && BP->IsA(WidgetBlueprintClass);
-}
-
 const FArrayProperty* FindArrayProperty(const UClass* OwnerClass, const FName PropertyName)
 {
 	return OwnerClass ? CastField<FArrayProperty>(OwnerClass->FindPropertyByName(PropertyName)) : nullptr;
@@ -1669,7 +1663,7 @@ TSharedPtr<FJsonObject> FCortexBPAnalysisOps::BuildFullMigrationAnalysis(UBluepr
 	// LoadObject<UBlueprint> loads the outer but leaves inner sub-objects unresident.
 	FBlueprintEditorUtils::PreloadMembers(BP);
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-	const bool bIsWidgetBP = IsWidgetBlueprint(BP);
+	const bool bIsWidgetBP = FCortexBPAssetOps::IsWidgetBlueprint(BP);
 	const FString BlueprintType = FCortexBPAssetOps::DetermineBlueprintType(BP);
 	Data->SetStringField(TEXT("name"), BP->GetName());
 	Data->SetStringField(TEXT("asset_path"), AssetPath);

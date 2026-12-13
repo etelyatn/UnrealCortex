@@ -71,6 +71,9 @@ public:
 	/** Classify a loaded UBlueprint with the same rules used for Asset Registry rows (Interface, FunctionLibrary, MacroLibrary, AnimBlueprint, EditorUtility, Widget, Component, Actor, Object, Unknown) */
 	static FString DetermineBlueprintType(const UBlueprint* BP);
 
+	/** True for UWidgetBlueprint (including EditorUtilityWidget Blueprints), resolved without a UMGEditor link dependency. */
+	static bool IsWidgetBlueprint(const UBlueprint* Blueprint);
+
 	/** Immediate-parent display name shared by list/get_info/analyze/create: asset name for Blueprint generated classes (no "_C"), class name otherwise. Empty for null. */
 	static FString ParentClassDisplayName(const UClass* ParentClass);
 
