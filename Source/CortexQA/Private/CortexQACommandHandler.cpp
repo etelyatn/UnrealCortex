@@ -5,6 +5,7 @@
 #include "Operations/CortexQADelegateOps.h"
 #include "Operations/CortexQAAssertOps.h"
 #include "Operations/CortexQASetupOps.h"
+#include "Operations/CortexQACallWatchOps.h"
 #include "Operations/CortexQASoundOps.h"
 #include "Operations/CortexQAWorldOps.h"
 #include "Operations/CortexQAWidgetOps.h"
@@ -78,6 +79,14 @@ FCortexCommandResult FCortexQACommandHandler::Execute(
     {
         return FCortexQASoundOps::StopSoundRecording(Params);
     }
+    if (Command == TEXT("start_call_watch"))
+    {
+        return FCortexQACallWatchOps::StartCallWatch(Params);
+    }
+    if (Command == TEXT("stop_call_watch"))
+    {
+        return FCortexQACallWatchOps::StopCallWatch(Params);
+    }
 
     return FCortexCommandRouter::Error(
         CortexErrorCodes::UnknownCommand,
@@ -150,6 +159,15 @@ TArray<FCortexCommandInfo> FCortexQACommandHandler::GetSupportedCommands() const
             .Optional(TEXT("max_events"), TEXT("number"), TEXT("Integer 1-10000, default 1000; starts beyond it are counted in dropped_count"))
             .StrictParams(),
         FCortexCommandInfo{ TEXT("stop_sound_recording"), TEXT("Stop the active sound recording and return its starts in order: sound (asset path), time_seconds since start_sound_recording, play_order, world (name, empty when the sound has no world), world_id, owner, audio_component. Also count, dropped_count, window_ended (a duration window had elapsed) and elapsed_seconds") }
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("start_call_watch"), TEXT("Start recording calls of chosen UFUNCTIONs on live objects (call watch), for parity checks of calls that leave no readable state. Recorded: calls that reach UFunction::Invoke, i.e. ProcessEvent (native code calling a UFUNCTION or a Blueprint event) and script-VM calls to native functions. Not recorded: a Blueprint function called from Blueprint script, direct C++-to-C++ calls, calls off the game thread; the response lists these limitations. Output and non-const reference parameters, interface functions and custom-thunk functions are refused. Does not require PIE. Only one watch is active at a time; end it with stop_call_watch, which restores the functions") }
+            .Optional(TEXT("class"), TEXT("string"), TEXT("Class path whose instances (and subclass instances, including subclass overrides) are watched; exactly one of class or object"))
+            .Optional(TEXT("object"), TEXT("string"), TEXT("Object path of the single object to watch; exactly one of class or object"))
+            .Required(TEXT("functions"), TEXT("array"), TEXT("Names of UFUNCTIONs to watch"))
+            .Optional(TEXT("duration"), TEXT("number"), TEXT("Window in seconds (> 0, <= 600) after which calls are no longer recorded; omit to record until stopped"))
+            .Optional(TEXT("max_events"), TEXT("number"), TEXT("Integer 1-10000, default 1000; calls beyond it are counted in dropped_count"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("stop_call_watch"), TEXT("Stop the active call watch, restore the watched functions and return the calls in order: order, function, target (object path), target_class, time_seconds since start_call_watch, frame (relative to the start frame), world_time_seconds (null without a world), caller (object and function when a script caller is known, else null) and args (parameter values serialized like the readbacks). Also count, dropped_count, window_ended, elapsed_seconds and start_frame") }
             .StrictParams(),
     };
 }
