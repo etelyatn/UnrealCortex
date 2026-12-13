@@ -99,7 +99,10 @@ namespace CortexMVVM
 		const FMVVMBlueprintPropertyPath& Path);
 
 	/** Recompile the widget blueprint and report status, counts and compiler messages (binding errors included). */
-	TSharedPtr<FJsonObject> CompileAndReport(UWidgetBlueprint* WidgetBlueprint);
+	TSharedPtr<FJsonObject> CompileAndReport(UBlueprint* Blueprint);
+
+	/** True when the class registers FieldName (property or function) as a notifiable field. */
+	bool IsFieldNotifyField(const UClass* Class, FName FieldName);
 
 	bool SaveBlueprint(UBlueprint* Blueprint, FCortexCommandResult& OutError);
 

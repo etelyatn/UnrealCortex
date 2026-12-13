@@ -139,6 +139,11 @@ namespace MVVMTest
 			return Run(TEXT("attach"), Params({{TEXT("widget_blueprint"), WidgetPath()}, {TEXT("viewmodel"), ViewModelPath}, {TEXT("name"), Name}, {TEXT("creation_type"), TEXT("create_instance")}}));
 		}
 
+		FCortexCommandResult AttachManual(const TCHAR* Name)
+		{
+			return Run(TEXT("attach"), Params({{TEXT("widget_blueprint"), WidgetPath()}, {TEXT("viewmodel"), ViewModelPath}, {TEXT("name"), Name}}));
+		}
+
 		~FFixture()
 		{
 			if (UWidgetBlueprint* Blueprint = Widget.Get())

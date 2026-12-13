@@ -151,7 +151,7 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 <br>
 
-**Viewmodels:** `create_viewmodel` makes a viewmodel Blueprint (parent `MVVMViewModelBase`); `add_property` adds a typed variable that is Field Notify by default and verifies the compiled class registers it, so a setter broadcasts to bound widgets. `attach` adds the viewmodel to a Widget Blueprint with a `name` and a `creation_type` (`manual` is the engine default, `create_instance` makes the widget own one).
+**Viewmodels:** `create_viewmodel` makes a viewmodel Blueprint (parent `MVVMViewModelBase`); `add_property` adds a typed variable that is Field Notify by default and verifies the compiled class registers it, so a setter broadcasts to bound widgets. `attach` adds the viewmodel to a Widget Blueprint with a `name` and a `creation_type` (`manual` is the engine default, `create_instance` makes the widget own one); names that collide with a widget or member are refused.
 
 **Bindings:** `bind_property` binds a widget property (or one-argument function such as a list's `SetListItems`) to a viewmodel property. A type mismatch is refused with `CONVERSION_REQUIRED` and the candidate `Class:Function` names; a conversion is checked against the types before anything is written. `bind_event` calls a viewmodel function from a widget event delegate, `add_condition` drives a widget field from a viewmodel number or bool compared with a constant, and `add_list_extension` creates one entry widget per list item.
 

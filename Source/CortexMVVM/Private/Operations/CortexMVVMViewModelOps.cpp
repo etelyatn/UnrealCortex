@@ -127,31 +127,6 @@ namespace CortexMVVM
 			return PinType.ContainerType == EPinContainerType::Array ? FString::Printf(TEXT("array<%s>"), *Base) : Base;
 		}
 
-		bool IsFieldNotifyRegistered(UClass* Class, FName FieldName)
-		{
-			if (Class == nullptr)
-			{
-				return false;
-			}
-			const INotifyFieldValueChanged* Notifier = Cast<INotifyFieldValueChanged>(Class->GetDefaultObject());
-			if (Notifier == nullptr)
-			{
-				return false;
-			}
-			bool bFound = false;
-			Notifier->GetFieldNotificationDescriptor().ForEachField(
-				Class,
-				[&bFound, FieldName](UE::FieldNotification::FFieldId FieldId)
-				{
-					if (FieldId.GetName() == FieldName)
-					{
-						bFound = true;
-						return false;
-					}
-					return true;
-				});
-			return bFound;
-		}
 	}
 
 	FCortexCommandResult CreateViewModel(const TSharedPtr<FJsonObject>& Params)
@@ -223,7 +198,7 @@ namespace CortexMVVM
 		}
 		FAssetRegistryModule::AssetCreated(Blueprint);
 		Package->MarkPackageDirty();
-		FKismetEditorUtilities::CompileBlueprint(Blueprint);
+		TSharedPtr<FJsonObject> CompileReport = CompileAndReport(Blueprint);
 
 		if (bSave && !SaveBlueprint(Blueprint, Error))
 		{
@@ -231,6 +206,7 @@ namespace CortexMVVM
 		}
 
 		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+		Data->SetObjectField(TEXT("compile"), CompileReport);
 		Data->SetStringField(TEXT("asset_path"), Blueprint->GetPathName());
 		Data->SetStringField(TEXT("class_path"), Blueprint->GeneratedClass != nullptr ? Blueprint->GeneratedClass->GetPathName() : FString());
 		Data->SetStringField(TEXT("parent_class"), ParentClass->GetPathName());
@@ -296,7 +272,7 @@ namespace CortexMVVM
 					*TypeText));
 		}
 
-		const FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Add viewmodel property %s"), *NameText)));
+		FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Add viewmodel property %s"), *NameText)));
 		Blueprint->Modify();
 		if (!FBlueprintEditorUtils::AddMemberVariable(Blueprint, Name, PinType))
 		{
@@ -309,11 +285,13 @@ namespace CortexMVVM
 			// The same metadata the Blueprint details "Field Notify" checkbox writes; the generated setter then broadcasts.
 			FBlueprintEditorUtils::SetBlueprintVariableMetaData(Blueprint, Name, nullptr, FBlueprintMetadata::MD_FieldNotify, TEXT(""));
 		}
-		FKismetEditorUtilities::CompileBlueprint(Blueprint);
+		const TSharedPtr<FJsonObject> CompileReport = CompileAndReport(Blueprint);
 
-		const bool bRegistered = IsFieldNotifyRegistered(Blueprint->GeneratedClass, Name);
+		const bool bRegistered = IsFieldNotifyField(Blueprint->GeneratedClass, Name);
 		if (bNotify && !bRegistered)
 		{
+			// Leave the blueprint as it was: a retry must not hit PROPERTY_EXISTS for a half-added field.
+			Transaction.Cancel();
 			return FCortexCommandRouter::Error(
 				CortexErrorCodes::VerificationFailed,
 				FString::Printf(
@@ -331,7 +309,7 @@ namespace CortexMVVM
 		Data->SetStringField(TEXT("type"), FriendlyPropertyType(PinType));
 		Data->SetBoolField(TEXT("notify"), bNotify);
 		Data->SetBoolField(TEXT("field_notify_registered"), bRegistered);
-		Data->SetStringField(TEXT("compile_status"), BlueprintStatusName(static_cast<uint8>(Blueprint->Status)));
+		Data->SetObjectField(TEXT("compile"), CompileReport);
 		Data->SetBoolField(TEXT("saved"), bSave);
 		return FCortexCommandRouter::Success(Data);
 	}

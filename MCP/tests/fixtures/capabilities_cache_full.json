@@ -12090,7 +12090,7 @@
               "name": "mode",
               "type": "string",
               "required": false,
-              "description": "one_time, one_way (default), two_way or one_way_to_source"
+              "description": "one_time, one_way (default) or two_way; a conversion needs one_time or one_way"
             },
             {
               "name": "compile",

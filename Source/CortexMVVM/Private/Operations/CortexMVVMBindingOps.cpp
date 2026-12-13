@@ -14,6 +14,7 @@
 #include "MVVMBlueprintView.h"
 #include "MVVMBlueprintViewModelContext.h"
 #include "MVVMBlueprintViewCondition.h"
+#include "MVVMDeveloperProjectSettings.h"
 #include "MVVMBlueprintViewEvent.h"
 #include "MVVMEditorSubsystem.h"
 #include "MVVMWidgetBlueprintExtension_View.h"
@@ -41,10 +42,6 @@ namespace CortexMVVM
 			else if (Text == TEXT("two_way"))
 			{
 				OutMode = EMVVMBindingMode::TwoWay;
-			}
-			else if (Text == TEXT("one_way_to_source"))
-			{
-				OutMode = EMVVMBindingMode::OneWayToSource;
 			}
 			else
 			{
@@ -196,9 +193,46 @@ namespace CortexMVVM
 						FString::Printf(TEXT("A viewmodel named '%s' is already attached to %s"), *Name, *WidgetBlueprint->GetName()));
 				}
 			}
+			// The engine's rename accepts names that collide with widgets or members; the viewmodel becomes a
+			// member variable of the widget class, so check that before anything is attached.
+			const FName NameValue(*Name);
+			const UClass* Skeleton = WidgetBlueprint->SkeletonGeneratedClass;
+			const bool bIdentifier = FName::IsValidXName(Name, INVALID_OBJECTNAME_CHARACTERS) && !Name.Contains(TEXT(" "))
+				&& !FChar::IsDigit(Name[0]);
+			const bool bTaken = (WidgetBlueprint->WidgetTree != nullptr && WidgetBlueprint->WidgetTree->FindWidget(NameValue) != nullptr)
+				|| (Skeleton != nullptr && (Skeleton->FindPropertyByName(NameValue) != nullptr || Skeleton->FindFunctionByName(NameValue) != nullptr))
+				|| FBlueprintEditorUtils::FindNewVariableIndex(WidgetBlueprint, NameValue) != INDEX_NONE;
+			if (!bIdentifier || bTaken)
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(
+						TEXT("'%s' is not usable as a viewmodel name in %s: %s"),
+						*Name, *WidgetBlueprint->GetName(),
+						bIdentifier ? TEXT("a widget, variable or function already has that name") : TEXT("use letters, digits and underscores, not starting with a digit")));
+			}
+		}
+		if (bHasCreation)
+		{
+			if (!UE::MVVM::GetAllowedContextCreationType(ViewModelClass).Contains(Creation))
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("creation_type '%s' is not allowed for %s"), *CreationText, *ViewModelClass->GetName()));
+			}
+			if (Creation == EMVVMBlueprintViewModelContextCreationType::CreateInstance && ViewModelClass->HasAnyClassFlags(CLASS_Abstract))
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("creation_type create_instance cannot instantiate the abstract class %s; attach a viewmodel Blueprint"), *ViewModelClass->GetName()));
+			}
+			if (Creation == EMVVMBlueprintViewModelContextCreationType::GlobalViewModelCollection && FName(*GlobalIdentifier).IsNone())
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("global_identifier must name a global viewmodel"));
+			}
 		}
 
-		const FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Attach viewmodel to %s"), *WidgetBlueprint->GetName())));
+		FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Attach viewmodel to %s"), *WidgetBlueprint->GetName())));
 		WidgetBlueprint->Modify();
 		UMVVMBlueprintView* View = Subsystem->RequestView(WidgetBlueprint);
 		const FGuid ViewModelId = Subsystem->AddViewModel(WidgetBlueprint, ViewModelClass);
@@ -206,19 +240,13 @@ namespace CortexMVVM
 		const FMVVMBlueprintViewModelContext* Context = MutableContext;
 		if (Context == nullptr)
 		{
+			Transaction.Cancel();
 			return FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidOperation,
 				FString::Printf(TEXT("The engine did not attach %s to %s"), *ViewModelClass->GetName(), *WidgetBlueprint->GetName()));
 		}
 		if (bHasCreation)
 		{
-			const TArray<EMVVMBlueprintViewModelContextCreationType> Allowed = UE::MVVM::GetAllowedContextCreationType(ViewModelClass);
-			if (!Allowed.Contains(Creation))
-			{
-				return FCortexCommandRouter::Error(
-					CortexErrorCodes::InvalidField,
-					FString::Printf(TEXT("creation_type '%s' is not allowed for %s"), *CreationText, *ViewModelClass->GetName()));
-			}
 			View->Modify();
 			MutableContext->CreationType = Creation;
 			if (Creation == EMVVMBlueprintViewModelContextCreationType::GlobalViewModelCollection)
@@ -231,6 +259,7 @@ namespace CortexMVVM
 			FText RenameError;
 			if (!Subsystem->RenameViewModel(WidgetBlueprint, Context->GetViewModelName(), FName(*Name), RenameError))
 			{
+				Transaction.Cancel();
 				return FCortexCommandRouter::Error(
 					CortexErrorCodes::InvalidField,
 					FString::Printf(TEXT("Cannot name the viewmodel '%s': %s"), *Name, *RenameError.ToString()));
@@ -286,7 +315,7 @@ namespace CortexMVVM
 		{
 			return FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidField,
-				FString::Printf(TEXT("Unknown mode '%s'. Use one_time, one_way, two_way or one_way_to_source"), *ModeText));
+				FString::Printf(TEXT("Unknown mode '%s'. Use one_time, one_way or two_way"), *ModeText));
 		}
 
 		UWidgetBlueprint* WidgetBlueprint = LoadWidgetBlueprint(WidgetPath, Error);
@@ -331,6 +360,30 @@ namespace CortexMVVM
 			return FCortexCommandRouter::Error(
 				CortexMVVMErrorCodes::InvalidBinding,
 				FString::Printf(TEXT("'%s.%s' cannot be a binding destination: it must be a writable property or a one-argument function"), *WidgetName, *WidgetProperty));
+		}
+		if (Mode != EMVVMBindingMode::OneTimeToDestination && !IsFieldNotifyField(Context->GetViewModelClass(), SourceField.GetName()))
+		{
+			return FCortexCommandRouter::Error(
+				CortexMVVMErrorCodes::InvalidBinding,
+				FString::Printf(
+					TEXT("'%s' is not a Field Notify field of %s, so a %s binding would only run once; add it with add_property notify=true, or use mode one_time"),
+					*ViewModelProperty, *Context->GetViewModelClass()->GetName(), ModeText.IsEmpty() ? TEXT("one_way") : *ModeText));
+		}
+		if (Mode == EMVVMBindingMode::TwoWay)
+		{
+			if (bHasConversion)
+			{
+				return FCortexCommandRouter::Error(
+					CortexMVVMErrorCodes::InvalidBinding,
+					TEXT("The engine does not support a conversion function on a two_way binding; use one_way with a conversion"));
+			}
+			if (!UE::MVVM::BindingHelper::IsValidForSourceBinding(DestinationField)
+				|| !UE::MVVM::BindingHelper::IsValidForDestinationBinding(SourceField))
+			{
+				return FCortexCommandRouter::Error(
+					CortexMVVMErrorCodes::InvalidBinding,
+					FString::Printf(TEXT("two_way needs %s.%s readable and %s writable"), *WidgetName, *WidgetProperty, *ViewModelProperty));
+			}
 		}
 
 		const FMVVMBlueprintPropertyPath SourcePath = MakeViewModelPath(WidgetBlueprint, *Context, SourceField);
@@ -378,7 +431,9 @@ namespace CortexMVVM
 						*DestinationType.GetValue()->GetCPPType()));
 			}
 		}
-		else if (!UE::MVVM::BindingHelper::ArePropertiesCompatible(SourceType.GetValue(), DestinationType.GetValue()))
+		else if (!UE::MVVM::BindingHelper::ArePropertiesCompatible(SourceType.GetValue(), DestinationType.GetValue())
+			|| (Mode == EMVVMBindingMode::TwoWay
+				&& !UE::MVVM::BindingHelper::ArePropertiesCompatible(DestinationType.GetValue(), SourceType.GetValue())))
 		{
 			TArray<FString> Candidates;
 			for (const UE::MVVM::FConversionFunctionValue& Candidate :
@@ -498,6 +553,12 @@ namespace CortexMVVM
 			return Error;
 		}
 
+		if (!UE::MVVM::BindingHelper::IsValidForEventBinding(HandlerField))
+		{
+			return FCortexCommandRouter::Error(
+				CortexMVVMErrorCodes::InvalidBinding,
+				FString::Printf(TEXT("'%s' cannot handle a widget event: it must be a callable viewmodel function (not a pure getter)"), *Handler));
+		}
 		const FMVVMBlueprintPropertyPath EventPath = MakeWidgetPath(WidgetBlueprint, WidgetName, EventField);
 		const FMVVMBlueprintPropertyPath HandlerPath = MakeViewModelPath(WidgetBlueprint, *Context, HandlerField);
 		if (!UMVVMBlueprintViewEvent::Supports(WidgetBlueprint, EventPath))
@@ -617,11 +678,36 @@ namespace CortexMVVM
 				FString::Printf(TEXT("A condition compares a numeric or bool viewmodel property; '%s' is neither"), *ViewModelProperty));
 		}
 
-		const FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Add condition on %s"), *ViewModelProperty)));
+		if (!GetDefault<UMVVMDeveloperProjectSettings>()->bAllowConditionBinding)
+		{
+			return FCortexCommandRouter::Error(
+				CortexMVVMErrorCodes::InvalidBinding,
+				TEXT("Condition bindings are disabled in the MVVM project settings (Allow Condition Binding)"));
+		}
+		const FMVVMBlueprintPropertyPath ConditionSource = MakeViewModelPath(WidgetBlueprint, *Context, SourceField);
+		const FMVVMBlueprintPropertyPath ConditionDestination = MakeWidgetPath(WidgetBlueprint, WidgetName, DestinationField);
+		for (const UMVVMBlueprintViewCondition* Existing : View->GetConditions())
+		{
+			if (Existing != nullptr && Existing->GetConditionPath() == ConditionSource && Existing->GetDestinationPath() == ConditionDestination
+				&& Existing->GetOperation() == Operation && Existing->GetOperationValue() == static_cast<float>(Value)
+				&& (Operation != EMVVMConditionOperation::BetweenInclusive || Existing->GetOperationMaxValue() == static_cast<float>(MaxValue)))
+			{
+				return FCortexCommandRouter::Error(
+					CortexMVVMErrorCodes::BindingExists,
+					FString::Printf(TEXT("An identical condition on %s.%s already drives %s.%s"), *Context->GetViewModelName().ToString(), *ViewModelProperty, *WidgetName, *WidgetProperty));
+			}
+		}
+
+		FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Add condition on %s"), *ViewModelProperty)));
 		WidgetBlueprint->Modify();
 		UMVVMBlueprintViewCondition* Condition = Subsystem->AddCondition(WidgetBlueprint);
-		Subsystem->SetConditionPath(Condition, MakeViewModelPath(WidgetBlueprint, *Context, SourceField), false);
-		Subsystem->SetConditionDestinationPath(Condition, MakeWidgetPath(WidgetBlueprint, WidgetName, DestinationField));
+		if (Condition == nullptr)
+		{
+			Transaction.Cancel();
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("The engine did not create the condition"));
+		}
+		Subsystem->SetConditionPath(Condition, ConditionSource, false);
+		Subsystem->SetConditionDestinationPath(Condition, ConditionDestination);
 		Subsystem->SetConditionOperation(Condition, Operation);
 		Subsystem->SetConditionOperationValue(Condition, static_cast<float>(Value));
 		if (bHasMax)
@@ -713,6 +799,20 @@ namespace CortexMVVM
 				CortexErrorCodes::InvalidOperation,
 				FString::Printf(TEXT("Entry widget %s has no generated class; compile it first"), *EntryBlueprint->GetName()));
 		}
+		if (EntryBlueprint->GeneratedClass->HasAnyClassFlags(CLASS_Abstract))
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("Entry widget %s is abstract and cannot be created by a list"), *EntryBlueprint->GetName()));
+		}
+		if (EntryContext->CreationType != EMVVMBlueprintViewModelContextCreationType::Manual)
+		{
+			return FCortexCommandRouter::Error(
+				CortexMVVMErrorCodes::InvalidBinding,
+				FString::Printf(
+					TEXT("The list sets each entry's viewmodel at runtime, so '%s' in %s must be attached with creation_type manual (it is %s)"),
+					*EntryContext->GetViewModelName().ToString(), *EntryBlueprint->GetName(), *CreationTypeName(EntryContext->CreationType)));
+		}
 
 		const FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Add list extension on %s"), *ListName)));
 		WidgetBlueprint->Modify();
@@ -725,7 +825,7 @@ namespace CortexMVVM
 			EntryBlueprint->Modify();
 			FBlueprintEditorUtils::ImplementNewInterface(
 				EntryBlueprint, FTopLevelAssetPath(UUserObjectListEntry::StaticClass()->GetPathName()));
-			FKismetEditorUtilities::CompileBlueprint(EntryBlueprint);
+			FKismetEditorUtilities::CompileBlueprint(EntryBlueprint, EBlueprintCompileOptions::SkipSave);
 			bEntryInterfaceAdded = true;
 		}
 		if (FClassProperty* EntryClassProperty = CastField<FClassProperty>(List->GetClass()->FindPropertyByName(TEXT("EntryWidgetClass"))))
@@ -785,6 +885,10 @@ namespace CortexMVVM
 			TEXT("next_step"),
 			TEXT("Bind an array of viewmodels to the list's SetListItems with mvvm.bind_property (widget_property SetListItems); without it the compiler warns that no items binding exists"));
 		if (!FinishMutation(WidgetBlueprint, Options, Data, Error))
+		{
+			return Error;
+		}
+		if (bEntryInterfaceAdded && Options.bSave && !SaveBlueprint(EntryBlueprint, Error))
 		{
 			return Error;
 		}

@@ -33,7 +33,7 @@ namespace CortexMVVM
 	{
 		const TSharedPtr<FJsonValue> Value = Params.IsValid() ? Params->TryGetField(Name) : nullptr;
 		FString Text;
-		if (!Value.IsValid() || Value->IsNull() || !Value->TryGetString(Text) || Text.IsEmpty())
+		if (!Value.IsValid() || Value->Type != EJson::String || !Value->TryGetString(Text) || Text.IsEmpty())
 		{
 			OutError = FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidField,
@@ -58,7 +58,7 @@ namespace CortexMVVM
 			return true;
 		}
 		FString Text;
-		if (!Value->TryGetString(Text))
+		if (Value->Type != EJson::String || !Value->TryGetString(Text))
 		{
 			OutError = FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidField,
@@ -82,7 +82,7 @@ namespace CortexMVVM
 			return true;
 		}
 		bool bParsed = false;
-		if (!Value->TryGetBool(bParsed))
+		if (Value->Type != EJson::Boolean || !Value->TryGetBool(bParsed))
 		{
 			OutError = FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidField,
@@ -107,7 +107,7 @@ namespace CortexMVVM
 			return true;
 		}
 		double Parsed = 0.0;
-		if (!Value->TryGetNumber(Parsed))
+		if (Value->Type != EJson::Number || !Value->TryGetNumber(Parsed))
 		{
 			OutError = FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidField,
@@ -249,7 +249,7 @@ namespace CortexMVVM
 			{
 				if (Source->Status == BS_Dirty)
 				{
-					FKismetEditorUtilities::CompileBlueprint(Source);
+					FKismetEditorUtilities::CompileBlueprint(Source, EBlueprintCompileOptions::SkipSave);
 				}
 			}
 			if (bWantFunction)
@@ -447,12 +447,39 @@ namespace CortexMVVM
 		}
 	}
 
-	TSharedPtr<FJsonObject> CompileAndReport(UWidgetBlueprint* WidgetBlueprint)
+	bool IsFieldNotifyField(const UClass* Class, FName FieldName)
+	{
+		if (Class == nullptr)
+		{
+			return false;
+		}
+		const INotifyFieldValueChanged* Notifier = Cast<INotifyFieldValueChanged>(Class->GetDefaultObject());
+		if (Notifier == nullptr)
+		{
+			return false;
+		}
+		bool bFound = false;
+		Notifier->GetFieldNotificationDescriptor().ForEachField(
+			Class,
+			[&bFound, FieldName](UE::FieldNotification::FFieldId FieldId)
+			{
+				if (FieldId.GetName() == FieldName)
+				{
+					bFound = true;
+					return false;
+				}
+				return true;
+			});
+		return bFound;
+	}
+
+	TSharedPtr<FJsonObject> CompileAndReport(UBlueprint* WidgetBlueprint)
 	{
 		FCompilerResultsLog Results;
 		Results.bSilentMode = true;
+		// SkipSave: the project's Save on Compile setting must not write a package behind a saved:false answer.
 		FKismetEditorUtilities::CompileBlueprint(
-			WidgetBlueprint, EBlueprintCompileOptions::SkipGarbageCollection, &Results);
+			WidgetBlueprint, EBlueprintCompileOptions::SkipGarbageCollection | EBlueprintCompileOptions::SkipSave, &Results);
 
 		TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
 		Json->SetStringField(TEXT("status"), BlueprintStatusName(static_cast<uint8>(WidgetBlueprint->Status)));

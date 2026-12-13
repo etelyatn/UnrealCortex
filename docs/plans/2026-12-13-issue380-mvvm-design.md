@@ -50,6 +50,14 @@ argument pin, not in `SourcePath` (the engine clears `SourcePath`); `EffectiveSo
 - **Orphans are reported, not removed.** `PathOrphanReason` names a missing widget, detached viewmodel or missing field
   (including conversion functions); `repair` leaves orphaned entries untouched (regenerating a wrapper from a dead path is what
   corrupts the blueprint) and the compile then reports the engine's own error for each.
+- **Validated up front.** Viewmodel names must be identifiers that no widget, variable or function already uses (the engine's
+  rename accepts collisions that then break the compile); `create_instance` of an abstract class and an empty global
+  identifier are refused; a conversion is only accepted on `one_time`/`one_way` bindings (the engine clears the destination of a
+  reverse conversion and rejects conversions on two-way bindings); a continuous mode needs a Field Notify source
+  (`one_time` is the escape hatch); list entries must be attached `manual` (the list sets each entry's viewmodel at runtime)
+  and non-abstract; condition bindings must be enabled in the project settings; a duplicate binding, event or condition is
+  `BINDING_EXISTS`. Post-mutation failures cancel the transaction.
+- Compiles pass `SkipSave`, so the project's Save on Compile setting never writes behind a `saved:false` answer.
 - A viewmodel member added since the viewmodel Blueprint last compiled is compiled on demand before it is looked up.
 
 ### 5. Not in scope

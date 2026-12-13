@@ -194,23 +194,49 @@ namespace CortexMVVM
 		Conversion->SetField(TEXT("destination_to_source"), ConversionName(WidgetBlueprint, Binding.Conversion.GetConversionFunction(false)));
 		Json->SetObjectField(TEXT("conversion"), Conversion);
 
-		FString Orphan = SourcePath != nullptr
-			? PathOrphanReason(WidgetBlueprint, View, *SourcePath)
-			: FString(TEXT("the conversion function has no viewmodel argument"));
-		if (Orphan.IsEmpty())
+		// A forward conversion replaces the source path with its argument pins; a reverse conversion replaces the
+		// destination path. The surviving endpoint is checked directly, the replaced one through every bound pin.
+		const UMVVMBlueprintViewConversionFunction* Forward = Binding.Conversion.GetConversionFunction(true);
+		const UMVVMBlueprintViewConversionFunction* Reverse = Binding.Conversion.GetConversionFunction(false);
+		FString Orphan;
+		if (Forward == nullptr)
+		{
+			Orphan = PathOrphanReason(WidgetBlueprint, View, Binding.SourcePath);
+		}
+		if (Orphan.IsEmpty() && Reverse == nullptr)
 		{
 			Orphan = PathOrphanReason(WidgetBlueprint, View, Binding.DestinationPath);
 		}
-		if (Orphan.IsEmpty())
+		for (const UMVVMBlueprintViewConversionFunction* Function : {Forward, Reverse})
 		{
-			for (const bool bSourceToDestination : {true, false})
+			if (!Orphan.IsEmpty() || Function == nullptr)
 			{
-				const UMVVMBlueprintViewConversionFunction* Function = Binding.Conversion.GetConversionFunction(bSourceToDestination);
-				if (Function != nullptr && !Function->IsValid(WidgetBlueprint))
+				continue;
+			}
+			if (!Function->IsValid(WidgetBlueprint))
+			{
+				Orphan = TEXT("the conversion function no longer exists");
+				break;
+			}
+			for (const FMVVMBlueprintPin& Pin : Function->GetPins())
+			{
+				if (Pin.GetStatus() == EMVVMBlueprintPinStatus::Orphaned)
 				{
-					Orphan = TEXT("the conversion function no longer exists");
+					Orphan = FString::Printf(TEXT("conversion argument '%s' no longer exists"), *Pin.GetId().ToString());
+				}
+				else if (Pin.UsedPathAsValue())
+				{
+					Orphan = PathOrphanReason(WidgetBlueprint, View, Pin.GetPath());
+				}
+				if (!Orphan.IsEmpty())
+				{
+					break;
 				}
 			}
+		}
+		if (Forward != nullptr && SourcePath == nullptr && Orphan.IsEmpty())
+		{
+			Orphan = TEXT("the conversion function has no viewmodel argument");
 		}
 		const TArray<FText> Errors = View->GetBindingMessages(Binding.BindingId, UE::MVVM::EBindingMessageType::Error);
 		const TArray<FText> Warnings = View->GetBindingMessages(Binding.BindingId, UE::MVVM::EBindingMessageType::Warning);
@@ -376,6 +402,7 @@ namespace CortexMVVM
 			Data->SetArrayField(TEXT("extensions"), {});
 			Data->SetNumberField(TEXT("orphaned_count"), 0);
 			Data->SetNumberField(TEXT("error_count"), 0);
+			Data->SetBoolField(TEXT("messages_current"), bCompiled);
 			return FCortexCommandRouter::Success(Data);
 		}
 

@@ -110,7 +110,7 @@ TArray<FCortexCommandInfo> FCortexMVVMCommandHandler::GetSupportedCommands() con
 			.Required(TEXT("viewmodel"), TEXT("string"), TEXT("Attached viewmodel name"))
 			.Required(TEXT("vm_property"), TEXT("string"), TEXT("Viewmodel property or getter name"))
 			.Optional(TEXT("conversion"), TEXT("string"), TEXT("Conversion function as ClassName:FunctionName; required when the types differ"))
-			.Optional(TEXT("mode"), TEXT("string"), TEXT("one_time, one_way (default), two_way or one_way_to_source"))
+			.Optional(TEXT("mode"), TEXT("string"), TEXT("one_time, one_way (default) or two_way; a conversion needs one_time or one_way"))
 			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after the change; default true"))
 			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save after the change (implies compile); default false"))
 			.StrictParams()

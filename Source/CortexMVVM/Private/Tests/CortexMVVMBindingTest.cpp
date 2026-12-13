@@ -158,6 +158,25 @@ bool FCortexMVVMConversionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the binding is healthy"), MVVMTest::Str(Binding, TEXT("state")), FString(TEXT("ok")));
 
 	MVVMTest::ExpectError(*this, TEXT("binding the same pair twice"), MVVMTest::Run(TEXT("bind_property"), Good), TEXT("BINDING_EXISTS"));
+
+	// A property that does not notify would bind once and then go stale; refuse it unless the binding is one_time.
+	MVVMTest::ExpectOk(*this, TEXT("add a quiet property"), MVVMTest::Run(TEXT("add_property"), MVVMTest::Params({
+		{TEXT("viewmodel"), Fixture.ViewModelPath}, {TEXT("name"), TEXT("Quiet")}, {TEXT("type"), TEXT("bool")}}, {{TEXT("notify"), false}})));
+	const TSharedPtr<FJsonObject> QuietBinding = MVVMBindParams(Fixture, TEXT("Btn"), TEXT("bIsEnabled"), TEXT("Quiet"));
+	MVVMTest::ExpectError(*this, TEXT("a continuous binding to a non-notify property"), MVVMTest::Run(TEXT("bind_property"), QuietBinding), TEXT("INVALID_BINDING"));
+	QuietBinding->SetStringField(TEXT("mode"), TEXT("one_time"));
+	MVVMTest::ExpectOk(*this, TEXT("a one_time binding to a non-notify property"), MVVMTest::Run(TEXT("bind_property"), QuietBinding));
+
+	// The engine has no conversion on a two-way binding; refuse it instead of writing a binding that cannot compile.
+	TSharedPtr<FJsonObject> TwoWay = MVVMBindParams(Fixture, TEXT("TitleText"), TEXT("Text"), TEXT("Title"));
+	TwoWay->SetStringField(TEXT("mode"), TEXT("two_way"));
+	TwoWay->SetStringField(TEXT("conversion"), TEXT("KismetTextLibrary:Conv_IntToText"));
+	MVVMTest::ExpectError(*this, TEXT("a conversion on a two_way binding"), MVVMTest::Run(TEXT("bind_property"), TwoWay), TEXT("INVALID_BINDING"));
+
+	// A string where a boolean is required never coerces into a save.
+	TSharedPtr<FJsonObject> BadFlag = MVVMBindParams(Fixture, TEXT("TitleText"), TEXT("Text"), TEXT("Title"));
+	BadFlag->SetStringField(TEXT("save"), TEXT("true"));
+	MVVMTest::ExpectError(*this, TEXT("a string save flag"), MVVMTest::Run(TEXT("bind_property"), BadFlag), CortexErrorCodes::InvalidField);
 	return true;
 }
 
@@ -216,6 +235,7 @@ bool FCortexMVVMEventAndConditionTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("the operation"), MVVMTest::Str(Described, TEXT("op")), FString(TEXT("more_than")));
 		TestEqual(TEXT("the value"), Described->GetNumberField(TEXT("value")), 3.0);
 	}
+	MVVMTest::ExpectError(*this, TEXT("the same condition twice"), MVVMTest::Run(TEXT("add_condition"), Condition), TEXT("BINDING_EXISTS"));
 	Condition->SetStringField(TEXT("vm_property"), TEXT("Title"));
 	MVVMTest::ExpectError(*this, TEXT("a text property as a condition source"), MVVMTest::Run(TEXT("add_condition"), Condition), TEXT("INVALID_BINDING"));
 	return true;
@@ -364,16 +384,25 @@ bool FCortexMVVMListExtensionTest::RunTest(const FString& Parameters)
 	Root->AddChild(Fixture.Widget->WidgetTree->ConstructWidget<UListView>(UListView::StaticClass(), TEXT("Items")));
 	Fixture.Widget->OnVariableAdded(TEXT("Items"));
 
-	const TSharedPtr<FJsonObject> ExtensionParams = MVVMTest::Params({
+	TSharedPtr<FJsonObject> ExtensionParams = MVVMTest::Params({
 		{TEXT("widget_blueprint"), Fixture.WidgetPath()}, {TEXT("list_widget"), TEXT("Items")}, {TEXT("entry_widget"), Entry.WidgetPath()}});
 	MVVMTest::ExpectError(
 		*this, TEXT("an entry widget without a viewmodel"),
 		MVVMTest::Run(TEXT("add_list_extension"), ExtensionParams), TEXT("NO_VIEW"));
 
-	if (!MVVMTest::ExpectOk(*this, TEXT("attach the entry viewmodel"), Entry.Attach(TEXT("ItemVM"))))
+	// An entry viewmodel the widget creates itself cannot be set per item at runtime: refused with a clear reason.
+	if (!MVVMTest::ExpectOk(*this, TEXT("attach the entry viewmodel as create_instance"), Entry.Attach(TEXT("ItemVM"))))
 	{
 		return false;
 	}
+	MVVMTest::ExpectError(*this, TEXT("an entry viewmodel that is not manual"), MVVMTest::Run(TEXT("add_list_extension"), ExtensionParams), TEXT("INVALID_BINDING"));
+	if (!MVVMTest::ExpectOk(*this, TEXT("attach a manual entry viewmodel"), Entry.AttachManual(TEXT("ItemVMManual"))))
+	{
+		return false;
+	}
+	// Two viewmodels now: the choice must be explicit.
+	MVVMTest::ExpectError(*this, TEXT("an ambiguous entry viewmodel"), MVVMTest::Run(TEXT("add_list_extension"), ExtensionParams), CortexErrorCodes::InvalidField);
+	ExtensionParams->SetStringField(TEXT("entry_viewmodel"), TEXT("ItemVMManual"));
 	TSharedPtr<FJsonObject> NotAList = MVVMTest::Params({
 		{TEXT("widget_blueprint"), Fixture.WidgetPath()}, {TEXT("list_widget"), TEXT("TitleText")}, {TEXT("entry_widget"), Entry.WidgetPath()}});
 	MVVMTest::ExpectError(*this, TEXT("a widget that is not a list view"), MVVMTest::Run(TEXT("add_list_extension"), NotAList), CortexErrorCodes::WidgetNotFound);
@@ -398,7 +427,7 @@ bool FCortexMVVMListExtensionTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("the missing-items-binding warning is gone"), Compile->GetNumberField(TEXT("warning_count")), 0.0);
 		TestEqual(TEXT("no compile errors"), Compile->GetNumberField(TEXT("error_count")), 0.0);
 	}
-	TestEqual(TEXT("the only entry viewmodel is chosen"), MVVMTest::Str(Added.Data, TEXT("entry_viewmodel")), FString(TEXT("ItemVM")));
+	TestEqual(TEXT("the named entry viewmodel is used"), MVVMTest::Str(Added.Data, TEXT("entry_viewmodel")), FString(TEXT("ItemVMManual")));
 	TestTrue(TEXT("the entry widget gained the list entry interface"), Added.Data->GetBoolField(TEXT("entry_interface_added")));
 
 	// Repeating is idempotent: the extension exists once and the interface is not added again.
@@ -416,6 +445,45 @@ bool FCortexMVVMListExtensionTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("it targets the list"), MVVMTest::Str(Extensions[0], TEXT("widget")), FString(TEXT("Items")));
 			TestFalse(TEXT("and names an entry viewmodel"), MVVMTest::Str(Extensions[0], TEXT("entry_viewmodel_id")).IsEmpty());
 		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexMVVMAttachValidationTest,
+	"Cortex.MVVM.AttachValidation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexMVVMAttachValidationTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	MVVMTest::FFixture Fixture;
+	if (!Fixture.Init(*this))
+	{
+		return false;
+	}
+
+	// Refusals leave the widget untouched: no view and no half-attached viewmodel.
+	const TSharedPtr<FJsonObject> Abstract = MVVMTest::Params({
+		{TEXT("widget_blueprint"), Fixture.WidgetPath()}, {TEXT("viewmodel"), TEXT("/Script/ModelViewViewModel.MVVMViewModelBase")},
+		{TEXT("creation_type"), TEXT("create_instance")}});
+	MVVMTest::ExpectError(*this, TEXT("create_instance of an abstract class"), MVVMTest::Run(TEXT("attach"), Abstract), CortexErrorCodes::InvalidField);
+	const TSharedPtr<FJsonObject> BadName = MVVMTest::Params({
+		{TEXT("widget_blueprint"), Fixture.WidgetPath()}, {TEXT("viewmodel"), Fixture.ViewModelPath}, {TEXT("name"), TEXT("Bad Name")}});
+	MVVMTest::ExpectError(*this, TEXT("an invalid viewmodel name"), MVVMTest::Run(TEXT("attach"), BadName), CortexErrorCodes::InvalidField);
+	const TSharedPtr<FJsonObject> Taken = MVVMTest::Params({
+		{TEXT("widget_blueprint"), Fixture.WidgetPath()}, {TEXT("viewmodel"), Fixture.ViewModelPath}, {TEXT("name"), TEXT("TitleText")}});
+	MVVMTest::ExpectError(*this, TEXT("a name that is already a widget variable"), MVVMTest::Run(TEXT("attach"), Taken), CortexErrorCodes::InvalidField);
+	const TSharedPtr<FJsonObject> Global = MVVMTest::Params({
+		{TEXT("widget_blueprint"), Fixture.WidgetPath()}, {TEXT("viewmodel"), Fixture.ViewModelPath}, {TEXT("creation_type"), TEXT("global")},
+		{TEXT("global_identifier"), TEXT("None")}});
+	MVVMTest::ExpectError(*this, TEXT("an empty global identifier"), MVVMTest::Run(TEXT("attach"), Global), CortexErrorCodes::InvalidField);
+
+	const FCortexCommandResult Listed = MVVMTest::Run(TEXT("list_bindings"), MVVMTest::Params({{TEXT("widget_blueprint"), Fixture.WidgetPath()}}));
+	if (MVVMTest::ExpectOk(*this, TEXT("list after the refusals"), Listed))
+	{
+		TestEqual(TEXT("nothing was attached"), MVVMTest::Objects(Listed.Data, TEXT("viewmodels")).Num(), 0);
 	}
 	return true;
 }
