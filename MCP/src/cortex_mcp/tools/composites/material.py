@@ -44,6 +44,7 @@ def register_material_compose_tools(mcp, connection) -> None:
         material_properties: Optional[dict] = None,
         instances: Optional[list[dict]] = None,
         dry_run: bool = False,
+        compile: bool = False,
     ) -> str:
         return captured["create_material_graph"](
             name=name,
@@ -53,6 +54,7 @@ def register_material_compose_tools(mcp, connection) -> None:
             material_properties=material_properties,
             instances=instances,
             dry_run=dry_run,
+            compile=compile,
         )
 
     @mcp.tool(name="material_instance_compose", description=_mat_inst_doc)
@@ -62,6 +64,7 @@ def register_material_compose_tools(mcp, connection) -> None:
         parent: str,
         parameters: Optional[list] = None,
         dry_run: bool = False,
+        compile: bool = False,
     ) -> str:
         return captured["create_material_instance"](
             name=name,
@@ -69,4 +72,5 @@ def register_material_compose_tools(mcp, connection) -> None:
             parent=parent,
             parameters=parameters,
             dry_run=dry_run,
+            compile=compile,
         )

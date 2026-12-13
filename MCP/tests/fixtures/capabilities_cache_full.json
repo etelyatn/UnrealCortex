@@ -6687,6 +6687,18 @@
           ]
         },
         {
+          "name": "compile",
+          "description": "Synchronously compile a material or material instance for the active platform and scalability quality; reports compile_status and shader_errors",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Material or material instance asset path"
+            }
+          ]
+        },
+        {
           "name": "create_material_function",
           "description": "Create an empty UMaterialFunction asset",
           "params": [
