@@ -10,13 +10,28 @@
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
+#include "EdGraphSchema_K2.h"
 #include "Editor.h"
 #include "Editor/Transactor.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/DataTable.h"
 #include "GameFramework/Actor.h"
 #include "HAL/FileManager.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CustomEvent.h"
+#include "K2Node_DynamicCast.h"
+#include "K2Node_Event.h"
+#include "K2Node_GenericCreateObject.h"
+#include "K2Node_Knot.h"
+#include "K2Node_MacroInstance.h"
+#include "K2Node_MakeArray.h"
+#include "K2Node_Self.h"
+#include "K2Node_SwitchEnum.h"
+#include "K2Node_SwitchInteger.h"
+#include "K2Node_SwitchString.h"
+#include "K2Node_VariableGet.h"
+#include "K2Node_VariableSet.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -104,8 +119,10 @@ struct FFixture
 	void Cleanup()
 	{
 		ResetTransaction();
+		FCortexGraphPatchOps::SetApplyFaultPointForTesting(NAME_None);
 		if (Blueprint)
 		{
+			FCortexAssetMutationGuard::Unblock(Blueprint);
 			Blueprint->ClearFlags(RF_Standalone);
 			Blueprint->MarkAsGarbage();
 			Blueprint = nullptr;
@@ -174,6 +191,45 @@ static FString EditedTextWithNewPrint(
 	Text += FString::Printf(TEXT("default %s \"InString\" {\"kind\":\"string\",\"value\":\"edited\"}\n"), *NewGuid.ToString());
 	Text += FString::Printf(TEXT("edge %s \"then\" %s \"execute\"\n"), *ExistingNodeGuid, *NewGuid.ToString());
 	return Text;
+}
+
+static FString RemoveLineContaining(const FString& Text, const FString& Needle)
+{
+	TArray<FString> Lines;
+	Text.ParseIntoArrayLines(Lines, false);
+	FString Out;
+	for (const FString& Line : Lines)
+	{
+		if (Line.Contains(Needle))
+		{
+			continue;
+		}
+		Out += Line;
+		Out += TEXT("\n");
+	}
+	return Out;
+}
+
+static bool HasRefusalReason(const TSharedPtr<FJsonObject>& Data, const FString& Reason)
+{
+	if (!Data.IsValid())
+	{
+		return false;
+	}
+	const TArray<TSharedPtr<FJsonValue>>* Refusals = nullptr;
+	if (!Data->TryGetArrayField(TEXT("refusals"), Refusals) || !Refusals)
+	{
+		return false;
+	}
+	for (const TSharedPtr<FJsonValue>& Value : *Refusals)
+	{
+		const TSharedPtr<FJsonObject> Object = Value.IsValid() ? Value->AsObject() : nullptr;
+		if (Object.IsValid() && Object->GetStringField(TEXT("reason")) == Reason)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 }
 
@@ -361,6 +417,7 @@ bool FCortexGraphTextPreviewCompileTest::RunTest(const FString& Parameters)
 	const FString HashBefore = FCortexGraphPatchState::ComputeFingerprint(Fixture.Blueprint)->GetStringField(TEXT("graph_authoring_hash"));
 	const EBlueprintStatus StatusBefore = Fixture.Blueprint->Status;
 	const bool bDirtyBefore = Fixture.Package->IsDirty();
+	const int32 TransactionsBefore = (GEditor && GEditor->Trans) ? GEditor->Trans->GetQueueLength() : 0;
 
 	const FCortexCommandResult Result = FCortexGraphTextOps::ApplyText(
 		AddNodeTextParams(Fixture.Blueprint, Edited, Revision, /*bDryRun=*/true, /*bCompile=*/true));
@@ -385,6 +442,8 @@ bool FCortexGraphTextPreviewCompileTest::RunTest(const FString& Parameters)
 		FCortexGraphPatchState::ComputeFingerprint(Fixture.Blueprint)->GetStringField(TEXT("graph_authoring_hash")), HashBefore);
 	TestEqual(TEXT("preview compile leaves status unchanged"), Fixture.Blueprint->Status, StatusBefore);
 	TestEqual(TEXT("preview compile leaves dirty flag unchanged"), Fixture.Package->IsDirty(), bDirtyBefore);
+	TestEqual(TEXT("preview compile leaves undo queue unchanged"),
+		(GEditor && GEditor->Trans) ? GEditor->Trans->GetQueueLength() : 0, TransactionsBefore);
 	TestFalse(TEXT("preview compile does not save"), Result.Data->GetBoolField(TEXT("saved")));
 
 	Fixture.Cleanup();
@@ -553,9 +612,17 @@ bool FCortexGraphTextSaveAndFileTest::RunTest(const FString& Parameters)
 	if (Diff.bSuccess)
 	{
 		TestTrue(TEXT("diff base_matches"), Diff.Data->GetBoolField(TEXT("base_matches")));
+		TestFalse(TEXT("out_path diff omits inline diff"), Diff.Data->HasField(TEXT("diff")));
+		TestFalse(TEXT("out_path diff omits inline refusals"), Diff.Data->HasField(TEXT("refusals")));
+		TestTrue(TEXT("out_path diff keeps counts"), Diff.Data->HasField(TEXT("counts")));
+		TestTrue(TEXT("out_path diff reports refusal_count"), Diff.Data->HasField(TEXT("refusal_count")));
 		const FString WrittenReport = Diff.Data->GetStringField(TEXT("out_path"));
 		WrittenReportPath = WrittenReport;
 		TestTrue(TEXT("diff report file exists"), !WrittenReport.IsEmpty() && IFileManager::Get().FileExists(*WrittenReport));
+		FString ReportText;
+		TestTrue(TEXT("diff report file reads"), FFileHelper::LoadFileToString(ReportText, *WrittenReport));
+		TestTrue(TEXT("diff report file keeps the full diff"), ReportText.Contains(TEXT("\"diff\"")));
+		TestTrue(TEXT("diff report file keeps refusals"), ReportText.Contains(TEXT("\"refusals\"")));
 	}
 
 	if (!WrittenTextPath.IsEmpty())
@@ -568,6 +635,363 @@ bool FCortexGraphTextSaveAndFileTest::RunTest(const FString& Parameters)
 		IFileManager::Get().Delete(*WrittenReportPath, false, true, true);
 		IFileManager::Get().DeleteDirectory(*FPaths::GetPath(WrittenReportPath), false, true);
 	}
+	Fixture.Cleanup();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphTextEmptyDefaultAndLimitsTest,
+	"Cortex.Graph.Text.Ops.EmptyDefaultAndLimits",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphTextEmptyDefaultAndLimitsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphTextOpsTest;
+	FFixture Fixture;
+	TestTrue(TEXT("fixture created"), Fixture.Create(TEXT("BP_TextOpsBounds_T8")));
+	if (!Fixture.Blueprint) { Fixture.Cleanup(); return false; }
+	FString Revision;
+	const TSharedPtr<FJsonObject> Exported = Export(*this, Fixture.Blueprint, Fixture.Graph, &Revision);
+	if (!Exported.IsValid()) { Fixture.Cleanup(); return false; }
+	const FString Text = Exported->GetStringField(TEXT("text"));
+	const int32 QueueBefore = (GEditor && GEditor->Trans) ? GEditor->Trans->GetQueueLength() : 0;
+	const int32 NodesBefore = Fixture.Graph->Nodes.Num();
+	const FString HashBefore = FCortexGraphPatchState::ComputeFingerprint(Fixture.Blueprint)->GetStringField(TEXT("graph_authoring_hash"));
+	const bool bDirtyBefore = Fixture.Package->IsDirty();
+
+	// An explicit default that clears a stored string is refused at diff/apply time, not after
+	// mutating and failing round-trip verification.
+	const FString EmptyDefaultText = Text.Replace(TEXT("\"value\":\"Hello\""), TEXT("\"value\":\"\""));
+	TestNotEqual(TEXT("empty default edit changes text"), EmptyDefaultText, Text);
+	TSharedPtr<FJsonObject> EmptyDiffParams = MakeShared<FJsonObject>();
+	EmptyDiffParams->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+	EmptyDiffParams->SetStringField(TEXT("text"), EmptyDefaultText);
+	const FCortexCommandResult EmptyDiff = FCortexGraphTextOps::DiffText(EmptyDiffParams);
+	TestTrue(FString::Printf(TEXT("empty default diff succeeds: %s"), *EmptyDiff.ErrorMessage), EmptyDiff.bSuccess);
+	if (EmptyDiff.bSuccess)
+	{
+		TestFalse(TEXT("empty default diff is not applicable"), EmptyDiff.Data->GetBoolField(TEXT("applicable")));
+		TestTrue(TEXT("empty default diff reports not_round_trippable"), HasRefusalReason(EmptyDiff.Data, TEXT("not_round_trippable")));
+	}
+	const FCortexCommandResult EmptyApply = FCortexGraphTextOps::ApplyText(
+		AddNodeTextParams(Fixture.Blueprint, EmptyDefaultText, Revision, false, false));
+	TestFalse(TEXT("empty default apply is refused"), EmptyApply.bSuccess);
+	TestEqual(TEXT("empty default apply error is INVALID_OPERATION"), EmptyApply.ErrorCode, FString(CortexErrorCodes::InvalidOperation));
+	TestEqual(TEXT("live default is unchanged"),
+		Fixture.PrintNode->FindPin(TEXT("InString")) ? Fixture.PrintNode->FindPin(TEXT("InString"))->DefaultValue : FString(),
+		FString(TEXT("Hello")));
+	TestEqual(TEXT("empty default refusal leaves nodes unchanged"), Fixture.Graph->Nodes.Num(), NodesBefore);
+	TestEqual(TEXT("empty default refusal leaves dirty flag unchanged"), Fixture.Package->IsDirty(), bDirtyBefore);
+	TestEqual(TEXT("empty default refusal leaves undo queue unchanged"),
+		(GEditor && GEditor->Trans) ? GEditor->Trans->GetQueueLength() : 0, QueueBefore);
+	TestEqual(TEXT("empty default refusal leaves saved authoring hash unchanged"),
+		FCortexGraphPatchState::ComputeFingerprint(Fixture.Blueprint)->GetStringField(TEXT("graph_authoring_hash")), HashBefore);
+
+	// 65 added nodes exceeds the 64-node patch limit: diff reports limit and apply refuses before mutation.
+	FString ManyNodesText = Text;
+	for (int32 Index = 0; Index < 65; ++Index)
+	{
+		const FGuid Guid(0x60000000u + static_cast<uint32>(Index), 0x11112222u, 0x33334444u, 0x55556666u);
+		ManyNodesText += FString::Printf(TEXT("node %s CallFunction {\"function_name\":\"PrintString\",\"owner_class\":\"/Script/Engine.KismetSystemLibrary\"}\n"), *Guid.ToString());
+	}
+	TSharedPtr<FJsonObject> LimitDiffParams = MakeShared<FJsonObject>();
+	LimitDiffParams->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+	LimitDiffParams->SetStringField(TEXT("text"), ManyNodesText);
+	const FCortexCommandResult LimitDiff = FCortexGraphTextOps::DiffText(LimitDiffParams);
+	TestTrue(FString::Printf(TEXT("limit diff succeeds: %s"), *LimitDiff.ErrorMessage), LimitDiff.bSuccess);
+	if (LimitDiff.bSuccess)
+	{
+		TestFalse(TEXT("limit diff is not applicable"), LimitDiff.Data->GetBoolField(TEXT("applicable")));
+		TestTrue(TEXT("limit diff reports limit refusal"), HasRefusalReason(LimitDiff.Data, TEXT("limit")));
+	}
+	const FCortexCommandResult LimitApply = FCortexGraphTextOps::ApplyText(
+		AddNodeTextParams(Fixture.Blueprint, ManyNodesText, Revision, false, false));
+	TestFalse(TEXT("over-limit apply is refused"), LimitApply.bSuccess);
+	TestEqual(TEXT("over-limit apply error is LIMIT_EXCEEDED"), LimitApply.ErrorCode, FString(CortexErrorCodes::LimitExceeded));
+	TestEqual(TEXT("over-limit refusal leaves nodes unchanged"), Fixture.Graph->Nodes.Num(), NodesBefore);
+	TestEqual(TEXT("over-limit refusal leaves dirty flag unchanged"), Fixture.Package->IsDirty(), bDirtyBefore);
+	TestEqual(TEXT("over-limit refusal leaves undo queue unchanged"),
+		(GEditor && GEditor->Trans) ? GEditor->Trans->GetQueueLength() : 0, QueueBefore);
+	TestEqual(TEXT("over-limit refusal leaves authoring hash unchanged"),
+		FCortexGraphPatchState::ComputeFingerprint(Fixture.Blueprint)->GetStringField(TEXT("graph_authoring_hash")), HashBefore);
+
+	Fixture.Cleanup();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphTextExecutionErrorVerificationTest,
+	"Cortex.Graph.Text.Ops.ExecutionErrorVerification",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphTextExecutionErrorVerificationTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphTextOpsTest;
+	{
+		FFixture Fixture;
+		TestTrue(TEXT("fixture created"), Fixture.Create(TEXT("BP_TextOpsBlocked_T9")));
+		if (!Fixture.Blueprint) { Fixture.Cleanup(); return false; }
+		FString Revision;
+		const TSharedPtr<FJsonObject> Exported = Export(*this, Fixture.Blueprint, Fixture.Graph, &Revision);
+		if (!Exported.IsValid()) { Fixture.Cleanup(); return false; }
+		const FGuid NewGuid(0x91000001, 0x22223333, 0x44445555, 0x66667777);
+		const FString Edited = EditedTextWithNewPrint(Exported->GetStringField(TEXT("text")), Fixture.PrintNode->NodeGuid.ToString(), NewGuid);
+		const int32 NodesBefore = Fixture.Graph->Nodes.Num();
+		FCortexAssetMutationGuard::Block(Fixture.Blueprint, TEXT("test blocked asset"));
+		const FCortexCommandResult Result = FCortexGraphTextOps::ApplyText(
+			AddNodeTextParams(Fixture.Blueprint, Edited, Revision, false, false));
+		TestFalse(TEXT("blocked apply fails"), Result.bSuccess);
+		TestEqual(TEXT("blocked apply error code"), Result.ErrorCode, FString(CortexErrorCodes::InvalidOperation));
+		const TSharedPtr<FJsonObject> Verification = Result.ErrorDetails.IsValid()
+			? Result.ErrorDetails->GetObjectField(TEXT("verification"))
+			: nullptr;
+		TestTrue(TEXT("blocked apply carries verification"), Verification.IsValid());
+		if (Verification.IsValid())
+		{
+			TestFalse(TEXT("blocked apply verification is not verified"), Verification->GetBoolField(TEXT("verified")));
+			TestFalse(TEXT("coordinator refusal is not labeled VERIFICATION_FAILED"), Verification->HasField(TEXT("error_code")));
+		}
+		TestEqual(TEXT("blocked refusal leaves nodes unchanged"), Fixture.Graph->Nodes.Num(), NodesBefore);
+		Fixture.Cleanup();
+	}
+
+	{
+		FFixture Fixture;
+		TestTrue(TEXT("fixture created"), Fixture.Create(TEXT("BP_TextOpsVerifyFailure_T10")));
+		if (!Fixture.Blueprint) { Fixture.Cleanup(); return false; }
+		FString Revision;
+		const TSharedPtr<FJsonObject> Exported = Export(*this, Fixture.Blueprint, Fixture.Graph, &Revision);
+		if (!Exported.IsValid()) { Fixture.Cleanup(); return false; }
+		const FGuid NewGuid(0x92000001, 0x22223333, 0x44445555, 0x66667777);
+		const FString Edited = EditedTextWithNewPrint(Exported->GetStringField(TEXT("text")), Fixture.PrintNode->NodeGuid.ToString(), NewGuid);
+		FCortexGraphPatchOps::SetApplyFaultPointForTesting(TEXT("verification_failure"));
+		const FCortexCommandResult Result = FCortexGraphTextOps::ApplyText(
+			AddNodeTextParams(Fixture.Blueprint, Edited, Revision, true, true));
+		TestFalse(TEXT("injected preview verification failure fails"), Result.bSuccess);
+		TestEqual(TEXT("preview verification failure error code"), Result.ErrorCode, FString(CortexErrorCodes::InvalidOperation));
+		const TSharedPtr<FJsonObject> Verification = Result.ErrorDetails.IsValid()
+			? Result.ErrorDetails->GetObjectField(TEXT("verification"))
+			: nullptr;
+		TestTrue(TEXT("preview verification failure carries verification"), Verification.IsValid());
+		if (Verification.IsValid())
+		{
+			TestFalse(TEXT("preview verification failure is not verified"), Verification->GetBoolField(TEXT("verified")));
+			TestFalse(TEXT("preview coordinator failure is not labeled VERIFICATION_FAILED"), Verification->HasField(TEXT("error_code")));
+			const TSharedPtr<FJsonObject> Checks = Verification->GetObjectField(TEXT("checks"));
+			TestTrue(TEXT("preview verification failure marks restored failed"),
+				Checks.IsValid() && Checks->GetObjectField(TEXT("restored"))->GetBoolField(TEXT("pass")) == false);
+		}
+		TestEqual(TEXT("preview verification failure reports unverified rollback"),
+			Result.ErrorDetails.IsValid() ? Result.ErrorDetails->GetStringField(TEXT("rollback_status")) : FString(),
+			FString(TEXT("unverified")));
+		TestTrue(TEXT("preview verification failure blocks the asset"),
+			Result.ErrorDetails.IsValid() && Result.ErrorDetails->GetBoolField(TEXT("blocked")));
+		Fixture.Cleanup();
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphTextExportFamiliesTest,
+	"Cortex.Graph.Text.Ops.ExportFamilies",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphTextExportFamiliesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphTextOpsTest;
+	FFixture Fixture;
+	TestTrue(TEXT("fixture created"), Fixture.Create(TEXT("BP_TextOpsFamilies_T11")));
+	if (!Fixture.Blueprint) { Fixture.Cleanup(); return false; }
+
+	FEdGraphPinType StringType;
+	StringType.PinCategory = UEdGraphSchema_K2::PC_String;
+	FBlueprintEditorUtils::AddMemberVariable(Fixture.Blueprint, FName(TEXT("CortexTextVar")), StringType);
+	FBlueprintEditorUtils::AddMemberVariable(Fixture.Blueprint, FName(TEXT("CortexTextSetVar")), StringType);
+
+	auto AddNode = [&](UEdGraphNode* Node) -> UEdGraphNode*
+	{
+		Node->CreateNewGuid();
+		Fixture.Graph->AddNode(Node, false, false);
+		Node->AllocateDefaultPins();
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Fixture.Blueprint);
+		return Node;
+	};
+
+	UK2Node_VariableGet* VarGet = NewObject<UK2Node_VariableGet>(Fixture.Graph);
+	VarGet->VariableReference.SetSelfMember(FName(TEXT("CortexTextVar")));
+	AddNode(VarGet);
+	UK2Node_VariableSet* VarSet = NewObject<UK2Node_VariableSet>(Fixture.Graph);
+	VarSet->VariableReference.SetSelfMember(FName(TEXT("CortexTextSetVar")));
+	AddNode(VarSet);
+	UK2Node_Self* SelfNode = Cast<UK2Node_Self>(AddNode(NewObject<UK2Node_Self>(Fixture.Graph)));
+	UK2Node_Knot* KnotNode = Cast<UK2Node_Knot>(AddNode(NewObject<UK2Node_Knot>(Fixture.Graph)));
+	UK2Node_MakeArray* MakeArrayNode = Cast<UK2Node_MakeArray>(AddNode(NewObject<UK2Node_MakeArray>(Fixture.Graph)));
+	UK2Node_SwitchString* SwitchStringNode = Cast<UK2Node_SwitchString>(AddNode(NewObject<UK2Node_SwitchString>(Fixture.Graph)));
+	UK2Node_SwitchInteger* SwitchIntegerNode = Cast<UK2Node_SwitchInteger>(AddNode(NewObject<UK2Node_SwitchInteger>(Fixture.Graph)));
+	UK2Node_DynamicCast* CastNode = NewObject<UK2Node_DynamicCast>(Fixture.Graph);
+	CastNode->TargetType = AActor::StaticClass();
+	CastNode->SetPurity(true);
+	AddNode(CastNode);
+	UK2Node_Event* EventNode = NewObject<UK2Node_Event>(Fixture.Graph);
+	EventNode->EventReference.SetExternalMember(FName(TEXT("ReceiveBeginPlay")), AActor::StaticClass());
+	AddNode(EventNode);
+	UK2Node_GenericCreateObject* CreateNode = Cast<UK2Node_GenericCreateObject>(AddNode(NewObject<UK2Node_GenericCreateObject>(Fixture.Graph)));
+	if (CreateNode && CreateNode->GetClassPin())
+	{
+		CreateNode->GetClassPin()->DefaultObject = UDataTable::StaticClass();
+		CreateNode->PinDefaultValueChanged(CreateNode->GetClassPin());
+		CreateNode->ReconstructNode();
+	}
+	UK2Node_SwitchEnum* SwitchEnumNode = NewObject<UK2Node_SwitchEnum>(Fixture.Graph);
+	if (UEnum* CollisionEnum = FindFirstObject<UEnum>(TEXT("ECollisionChannel")))
+	{
+		SwitchEnumNode->SetEnum(CollisionEnum);
+	}
+	AddNode(SwitchEnumNode);
+	UEdGraph* MacroGraph = FBlueprintEditorUtils::CreateNewGraph(
+		Fixture.Blueprint, FName(TEXT("Macro_TextFamilies")), UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
+	UK2Node_MacroInstance* MacroNode = NewObject<UK2Node_MacroInstance>(Fixture.Graph);
+	if (MacroGraph)
+	{
+		FBlueprintEditorUtils::AddMacroGraph(Fixture.Blueprint, MacroGraph, true, nullptr);
+		MacroNode->SetMacroGraph(MacroGraph);
+	}
+	AddNode(MacroNode);
+	UK2Node_CustomEvent* OpaqueNode = NewObject<UK2Node_CustomEvent>(Fixture.Graph);
+	OpaqueNode->CustomFunctionName = FName(TEXT("CortexTextOpaqueEvent"));
+	AddNode(OpaqueNode);
+
+	FString Revision;
+	const TSharedPtr<FJsonObject> Exported = Export(*this, Fixture.Blueprint, Fixture.Graph, &Revision);
+	if (!Exported.IsValid()) { Fixture.Cleanup(); return false; }
+	const FString Text = Exported->GetStringField(TEXT("text"));
+	auto ExpectAuthorable = [&](UEdGraphNode* Node, const TCHAR* Family)
+	{
+		TestTrue(FString::Printf(TEXT("%s exports as authorable node"), Family),
+			Node && Text.Contains(FString::Printf(TEXT("node %s %s"), *Node->NodeGuid.ToString(), Family)));
+	};
+	ExpectAuthorable(Fixture.PrintNode, TEXT("CallFunction"));
+	ExpectAuthorable(VarGet, TEXT("VariableGet"));
+	ExpectAuthorable(VarSet, TEXT("VariableSet"));
+	ExpectAuthorable(SelfNode, TEXT("Self"));
+	ExpectAuthorable(KnotNode, TEXT("Knot"));
+	ExpectAuthorable(MakeArrayNode, TEXT("MakeArray"));
+	ExpectAuthorable(SwitchStringNode, TEXT("SwitchString"));
+	ExpectAuthorable(SwitchIntegerNode, TEXT("SwitchInteger"));
+	ExpectAuthorable(CastNode, TEXT("DynamicCast"));
+	ExpectAuthorable(EventNode, TEXT("Event"));
+	ExpectAuthorable(CreateNode, TEXT("ConstructObject"));
+	ExpectAuthorable(SwitchEnumNode, TEXT("SwitchEnum"));
+	ExpectAuthorable(MacroNode, TEXT("MacroInstance"));
+	TestTrue(TEXT("CustomEvent exports as opaque"),
+		OpaqueNode && Text.Contains(FString::Printf(TEXT("opaque %s"), *OpaqueNode->NodeGuid.ToString())));
+	TestTrue(TEXT("opaque count includes CustomEvent"),
+		static_cast<int32>(Exported->GetObjectField(TEXT("counts"))->GetNumberField(TEXT("opaque"))) >= 1);
+
+	TSharedPtr<FJsonObject> DiffParams = MakeShared<FJsonObject>();
+	DiffParams->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+	DiffParams->SetStringField(TEXT("text"), Text);
+	const FCortexCommandResult Diff = FCortexGraphTextOps::DiffText(DiffParams);
+	TestTrue(FString::Printf(TEXT("family export diff succeeds: %s"), *Diff.ErrorMessage), Diff.bSuccess);
+	if (Diff.bSuccess)
+	{
+		TestTrue(TEXT("family export diff is applicable"), Diff.Data->GetBoolField(TEXT("applicable")));
+		TestEqual(TEXT("family export diff has no refusals"), Diff.Data->GetArrayField(TEXT("refusals")).Num(), 0);
+	}
+	const FCortexCommandResult Apply = FCortexGraphTextOps::ApplyText(
+		AddNodeTextParams(Fixture.Blueprint, Text, Revision, false, false));
+	TestTrue(FString::Printf(TEXT("family export re-applies unchanged: %s"), *Apply.ErrorMessage), Apply.bSuccess);
+	if (Apply.bSuccess)
+	{
+		TestEqual(TEXT("family export apply is unchanged"), Apply.Data->GetStringField(TEXT("apply_status")), FString(TEXT("unchanged")));
+	}
+	Fixture.Cleanup();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphTextRefusalReasonsTest,
+	"Cortex.Graph.Text.Ops.RefusalReasons",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphTextRefusalReasonsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphTextOpsTest;
+	FFixture Fixture;
+	TestTrue(TEXT("fixture created"), Fixture.Create(TEXT("BP_TextOpsRefusals_T12")));
+	if (!Fixture.Blueprint) { Fixture.Cleanup(); return false; }
+	FEdGraphPinType StringType;
+	StringType.PinCategory = UEdGraphSchema_K2::PC_String;
+	FBlueprintEditorUtils::AddMemberVariable(Fixture.Blueprint, FName(TEXT("CortexTextConnVar")), StringType);
+	UK2Node_CustomEvent* OpaqueNode = NewObject<UK2Node_CustomEvent>(Fixture.Graph);
+	OpaqueNode->CustomFunctionName = FName(TEXT("CortexTextOpaqueRefusal"));
+	OpaqueNode->CreateNewGuid();
+	Fixture.Graph->AddNode(OpaqueNode, false, false);
+	OpaqueNode->AllocateDefaultPins();
+	UK2Node_Event* EventNode = NewObject<UK2Node_Event>(Fixture.Graph);
+	EventNode->EventReference.SetExternalMember(FName(TEXT("ReceiveBeginPlay")), AActor::StaticClass());
+	EventNode->CreateNewGuid();
+	Fixture.Graph->AddNode(EventNode, false, false);
+	EventNode->AllocateDefaultPins();
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Fixture.Blueprint);
+
+	FString Revision;
+	const TSharedPtr<FJsonObject> Exported = Export(*this, Fixture.Blueprint, Fixture.Graph, &Revision);
+	if (!Exported.IsValid()) { Fixture.Cleanup(); return false; }
+	const FString Text = Exported->GetStringField(TEXT("text"));
+	const FString PrintGuid = Fixture.PrintNode->NodeGuid.ToString();
+	const FString OpaqueGuid = OpaqueNode->NodeGuid.ToString();
+	const FString EventGuid = EventNode->NodeGuid.ToString();
+	const int32 QueueBefore = (GEditor && GEditor->Trans) ? GEditor->Trans->GetQueueLength() : 0;
+	const bool bDirtyBefore = Fixture.Package->IsDirty();
+
+	auto ExpectRefusal = [&](const TCHAR* Label, const FString& EditedText, const TCHAR* Reason)
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+		Params->SetStringField(TEXT("text"), EditedText);
+		const FCortexCommandResult Result = FCortexGraphTextOps::DiffText(Params);
+		TestTrue(FString::Printf(TEXT("%s diff succeeds: %s"), Label, *Result.ErrorMessage), Result.bSuccess);
+		if (Result.bSuccess)
+		{
+			TestFalse(FString::Printf(TEXT("%s is not applicable"), Label), Result.Data->GetBoolField(TEXT("applicable")));
+			TestTrue(FString::Printf(TEXT("%s reports %s"), Label, Reason), HasRefusalReason(Result.Data, Reason));
+		}
+	};
+
+	ExpectRefusal(TEXT("opaque_retyped"),
+		Text.Replace(TEXT("/Script/BlueprintGraph.K2Node_CustomEvent"), TEXT("/Script/BlueprintGraph.K2Node_Composite")),
+		TEXT("opaque_retyped"));
+	ExpectRefusal(TEXT("opaque_create"),
+		Text + FString::Printf(TEXT("opaque %s \"/Script/BlueprintGraph.K2Node_CustomEvent\"\n"), *FGuid(0xA1000001u, 0x11112222u, 0x33334444u, 0x55556666u).ToString()),
+		TEXT("opaque_create"));
+	ExpectRefusal(TEXT("not_text_authorable"),
+		Text.Replace(*FString::Printf(TEXT("node %s CallFunction"), *PrintGuid), *FString::Printf(TEXT("node %s CustomEvent"), *PrintGuid)),
+		TEXT("not_text_authorable"));
+	ExpectRefusal(TEXT("not_default_pin"),
+		Text.Replace(*FString::Printf(TEXT("default %s \"InString\""), *PrintGuid), *FString::Printf(TEXT("default %s \"then\""), *PrintGuid)),
+		TEXT("not_default_pin"));
+	ExpectRefusal(TEXT("native_default_edit"),
+		Text.Replace(TEXT("{\"kind\":\"string\",\"value\":\"Hello\"}"), TEXT("{\"kind\":\"native\",\"value\":\"Hello\"}")),
+		TEXT("native_default_edit"));
+	ExpectRefusal(TEXT("removal_blocked"),
+		RemoveLineContaining(Text, EventGuid),
+		TEXT("removal_blocked"));
+	{
+		const FGuid ConnectedGetGuid(0xA2000001u, 0x11112222u, 0x33334444u, 0x55556666u);
+		FString ConnectedText = Text;
+		ConnectedText += FString::Printf(TEXT("node %s VariableGet {\"context\":\"self\",\"variable_name\":\"CortexTextConnVar\"}\n"), *ConnectedGetGuid.ToString());
+		ConnectedText += FString::Printf(TEXT("edge %s \"CortexTextConnVar\" %s \"InString\"\n"), *ConnectedGetGuid.ToString(), *PrintGuid);
+		ExpectRefusal(TEXT("default_on_connected_input"), ConnectedText, TEXT("default_on_connected_input"));
+	}
+
+	TestEqual(TEXT("refusals leave undo queue unchanged"),
+		(GEditor && GEditor->Trans) ? GEditor->Trans->GetQueueLength() : 0, QueueBefore);
+	TestEqual(TEXT("refusals leave dirty flag unchanged"), Fixture.Package->IsDirty(), bDirtyBefore);
 	Fixture.Cleanup();
 	return true;
 }

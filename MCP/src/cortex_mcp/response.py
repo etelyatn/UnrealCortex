@@ -84,9 +84,10 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
         "never silently truncated."
     ),
     "graph.diff_text": (
-        "Pass 'out_path' to write the complete JSON diff report to a file and get a summary "
-        "(out_path, bytes), or supply the edited document with 'text_path' narrowed to the changed "
-        "nodes. Diff lists are never silently truncated."
+        "Pass 'out_path' to write the complete JSON diff report to a file and get a bounded summary "
+        "(out_path, bytes, counts, refusal_count, identity, revision, fingerprint, canonical, "
+        "applicable) without diff/refusals arrays, or supply the edited document with 'text_path' "
+        "narrowed to the changed nodes. Diff lists are never silently truncated."
     ),
     "graph.apply_text": (
         "A real apply returns only diff_counts and never diff lists; read a large diff through "

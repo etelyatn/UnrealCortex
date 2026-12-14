@@ -139,7 +139,9 @@ struct FCortexGraphPatchInternalOptions
   with recovery compile and restoration checks -> capture after state. Outcome:
   `apply_status:"applied"`, `rollback_status:"restored"`, `preview_compile:true`,
   `target_compile_count:1`, `recovery_compile_count:1`; compile failure returns success for dry-run
-  with `verification.verified=false`/`COMPILE_FAILED`; unverified rollback fails and blocks.
+  with `verification.verified=false`/`COMPILE_FAILED`; a preview readback or round-trip failure is a
+  `VERIFICATION_FAILED` command error carrying the compact outcome after rollback, and blocks only
+  when rollback verification fails.
   Post-check `revision_after == revision_before` reported as `restored`; if content/generated
   restoration passed but an ancillary fingerprint field (for example `dirty_epoch`) differs, return
   `VERIFICATION_FAILED` naming the differing fields without blocking; dependent Blueprints' dirty

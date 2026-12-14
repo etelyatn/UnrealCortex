@@ -1420,6 +1420,39 @@ namespace
 	}
 }
 
+void FCortexGraphPatchOps::CreatePlanningScope(
+	UBlueprint* Blueprint,
+	const bool bImplementationIsEvent,
+	UBlueprint*& OutPlanningBlueprint,
+	UEdGraph*& OutPlanningGraph)
+{
+	OutPlanningBlueprint = nullptr;
+	OutPlanningGraph = nullptr;
+	if (!Blueprint)
+	{
+		return;
+	}
+	// The planning owner has the target's Blueprint class so an anim node's planned placement (pins it adds, extensions it
+	// requests) runs exactly as on apply, against this transient owner instead of the real asset.
+	OutPlanningBlueprint = NewObject<UBlueprint>(GetTransientPackage(),
+		Blueprint->IsA<UAnimBlueprint>() ? UAnimBlueprint::StaticClass() : UBlueprint::StaticClass(), NAME_None, RF_Transient);
+	// Guard against MarkBlueprintAsModified on this transient owner touching the real asset's GeneratedClass.
+	OutPlanningBlueprint->Status = BS_BeingCreated;
+	OutPlanningBlueprint->ParentClass = Blueprint->ParentClass;
+	OutPlanningBlueprint->GeneratedClass = Blueprint->GeneratedClass;
+	OutPlanningBlueprint->SkeletonGeneratedClass = Blueprint->SkeletonGeneratedClass;
+	OutPlanningGraph = NewObject<UEdGraph>(OutPlanningBlueprint, NAME_None, RF_Transient);
+	OutPlanningGraph->Schema = UEdGraphSchema_K2::StaticClass();
+	if (bImplementationIsEvent)
+	{
+		OutPlanningBlueprint->UbergraphPages.Add(OutPlanningGraph);
+	}
+	else
+	{
+		OutPlanningBlueprint->FunctionGraphs.Add(OutPlanningGraph);
+	}
+}
+
 bool FCortexGraphPatchOps::Preflight(
 	UBlueprint* Blueprint,
 	const TSharedPtr<FJsonObject>& Params,
@@ -2280,25 +2313,9 @@ bool FCortexGraphPatchOps::Preflight(
 	TArray<FString> CreatedClientIds;
 	TMap<FString, UEdGraphNode*> PlannedNodes;
 	TMap<FString, TSet<FString>> DefaultPins;
-	// The planning owner has the target's Blueprint class so an anim node's planned placement (pins it adds, extensions it
-	// requests) runs exactly as on apply, against this transient owner instead of the real asset.
-	UBlueprint* PlanningBlueprint = NewObject<UBlueprint>(GetTransientPackage(),
-		Blueprint->IsA<UAnimBlueprint>() ? UAnimBlueprint::StaticClass() : UBlueprint::StaticClass(), NAME_None, RF_Transient);
-	// Guard against MarkBlueprintAsModified on this transient owner touching the real asset's GeneratedClass.
-	PlanningBlueprint->Status = BS_BeingCreated;
-	PlanningBlueprint->ParentClass = Blueprint->ParentClass;
-	PlanningBlueprint->GeneratedClass = Blueprint->GeneratedClass;
-	PlanningBlueprint->SkeletonGeneratedClass = Blueprint->SkeletonGeneratedClass;
-	UEdGraph* PlanningGraph = NewObject<UEdGraph>(PlanningBlueprint, NAME_None, RF_Transient);
-	PlanningGraph->Schema = UEdGraphSchema_K2::StaticClass();
-	if (bImplementationIsEvent)
-	{
-		PlanningBlueprint->UbergraphPages.Add(PlanningGraph);
-	}
-	else
-	{
-		PlanningBlueprint->FunctionGraphs.Add(PlanningGraph);
-	}
+	UBlueprint* PlanningBlueprint = nullptr;
+	UEdGraph* PlanningGraph = nullptr;
+	CreatePlanningScope(Blueprint, bImplementationIsEvent, PlanningBlueprint, PlanningGraph);
 	bool bNeedsExistingModel = Params->HasField(TEXT("pin_updates")) || RemoveNodeGuids.Num() > 0;
 	if (!bNeedsExistingModel)
 	{

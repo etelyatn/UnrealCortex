@@ -206,7 +206,11 @@ edges:{added,removed}}, counts:{nodes_added,nodes_removed,defaults_set,defaults_
 edges_added,edges_removed}, refusals:[...]}`. `base_matches` is present only when
 `expected_revision` is supplied and never refuses. Retypes, opaque creation, blocked removal and
 default refusals are reported in `refusals` (bounded 64 + omission marker) instead of failing the
-read. `out_path` writes the JSON report via the safe file contract.
+read. `out_path` writes the complete JSON report via the safe file contract and returns only a
+bounded summary (identity, revision, fingerprint, `base_matches?`, `canonical`, `applicable`,
+`counts`, `refusal_count`, `out_path`, `bytes`) without `diff`/`refusals` arrays, so the size
+remedy actually bounds the inline reply. `diff_text` also runs the same per-request plus 64 KiB
+request-size limit checks as apply, reporting a `limit` refusal and `applicable:false`.
 
 ### `graph.apply_text` (write, not RollbackSafe, blocked-asset guarded)
 
@@ -254,7 +258,9 @@ Public `graph.apply_patch` params/behavior stay unchanged except one widening re
   shared rollback/recovery helper; outcome reports `compile_status`, `readback_status`,
   `rollback_status:"restored"`, `target_compile_count:1`, `recovery_compile_count:1`. Target
   compile failure is a successful dry-run answer with `verification.verified=false`/
-  `COMPILE_FAILED`; only an unverified rollback fails the command and blocks the asset.
+  `COMPILE_FAILED`. A preview readback mismatch or AdditionalReadback round-trip failure is a
+  `VERIFICATION_FAILED` command error carrying the compact outcome after rollback; the asset is
+  blocked only when rollback verification fails.
 - `AdditionalReadback` callback invoked after coordinator readback and before save (and before
   rollback in preview compile); failure triggers the normal rollback. The text layer uses it as the
   fatal round-trip verifier (below).
@@ -311,7 +317,9 @@ already proves content/generated restoration or blocks.
    byte-identical no-op. There is no non-fatal `text_match` check.
 7. Verification block checks: `node_count`, `edge_count`, `explicit_default_count`, `roundtrip`,
    `readback`, `compile` (when requested), `restored` (preview only). `verified` is true only when
-   every check passed; `error_code` is `COMPILE_FAILED` or `VERIFICATION_FAILED`. Preflight-only dry
+   every check passed; `error_code` is `COMPILE_FAILED` or `VERIFICATION_FAILED`, and is omitted when
+   a coordinator refusal (for example `STALE_PRECONDITION` or `LIMIT_EXCEEDED`) is reported through
+   the top-level error. Preflight-only dry
    runs report `verified:null` with `checks:{preflight:{...}}` and `skipped:["compile","readback",
    "roundtrip"]`; unavailable preview compile reports `verified:null` with
    `skipped:["compile","readback","roundtrip"]` and a message. No-op `unchanged` applies report

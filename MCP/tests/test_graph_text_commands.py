@@ -221,3 +221,34 @@ def test_oversized_diff_text_policy_points_to_out_path():
     assert payload["success"] is False
     assert payload["_error"] == "RESPONSE_TOO_LARGE"
     assert "out_path" in payload["_suggestion"]
+    assert "refusal_count" in payload["_suggestion"]
+
+
+def test_diff_text_out_path_summary_shape_is_preserved_under_policy():
+    summary = {
+        "asset_path": ASSET,
+        "graph_guid": "00000001000000020000000300000004",
+        "graph_path": "EventGraph",
+        "mutable": True,
+        "revision": "cgt1-abc",
+        "fingerprint": {"graph_authoring_hash": "hash"},
+        "canonical": True,
+        "applicable": True,
+        "counts": {"nodes_added": 1, "nodes_removed": 0, "edges_added": 0},
+        "refusal_count": 0,
+        "out_path": "Saved/report.json",
+        "bytes": 1234,
+    }
+    payload = _payload(
+        format_response(
+            summary,
+            "graph_cmd",
+            qualified_command="graph.diff_text",
+            request_params={"asset_path": ASSET, "out_path": "Saved/report.json"},
+        )
+    )
+    assert payload["out_path"] == "Saved/report.json"
+    assert payload["counts"]["nodes_added"] == 1
+    assert payload["refusal_count"] == 0
+    assert "diff" not in payload
+    assert "refusals" not in payload

@@ -301,6 +301,18 @@ public:
 		FCortexCommandResult& OutError);
 
 	/**
+	 * Creates the transient planning owner and graph used by the coordinator and the graph text
+	 * prover, so node construction and placement always run against the same Blueprint class and
+	 * graph kind as apply. The planning graph is attached to UbergraphPages for event targets and
+	 * FunctionGraphs otherwise; nothing is outered to the real asset.
+	 */
+	static void CreatePlanningScope(
+		UBlueprint* Blueprint,
+		bool bImplementationIsEvent,
+		UBlueprint*& OutPlanningBlueprint,
+		UEdGraph*& OutPlanningGraph);
+
+	/**
 	 * Exposes the coordinator's canonical node-symbol comparator to the graph text exporter/prover.
 	 * NodeJson needs params; family is the resolved family name. Returns expected/actual canonical strings.
 	 */

@@ -10,6 +10,7 @@
 #include "CortexAssetMutationGuard.h"
 #include "CortexEngineCompat.h"
 #include "CortexSafeFileContract.h"
+#include "CortexSerializer.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "EdGraph/EdGraph.h"
@@ -105,8 +106,6 @@ struct FReconciliation
 	TArray<FTextEdge> Connections;
 	TArray<FTextPinUpdate> PinUpdates;
 	TMap<FGuid, TMap<FString, TSharedPtr<FJsonObject>>> NewNodeDefaults;
-	TMap<FGuid, TSharedPtr<FJsonObject>> NewNodeProbeJson; // reserved
-	bool bCanonicalInput = false;
 	int32 NodesAddedCount = 0;
 	int32 NodesRemovedCount = 0;
 	int32 DefaultsSetCount = 0;
@@ -531,17 +530,14 @@ bool ResolveCommandTarget(
 	return true;
 }
 
-FProbeScope CreateProbeScope(UBlueprint* Blueprint)
+FProbeScope CreateProbeScope(UBlueprint* Blueprint, const FCortexGraphTreeEntry& Entry)
 {
 	FProbeScope Scope;
-	Scope.PlanningBlueprint = NewObject<UBlueprint>(GetTransientPackage(), UBlueprint::StaticClass(), NAME_None, RF_Transient);
-	Scope.PlanningBlueprint->Status = BS_BeingCreated;
-	Scope.PlanningBlueprint->ParentClass = Blueprint->ParentClass;
-	Scope.PlanningBlueprint->GeneratedClass = Blueprint->GeneratedClass;
-	Scope.PlanningBlueprint->SkeletonGeneratedClass = Blueprint->SkeletonGeneratedClass;
-	Scope.PlanningGraph = NewObject<UEdGraph>(Scope.PlanningBlueprint, NAME_None, RF_Transient);
-	Scope.PlanningGraph->Schema = UEdGraphSchema_K2::StaticClass();
-	Scope.PlanningBlueprint->FunctionGraphs.Add(Scope.PlanningGraph);
+	FCortexGraphPatchOps::CreatePlanningScope(
+		Blueprint,
+		Entry.RootKind == ECortexGraphKind::Ubergraph,
+		Scope.PlanningBlueprint,
+		Scope.PlanningGraph);
 	return Scope;
 }
 
@@ -872,6 +868,65 @@ bool HasStoredDefaultValue(const UEdGraphPin* Pin)
 	return Pin && (Pin->DefaultObject != nullptr || !Pin->DefaultValue.IsEmpty() || !Pin->DefaultTextValue.IsEmpty());
 }
 
+/**
+ * True when applying the literal would leave no stored pin default (empty value / null object).
+ * Graph text v1 cannot represent clearing a stored default, so such an explicit line is refused
+ * before mutation instead of passing diff and failing the post-apply round-trip verifier.
+ */
+bool LiteralLeavesNoStoredDefault(const TSharedPtr<FJsonObject>& Literal)
+{
+	if (!Literal.IsValid())
+	{
+		return false;
+	}
+	FString Kind;
+	if (!Literal->TryGetStringField(TEXT("kind"), Kind) || Kind.IsEmpty())
+	{
+		return false;
+	}
+	if (Kind == TEXT("null"))
+	{
+		return true;
+	}
+	if (Kind == TEXT("string") || Kind == TEXT("name") || Kind == TEXT("enum"))
+	{
+		FString Value;
+		Literal->TryGetStringField(TEXT("value"), Value);
+		return Value.IsEmpty();
+	}
+	if (Kind == TEXT("class") || Kind == TEXT("soft_class") || Kind == TEXT("object") || Kind == TEXT("soft_object"))
+	{
+		FString Path;
+		Literal->TryGetStringField(TEXT("path"), Path);
+		return Path.IsEmpty() || Path.Equals(TEXT("None"), ESearchCase::IgnoreCase);
+	}
+	if (Kind == TEXT("text"))
+	{
+		FString LiteralValue;
+		if (Literal->TryGetStringField(TEXT("literal"), LiteralValue))
+		{
+			return LiteralValue.IsEmpty();
+		}
+		if (Literal->HasField(TEXT("table")) || Literal->HasField(TEXT("table_id"))
+			|| Literal->HasField(TEXT("string_table")) || Literal->HasField(TEXT("key")))
+		{
+			return false;
+		}
+		if (Literal->HasField(TEXT("value")))
+		{
+			FText ParsedText;
+			TArray<FString> Errors;
+			TSharedPtr<FJsonObject> Normalized;
+			if (FCortexSerializer::NormalizeTextDescriptor(
+				Literal->GetField<EJson::None>(TEXT("value")), Normalized, &ParsedText, Errors))
+			{
+				return ParsedText.IsEmpty();
+			}
+		}
+	}
+	return false;
+}
+
 bool ReadStoredDefaultLiteral(
 	const UEdGraphNode* Node,
 	const UEdGraphPin* Pin,
@@ -1023,9 +1078,7 @@ bool BuildLiveSnapshot(
 		}
 		Details->SetArrayField(TEXT("nodes"), Values);
 		OutError = MakeReasonError(CortexErrorCodes::InvalidOperation,
-			InvalidNodes.Num() == 1 && InvalidNodes[0].Equals(TEXT("duplicate"), ESearchCase::IgnoreCase)
-				? TEXT("invalid_node_guid")
-				: TEXT("invalid_node_guid"),
+			TEXT("invalid_node_guid"),
 			TEXT("Graph contains invalid or duplicate node GUIDs"), Details);
 		return false;
 	}
@@ -1062,7 +1115,7 @@ bool BuildLiveSnapshot(
 		return false;
 	}
 
-	FProbeScope Scope = CreateProbeScope(Blueprint);
+	FProbeScope Scope = CreateProbeScope(Blueprint, Entry);
 	OutSnapshot.Doc.AssetPath = Blueprint->GetPathName();
 	OutSnapshot.Doc.GraphGuid = Graph->GraphGuid;
 	OutSnapshot.Doc.GraphPath = Entry.Path;
@@ -1237,8 +1290,6 @@ bool ComputeReconciliation(
 	OutResult.NormalizedDoc.AssetPath = Parsed.AssetPath;
 	OutResult.NormalizedDoc.GraphGuid = Parsed.GraphGuid;
 	OutResult.NormalizedDoc.GraphPath = Parsed.GraphPath;
-	OutResult.bCanonicalInput = Parsed.GraphGuid.IsValid()
-		&& Parsed.GraphPath.Len() >= 0;
 
 	TMap<FGuid, UEdGraphNode*> ResolutionNodes;
 	TArray<FGuid> DocGuids;
@@ -1651,6 +1702,16 @@ bool ComputeReconciliation(
 						FString::Printf(TEXT("new node %s pin '%s' default is invalid: %s"), *CanonicalGuidText(Guid), *CanonicalPin, *ValidateError.ErrorMessage), Extra);
 					continue;
 				}
+				if (LiteralLeavesNoStoredDefault(Default.Literal))
+				{
+					TSharedPtr<FJsonObject> Extra = MakeShared<FJsonObject>();
+					Extra->SetStringField(TEXT("node_guid"), CanonicalGuidText(Guid));
+					Extra->SetStringField(TEXT("pin"), CanonicalPin);
+					AddRefusal(OutResult.Refusals, TEXT("not_round_trippable"),
+						FString::Printf(TEXT("new node %s pin '%s' explicit default does not leave a stored value; clearing a stored default is not expressible in graph text v1"),
+							*CanonicalGuidText(Guid), *CanonicalPin), Extra);
+					continue;
+				}
 				OutResult.NewNodeDefaults.FindOrAdd(Guid).Add(CanonicalPin, Default.Literal);
 				OutResult.DefaultsSet.Add(MakeShared<FJsonValueObject>(MakeDefaultDiffEntry(Guid, CanonicalPin, Default.Literal)));
 				NormalizedNode->Defaults.Add(NormalizedDefault);
@@ -1689,6 +1750,16 @@ bool ComputeReconciliation(
 			if (bHasLiveExported && ObjectJsonEqual(Default.Literal, LiveExported))
 			{
 				NormalizedNode->Defaults.Add(NormalizedDefault);
+				continue;
+			}
+			if (LiteralLeavesNoStoredDefault(Default.Literal))
+			{
+				TSharedPtr<FJsonObject> Extra = MakeShared<FJsonObject>();
+				Extra->SetStringField(TEXT("node_guid"), CanonicalGuidText(Guid));
+				Extra->SetStringField(TEXT("pin"), CanonicalPin);
+				AddRefusal(OutResult.Refusals, TEXT("not_round_trippable"),
+					FString::Printf(TEXT("node %s pin '%s' explicit default does not leave a stored value; clearing a stored default is not expressible in graph text v1"),
+						*CanonicalGuidText(Guid), *CanonicalPin), Extra);
 				continue;
 			}
 			if (bHasLiveExported)
@@ -2210,7 +2281,6 @@ bool VerifyRoundTripAfterApply(
 	}
 	else
 	{
-		FProbeScope FreshScope = CreateProbeScope(Blueprint);
 		FReconciliation FreshDiff;
 		FCortexCommandResult FreshDiffError;
 		TArray<FCortexGraphTreeEntry> Tree;
@@ -2229,13 +2299,17 @@ bool VerifyRoundTripAfterApply(
 		{
 			Failures.Add(TEXT("fresh export graph entry could not be resolved for empty-diff proof"));
 		}
-		else if (!ComputeReconciliation(Blueprint, *FreshEntry, Fresh, ParsedFresh, FreshScope, FreshDiff, FreshDiffError))
+		else
 		{
-			Failures.Add(FString::Printf(TEXT("fresh export reconciliation failed: %s"), *FreshDiffError.ErrorMessage));
-		}
-		else if (FreshDiff.Refusals.Num() > 0 || HasDiff(FreshDiff))
-		{
-			Failures.Add(TEXT("fresh export is not an unchanged re-application of the live graph"));
+			FProbeScope FreshScope = CreateProbeScope(Blueprint, *FreshEntry);
+			if (!ComputeReconciliation(Blueprint, *FreshEntry, Fresh, ParsedFresh, FreshScope, FreshDiff, FreshDiffError))
+			{
+				Failures.Add(FString::Printf(TEXT("fresh export reconciliation failed: %s"), *FreshDiffError.ErrorMessage));
+			}
+			else if (FreshDiff.Refusals.Num() > 0 || HasDiff(FreshDiff))
+			{
+				Failures.Add(TEXT("fresh export is not an unchanged re-application of the live graph"));
+			}
 		}
 	}
 
@@ -2347,7 +2421,8 @@ TSharedPtr<FJsonObject> MakeVerificationOutcomeFull(
 	const FRoundTripState& RoundTrip,
 	const bool bOutcomeSucceeded,
 	const FString& OverrideErrorCode,
-	const FString& OverrideMessage)
+	const FString& OverrideMessage,
+	const bool bIncludeErrorCode = true)
 {
 	TSharedPtr<FJsonObject> Verification = MakeShared<FJsonObject>();
 	TSharedPtr<FJsonObject> Checks = MakeShared<FJsonObject>();
@@ -2389,10 +2464,13 @@ TSharedPtr<FJsonObject> MakeVerificationOutcomeFull(
 	Verification->SetObjectField(TEXT("checks"), Checks);
 	if (!bVerified)
 	{
-		const FString ErrorCode = !OverrideErrorCode.IsEmpty()
-			? OverrideErrorCode
-			: ((Outcome.CompileStatus == TEXT("failed")) ? FString(TEXT("COMPILE_FAILED")) : FString(TEXT("VERIFICATION_FAILED")));
-		Verification->SetStringField(TEXT("error_code"), ErrorCode);
+		if (bIncludeErrorCode)
+		{
+			const FString ErrorCode = !OverrideErrorCode.IsEmpty()
+				? OverrideErrorCode
+				: ((Outcome.CompileStatus == TEXT("failed")) ? FString(TEXT("COMPILE_FAILED")) : FString(TEXT("VERIFICATION_FAILED")));
+			Verification->SetStringField(TEXT("error_code"), ErrorCode);
+		}
 		FString Message = OverrideMessage;
 		if (Message.IsEmpty())
 		{
@@ -2637,15 +2715,29 @@ FCortexCommandResult FCortexGraphTextOps::DiffText(const TSharedPtr<FJsonObject>
 	}
 	FLiveSnapshot Live;
 	if (!BuildLiveSnapshot(Blueprint, Entry, Live, Error)) return Error;
-	FProbeScope Scope = CreateProbeScope(Blueprint);
+	FProbeScope Scope = CreateProbeScope(Blueprint, Entry);
 	FReconciliation Reconciliation;
 	if (!ComputeReconciliation(Blueprint, Entry, Live, Parsed, Scope, Reconciliation, Error))
 	{
 		return Error;
 	}
 	const bool bCanonicalInput = Text == FCortexGraphTextFormat::SerializeCanonical(Parsed);
-	Reconciliation.bCanonicalInput = bCanonicalInput;
 	const bool bMutable = IsTargetMutable(Entry);
+
+	// Diff reports the same per-request limits apply enforces, so a document cannot claim
+	// applicable and then fail apply with LIMIT_EXCEEDED before mutation.
+	{
+		TSharedPtr<FJsonObject> LimitRequest;
+		FCortexCommandResult LimitError;
+		if (!BuildPatchRequest(Blueprint, Entry, Live, Parsed, Reconciliation, false, false, LimitRequest, LimitError))
+		{
+			if (LimitError.ErrorCode != CortexErrorCodes::LimitExceeded)
+			{
+				return LimitError;
+			}
+			AddRefusal(Reconciliation.Refusals, TEXT("limit"), LimitError.ErrorMessage, LimitError.ErrorDetails);
+		}
+	}
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("asset_path"), Blueprint->GetPathName());
@@ -2666,6 +2758,9 @@ FCortexCommandResult FCortexGraphTextOps::DiffText(const TSharedPtr<FJsonObject>
 
 	if (bHasOutPath)
 	{
+		// The file is the complete JSON diff report; the inline reply is only the bounded summary
+		// so an oversized diff is not refused again after the caller follows the out_path remedy.
+		Data->SetNumberField(TEXT("refusal_count"), Reconciliation.Refusals.Num());
 		const FCortexJsonFileWriteResult WriteResult = FCortexSafeFileContract::WriteJsonReportAtomic(OutPath, Data.ToSharedRef());
 		if (!WriteResult.bWritten)
 		{
@@ -2673,6 +2768,8 @@ FCortexCommandResult FCortexGraphTextOps::DiffText(const TSharedPtr<FJsonObject>
 				WriteResult.ErrorCode.IsEmpty() ? CortexErrorCodes::SaveFailed : WriteResult.ErrorCode,
 				WriteResult.ErrorMessage);
 		}
+		Data->RemoveField(TEXT("diff"));
+		Data->RemoveField(TEXT("refusals"));
 		Data->SetStringField(TEXT("out_path"), OutPath.AbsolutePath);
 		Data->SetNumberField(TEXT("bytes"), static_cast<double>(WriteResult.BytesWritten));
 	}
@@ -2760,7 +2857,7 @@ FCortexCommandResult FCortexGraphTextOps::ApplyText(const TSharedPtr<FJsonObject
 		return AttachSingleRefusal(Error, TEXT("stale_revision"), Error.ErrorMessage);
 	}
 
-	FProbeScope Scope = CreateProbeScope(Blueprint);
+	FProbeScope Scope = CreateProbeScope(Blueprint, Entry);
 	FReconciliation Reconciliation;
 	if (!ComputeReconciliation(Blueprint, Entry, Live, Parsed, Scope, Reconciliation, Error))
 	{
@@ -2936,12 +3033,19 @@ FCortexCommandResult FCortexGraphTextOps::ApplyText(const TSharedPtr<FJsonObject
 				Lines.Append(SnapshotDiagnostics(ExecuteError));
 				return Lines;
 			}();
-		const FString OverrideCode = ExecuteError.ErrorCode == CortexErrorCodes::CompileFailed
-			? TEXT("COMPILE_FAILED")
-			: TEXT("VERIFICATION_FAILED");
+		FString OverrideCode;
+		if (ExecuteError.ErrorCode == CortexErrorCodes::CompileFailed)
+		{
+			OverrideCode = TEXT("COMPILE_FAILED");
+		}
+		else if (ExecuteError.ErrorCode == CortexErrorCodes::VerificationFailed)
+		{
+			OverrideCode = TEXT("VERIFICATION_FAILED");
+		}
+		const bool bIncludeErrorCode = !OverrideCode.IsEmpty();
 		const TSharedPtr<FJsonObject> Verification = MakeVerificationOutcomeFull(
 			bDryRun, bCompile, bPreviewCompile, Outcome, Reconciliation.NormalizedDoc, Live, RoundTrip,
-			false, OverrideCode, ExecuteError.ErrorMessage);
+			false, OverrideCode, ExecuteError.ErrorMessage, bIncludeErrorCode);
 		const TSharedPtr<FJsonObject> OutcomeJson = BuildApplyResponseJson(
 			Blueprint, Entry, bDryRun, bCompile, bPreviewCompile, Outcome.bChanged, Outcome,
 			Live.Revision, RevisionAfter, Live.Fingerprint, FingerprintAfter,
