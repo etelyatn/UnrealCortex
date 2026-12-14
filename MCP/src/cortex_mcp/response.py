@@ -78,6 +78,21 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
         "identities and the edge list without pin arrays (add include_edges=false for identities "
         "alone), or select fewer 'node_ids' (a smaller subgraph never pages the whole edge topology)."
     ),
+    "graph.export_text": (
+        "Pass 'out_path' to write the complete canonical graph text to a file and get a summary "
+        "(out_path, bytes), or export a narrower graph with graph_guid/graph_name. Graph text is "
+        "never silently truncated."
+    ),
+    "graph.diff_text": (
+        "Pass 'out_path' to write the complete JSON diff report to a file and get a summary "
+        "(out_path, bytes), or supply the edited document with 'text_path' narrowed to the changed "
+        "nodes. Diff lists are never silently truncated."
+    ),
+    "graph.apply_text": (
+        "A real apply returns only diff_counts and never diff lists; read a large diff through "
+        "graph.diff_text with 'out_path' and read the graph state through graph.export_text with "
+        "'out_path' instead of requesting oversized text."
+    ),
     "blueprint.get_class_defaults": _PROPERTIES_DISCOVERY_SELECTOR,
     "blueprint.list_settable_defaults": _PROPERTIES_DISCOVERY_SELECTOR,
     "blueprint.list_inherited_properties": _PROPERTIES_DISCOVERY_SELECTOR,

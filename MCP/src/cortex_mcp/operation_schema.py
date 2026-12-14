@@ -153,4 +153,29 @@ def build_profile_operation_schema(connection, profile: str, domain: str, comman
     }
     if domain == "graph" and command == "apply_patch":
         result["mcp_limits"] = {"max_response_chars": MAX_RESPONSE_CHARS}
+    if domain == "graph" and command == "export_text":
+        result["mcp_limits"] = {
+            "max_response_chars": MAX_RESPONSE_CHARS,
+            "max_text_bytes": 4 * 1024 * 1024,
+            "max_text_lines": 65536,
+            "max_line_bytes": 64 * 1024,
+            "max_document_nodes": 2048,
+        }
+    if domain == "graph" and command == "diff_text":
+        result["mcp_limits"] = {
+            "max_response_chars": MAX_RESPONSE_CHARS,
+            "max_text_bytes": 4 * 1024 * 1024,
+            "max_text_lines": 65536,
+            "max_line_bytes": 64 * 1024,
+            "max_document_nodes": 2048,
+        }
+    if domain == "graph" and command == "apply_text":
+        result["mcp_limits"] = {
+            "max_response_chars": MAX_RESPONSE_CHARS,
+            "max_text_bytes": 4 * 1024 * 1024,
+            "max_nodes": 64,
+            "max_edges": 256,
+            "max_request_size_bytes": 65536,
+            "max_scanned_nodes": 2048,
+        }
     return json.dumps(result)
