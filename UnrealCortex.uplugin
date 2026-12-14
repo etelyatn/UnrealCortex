@@ -46,6 +46,10 @@
     {
       "Name": "ModelViewViewModel",
       "Enabled": true
+    },
+    {
+      "Name": "Mutable",
+      "Enabled": true
     }
   ],
   "Modules": [
@@ -141,6 +145,11 @@
     },
     {
       "Name": "CortexMVVM",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "CortexCustomizableObject",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit"
     }

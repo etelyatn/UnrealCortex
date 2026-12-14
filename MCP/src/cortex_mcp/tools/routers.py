@@ -179,6 +179,10 @@ NATIVE_LIMIT_COMMANDS = frozenset({
     # umg.list_animation_bindings declares limit/offset, validates them in C++ and emits its own
     # next_offset/is_complete continuation, so it owns its page like the other native readers.
     ("umg", "list_animation_bindings"),
+    ("customizable_object", "list_instances"),
+    ("customizable_object", "get_instance"),
+    ("customizable_object", "get_graph"),
+    ("customizable_object", "get_job"),
 })
 
 # Cache-owned unbounded reads: qualified read command -> the owner's primary array. Only simple

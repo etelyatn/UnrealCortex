@@ -29,6 +29,7 @@ CORE_DOMAINS = (
     "niagara",
     "metasound",
     "mvvm",
+    "customizable_object",
 )
 
 _OPTIONAL_DOMAINS = ("gen", "anim", "replay")
@@ -117,6 +118,7 @@ _COMPOSITE_HINTS: dict[str, str] = {
     "metasound": "Read with metasound_cmd get_graph and pass its fingerprint object as expected_fingerprint to the mutators (dry_run validates without writing; save defaults false). add_node classes are Namespace.Name[.Variant] (the standard sine is UE.Sine.Audio) or a unique bare name; compile reports diagnostics with the node and pin named; audition plays a Source for a bounded window and reports generator_created.\n",
     "mvvm": "Author data-driven Widget Blueprints: create_viewmodel then add_property (field-notify by default), attach to a widget blueprint (creation_type create_instance for a self-contained widget), then bind_property / bind_event / add_condition / add_list_extension. A binding between different types is refused with CONVERSION_REQUIRED and candidate functions; pass conversion as ClassName:FunctionName. Mutators compile by default (compile=false skips it) and report the compile result; list_bindings shows source, destination, conversion, orphan and compile state; repair reports orphaned bindings without deleting them.\n",
     "niagara": "Inspect with get_system or get_emitter and pass the fingerprint object as expected_fingerprint. Mutations accept dry_run and save defaults to false; run compile wait=true after structural edits because the engine may not request a second compile while one is outstanding. get_compile_state reports the last applied result plus whether a recompile is requested.\n",
+    "customizable_object": "Read graphs with get_graph and pass its fingerprint object as expected_fingerprint to add_node, link and set_node_props (dry_run validates; save defaults false). compile, update_instance and bake return a job_id polled with get_job; pass field to page diagnostics, saved_packages, applied, ignored or components. bake requires save:true unless dry_run:true. set_parameter refuses invalid options and the next update_instance reports recorded rejections and invalid supplied values in ignored.\n",
 }
 
 _ANIM_INSPECTION_COMMANDS = {

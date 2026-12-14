@@ -164,6 +164,21 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 </details>
 
 <details>
+<summary><strong>CustomizableObject — CortexCustomizableObject</strong> &nbsp;·&nbsp; Mutable character/product customization graphs and instances</summary>
+
+<br>
+
+**Instances:** `list_instances` inventories instance assets; `get_instance` returns compile state, states, stored and effective parameter values (with enum options, defaults and asset class), and generated components. `set_parameter` validates and writes one parameter with readback; invalid options return `INVALID_OPTION` and are reported by the next update. `update_instance` validates supplied and stored values, reports every ignored value, applies valid ones and returns a `job_id` for the forced regeneration. `bake` requires literal `save:true` (or `dry_run:true`) and reports the written packages.
+
+**Graphs:** `get_graph` returns a native node page with canonical exposed pin names (`Node.Pin[#k]`), independently paged links, groups, parameters and a whole-graph fingerprint. `add_node`, `link` and `set_node_props` require that fingerprint, support `dry_run` and `save`, verify readback and roll back through transaction undo on a late failure. `compile` returns a `job_id` immediately; `get_job` returns a summary or a `field` page of diagnostics, saved packages, applied/ignored rows or components.
+
+**Boundary:** Parameter writes cover bool, enum, float, color, texture, skeletal mesh and material; transform, projector, instanced-struct and multidimensional writes are not exposed. Graph authoring covers node creation (self-initializing classes), links, safe reflected properties and editable pin names; node removal and static-mesh bake are not exposed. Requires UE 5.8's Mutable plugin.
+
+**Example tasks:** *"List the parameters of this customization instance and set Outfit to Formal"* · *"Why did the update ignore my Outfit value?"* · *"Show the nodes and links in this CustomizableObject graph, then add a child with a hat"* · *"Compile this object and tell me what failed"*
+
+</details>
+
+<details>
 <summary><strong>Level Design — CortexLevel</strong> &nbsp;·&nbsp; Actor placement, transforms, components, organization, streaming</summary>
 
 <br>
@@ -613,6 +628,7 @@ void FMyDomainModule::StartupModule()
 | **CortexNiagara** | CortexCore · CortexEditor (shared infrastructure) | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `Niagara` · `NiagaraCore` · `NiagaraShader` · `NiagaraEditor` |
 | **CortexMetaSound** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `MetasoundEngine` · `MetasoundFrontend` · `MetasoundEditor` |
 | **CortexMVVM** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `BlueprintGraph` · `Kismet` · `KismetCompiler` · `UMG` · `UMGEditor` · `FieldNotification` · `ModelViewViewModel` · `ModelViewViewModelBlueprint` · `ModelViewViewModelEditor` · `Slate` · `SlateCore` |
+| **CortexCustomizableObject** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `AssetTools` · `DerivedDataCache` · `UnrealEd` · `MutableRuntime` · `MutableTools` · `CustomizableObject` · `CustomizableObjectEditor` |
 | **CortexFrontend** | CortexCore · CortexGen | `Slate` · `SlateCore` · `GraphEditor` · `BlueprintGraph` · `Kismet` · `ImageWrapper` · `EditorScriptingUtilities` · `DesktopPlatform` |
 | **CortexReplay** | CortexCore · CortexEditor | `Slate` · `SlateCore` · `InputCore` · `UnrealEd` · `LevelEditor` · `ToolMenus` · `Json` |
 
@@ -620,7 +636,7 @@ Domain modules depend only on CortexCore (and shared infrastructure: CortexGraph
 
 ### Cook and Packaging Safety
 
-All 19 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
+All 20 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
 
 ### Generic Serialization
 
