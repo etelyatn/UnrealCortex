@@ -19,6 +19,7 @@
 #include "GameFramework/Actor.h"
 #include "HAL/FileManager.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CreateDelegate.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_DynamicCast.h"
 #include "K2Node_Event.h"
@@ -778,7 +779,8 @@ bool FCortexGraphTextExecutionErrorVerificationTest::RunTest(const FString& Para
 		if (Verification.IsValid())
 		{
 			TestFalse(TEXT("preview verification failure is not verified"), Verification->GetBoolField(TEXT("verified")));
-			TestFalse(TEXT("preview coordinator failure is not labeled VERIFICATION_FAILED"), Verification->HasField(TEXT("error_code")));
+			TestEqual(TEXT("unverified rollback is labeled VERIFICATION_FAILED"),
+				Verification->GetStringField(TEXT("error_code")), FString(TEXT("VERIFICATION_FAILED")));
 			const TSharedPtr<FJsonObject> Checks = Verification->GetObjectField(TEXT("checks"));
 			TestTrue(TEXT("preview verification failure marks restored failed"),
 				Checks.IsValid() && Checks->GetObjectField(TEXT("restored"))->GetBoolField(TEXT("pass")) == false);
@@ -937,6 +939,18 @@ bool FCortexGraphTextRefusalReasonsTest::RunTest(const FString& Parameters)
 	EventNode->CreateNewGuid();
 	Fixture.Graph->AddNode(EventNode, false, false);
 	EventNode->AllocateDefaultPins();
+	UK2Node_CreateDelegate* DelegateNode = NewObject<UK2Node_CreateDelegate>(Fixture.Graph);
+	DelegateNode->CreateNewGuid();
+	Fixture.Graph->AddNode(DelegateNode, false, false);
+	DelegateNode->AllocateDefaultPins();
+	UK2Node_Knot* DelegateKnot = NewObject<UK2Node_Knot>(Fixture.Graph);
+	DelegateKnot->CreateNewGuid();
+	Fixture.Graph->AddNode(DelegateKnot, false, false);
+	DelegateKnot->AllocateDefaultPins();
+	const UEdGraphSchema_K2* Schema = Cast<UEdGraphSchema_K2>(Fixture.Graph->GetSchema());
+	TestTrue(TEXT("delegate output links to a removable knot"),
+		Schema && DelegateNode->GetDelegateOutPin() && DelegateKnot->GetInputPin()
+			&& Schema->TryCreateConnection(DelegateNode->GetDelegateOutPin(), DelegateKnot->GetInputPin()));
 	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Fixture.Blueprint);
 
 	FString Revision;
@@ -982,6 +996,21 @@ bool FCortexGraphTextRefusalReasonsTest::RunTest(const FString& Parameters)
 		RemoveLineContaining(Text, EventGuid),
 		TEXT("removal_blocked"));
 	{
+		const FString UnlinkedText = RemoveLineContaining(Text, DelegateKnot->NodeGuid.ToString());
+		ExpectRefusal(TEXT("unlinked_create_delegate"), UnlinkedText, TEXT("unlinked_create_delegate"));
+		const int32 NodesBefore = Fixture.Graph->Nodes.Num();
+		const FCortexCommandResult Apply = FCortexGraphTextOps::ApplyText(
+			AddNodeTextParams(Fixture.Blueprint, UnlinkedText, Revision, false, false));
+		TestFalse(TEXT("unlinked_create_delegate apply is refused"), Apply.bSuccess);
+		TestEqual(TEXT("unlinked_create_delegate apply error"), Apply.ErrorCode, FString(CortexErrorCodes::InvalidOperation));
+		TestTrue(TEXT("unlinked_create_delegate apply carries reason"),
+			Apply.ErrorDetails.IsValid() && Apply.ErrorDetails->GetStringField(TEXT("reason")) == TEXT("unlinked_create_delegate"));
+		TestEqual(TEXT("unlinked_create_delegate apply leaves nodes unchanged"), Fixture.Graph->Nodes.Num(), NodesBefore);
+		TestEqual(TEXT("unlinked_create_delegate apply leaves dirty flag unchanged"), Fixture.Package->IsDirty(), bDirtyBefore);
+		TestEqual(TEXT("unlinked_create_delegate apply leaves undo queue unchanged"),
+			(GEditor && GEditor->Trans) ? GEditor->Trans->GetQueueLength() : 0, QueueBefore);
+	}
+	{
 		const FGuid ConnectedGetGuid(0xA2000001u, 0x11112222u, 0x33334444u, 0x55556666u);
 		FString ConnectedText = Text;
 		ConnectedText += FString::Printf(TEXT("node %s VariableGet {\"context\":\"self\",\"variable_name\":\"CortexTextConnVar\"}\n"), *ConnectedGetGuid.ToString());
@@ -992,6 +1021,123 @@ bool FCortexGraphTextRefusalReasonsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("refusals leave undo queue unchanged"),
 		(GEditor && GEditor->Trans) ? GEditor->Trans->GetQueueLength() : 0, QueueBefore);
 	TestEqual(TEXT("refusals leave dirty flag unchanged"), Fixture.Package->IsDirty(), bDirtyBefore);
+	Fixture.Cleanup();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphTextRemovalRewireInheritTest,
+	"Cortex.Graph.Text.Ops.RemovalRewireInherit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphTextRemovalRewireInheritTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexGraphTextOpsTest;
+	FFixture Fixture;
+	TestTrue(TEXT("fixture created"), Fixture.Create(TEXT("BP_TextOpsRemovalInherit_T13")));
+	if (!Fixture.Blueprint) { Fixture.Cleanup(); return false; }
+	UK2Node_CallFunction* Downstream = Fixture.AddCall(
+		TEXT("PrintString"), UKismetSystemLibrary::StaticClass(), TEXT("Down"));
+	if (!Downstream) { Fixture.Cleanup(); return false; }
+	UK2Node_Knot* Knot = NewObject<UK2Node_Knot>(Fixture.Graph);
+	Knot->AllocateDefaultPins();
+	Knot->NodeGuid = FGuid::NewGuid();
+	const FGuid KnotGuidValue = Knot->NodeGuid;
+	Fixture.Graph->AddNode(Knot, false, false);
+	const UEdGraphSchema_K2* Schema = Cast<UEdGraphSchema_K2>(Fixture.Graph->GetSchema());
+	UEdGraphPin* PrintThen = Fixture.PrintNode->FindPin(TEXT("then"), EGPD_Output);
+	UEdGraphPin* DownExec = Downstream->FindPin(TEXT("execute"), EGPD_Input);
+	TestTrue(TEXT("exec pins exist"), Schema && PrintThen && DownExec && Knot->GetInputPin() && Knot->GetOutputPin());
+	if (!Schema || !PrintThen || !DownExec || !Knot->GetInputPin() || !Knot->GetOutputPin())
+	{
+		Fixture.Cleanup();
+		return false;
+	}
+	TestTrue(TEXT("print links to knot"), Schema->TryCreateConnection(PrintThen, Knot->GetInputPin()));
+	TestTrue(TEXT("knot links to downstream"), Schema->TryCreateConnection(Knot->GetOutputPin(), DownExec));
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Fixture.Blueprint);
+
+	FString Revision;
+	const TSharedPtr<FJsonObject> Exported = Export(*this, Fixture.Blueprint, Fixture.Graph, &Revision);
+	if (!Exported.IsValid()) { Fixture.Cleanup(); return false; }
+	const FString Text = Exported->GetStringField(TEXT("text"));
+	const FString PrintGuid = Fixture.PrintNode->NodeGuid.ToString();
+	const FString DownGuid = Downstream->NodeGuid.ToString();
+	const FString KnotGuid = Knot->NodeGuid.ToString();
+	TestTrue(TEXT("export emits downstream default"),
+		Text.Contains(FString::Printf(TEXT("default %s \""), *DownGuid)));
+	FString Edited = RemoveLineContaining(Text, KnotGuid);
+	Edited += FString::Printf(TEXT("edge %s \"then\" %s \"execute\"\n"), *PrintGuid, *DownGuid);
+	Edited = RemoveLineContaining(Edited, FString::Printf(TEXT("default %s "), *DownGuid));
+	TestNotEqual(TEXT("removal/rewire edit changes text"), Edited, Text);
+
+	TSharedPtr<FJsonObject> DiffParams = MakeShared<FJsonObject>();
+	DiffParams->SetStringField(TEXT("asset_path"), Fixture.Blueprint->GetPathName());
+	DiffParams->SetStringField(TEXT("text"), Edited);
+	const FCortexCommandResult Diff = FCortexGraphTextOps::DiffText(DiffParams);
+	TestTrue(FString::Printf(TEXT("removal diff succeeds: %s"), *Diff.ErrorMessage), Diff.bSuccess);
+	if (Diff.bSuccess)
+	{
+		TestTrue(TEXT("removal diff is applicable"), Diff.Data->GetBoolField(TEXT("applicable")));
+		TestEqual(TEXT("removal diff has no refusals"), Diff.Data->GetArrayField(TEXT("refusals")).Num(), 0);
+		TestEqual(TEXT("removal diff removes the knot"),
+			static_cast<int32>(Diff.Data->GetObjectField(TEXT("counts"))->GetNumberField(TEXT("nodes_removed"))), 1);
+		TestTrue(TEXT("removal diff reports inherited default"),
+			static_cast<int32>(Diff.Data->GetObjectField(TEXT("counts"))->GetNumberField(TEXT("defaults_inherited"))) >= 1);
+		bool bFoundInherited = false;
+		const TSharedPtr<FJsonObject> InheritedObj = Diff.Data->GetObjectField(TEXT("diff"))->GetObjectField(TEXT("defaults"));
+		const TArray<TSharedPtr<FJsonValue>>* Inherited = nullptr;
+		if (InheritedObj.IsValid() && InheritedObj->TryGetArrayField(TEXT("inherited"), Inherited) && Inherited)
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Inherited)
+			{
+				const TSharedPtr<FJsonObject> Entry = Value.IsValid() ? Value->AsObject() : nullptr;
+				if (Entry.IsValid() && Entry->GetStringField(TEXT("node_guid")) == DownGuid
+					&& Entry->GetStringField(TEXT("pin")).Equals(TEXT("InString"), ESearchCase::IgnoreCase))
+				{
+					bFoundInherited = true;
+					break;
+				}
+			}
+		}
+		TestTrue(TEXT("inherited defaults list names the downstream InString pin"), bFoundInherited);
+	}
+
+	const FCortexCommandResult Applied = FCortexGraphTextOps::ApplyText(
+		AddNodeTextParams(Fixture.Blueprint, Edited, Revision, false, false));
+	TestTrue(FString::Printf(TEXT("removal/rewire/inherit apply succeeds: %s"), *Applied.ErrorMessage), Applied.bSuccess);
+	if (!Applied.bSuccess)
+	{
+		if (Applied.ErrorDetails.IsValid())
+		{
+			AddInfo(FString::Printf(TEXT("removal apply error details: %s"), *FCortexGraphPatchOps::CanonicalJson(Applied.ErrorDetails)));
+		}
+		Fixture.Cleanup();
+		return false;
+	}
+	TestEqual(TEXT("removal apply status"), Applied.Data->GetStringField(TEXT("apply_status")), FString(TEXT("applied")));
+	TestTrue(TEXT("removal apply verification passes"), Applied.Data->GetObjectField(TEXT("verification"))->GetBoolField(TEXT("verified")));
+	TestFalse(TEXT("removed knot is gone"),
+		Fixture.Graph->Nodes.ContainsByPredicate([&](UEdGraphNode* Node) { return Node && Node->NodeGuid == KnotGuidValue; }));
+	UEdGraphPin* DownDefault = Downstream->FindPin(TEXT("InString"), EGPD_Input);
+	TestTrue(TEXT("inherited default keeps the live stored value"),
+		DownDefault && DownDefault->DefaultValue == FString(TEXT("Down")));
+
+	FString FreshRevision;
+	const TSharedPtr<FJsonObject> Fresh = Export(*this, Fixture.Blueprint, Fixture.Graph, &FreshRevision);
+	if (!Fresh.IsValid()) { Fixture.Cleanup(); return false; }
+	const FString FreshText = Fresh->GetStringField(TEXT("text"));
+	TestFalse(TEXT("fresh export omits the removed knot"), FreshText.Contains(KnotGuid));
+	TestTrue(TEXT("fresh export re-emits the inherited stored default"),
+		FreshText.Contains(FString::Printf(TEXT("default %s \""), *DownGuid)));
+	const FCortexCommandResult Reapply = FCortexGraphTextOps::ApplyText(
+		AddNodeTextParams(Fixture.Blueprint, FreshText, FreshRevision, false, false));
+	TestTrue(FString::Printf(TEXT("fresh export after removal re-applies: %s"), *Reapply.ErrorMessage), Reapply.bSuccess);
+	if (Reapply.bSuccess)
+	{
+		TestEqual(TEXT("fresh export after removal is unchanged"), Reapply.Data->GetStringField(TEXT("apply_status")), FString(TEXT("unchanged")));
+	}
 	Fixture.Cleanup();
 	return true;
 }

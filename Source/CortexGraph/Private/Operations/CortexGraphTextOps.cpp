@@ -3038,7 +3038,9 @@ FCortexCommandResult FCortexGraphTextOps::ApplyText(const TSharedPtr<FJsonObject
 		{
 			OverrideCode = TEXT("COMPILE_FAILED");
 		}
-		else if (ExecuteError.ErrorCode == CortexErrorCodes::VerificationFailed)
+		else if (ExecuteError.ErrorCode == CortexErrorCodes::VerificationFailed
+			|| Outcome.RollbackStatus == TEXT("unverified")
+			|| Outcome.ReadbackStatus == TEXT("mismatched"))
 		{
 			OverrideCode = TEXT("VERIFICATION_FAILED");
 		}
