@@ -62,6 +62,8 @@ namespace CortexCO
 		FString BakeBaseName;
 		bool bBakeExportAll = false;
 		int32 SavedPackagesTotal = 0;
+		int32 BakeCompileErrorCount = 0;
+		int32 BakeCompileWarningCount = 0;
 
 		// Scalar result fields and paged arrays.
 		TSharedPtr<FJsonObject> ResultScalars;

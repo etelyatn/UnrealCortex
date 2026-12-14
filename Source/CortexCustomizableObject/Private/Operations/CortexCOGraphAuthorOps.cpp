@@ -327,37 +327,49 @@ namespace CortexCO
 			return Details;
 		}
 
-		void CollectPreexistingLinks(
-			UEdGraphPin* OutputPin,
-			UEdGraphPin* InputPin,
-			TArray<TPair<FString, FString>>& OutLinks)
+		struct FPreexistingPinLink
 		{
-			if (OutputPin == nullptr || InputPin == nullptr)
+			UEdGraphPin* FromPin = nullptr;
+			UEdGraphPin* ToPin = nullptr;
+			FString FromAddress;
+			FString ToAddress;
+		};
+
+		void CollectLinksOnPin(
+			UEdGraphPin* Pin,
+			bool bPinIsInput,
+			TArray<FPreexistingPinLink>& OutLinks)
+		{
+			if (Pin == nullptr)
 			{
 				return;
 			}
-			const FString FromAddress = MakePinAddress(OutputPin->GetOwningNode(), OutputPin);
-			for (UEdGraphPin* Partner : InputPin->LinkedTo)
+			for (UEdGraphPin* Partner : Pin->LinkedTo)
 			{
-				if (Partner != nullptr)
+				if (Partner == nullptr)
 				{
-					OutLinks.Add(TPair<FString, FString>(
-						MakePinAddress(Partner->GetOwningNode(), Partner),
-						MakePinAddress(InputPin->GetOwningNode(), InputPin)));
+					continue;
 				}
+				UEdGraphPin* FromPin = bPinIsInput ? Partner : Pin;
+				UEdGraphPin* ToPin = bPinIsInput ? Pin : Partner;
+				FPreexistingPinLink Link;
+				Link.FromPin = FromPin;
+				Link.ToPin = ToPin;
+				Link.FromAddress = MakePinAddress(FromPin->GetOwningNode(), FromPin);
+				Link.ToAddress = MakePinAddress(ToPin->GetOwningNode(), ToPin);
+				OutLinks.Add(MoveTemp(Link));
 			}
-			const FString ToAddress = MakePinAddress(InputPin->GetOwningNode(), InputPin);
-			for (UEdGraphPin* Partner : OutputPin->LinkedTo)
+		}
+
+		TArray<TPair<FString, FString>> ToLinkPairs(const TArray<FPreexistingPinLink>& Links)
+		{
+			TArray<TPair<FString, FString>> Pairs;
+			Pairs.Reserve(Links.Num());
+			for (const FPreexistingPinLink& Link : Links)
 			{
-				if (Partner != nullptr)
-				{
-					OutLinks.Add(TPair<FString, FString>(
-						MakePinAddress(OutputPin->GetOwningNode(), OutputPin),
-						MakePinAddress(Partner->GetOwningNode(), Partner)));
-				}
+				Pairs.Emplace(Link.FromAddress, Link.ToAddress);
 			}
-			(void)FromAddress;
-			(void)ToAddress;
+			return Pairs;
 		}
 
 		bool GetNamePin(UEdGraphNode* Node, UEdGraphPin*& OutPin)
@@ -911,13 +923,30 @@ namespace CortexCO
 		const bool bBreaksOthers = Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_A
 			|| Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_B
 			|| Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_AB;
+		const bool bBreaksOutputSide = Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_A
+			|| Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_AB;
+		const bool bBreaksInputSide = Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_B
+			|| Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_AB;
 
-		TArray<TPair<FString, FString>> PreexistingLinks;
-		CollectPreexistingLinks(FromPin.Pin, ToPin.Pin, PreexistingLinks);
+		TArray<FPreexistingPinLink> OutputLinks;
+		TArray<FPreexistingPinLink> InputLinks;
+		CollectLinksOnPin(FromPin.Pin, false, OutputLinks);
+		CollectLinksOnPin(ToPin.Pin, true, InputLinks);
+		TArray<FPreexistingPinLink> AllPreexistingLinks = OutputLinks;
+		AllPreexistingLinks.Append(InputLinks);
+		TArray<FPreexistingPinLink> PredictedBrokenLinks;
+		if (bBreaksOutputSide)
+		{
+			PredictedBrokenLinks.Append(OutputLinks);
+		}
+		if (bBreaksInputSide)
+		{
+			PredictedBrokenLinks.Append(InputLinks);
+		}
 
 		if (bBreaksOthers && !bReplaceExisting)
 		{
-			TSharedPtr<FJsonObject> Details = MakeBrokenLinksList(PreexistingLinks);
+			TSharedPtr<FJsonObject> Details = MakeBrokenLinksList(ToLinkPairs(PredictedBrokenLinks));
 			Details->SetObjectField(TEXT("current_fingerprint"), CurrentFingerprint);
 			return FCortexCommandRouter::Error(
 				CortexCustomizableObjectErrorCodes::LinkWouldReplace,
@@ -932,15 +961,12 @@ namespace CortexCO
 			Data->SetStringField(TEXT("to"), ToAddress);
 			Data->SetNumberField(TEXT("changed"), 1);
 			TArray<TSharedPtr<FJsonValue>> BrokenValues;
-			if (bBreaksOthers)
+			for (const TPair<FString, FString>& LinkPair : ToLinkPairs(PredictedBrokenLinks))
 			{
-				for (const TPair<FString, FString>& LinkPair : PreexistingLinks)
-				{
-					TSharedPtr<FJsonObject> LinkObj = MakeShared<FJsonObject>();
-					LinkObj->SetStringField(TEXT("from"), LinkPair.Key);
-					LinkObj->SetStringField(TEXT("to"), LinkPair.Value);
-					BrokenValues.Add(MakeShared<FJsonValueObject>(LinkObj));
-				}
+				TSharedPtr<FJsonObject> LinkObj = MakeShared<FJsonObject>();
+				LinkObj->SetStringField(TEXT("from"), LinkPair.Key);
+				LinkObj->SetStringField(TEXT("to"), LinkPair.Value);
+				BrokenValues.Add(MakeShared<FJsonValueObject>(LinkObj));
 			}
 			Data->SetArrayField(TEXT("broken_links"), BrokenValues);
 			Data->SetBoolField(TEXT("dry_run"), true);
@@ -1006,11 +1032,16 @@ namespace CortexCO
 		Transaction.Commit();
 
 		TArray<TPair<FString, FString>> BrokenLinks;
-		if (bBreaksOthers)
+		for (const FPreexistingPinLink& Link : AllPreexistingLinks)
 		{
-			for (const TPair<FString, FString>& LinkPair : PreexistingLinks)
+			UEdGraphPin* MappedFromLinkPin = RemapCapture.Map(Link.FromPin);
+			UEdGraphPin* MappedToLinkPin = RemapCapture.Map(Link.ToPin);
+			const bool bStillLinked = IsPinInNode(MappedFromLinkPin) && IsPinInNode(MappedToLinkPin)
+				&& MappedFromLinkPin->LinkedTo.Contains(MappedToLinkPin)
+				&& MappedToLinkPin->LinkedTo.Contains(MappedFromLinkPin);
+			if (!bStillLinked)
 			{
-				BrokenLinks.Add(LinkPair);
+				BrokenLinks.Emplace(Link.FromAddress, Link.ToAddress);
 			}
 		}
 
@@ -1096,6 +1127,7 @@ namespace CortexCO
 
 		struct FStagedProp
 		{
+			FString RequestedPath;
 			FResolvedCOProperty Resolved;
 			TSharedPtr<FJsonValue> JsonValue;
 			TArray<uint8> Scratch;
@@ -1180,6 +1212,7 @@ namespace CortexCO
 				}
 
 				FStagedProp Staged;
+				Staged.RequestedPath = Path;
 				Staged.Resolved = Resolved;
 				Staged.JsonValue = JsonValue;
 				const int32 ValueSize = Resolved.LeafProperty->GetSize();
@@ -1395,7 +1428,7 @@ namespace CortexCO
 			for (FStagedProp& Staged : StagedProps)
 			{
 				TSharedPtr<FJsonObject> PropJson = MakeShared<FJsonObject>();
-				PropJson->SetStringField(TEXT("path"), Staged.Resolved.RootProperty != nullptr ? Staged.Resolved.RootProperty->GetName() : FString());
+				PropJson->SetStringField(TEXT("path"), Staged.RequestedPath);
 				const TSharedPtr<FJsonValue> Value = FCortexSerializer::PropertyToJson(
 					Staged.Resolved.LeafProperty, Staged.Scratch.GetData());
 				if (Value.IsValid())
@@ -1450,24 +1483,35 @@ namespace CortexCO
 
 		FPinRemapCapture RemapCapture(Graph);
 
-		// Apply property edits.
+		// Apply property edits. Earlier handlers may reallocate a containing array, so re-resolve
+		// the requested path immediately before every write and readback instead of trusting
+		// pointers resolved during staging.
+		bool bStalePropPointer = false;
 		for (FStagedProp& Staged : StagedProps)
 		{
-			const FProperty* LeafProperty = Staged.Resolved.LeafProperty;
+			FResolvedCOProperty Fresh;
+			FString ResolveReason;
+			if (ResolveNodePropertyPath(Node, Staged.RequestedPath, Fresh, ResolveReason) != ECortexCOPathStatus::Ok
+				|| Fresh.LeafProperty != Staged.Resolved.LeafProperty)
+			{
+				bStalePropPointer = true;
+				break;
+			}
+			const FProperty* LeafProperty = Fresh.LeafProperty;
 			FEditPropertyChain Chain;
-			for (const FProperty* ChainProp : Staged.Resolved.Chain)
+			for (const FProperty* ChainProp : Fresh.Chain)
 			{
 				Chain.AddTail(const_cast<FProperty*>(ChainProp));
 			}
-			Chain.SetActiveMemberPropertyNode(const_cast<FProperty*>(Staged.Resolved.RootProperty));
+			Chain.SetActiveMemberPropertyNode(const_cast<FProperty*>(Fresh.RootProperty));
 			Chain.SetActivePropertyNode(const_cast<FProperty*>(LeafProperty));
 			Node->PreEditChange(Chain);
 
-			LeafProperty->CopyCompleteValue(Staged.Resolved.ValuePtr, Staged.Scratch.GetData());
+			LeafProperty->CopyCompleteValue(Fresh.ValuePtr, Staged.Scratch.GetData());
 
 			FPropertyChangedEvent Event(const_cast<FProperty*>(LeafProperty), EPropertyChangeType::ValueSet);
 			TMap<FString, int32> ArrayIndices;
-			for (const TPair<FString, int32>& Pair : Staged.Resolved.ArrayIndices)
+			for (const TPair<FString, int32>& Pair : Fresh.ArrayIndices)
 			{
 				ArrayIndices.Add(Pair.Key, Pair.Value);
 			}
@@ -1478,8 +1522,30 @@ namespace CortexCO
 			FPropertyChangedChainEvent ChainEvent(Chain, Event);
 			Node->PostEditChangeChainProperty(ChainEvent);
 
-			Staged.Readback = FCortexSerializer::PropertyToJson(LeafProperty, Staged.Resolved.ValuePtr);
+			FResolvedCOProperty AfterWrite;
+			if (ResolveNodePropertyPath(Node, Staged.RequestedPath, AfterWrite, ResolveReason) != ECortexCOPathStatus::Ok
+				|| AfterWrite.LeafProperty != LeafProperty)
+			{
+				bStalePropPointer = true;
+				break;
+			}
+			Staged.Resolved = AfterWrite;
+			Staged.Readback = FCortexSerializer::PropertyToJson(AfterWrite.LeafProperty, AfterWrite.ValuePtr);
 			Staged.bAdjusted = ValueToCompactJson(Staged.JsonValue) != ValueToCompactJson(Staged.Readback);
+		}
+		if (bStalePropPointer)
+		{
+			for (FStagedProp& Staged : StagedProps)
+			{
+				if (Staged.bScratchInitialized)
+				{
+					Staged.Resolved.LeafProperty->DestroyValue(Staged.Scratch.GetData());
+				}
+			}
+			const bool bRolledBack = Transaction.Rollback();
+			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+			Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+			return FCortexCommandRouter::Error(CortexErrorCodes::ReadbackMismatch, TEXT("Property path became invalid during the edit batch"), Details);
 		}
 
 		// Canonical group name change (prop or Name pin) goes through the property + handler path.
@@ -1541,7 +1607,15 @@ namespace CortexCO
 		bool bReadbackOk = true;
 		for (FStagedProp& Staged : StagedProps)
 		{
-			Staged.Readback = FCortexSerializer::PropertyToJson(Staged.Resolved.LeafProperty, Staged.Resolved.ValuePtr);
+			FResolvedCOProperty Fresh;
+			FString ResolveReason;
+			if (ResolveNodePropertyPath(Node, Staged.RequestedPath, Fresh, ResolveReason) != ECortexCOPathStatus::Ok
+				|| Fresh.LeafProperty != Staged.Resolved.LeafProperty)
+			{
+				bReadbackOk = false;
+				break;
+			}
+			Staged.Readback = FCortexSerializer::PropertyToJson(Fresh.LeafProperty, Fresh.ValuePtr);
 			if (ValueToCompactJson(Staged.JsonValue) != ValueToCompactJson(Staged.Readback))
 			{
 				Staged.bAdjusted = true;
@@ -1630,8 +1704,7 @@ namespace CortexCO
 		for (FStagedProp& Staged : StagedProps)
 		{
 			TSharedPtr<FJsonObject> PropJson = MakeShared<FJsonObject>();
-			FString PathOut = Staged.Resolved.RootProperty != nullptr ? Staged.Resolved.RootProperty->GetName() : FString();
-			PropJson->SetStringField(TEXT("path"), PathOut);
+			PropJson->SetStringField(TEXT("path"), Staged.RequestedPath);
 			if (Staged.Readback.IsValid())
 			{
 				PropJson->SetField(TEXT("value"), Staged.Readback);

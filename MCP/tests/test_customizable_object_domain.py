@@ -7,6 +7,7 @@ from pathlib import Path
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, build_router_docstrings, get_registered_domains
+from cortex_mcp.response import MAX_RESPONSE_CHARS, compact_json, format_native_page
 from cortex_mcp.tools.routers import NATIVE_LIMIT_COMMANDS
 
 
@@ -79,6 +80,59 @@ def test_customizable_object_native_pagination_commands() -> None:
     assert {"limit", "offset", "parameter", "option_offset", "option_limit"} <= set(_params("get_instance"))
     assert {"limit", "offset", "node", "pin_offset", "pin_limit", "link_offset", "link_limit"} <= set(_params("get_graph"))
     assert {"field", "offset", "limit"} <= set(_params("get_job"))
+
+
+def test_customizable_object_job_summary_is_bounded_and_field_paging_continues() -> None:
+    diagnostics = [{"severity": "error", "message": "x" * 400} for _ in range(20)]
+    summary = {
+        "job_id": "11111111-2222-3333-4444-555555555555",
+        "kind": "compile",
+        "status": "failed",
+        "target": "/Game/CO",
+        "elapsed_seconds": 1.5,
+        "result": {
+            "compile_result": "errors",
+            "compiled": False,
+            "error_count": 123,
+            "warning_count": 0,
+            "diagnostics": diagnostics,
+            "diagnostics_total": 123,
+            "diagnostics_preview_truncated": True,
+            "saved_packages_total": 0,
+            "applied_total": 0,
+            "ignored_total": 0,
+            "components_total": 0,
+        },
+        "fields": {"diagnostics": 123},
+    }
+    assert len(compact_json(summary)) <= MAX_RESPONSE_CHARS
+
+    page = {
+        "job_id": summary["job_id"],
+        "kind": "compile",
+        "status": "failed",
+        "field": "diagnostics",
+        "items": [{"severity": "error", "message": "y" * 2000} for _ in range(50)],
+        "total": 123,
+        "offset": 0,
+        "limit": 50,
+        "returned_count": 50,
+        "has_more": True,
+        "next_offset": 50,
+    }
+    params = {"job_id": summary["job_id"], "field": "diagnostics", "offset": 0, "limit": 50}
+    refused = json.loads(format_native_page(page, "customizable_object.get_job", params))
+    assert refused["_error"] == "RESPONSE_TOO_LARGE"
+    assert refused["_native_page_omitted"] is True
+    assert refused["reader_complete"] is False
+    assert "items" not in refused
+    assert "next_offset" not in refused
+    assert len(compact_json(refused)) <= MAX_RESPONSE_CHARS
+
+    small_page = dict(page, items=page["items"][:2], returned_count=2, next_offset=50)
+    accepted = json.loads(format_native_page(small_page, "customizable_object.get_job", params))
+    assert accepted["next_offset"] == 50
+    assert accepted["returned_count"] == 2
 
 
 def test_customizable_object_router_docstring_lists_every_command() -> None:

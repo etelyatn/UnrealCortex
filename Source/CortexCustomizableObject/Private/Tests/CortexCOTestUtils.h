@@ -21,6 +21,7 @@
 #include "Serialization/JsonWriter.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UnrealType.h"
 
 namespace CortexCOTest
 {
@@ -166,6 +167,47 @@ namespace CortexCOTest
 			Scope.Track(Instance);
 		}
 		return Instance;
+	}
+
+	inline bool SetParentObjectViaReflection(UCustomizableObject* Child, UCustomizableObject* Parent)
+	{
+		if (Child == nullptr || Parent == nullptr)
+		{
+			return false;
+		}
+		UEdGraphNode* BaseNode = CortexCO::FindBaseObjectNode(Child);
+		if (BaseNode == nullptr)
+		{
+			return false;
+		}
+		FObjectProperty* ParentProperty = FindFProperty<FObjectProperty>(BaseNode->GetClass(), TEXT("ParentObject"));
+		if (ParentProperty == nullptr || !ParentProperty->PropertyClass->IsChildOf(UCustomizableObject::StaticClass()))
+		{
+			return false;
+		}
+		ParentProperty->SetObjectPropertyValue_InContainer(BaseNode, Parent);
+		return true;
+	}
+
+	inline TSharedPtr<FJsonObject> FindGroup(
+		const TSharedPtr<FJsonObject>& GraphData,
+		const FString& GroupName)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Groups = nullptr;
+		if (!GraphData.IsValid() || !GraphData->TryGetArrayField(TEXT("groups"), Groups) || Groups == nullptr)
+		{
+			return nullptr;
+		}
+		for (const TSharedPtr<FJsonValue>& Value : *Groups)
+		{
+			const TSharedPtr<FJsonObject> Group = Value.IsValid() ? Value->AsObject() : nullptr;
+			FString Name;
+			if (Group.IsValid() && Group->TryGetStringField(TEXT("name"), Name) && Name == GroupName)
+			{
+				return Group;
+			}
+		}
+		return nullptr;
 	}
 
 	inline TSharedPtr<FJsonObject> ReadGraph(
@@ -678,6 +720,61 @@ namespace CortexCOTest
 		FJobDoneCallback Callback)
 	{
 		Test.AddCommand(new FCOJobWaitCommand(&Test, Handler, JobId, TimeoutSeconds, MoveTemp(Callback)));
+	}
+
+	class FCortexCOConditionWaitCommand : public IAutomationLatentCommand
+	{
+	public:
+		FAutomationTestBase* Test;
+		FString Label;
+		double DeadlineSeconds;
+		TFunction<bool()> Condition;
+		TFunction<void()> OnDone;
+
+		FCortexCOConditionWaitCommand(
+			FAutomationTestBase* InTest,
+			FString InLabel,
+			double InTimeoutSeconds,
+			TFunction<bool()> InCondition,
+			TFunction<void()> InOnDone)
+			: Test(InTest)
+			, Label(MoveTemp(InLabel))
+			, DeadlineSeconds(FPlatformTime::Seconds() + InTimeoutSeconds)
+			, Condition(MoveTemp(InCondition))
+			, OnDone(MoveTemp(InOnDone))
+		{
+		}
+
+		bool Update() override
+		{
+			const bool bDone = Condition ? Condition() : true;
+			const bool bTimedOut = !bDone && FPlatformTime::Seconds() > DeadlineSeconds;
+			if (!bDone && !bTimedOut)
+			{
+				return false;
+			}
+			if (bTimedOut)
+			{
+				Test->AddError(FString::Printf(TEXT("Timed out waiting for %s"), *Label));
+			}
+			OnDone();
+			return true;
+		}
+	};
+
+	inline void AddConditionWait(
+		FAutomationTestBase& Test,
+		const FString& Label,
+		double TimeoutSeconds,
+		TFunction<bool()> Condition,
+		TFunction<void()> OnDone)
+	{
+		Test.AddCommand(new FCortexCOConditionWaitCommand(
+			&Test,
+			Label,
+			TimeoutSeconds,
+			MoveTemp(Condition),
+			MoveTemp(OnDone)));
 	}
 
 	inline TSharedPtr<FJsonObject> GetJobField(

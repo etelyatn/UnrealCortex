@@ -11,6 +11,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/Texture.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/PackageName.h"
 #include "MuCO/CustomizableObject.h"
 #include "MuCO/CustomizableObjectInstance.h"
 #include "MuCO/CustomizableObjectInstanceDescriptor.h"
@@ -895,11 +896,19 @@ namespace CortexCO
 				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("path_filter must be a non-empty string"));
 			}
 		}
-		FString MountError;
-		if (!FCortexEditorUtils::IsWritableMountedContentPath(PathFilter, MountError))
+		const FString NormalizedFilter = FCortexEditorUtils::NormalizeMountedContentPath(PathFilter);
+		FText PathReason;
+		if (NormalizedFilter.IsEmpty()
+			|| NormalizedFilter.Contains(TEXT(".."))
+			|| NormalizedFilter.Contains(TEXT("//"))
+			|| NormalizedFilter.Contains(TEXT(":"))
+			|| !FPackageName::IsValidLongPackageName(NormalizedFilter, /*bIncludeReadOnlyRoots=*/true, &PathReason))
 		{
-			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, FString::Printf(TEXT("Invalid mounted content path: %s"), *MountError));
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("Invalid mounted content path '%s': %s"), *PathFilter, *PathReason.ToString()));
 		}
+		PathFilter = NormalizedFilter;
 
 		int32 Limit = 200;
 		int32 Offset = 0;
@@ -1374,6 +1383,11 @@ namespace CortexCO
 		{
 			return FCortexCommandRouter::Error(CortexErrorCodes::NotAvailable, TEXT("Mutable is not active"));
 		}
+		UCustomizableObjectSystem* System = UCustomizableObjectSystem::GetInstance();
+		if (System == nullptr || System->GetPrivate() == nullptr)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::NotAvailable, TEXT("CustomizableObjectSystem is not available"));
+		}
 		UCustomizableObject* Root = nullptr;
 		if (!ResolveRootObjectGuarded(Object, Root, Error))
 		{
@@ -1412,6 +1426,15 @@ namespace CortexCO
 			}
 		}
 
+		const TSharedPtr<FJsonObject>* SuppliedObject = nullptr;
+		if (Params->HasField(TEXT("parameters")))
+		{
+			if (!Params->TryGetObjectField(TEXT("parameters"), SuppliedObject) || SuppliedObject == nullptr || !SuppliedObject->IsValid())
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("parameters must be an object"));
+			}
+		}
+
 		TArray<TSharedPtr<FJsonValue>> IgnoredRows;
 		GRejectedAttempts.Consume(Instance, IgnoredRows);
 
@@ -1424,8 +1447,7 @@ namespace CortexCO
 		TArray<FValidSupplied> ValidSupplied;
 		TMap<FString, int32> ValidIndexByName;
 
-		const TSharedPtr<FJsonObject>* SuppliedObject = nullptr;
-		if (Params->TryGetObjectField(TEXT("parameters"), SuppliedObject) && SuppliedObject != nullptr && SuppliedObject->IsValid())
+		if (SuppliedObject != nullptr && SuppliedObject->IsValid())
 		{
 			for (const auto& Pair : (*SuppliedObject)->Values)
 			{
@@ -1507,6 +1529,7 @@ namespace CortexCO
 					const bool bRolledBack = Transaction.Rollback();
 					TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
 					Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+					Details->SetArrayField(TEXT("ignored"), IgnoredRows);
 					return FCortexCommandRouter::Error(CortexErrorCodes::SaveFailed, SaveError, Details);
 				}
 			}
@@ -1518,7 +1541,9 @@ namespace CortexCO
 			FString SaveError;
 			if (!SaveAssetPackage(Instance, SaveError))
 			{
-				return FCortexCommandRouter::Error(CortexErrorCodes::SaveFailed, SaveError);
+				TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+				Details->SetArrayField(TEXT("ignored"), IgnoredRows);
+				return FCortexCommandRouter::Error(CortexErrorCodes::SaveFailed, SaveError, Details);
 			}
 		}
 
@@ -1570,12 +1595,6 @@ namespace CortexCO
 				}
 			});
 
-		UCustomizableObjectSystem* System = UCustomizableObjectSystem::GetInstance();
-		if (System == nullptr || System->GetPrivate() == nullptr)
-		{
-			Registry.MarkTerminal(Job, false, TEXT("CustomizableObjectSystem is not available"));
-			return FCortexCommandRouter::Error(CortexErrorCodes::NotAvailable, TEXT("CustomizableObjectSystem is not available"));
-		}
 		System->GetPrivate()->EnqueueUpdateSkeletalMesh(Context);
 
 		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();

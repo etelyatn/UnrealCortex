@@ -429,12 +429,14 @@ The two-phase answer satisfies "not validated until update; report what was igno
 - Bake runs Cortex's own compile → bake-update → `BakeCustomizableObjectInstance` orchestration
   described above (never stock `UCustomizableObjectInstance::Bake`, whose global latch leaks on
   compile failure). The job result is `{bake_succeeded, saved_packages:[{asset_path,
-  save_type:"new_file"|"reused_file", component, resource, prefix, user_given_name,
-  unique_suffix}], saved_packages_total, saved_packages_truncated}` (cap 100 entries; entries keep
-  the complete written set in the normal case and report truncation explicitly). On a failed save,
-  `saved_packages` carries every package Mutable reports as written; `reused_file` means an
-  existing package (in memory or on disk) at that path was reused, not proof of an on-disk
-  overwrite.
+  save_type:"new_file"|"reused_file", resource, prefix, unique_suffix}], saved_packages_total,
+  saved_packages_truncated, error_count, warning_count}`. `saved_packages_total` and the
+  `field="saved_packages"` page cover every written package (`saved_packages_truncated` is false;
+  the page is complete-or-refuse via the MCP response guard). `error_count`/`warning_count` carry
+  the compile diagnostics from the bake's compile phase. On a failed save, `saved_packages`
+  carries every package Mutable reports as written; `reused_file` means an existing package (in
+  memory or on disk) at that path was reused, not proof of an on-disk overwrite. `component` and
+  `user_given_name` are omitted because the engine accessors are not exported (TD-CO-003).
 
 ### get_graph
 
@@ -466,7 +468,8 @@ The two-phase answer satisfies "not validated until update; report what was igno
   list are the pin's own connected addresses (bounded by pin paging, not link paging). Thus a
   high-fan-out node or many links never forces an oversize page: use `node:"<Name>"` with
   `link_offset`/`link_limit` and `include_pins:false` to page its outgoing links, or page node
-  pages and then links. `groups` and `parameters` are scoped to nodes in the page.
+  pages and then links. `pin_offset` without `node` is `INVALID_FIELD`; `pin_limit` still caps
+  every node's pins in a page. `groups` and `parameters` are scoped to nodes in the page.
   `fingerprint` always covers the whole graph. Pins in `Node->Pins` order; `links` once per output
   pin link in that order (`from` is always the output). `class` is the short UClass name
   (`add_node` accepts the same spelling). `title` is `GetNodeTitle(ENodeTitleType::ListView)` and is
@@ -590,8 +593,9 @@ exercise replacement.
     object, root_object, reused?, result? (only when already terminal) }
 ```
 
-Returns before the compile finishes. Refusals: Mutable inactive (`NOT_AVAILABLE`); a cycle (null
-root) is `INVALID_OPERATION`; the root is already compiling (`IsCompiling`): if a Cortex compile
+Returns before the compile finishes. Refusals: Mutable inactive (`NOT_AVAILABLE`); a cycle or
+invalid parent chain (null root) is `PARENT_GRAPH_INVALID`; the root is already compiling
+(`IsCompiling`): if a Cortex compile
 job owns it, the existing `job_id` is returned with `reused:true`, otherwise
 `COMPILE_IN_PROGRESS`; an active update/bake on the root or its instances is `JOB_IN_PROGRESS`
 with `details.job_id`. The job is registered before `EnqueueCompileRequest`; the response reports
@@ -602,11 +606,13 @@ the post-call status (and `result` when already terminal).
 ```
 { compile_result:"success"|"warnings"|"errors"|"request_failed", compiled,
   error_count, warning_count, diagnostics:[{severity:"error"|"warning", message}],
-  diagnostics_total, diagnostics_truncated }
+  diagnostics_total, diagnostics_preview_truncated }
 ```
 
-`succeeded` for `success`/`warnings`; `failed` for `errors`/`request_failed`. Diagnostics are
-capped at 50 entries × 400 chars (`diagnostics_total`/`diagnostics_truncated`). Acceptance 4 is a
+`succeeded` for `success`/`warnings`; `failed` for `errors`/`request_failed`. All compile
+diagnostics are stored on the job; the summary embeds a preview capped at 20 entries × 400 chars
+with `diagnostics_total`/`diagnostics_preview_truncated`, and the complete list is retrieved with
+`field="diagnostics"` paging. Acceptance 4 is a
 graph without a base Object node: `compile` answers `queued`/`running` in the same frame, and
 polling ends `failed` with diagnostics containing "No base object node found".
 
@@ -655,21 +661,22 @@ editor restart) are `JOB_NOT_FOUND`.
   multicast delegate). No new `UCLASS`/dynamic delegate listener is created: bake calls the exported
   lower-level `BakeCustomizableObjectInstance` synchronously inside the update callback it already
   owns. On completion the job stores the bounded result JSON and releases all strong references.
-- The registry keeps the 32 most recent terminal jobs (oldest evicted). `ShutdownModule` clears the
-  registry, releasing strong references; weak callbacks become inert. The Core command registry
-  retains the handler shared pointer and exposes no unregister (`ICortexCommandRegistry.h:12-29`;
-  `CortexCommandRouter.cpp:504-511`), so like other Cortex domain modules this editor module is not
-  independently unloadable during a live editor; this lifecycle limit is recorded in tech debt
+- The registry keeps the 32 most recent terminal jobs (oldest evicted). The command handler
+  destructor clears the registry, releasing strong references; weak callbacks become inert. The
+  Core command registry retains the handler shared pointer and exposes no unregister
+  (`ICortexCommandRegistry.h:12-29`; `CortexCommandRouter.cpp:504-511`), so `ShutdownModule` cannot
+  drop the handler or clear the registry; like other Cortex domain modules this editor module is
+  not independently unloadable during a live editor. This lifecycle limit is recorded as TD-CO-010
   rather than claiming unload safety. No deferred transport responses exist, so `routers.py`
   `_dispatch_timeout` needs no entry.
 
 ## Fingerprint
 
 `MakeObjectAssetFingerprint(CO, ContentCrc)`; `ContentCrc` = `FCrc::StrCrc32` of a canonical text
-of the graph: per node in order its name, class path, GUID, exposed pins (name, direction, category,
-container, hidden, orphaned, editable name, linked addresses) and the export text of every top-level
-editable property. Node positions are excluded. The fingerprint covers exactly what reads report
-and mutators change.
+of the graph: per node in order its name, class path, GUID, node position (`NodePosX`,
+`NodePosY`), exposed pins (name, direction, category, subcategory, container, hidden, orphaned,
+not-connectable, editable name, linked addresses) and the export text of every top-level editable
+property. The fingerprint covers exactly what reads report and mutators change.
 
 ## Error codes
 

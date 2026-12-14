@@ -137,13 +137,9 @@ namespace CortexCO
 				return FString();
 			}
 			const TArray<FExposedPin>* Pins = Map.Find(Node);
-			if (Pins == nullptr)
+			if (Pins != nullptr)
 			{
-				TArray<FExposedPin> Local;
-				BuildExposedPins(Node, Local);
-				Pins = &Local;
-				// Local is not safe to return through pointer; compute directly below.
-				for (const FExposedPin& Entry : Local)
+				for (const FExposedPin& Entry : *Pins)
 				{
 					if (Entry.Pin == Pin)
 					{
@@ -152,7 +148,9 @@ namespace CortexCO
 				}
 				return FString();
 			}
-			for (const FExposedPin& Entry : *Pins)
+			TArray<FExposedPin> Local;
+			BuildExposedPins(Node, Local);
+			for (const FExposedPin& Entry : Local)
 			{
 				if (Entry.Pin == Pin)
 				{
@@ -401,6 +399,10 @@ namespace CortexCO
 
 		FString SelectedNodeName;
 		const bool bHasSelectedNode = Params->TryGetStringField(TEXT("node"), SelectedNodeName) && !SelectedNodeName.IsEmpty();
+		if (!bHasSelectedNode && PinOffset != 0)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("pin_offset requires the node selector"));
+		}
 
 		TArray<UEdGraphNode*> PageNodes;
 		int32 Total = 0;

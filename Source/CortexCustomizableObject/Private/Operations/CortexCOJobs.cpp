@@ -291,7 +291,7 @@ namespace CortexCO
 				Result->SetNumberField(TEXT("diagnostics_total"), Job.Diagnostics.Num());
 				Result->SetBoolField(TEXT("diagnostics_preview_truncated"), Job.Diagnostics.Num() > Preview.Num());
 			}
-			Result->SetNumberField(TEXT("saved_packages_total"), Job.SavedPackages.Num());
+			Result->SetNumberField(TEXT("saved_packages_total"), FMath::Max(Job.SavedPackagesTotal, Job.SavedPackages.Num()));
 			Result->SetNumberField(TEXT("applied_total"), Job.Applied.Num());
 			Result->SetNumberField(TEXT("ignored_total"), Job.Ignored.Num());
 			Result->SetNumberField(TEXT("components_total"), Job.Components.Num());

@@ -208,6 +208,13 @@ bool FCortexCOGraphReadPaginationTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("pins_truncated is set for a one-pin page"), bPinsTruncated);
 	}
 
+	TSharedPtr<FJsonObject> BadPinOffset = CortexCOTest::MakeJson();
+	BadPinOffset->SetStringField(TEXT("asset_path"), AssetPath);
+	BadPinOffset->SetNumberField(TEXT("pin_offset"), 1);
+	const FCortexCommandResult BadPinOffsetResult = CortexCOTest::Run(Handler, TEXT("get_graph"), BadPinOffset);
+	TestFalse(TEXT("pin_offset without node is refused"), BadPinOffsetResult.bSuccess);
+	TestEqual(TEXT("pin_offset without node is INVALID_FIELD"), BadPinOffsetResult.ErrorCode, CortexErrorCodes::InvalidField);
+
 	// Missing graph.
 	UPackage* EmptyPackage = CreatePackage(*(Folder / TEXT("CO_NoGraph")));
 	UCustomizableObject* EmptyObject = NewObject<UCustomizableObject>(EmptyPackage, TEXT("CO_NoGraph"), RF_Public | RF_Standalone);

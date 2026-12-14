@@ -122,8 +122,8 @@ namespace CortexCO
 				Scalars->SetStringField(TEXT("update_result"), UpdateResultToStringForBake(UpdateContext.UpdateResult));
 				Scalars->SetNumberField(TEXT("saved_packages_total"), 0);
 				Scalars->SetBoolField(TEXT("saved_packages_truncated"), false);
-				Scalars->SetNumberField(TEXT("error_count"), 0);
-				Scalars->SetNumberField(TEXT("warning_count"), 0);
+				Scalars->SetNumberField(TEXT("error_count"), Job->BakeCompileErrorCount);
+				Scalars->SetNumberField(TEXT("warning_count"), Job->BakeCompileWarningCount);
 				Job->ResultScalars = Scalars;
 				if (Registry.IsValid())
 				{
@@ -169,10 +169,8 @@ namespace CortexCO
 				TSharedPtr<FJsonObject> EntryObj = MakeShared<FJsonObject>();
 				EntryObj->SetStringField(TEXT("asset_path"), AssetPath);
 				EntryObj->SetStringField(TEXT("save_type"), SaveTypeToString(Data.SaveResolutionType));
-				EntryObj->SetStringField(TEXT("component"), FString());
 				EntryObj->SetStringField(TEXT("resource"), Data.ResourceName);
 				EntryObj->SetStringField(TEXT("prefix"), Data.Prefix);
-				EntryObj->SetStringField(TEXT("user_given_name"), FString());
 				EntryObj->SetStringField(TEXT("unique_suffix"), Data.UniqueAssetNameValueSuffix);
 				Sorted.Add(TPair<FString, TSharedPtr<FJsonObject>>(AssetPath, EntryObj));
 			}
@@ -182,8 +180,7 @@ namespace CortexCO
 			});
 
 			Job->SavedPackagesTotal = Sorted.Num();
-			const int32 Cap = FMath::Min(Sorted.Num(), 100);
-			for (int32 Index = 0; Index < Cap; ++Index)
+			for (int32 Index = 0; Index < Sorted.Num(); ++Index)
 			{
 				Job->SavedPackages.Add(MakeShared<FJsonValueObject>(Sorted[Index].Value));
 			}
@@ -193,9 +190,9 @@ namespace CortexCO
 			Scalars->SetBoolField(TEXT("bake_succeeded"), bBakeOk);
 			Scalars->SetStringField(TEXT("update_result"), UpdateResultToStringForBake(UpdateContext.UpdateResult));
 			Scalars->SetNumberField(TEXT("saved_packages_total"), Sorted.Num());
-			Scalars->SetBoolField(TEXT("saved_packages_truncated"), Sorted.Num() > Cap);
-			Scalars->SetNumberField(TEXT("error_count"), 0);
-			Scalars->SetNumberField(TEXT("warning_count"), 0);
+			Scalars->SetBoolField(TEXT("saved_packages_truncated"), false);
+			Scalars->SetNumberField(TEXT("error_count"), Job->BakeCompileErrorCount);
+			Scalars->SetNumberField(TEXT("warning_count"), Job->BakeCompileWarningCount);
 			Job->ResultScalars = Scalars;
 
 			if (Registry.IsValid())
@@ -244,25 +241,28 @@ namespace CortexCO
 				&& RequestResult != ECompilationResultPrivate::Errors && ErrorCount == 0
 				&& Object != nullptr && Object->IsCompiled();
 
+			FString CompileResult;
+			if (Params.bRequestFailed)
+			{
+				CompileResult = TEXT("request_failed");
+			}
+			else if (RequestResult == ECompilationResultPrivate::Errors || Params.bErrors || ErrorCount > 0)
+			{
+				CompileResult = TEXT("errors");
+			}
+			else if (RequestResult == ECompilationResultPrivate::Warnings || Params.bWarnings || WarningCount > 0)
+			{
+				CompileResult = TEXT("warnings");
+			}
+			else
+			{
+				CompileResult = TEXT("success");
+			}
+			Job->BakeCompileErrorCount = ErrorCount;
+			Job->BakeCompileWarningCount = WarningCount;
+
 			if (!bCompileOk)
 			{
-				FString CompileResult;
-				if (Params.bRequestFailed)
-				{
-					CompileResult = TEXT("request_failed");
-				}
-				else if (RequestResult == ECompilationResultPrivate::Errors || Params.bErrors || ErrorCount > 0)
-				{
-					CompileResult = TEXT("errors");
-				}
-				else if (RequestResult == ECompilationResultPrivate::Warnings || Params.bWarnings || WarningCount > 0)
-				{
-					CompileResult = TEXT("warnings");
-				}
-				else
-				{
-					CompileResult = TEXT("success");
-				}
 				TSharedPtr<FJsonObject> Scalars = MakeShared<FJsonObject>();
 				Scalars->SetBoolField(TEXT("bake_succeeded"), false);
 				Scalars->SetStringField(TEXT("compile_result"), CompileResult);
