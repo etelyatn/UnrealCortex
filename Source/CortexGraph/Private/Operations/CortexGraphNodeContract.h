@@ -78,4 +78,15 @@ public:
 	static UEdGraph* ResolveMacroGraph(
 		UBlueprint* Blueprint,
 		const FString& MacroPath);
+	/**
+	 * Extracts the canonical family and construction params of a live, allowlisted authorable node.
+	 * Returns false (with OutReason) for excluded/opaque classes or nodes whose identity cannot be
+	 * expressed; callers then emit an opaque line instead of a node line.
+	 */
+	static bool DescribeLiveNode(
+		UBlueprint* Blueprint,
+		UEdGraphNode* LiveNode,
+		FString& OutFamily,
+		TSharedPtr<FJsonObject>& OutParams,
+		FString& OutReason);
 };

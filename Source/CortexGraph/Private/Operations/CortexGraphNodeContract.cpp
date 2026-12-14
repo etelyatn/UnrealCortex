@@ -1325,6 +1325,213 @@ UEdGraph* FCortexGraphNodeContract::ResolveMacroGraph(
 }
 
 
+namespace
+{
+FString ExportOwnerClassPath(const UClass* OwnerClass)
+{
+	if (!OwnerClass)
+	{
+		return FString();
+	}
+	if (const UBlueprint* OwningBlueprint = Cast<UBlueprint>(OwnerClass->ClassGeneratedBy))
+	{
+		if (OwningBlueprint->GeneratedClass)
+		{
+			return OwningBlueprint->GeneratedClass->GetPathName();
+		}
+	}
+	return OwnerClass->GetPathName();
+}
+
+bool DescribeLiveNodeFailure(FString& OutReason, const FString& Reason)
+{
+	OutReason = Reason;
+	return false;
+}
+}
+
+bool FCortexGraphNodeContract::DescribeLiveNode(
+	UBlueprint* Blueprint,
+	UEdGraphNode* LiveNode,
+	FString& OutFamily,
+	TSharedPtr<FJsonObject>& OutParams,
+	FString& OutReason)
+{
+	OutFamily.Reset();
+	OutParams = MakeShared<FJsonObject>();
+	OutReason.Reset();
+	if (!Blueprint || !LiveNode)
+	{
+		return DescribeLiveNodeFailure(OutReason, TEXT("node has no Blueprint context"));
+	}
+	UClass* const NodeClass = LiveNode->GetClass();
+
+	if (NodeClass == UK2Node_CallFunction::StaticClass() || NodeClass == UK2Node_Message::StaticClass())
+	{
+		const UK2Node_CallFunction* Call = CastChecked<UK2Node_CallFunction>(LiveNode);
+		const UFunction* Target = Call->GetTargetFunction();
+		if (!Target || !Target->GetOwnerClass())
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("call node has no resolvable target function"));
+		}
+		const FString OwnerClassPath = ExportOwnerClassPath(Target->GetOwnerClass());
+		if (OwnerClassPath.IsEmpty())
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("call target owner class has no resolvable path"));
+		}
+		OutFamily = TEXT("CallFunction");
+		OutParams->SetStringField(TEXT("function_name"), Target->GetName());
+		OutParams->SetStringField(TEXT("owner_class"), OwnerClassPath);
+		if (NodeClass == UK2Node_Message::StaticClass())
+		{
+			OutParams->SetStringField(TEXT("call_kind"), TEXT("interface_message"));
+		}
+		return true;
+	}
+
+	if (NodeClass == UK2Node_VariableGet::StaticClass() || NodeClass == UK2Node_VariableSet::StaticClass())
+	{
+		const UK2Node_Variable* Variable = CastChecked<UK2Node_Variable>(LiveNode);
+		const FName VariableName = Variable->VariableReference.GetMemberName();
+		if (VariableName.IsNone())
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("variable node has no member name"));
+		}
+		OutFamily = NodeClass == UK2Node_VariableSet::StaticClass() ? TEXT("VariableSet") : TEXT("VariableGet");
+		OutParams->SetStringField(TEXT("variable_name"), VariableName.ToString());
+		if (Variable->VariableReference.IsSelfContext())
+		{
+			OutParams->SetStringField(TEXT("context"), TEXT("self"));
+			return true;
+		}
+		const FString OwnerClassPath = ExportOwnerClassPath(Variable->VariableReference.GetMemberParentClass());
+		if (OwnerClassPath.IsEmpty())
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("external variable node has no owner class"));
+		}
+		OutParams->SetStringField(TEXT("owner_class"), OwnerClassPath);
+		OutParams->SetStringField(TEXT("context"), TEXT("external"));
+		return true;
+	}
+
+	if (NodeClass == UK2Node_ComponentBoundEvent::StaticClass())
+	{
+		const UK2Node_ComponentBoundEvent* BoundEvent = CastChecked<UK2Node_ComponentBoundEvent>(LiveNode);
+		if (BoundEvent->ComponentPropertyName.IsNone() || BoundEvent->DelegatePropertyName.IsNone())
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("component-bound event is missing its component or delegate name"));
+		}
+		OutFamily = TEXT("ComponentBoundEvent");
+		OutParams->SetStringField(TEXT("component_name"), BoundEvent->ComponentPropertyName.ToString());
+		OutParams->SetStringField(TEXT("delegate_name"), BoundEvent->DelegatePropertyName.ToString());
+		return true;
+	}
+
+	if (NodeClass == UK2Node_Event::StaticClass())
+	{
+		const UK2Node_Event* Event = CastChecked<UK2Node_Event>(LiveNode);
+		const FName FunctionName = Event->EventReference.GetMemberName();
+		if (FunctionName.IsNone())
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("event node has no function name"));
+		}
+		OutFamily = TEXT("Event");
+		OutParams->SetStringField(TEXT("function_name"), FunctionName.ToString());
+		if (const UClass* ParentClass = Event->EventReference.GetMemberParentClass())
+		{
+			const FString OwnerClassPath = ExportOwnerClassPath(ParentClass);
+			if (!OwnerClassPath.IsEmpty())
+			{
+				OutParams->SetStringField(TEXT("owner_class"), OwnerClassPath);
+			}
+		}
+		return true;
+	}
+
+	if (NodeClass == UK2Node_DynamicCast::StaticClass())
+	{
+		const UK2Node_DynamicCast* CastNode = CastChecked<UK2Node_DynamicCast>(LiveNode);
+		if (!CastNode->TargetType)
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("dynamic cast node has no target class"));
+		}
+		OutFamily = TEXT("DynamicCast");
+		OutParams->SetStringField(TEXT("class"), CastNode->TargetType->GetPathName());
+		OutParams->SetBoolField(TEXT("is_pure"), CastNode->IsNodePure());
+		return true;
+	}
+
+	if (NodeClass == UK2Node_GenericCreateObject::StaticClass())
+	{
+		const UK2Node_GenericCreateObject* Create = CastChecked<UK2Node_GenericCreateObject>(LiveNode);
+		const UEdGraphPin* ClassPin = Create->GetClassPin();
+		if (!ClassPin || ClassPin->LinkedTo.Num() > 0)
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("construct node class pin is connected or missing"));
+		}
+		const UClass* ConstructClass = Cast<UClass>(ClassPin->DefaultObject);
+		if (!ConstructClass)
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("construct node class pin names no class"));
+		}
+		OutFamily = TEXT("ConstructObject");
+		OutParams->SetStringField(TEXT("class"), ConstructClass->GetPathName());
+		return true;
+	}
+
+	if (NodeClass == UK2Node_MacroInstance::StaticClass())
+	{
+		const UK2Node_MacroInstance* Macro = CastChecked<UK2Node_MacroInstance>(LiveNode);
+		const UEdGraph* MacroGraph = Macro->GetMacroGraph();
+		if (!MacroGraph)
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("macro instance node has no macro graph"));
+		}
+		OutFamily = TEXT("MacroInstance");
+		OutParams->SetStringField(TEXT("macro_path"), MacroGraph->GetPathName());
+		return true;
+	}
+
+	if (NodeClass == UK2Node_SwitchEnum::StaticClass())
+	{
+		const UK2Node_SwitchEnum* SwitchEnum = CastChecked<UK2Node_SwitchEnum>(LiveNode);
+		const UEnum* Enum = SwitchEnum->GetEnum();
+		if (!Enum)
+		{
+			return DescribeLiveNodeFailure(OutReason, TEXT("switch enum node has no enum"));
+		}
+		OutFamily = TEXT("SwitchEnum");
+		OutParams->SetStringField(TEXT("enum_name"), Enum->GetPathName());
+		return true;
+	}
+
+	struct FTrivialFamily
+	{
+		UClass* Class;
+		const TCHAR* Family;
+	};
+	static const FTrivialFamily TrivialFamilies[] = {
+		{ UK2Node_IfThenElse::StaticClass(), TEXT("IfThenElse") },
+		{ UK2Node_ExecutionSequence::StaticClass(), TEXT("ExecutionSequence") },
+		{ UK2Node_Self::StaticClass(), TEXT("Self") },
+		{ UK2Node_Knot::StaticClass(), TEXT("Knot") },
+		{ UK2Node_MakeArray::StaticClass(), TEXT("MakeArray") },
+		{ UK2Node_SwitchString::StaticClass(), TEXT("SwitchString") },
+		{ UK2Node_SwitchInteger::StaticClass(), TEXT("SwitchInteger") },
+	};
+	for (const FTrivialFamily& Entry : TrivialFamilies)
+	{
+		if (NodeClass == Entry.Class)
+		{
+			OutFamily = Entry.Family;
+			return true;
+		}
+	}
+
+	return DescribeLiveNodeFailure(OutReason,
+		FString::Printf(TEXT("node class %s is not text-authorable"), *NodeClass->GetName()));
+}
+
 bool FCortexGraphNodeContract::RejectDuplicateComponentBoundEvent(
 	UBlueprint* Blueprint,
 	const TSharedPtr<FJsonObject>& NodeParams,

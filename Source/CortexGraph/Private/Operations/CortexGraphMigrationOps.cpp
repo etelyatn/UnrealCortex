@@ -5907,6 +5907,42 @@ TArray<FString> PruneGuidText(const TArray<FGuid>& Guids)
 }
 }
 
+bool FCortexGraphMigrationOps::NodeRemovalBlockedReason(const UEdGraphNode* Node, FString& OutReason)
+{
+	OutReason.Reset();
+	if (!Node)
+	{
+		OutReason = TEXT("node is null");
+		return true;
+	}
+	if (PruneTerminatorReason(Node, OutReason))
+	{
+		return true;
+	}
+	if (PruneStructuralBlockedReason(const_cast<UEdGraphNode*>(Node), OutReason))
+	{
+		return true;
+	}
+	FString ClassReason;
+	if (PruneClassBlockedReason(const_cast<UEdGraphNode*>(Node), ClassReason))
+	{
+		FString AdmissionReason;
+		if (AdditionalNodeClassReason(Node, AdmissionReason))
+		{
+			OutReason.Reset();
+			return false;
+		}
+		OutReason = ClassReason;
+		return true;
+	}
+	return false;
+}
+
+bool FCortexGraphMigrationOps::RemovedNodeRequiresCompile(const UEdGraphNode* Node)
+{
+	return AdditionalNodeRequiresCompile(Node);
+}
+
 TSharedPtr<FJsonObject> FCortexGraphMigrationPrunePlan::ToJson() const
 {
 	TSharedPtr<FJsonObject> Out = MakeShared<FJsonObject>();

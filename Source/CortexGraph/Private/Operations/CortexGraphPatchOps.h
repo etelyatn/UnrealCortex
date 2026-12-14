@@ -5,6 +5,7 @@
 
 class UBlueprint;
 class UEdGraph;
+class UEdGraphNode;
 class FJsonObject;
 class FCompilerResultsLog;
 
@@ -94,6 +95,10 @@ struct FCortexGraphPreparedPatch
 	 * the stale entry and that provenance is not inventoried, so it is reported instead of inferred.
 	 */
 	bool bReplayedWithAbsentSource = false;
+	/** Authoring-shell node removals (text-apply internal option only): durable GUIDs validated at preflight. */
+	TArray<FGuid> RemoveNodeGuids;
+	/** Undo-buffer transaction label (internal option; defaults to the public patch label). */
+	FString TransactionLabel = TEXT("Cortex: Apply Graph Patch");
 	bool bIsMigration() const { return MigrationPlan.IsValid(); }
 	bool bIsTransfer() const { return TransferPlan.IsValid(); }
 	bool bIsPrune() const { return PrunePlan.IsValid(); }
@@ -211,6 +216,25 @@ struct FCortexGraphPatchGraphRef
 	bool bMutable = false;
 };
 
+/**
+ * Internal-only adjustments to one patch preflight/apply request. Public `graph.apply_patch` always
+ * uses the defaults, so its accepted fields and behavior stay unchanged except the documented reorder
+ * of disconnect before pin_updates (which only widens accepted input).
+ */
+struct FCortexGraphPatchInternalOptions
+{
+	/** Authoring shell accepts nodes[].node_guid (new identity only, never reused or replayed). */
+	bool bAllowExplicitNodeGuids = false;
+	/** Authoring shell accepts remove_nodes (bounded by MaxNodes, validated by the removal predicate). */
+	bool bAllowNodeRemoval = false;
+	/** Apply -> compile -> readback -> AdditionalReadback -> verified rollback even on compile failure. */
+	bool bPreviewCompile = false;
+	/** Transaction label shown in the editor undo buffer. */
+	FString TransactionLabel = TEXT("Cortex: Apply Graph Patch");
+	/** Extra native verification after coord readback and before save/rollback; false triggers rollback. */
+	TFunction<bool(UBlueprint*, const FCortexGraphPatchLocators&, FString&)> AdditionalReadback;
+};
+
 class FCortexGraphPatchOps
 {
 public:
@@ -225,6 +249,14 @@ public:
 	static bool Preflight(
 		UBlueprint* Blueprint,
 		const TSharedPtr<FJsonObject>& Params,
+		FCortexGraphPreparedPatch& OutPrepared,
+		FCortexCommandResult& OutError);
+
+	/** Internal-options overload of Preflight; public apply_patch always uses the defaults. */
+	static bool Preflight(
+		UBlueprint* Blueprint,
+		const TSharedPtr<FJsonObject>& Params,
+		const FCortexGraphPatchInternalOptions& Options,
 		FCortexGraphPreparedPatch& OutPrepared,
 		FCortexCommandResult& OutError);
 
@@ -259,6 +291,39 @@ public:
 		const TSharedPtr<FJsonObject>& Params,
 		FCortexGraphPatchOutcome& OutOutcome,
 		FCortexCommandResult& OutError);
+
+	/** Internal-options overload of Execute; preview compile and AdditionalReadback live here. */
+	static bool Execute(
+		UBlueprint* Blueprint,
+		const TSharedPtr<FJsonObject>& Params,
+		const FCortexGraphPatchInternalOptions& Options,
+		FCortexGraphPatchOutcome& OutOutcome,
+		FCortexCommandResult& OutError);
+
+	/**
+	 * Creates the transient planning owner and graph used by the coordinator and the graph text
+	 * prover, so node construction and placement always run against the same Blueprint class and
+	 * graph kind as apply. The planning graph is attached to UbergraphPages for event targets and
+	 * FunctionGraphs otherwise; nothing is outered to the real asset.
+	 */
+	static void CreatePlanningScope(
+		UBlueprint* Blueprint,
+		bool bImplementationIsEvent,
+		UBlueprint*& OutPlanningBlueprint,
+		UEdGraph*& OutPlanningGraph);
+
+	/**
+	 * Exposes the coordinator's canonical node-symbol comparator to the graph text exporter/prover.
+	 * NodeJson needs params; family is the resolved family name. Returns expected/actual canonical strings.
+	 */
+	static bool ComparePlannedNodeSymbol(
+		UBlueprint* Blueprint,
+		const TSharedPtr<FJsonObject>& NodeJson,
+		UEdGraphNode* Live,
+		FName Family,
+		FString& OutExpected,
+		FString& OutActual,
+		FString& OutFailure);
 
 	/**
 	 * Appends bounded compiler diagnostics: at most 16 entries, reserving one slot for the
