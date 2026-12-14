@@ -47,7 +47,14 @@ CACHED_READ_COMMANDS = frozenset({
 # batch_query is a write because its steps may mutate; class_hierarchy and blueprint_catalog are
 # reads whose verbs do not follow the prefix convention.
 _READ_COMMAND_PREFIXES = ("list_", "get_", "find_", "search_", "describe_", "query_", "trace_")
-_READ_COMMAND_NAMES = frozenset({"schema_status", "ping", "class_hierarchy", "blueprint_catalog"})
+_READ_COMMAND_NAMES = frozenset({
+    "schema_status",
+    "ping",
+    "class_hierarchy",
+    "blueprint_catalog",
+    "export_text",
+    "diff_text",
+})
 _INVALIDATE_ON_WRITE_PREFIXES = tuple(
     f"{domain}.{command}:" for domain, command in sorted(CACHED_READ_COMMANDS)
 ) + ("data.get_data_catalog:",)

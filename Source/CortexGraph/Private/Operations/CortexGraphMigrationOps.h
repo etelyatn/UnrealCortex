@@ -803,6 +803,13 @@ public:
 	/** Graph-scoped lookup: the durable way to resolve a node identity inside one named graph. */
 	static UEdGraphNode* FindNodeByGuidInGraph(UEdGraph* Graph, const FGuid& NodeGuid);
 	static UEdGraph* FindGraphByGuid(UBlueprint* Blueprint, const FGuid& GraphGuid);
+	/**
+	 * Shared removal safety predicate: the reviewed prune ownership proof (terminator/structural/class
+	 * blocks, with the reviewed additional-node admissions). True when the node must not be removed.
+	 */
+	static bool NodeRemovalBlockedReason(const UEdGraphNode* Node, FString& OutReason);
+	/** True when an admitted removal leaves a compiled trace that only a successful compile rebuilds. */
+	static bool RemovedNodeRequiresCompile(const UEdGraphNode* Node);
 
 #if WITH_AUTOMATION_TESTS
 	/**

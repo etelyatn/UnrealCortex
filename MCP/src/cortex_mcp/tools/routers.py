@@ -20,6 +20,7 @@ from cortex_mcp.capability_index import (
     load_capability_document,
 )
 from cortex_mcp.graph_patch_boundary import dispatch_graph_apply_patch
+from cortex_mcp.graph_text_boundary import dispatch_graph_apply_text
 from cortex_mcp.pagination import PaginationCache, decode_cursor, encode_cursor
 from cortex_mcp.replay_boundary import _finalize, dispatch_replay_command
 from cortex_mcp.response import (
@@ -570,6 +571,16 @@ def _batch_query(connection, route_params: dict) -> str:
             "core_cmd(batch_query); call graph_cmd or blueprint_compose so the "
             "MCP prune response boundary can run before mutation.",
         ))
+    if isinstance(commands, list) and any(
+        isinstance(step, dict) and step.get("command") == "graph.apply_text"
+        for step in commands
+    ):
+        return json.dumps(canonical_failure(
+            "INVALID_OPERATION",
+            "graph.apply_text is a standalone mutation and cannot run inside "
+            "core_cmd(batch_query); call graph_cmd directly so the MCP one-shot "
+            "boundary runs before mutation.",
+        ))
 
     response = connection.send_command("batch", batch_params)
     data = _response_data(response)
@@ -705,6 +716,24 @@ def _batch_shape_error(params) -> str | None:
     return None
 
 
+def _batch_contains_graph_text_apply(route_params: dict) -> bool:
+    """True when a core batch carries a graph.apply_text step."""
+    raw = route_params.get("commands")
+    if raw is None:
+        raw = route_params.get("steps")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return False
+    if not isinstance(raw, list):
+        return False
+    return any(
+        isinstance(step, dict) and step.get("command") == "graph.apply_text"
+        for step in raw
+    )
+
+
 def _batch_contains_replay_start(route_params: dict) -> bool:
     """True when a core batch carries a one-shot replay start step.
 
@@ -814,6 +843,17 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                     "core_cmd(batch/batch_query); call replay_cmd directly so the MCP "
                     "one-shot boundary runs before dispatch.",
                 ))
+            if (
+                domain == "core"
+                and command in {"batch", "batch_query"}
+                and _batch_contains_graph_text_apply(route_params)
+            ):
+                return json.dumps(canonical_failure(
+                    "INVALID_OPERATION",
+                    "graph.apply_text is a standalone mutation and cannot run inside "
+                    "core_cmd(batch/batch_query); call graph_cmd directly so the MCP "
+                    "one-shot boundary runs before mutation.",
+                ))
 
             # Handle core special commands first (no pagination for these)
             if domain == "core":
@@ -844,6 +884,12 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
 
             if domain == "graph" and command == "apply_patch":
                 return dispatch_graph_apply_patch(
+                    connection,
+                    route_params,
+                    tool_name="graph_cmd",
+                )
+            if domain == "graph" and command == "apply_text":
+                return dispatch_graph_apply_text(
                     connection,
                     route_params,
                     tool_name="graph_cmd",

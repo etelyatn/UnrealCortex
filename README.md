@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.101 Beta — All 19 modules shipped and tested.
+> **Status:** v0.4.102 Beta — All 19 modules shipped and tested.
 
 ---
 
@@ -46,6 +46,8 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 **Asset management:** Create, duplicate, delete, list Blueprints. Add variables with types, defaults, and categories. Add functions and events. Compile with error feedback via `FKismetCompilerContext`.
 
 **Graph editing:** Traverse EventGraphs, function graphs, and macros via `UEdGraph`. Add and remove nodes. Connect pins with type-safe validation — mismatches return clear errors, not silent failures.
+
+**Graph text authoring:** `graph.export_text` writes one graph as deterministic canonical text (sorted node/opaque/default/edge lines plus a `revision` bound to the stale-relevant fingerprint), `graph.diff_text` reports structured node/default/edge changes and refusal reasons without mutating, and `graph.apply_text` writes edited text back through the same guarded patch coordinator (one transaction, compile, readback, fatal round-trip re-export verification, journaled rollback and explicit save). A default `apply_text` call is a dry run that compiles and restores the asset (`dry_run=true`, `compile=true`), so `compile=false` is the pure preflight diff. Node families are limited to a round-trip-proven allowlist; every other node is preserved as `opaque`, omitted live nodes are removal requests subject to the reviewed removal predicate, explicit defaults override/inherited defaults are diffed, and stale revisions fail with `STALE_PRECONDITION` before mutation. Limits: 4 MiB text, 64 added/removed nodes and pin updates, 256 connections/disconnects, 64 KiB normalized patch request, 2048 nodes. See `graph.export_text`/`graph.diff_text`/`graph.apply_text` live schemas for fields and preview side effects.
 
 **Blueprint-to-C++ migration:** The AI reads the full Blueprint structure — variables, functions, graph nodes, pin connections — and generates equivalent C++ code. Combined with CortexReflect's class hierarchy awareness, it understands inheritance, overrides, and dependencies before writing a single line.
 

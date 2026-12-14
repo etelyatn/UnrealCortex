@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.101",
+  "plugin_version": "0.4.102",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -2547,6 +2547,180 @@
           ]
         },
         {
+          "name": "export_text",
+          "description": "Export one Blueprint graph as deterministic canonical text (format v1) with a revision bound to the text and the stale-relevant fingerprint. Round-trippable: graph.apply_text on an unchanged export is a no-op with a byte-identical fresh export. Header: cortex-graph-text 1, asset, graph; node/opaque/default/edge lines sorted; JSON object values canonical. Authorable node families: CallFunction, VariableGet, VariableSet, Event, ComponentBoundEvent, DynamicCast, MacroInstance, SwitchEnum, ConstructObject, IfThenElse, ExecutionSequence, Self, Knot, MakeArray, SwitchInteger, SwitchString; every other node is emitted as opaque and preserved. Layout, comments, enabled state, breakpoints and subgraph contents are excluded. Read-only graphs (delegate signatures, nested Animation Blueprint graphs) export with mutable=false. Limits: 4 MiB UTF-8, 65536 lines, 64 KiB per line, 2048 nodes per graph. With out_path the canonical text is written UTF-8 without BOM and the reply omits inline text, adding out_path and bytes",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Full asset path to the Blueprint asset"
+            },
+            {
+              "name": "graph_name",
+              "type": "string",
+              "required": false,
+              "description": "Root graph name, defaults to EventGraph; with graph_guid/graph_path it must name the resolved graph"
+            },
+            {
+              "name": "graph_guid",
+              "type": "string",
+              "required": false,
+              "description": "GraphGuid of any graph in the tree; GRAPH_NOT_FOUND when unknown, INVALID_FIELD when shared by several graphs (use graph_path)"
+            },
+            {
+              "name": "graph_path",
+              "type": "string",
+              "required": false,
+              "description": "Root-relative graph path published by graph.list_graphs"
+            },
+            {
+              "name": "subgraph_path",
+              "type": "string",
+              "required": false,
+              "description": "Dot-separated composite subgraph path; with graph_guid/graph_path it must equal that graph's own subgraph_path"
+            },
+            {
+              "name": "out_path",
+              "type": "string",
+              "required": false,
+              "description": "Write raw canonical text through the safe-file contract instead of returning text inline; reply adds out_path and bytes"
+            }
+          ]
+        },
+        {
+          "name": "diff_text",
+          "description": "Compare edited graph text with the live Blueprint graph without mutating it. Returns structured added/removed nodes, defaults set/inherited (omitted default lines inherit the live or constructor default), added/removed edges, counts, applicable, canonical (input bytes equal canonical serialization), and refusals (bounded 64 plus an omission marker) for retypes, opaque creation, blocked removals, unlinked_create_delegate, non-round-trippable nodes and invalid/read-only/native/connected default edits. Header is authoritative and must agree with the asset and any explicit selectors (header_mismatch). base_matches is present when expected_revision is supplied and never refuses. out_path writes the complete JSON report through the safe-file contract and returns only a bounded summary (identity, revision, fingerprint, base_matches?, canonical, applicable, counts, refusal_count, out_path, bytes) without diff/refusals arrays",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Full asset path to the Blueprint asset"
+            },
+            {
+              "name": "text",
+              "type": "string",
+              "required": false,
+              "description": "Graph text document (mutually exclusive with text_path)"
+            },
+            {
+              "name": "text_path",
+              "type": "string",
+              "required": false,
+              "description": "File containing graph text, read through the safe-file contract (mutually exclusive with text)"
+            },
+            {
+              "name": "graph_name",
+              "type": "string",
+              "required": false,
+              "description": "Optional selector; when supplied it must resolve to the same graph as the text header"
+            },
+            {
+              "name": "graph_guid",
+              "type": "string",
+              "required": false,
+              "description": "Optional selector; when supplied it must match the text header graph"
+            },
+            {
+              "name": "graph_path",
+              "type": "string",
+              "required": false,
+              "description": "Optional selector; when supplied it must match the text header graph path"
+            },
+            {
+              "name": "subgraph_path",
+              "type": "string",
+              "required": false,
+              "description": "Optional selector; when supplied it must agree with the text header graph"
+            },
+            {
+              "name": "expected_revision",
+              "type": "string",
+              "required": false,
+              "description": "Optional revision to compare against the live graph; result reports base_matches without refusing"
+            },
+            {
+              "name": "out_path",
+              "type": "string",
+              "required": false,
+              "description": "Write the JSON diff report through the safe-file contract; reply adds out_path and bytes"
+            }
+          ]
+        },
+        {
+          "name": "apply_text",
+          "description": "Apply edited graph text to one mutable Blueprint graph as a single verified transaction through the graph patch coordinator: one undo transaction, one optional compile, authoritative readback, fatal round-trip verification (re-export must match desired nodes, edges and every explicit default and must itself re-apply unchanged), and explicit save. Dry run is the default and, because compile defaults to true, the default call performs apply -> compile -> readback -> round-trip verification -> verified rollback (compile_status reports the real compilation result; pass compile=false for a pure preflight diff). A preview compile readback mismatch or round-trip failure is a VERIFICATION_FAILED command error carrying the compact outcome after rollback; the asset is blocked only when rollback verification fails. expected_revision is required and binds the text to the stale-relevant fingerprint; a stale revision is STALE_PRECONDITION with details.current_revision before mutation. Omission of a live node is a removal request subject to removal_blocked; omitted default lines inherit; native defaults are read-only; opaque nodes are preserved and cannot be created; changing a node's family/params in place is node_retyped. Limits: 4 MiB text, 64 added/removed nodes and pin updates, 256 connections/disconnects, 64 KiB normalized patch request, 2048 asset nodes. Preview compile is unavailable (verified:null) when the Blueprint status is not up-to-date or a play session is active; transient preview side effects include dirty notifications, dependent recompilation and cleared breakpoints on removed nodes, while the target's authoring hash, generated state, dirty flag, status, revision, undo history and saved package stay unchanged. save=true requires dry_run=false and compile=true",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Full asset path to the Blueprint asset"
+            },
+            {
+              "name": "text",
+              "type": "string",
+              "required": false,
+              "description": "Graph text document (mutually exclusive with text_path)"
+            },
+            {
+              "name": "text_path",
+              "type": "string",
+              "required": false,
+              "description": "File containing graph text, read through the safe-file contract (mutually exclusive with text)"
+            },
+            {
+              "name": "graph_name",
+              "type": "string",
+              "required": false,
+              "description": "Optional selector; when supplied it must resolve to the same graph as the text header"
+            },
+            {
+              "name": "graph_guid",
+              "type": "string",
+              "required": false,
+              "description": "Optional selector; when supplied it must match the text header graph"
+            },
+            {
+              "name": "graph_path",
+              "type": "string",
+              "required": false,
+              "description": "Optional selector; when supplied it must match the text header graph path"
+            },
+            {
+              "name": "subgraph_path",
+              "type": "string",
+              "required": false,
+              "description": "Optional selector; when supplied it must agree with the text header graph"
+            },
+            {
+              "name": "expected_revision",
+              "type": "string",
+              "required": true,
+              "description": "revision returned by graph.export_text for the same graph state; stale revisions are refused before mutation"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Preview only (default: true). With compile=true it performs the real preview compile and restores the asset; with compile=false it returns the preflight diff only"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile the target once after applying the text (default: true); dry_run=true with compile=true reports the real compilation result and then restores the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Persist the target package after verified readback (default: false); requires dry_run=false and compile=true and a clean starting package"
+            }
+          ]
+        },
+        {
           "name": "apply_patch",
           "description": "Preview or apply one typed graph patch as a single verified transaction: reversible mutation, one target compile, authoritative readback and optional explicit persistence. Two mutually exclusive shells share the envelope: the authoring shell (nodes/connections/pin_updates) and the migration shell, which publishes replace_entry (replaces a stale inherited implementation entry while preserving the downstream body), copy_subgraph / move_subgraph (bounded same-asset transfer of a selected node set between two graphs with explicit boundary mappings and both-graph recovery), prune_island (removes only the uniquely owned execution island of one entry, preserving every shared node and every retained-consumer link, with a published partition) and retire_entries (retires a reviewed set of obsolete event entries: an inherited unbound override event; a Widget lifecycle override (Construct/PreConstruct/Destruct/OnInitialized) whose Blueprint parent is a native widget class that owns the lifecycle hook; a component-bound delegate event whose component property, delegate property and generated binding function all resolve with no ambiguous duplicate binding and no in-asset reference; or an unreferenced custom event with no in-asset caller and call_in_editor=false. A component-bound or custom-event plan publishes requires_compile=true because its generated component delegate binding and generated function are cleared only by a successful compile, and an admitted additional node the compiler consumes (a macro instance, a latent call or a delegate node) does the same) and replace_call_output (reconnects the reviewed consumer edges of an in-use orphaned call output to the call's current output of the same canonical type: the preview publishes the exact consumer inventory, the apply requires the caller's exact echo of it, breaks only the reviewed old links, demands a direct schema make for each replacement edge, removes the now-unlinked orphan pin and never reconstructs the call node; it is repair-eligible on a compile-invalid Blueprint) and replace_interface (moves a Blueprint from an old interface to a new one: the graphs of the mapped function-style functions are adopted by a new description of the new interface so every body node keeps its GUID, each stale entry/terminator is replaced through the replace_entry path, and the old description and its unimplemented stubs are removed; one transaction, one compile, journaled recovery; it refuses a missing function_map entry, an incomplete pin_map, an in-asset caller of the old interface and a derived Blueprint override of a mapped function) and retarget_calls (re-points every message, typed call and cast to an old owner's function in one asset at a new owner's function: the preview publishes the per-site pin and link inventory with a validation_hash, the apply requires the caller's exact echo of it and refuses a missing, extra or re-linked site before anything mutates, never uses BREAK_OTHERS, verifies the exact node set and links natively and restores every touched node on failure). Standalone command: it cannot run inside a rollback-enabled batch because an outer batch cannot undo its compile or save boundary. Limits: max_nodes=64, max_edges=256, max_client_id_length=32, max_request_size_bytes=65536, max_scanned_nodes=2048.",
           "params": [
@@ -2602,7 +2776,7 @@
               "name": "pin_updates",
               "type": "array",
               "required": false,
-              "description": "Authoring shell only: existing input pin defaults to rewrite, each with node_guid, pin and a tagged default. Absent or empty for a migration request."
+              "description": "Authoring shell only: existing input pin defaults to rewrite, each with node_guid, pin and a tagged default. Pin updates run after disconnects, so an input disconnected in the same patch can receive a default. Absent or empty for a migration request."
             },
             {
               "name": "migration",
@@ -2710,7 +2884,7 @@
         },
         {
           "name": "get_info",
-          "description": "Get Blueprint info: variables, functions, graphs and interfaces (the interfaces this Blueprint itself implements: {name, path, is_blueprint, implementation_graphs}; interfaces inherited from the parent are not listed)",
+          "description": "Get Blueprint info: variables, functions, graphs and interfaces (the interfaces this Blueprint itself implements: {name, path, is_blueprint, implementation_graphs}; interfaces inherited from the parent are not listed). Widget Blueprints also carry the UMG compiler's tick prediction: tick_frequency (Auto|Never), tick_prediction (WontTick|OnDemand|WillTick) and tick_prediction_reason (empty, or Script|Native|Anim|Latent from the last compile); graph_metrics.has_tick only measures Blueprint Tick events",
           "params": [
             {
               "name": "asset_path",
@@ -11272,7 +11446,7 @@
               "name": "emitter",
               "type": "string",
               "required": true,
-              "description": "Emitter handle name, emitter name or zero-based index"
+              "description": "Emitter id GUID, id name or handle name"
             },
             {
               "name": "usage",
@@ -11368,7 +11542,7 @@
         },
         {
           "name": "add_emitter",
-          "description": "Add an emitter from a template asset to a Niagara system. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context requests one compile.",
+          "description": "Add an emitter from a template asset to a Niagara system. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context asks for a compile, which it may coalesce while another is outstanding.",
           "params": [
             {
               "name": "asset_path",
@@ -11410,7 +11584,7 @@
         },
         {
           "name": "add_module",
-          "description": "Add a module script to one emitter stack usage and apply optional input values. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context requests one compile.",
+          "description": "Add a module script to one emitter stack usage and apply optional input values. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context asks for a compile, which it may coalesce while another is outstanding.",
           "params": [
             {
               "name": "asset_path",
@@ -11476,7 +11650,7 @@
         },
         {
           "name": "set_module_input",
-          "description": "Write one local module input value using the editor's rapid-iteration or override-pin path. Refuses linked, data, object and dynamic inputs. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context requests one compile.",
+          "description": "Write one local module input value using the editor's rapid-iteration or override-pin path. Refuses linked, data, object and dynamic inputs. Mutating; inspect first, pass the current fingerprint; defaults dry_run=false, save=false. The engine context asks for a compile, which it may coalesce while another is outstanding.",
           "params": [
             {
               "name": "asset_path",
@@ -11962,7 +12136,7 @@
         },
         {
           "name": "audition",
-          "description": "Play a MetaSound Source for a bounded window on a real audio component and report whether a generator was created. Answers after the window; never blocks the game thread.",
+          "description": "Play a MetaSound Source for a bounded window on a real audio component and report whether a generator was created. The compile gate uses the document's default page. Answers after the window; never blocks the game thread.",
           "params": [
             {
               "name": "asset_path",
