@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Unreal%20Engine-5.8%2B-blue?style=flat-square&logo=unrealengine" alt="UE 5.8+">
   <img src="https://img.shields.io/badge/Type-Editor%20Only-green?style=flat-square" alt="Editor Only">
-  <img src="https://img.shields.io/badge/Modules-19-lightgrey?style=flat-square" alt="19 Modules">
+  <img src="https://img.shields.io/badge/Modules-20-lightgrey?style=flat-square" alt="20 Modules">
   <img src="https://img.shields.io/badge/Python-3.10%2B-yellow?style=flat-square&logo=python" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT">
 </p>
@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.102 Beta — All 19 modules shipped and tested.
+> **Status:** v0.4.103 Beta — All 20 modules shipped and tested.
 
 ---
 
@@ -162,6 +162,21 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 **Boundary:** Instanced viewmodels, resolvers, execution-mode overrides, pin splitting and removing bindings are not exposed.
 
 **Example tasks:** *"Create a player viewmodel with a Health int and a Name text, attach it to the HUD and bind the health text with a conversion"* · *"Which bindings in this widget are broken after I deleted the title text?"* · *"Make this list view create one entry widget per viewmodel"*
+
+</details>
+
+<details>
+<summary><strong>CustomizableObject — CortexCustomizableObject</strong> &nbsp;·&nbsp; Mutable character/product customization graphs and instances</summary>
+
+<br>
+
+**Instances:** `list_instances` inventories instance assets; `get_instance` returns compile state, states, stored and effective parameter values (with enum options, defaults and asset class), and generated components. `set_parameter` validates and writes one parameter with readback; invalid options return `INVALID_OPTION` and are reported by the next update. `update_instance` validates supplied and stored values, reports every ignored value, applies valid ones and returns a `job_id` for the forced regeneration. `bake` requires literal `save:true` (or `dry_run:true`) and reports the written packages.
+
+**Graphs:** `get_graph` returns a native node page with canonical exposed pin names (`Node.Pin[#k]`), independently paged links, groups, parameters and a whole-graph fingerprint. `add_node`, `link` and `set_node_props` require that fingerprint, support `dry_run` and `save`, verify readback and roll back through transaction undo on a late failure. `compile` returns a `job_id` immediately; `get_job` returns a summary or a `field` page of diagnostics, saved packages, applied/ignored rows or components.
+
+**Boundary:** Parameter writes cover bool, enum, float, color, texture, skeletal mesh and material; transform, projector, instanced-struct and multidimensional writes are not exposed. Graph authoring covers node creation (self-initializing classes), links, safe reflected properties and editable pin names; node removal and static-mesh bake are not exposed. Requires UE 5.8's Mutable plugin.
+
+**Example tasks:** *"List the parameters of this customization instance and set Outfit to Formal"* · *"Why did the update ignore my Outfit value?"* · *"Show the nodes and links in this CustomizableObject graph, then add a child with a hat"* · *"Compile this object and tell me what failed"*
 
 </details>
 
@@ -615,6 +630,7 @@ void FMyDomainModule::StartupModule()
 | **CortexNiagara** | CortexCore · CortexEditor (shared infrastructure) | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `Niagara` · `NiagaraCore` · `NiagaraShader` · `NiagaraEditor` |
 | **CortexMetaSound** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `MetasoundEngine` · `MetasoundFrontend` · `MetasoundEditor` |
 | **CortexMVVM** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `BlueprintGraph` · `Kismet` · `KismetCompiler` · `UMG` · `UMGEditor` · `FieldNotification` · `ModelViewViewModel` · `ModelViewViewModelBlueprint` · `ModelViewViewModelEditor` · `Slate` · `SlateCore` |
+| **CortexCustomizableObject** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `AssetTools` · `DerivedDataCache` · `UnrealEd` · `MutableRuntime` · `MutableTools` · `CustomizableObject` · `CustomizableObjectEditor` |
 | **CortexFrontend** | CortexCore · CortexGen | `Slate` · `SlateCore` · `GraphEditor` · `BlueprintGraph` · `Kismet` · `ImageWrapper` · `EditorScriptingUtilities` · `DesktopPlatform` |
 | **CortexReplay** | CortexCore · CortexEditor | `Slate` · `SlateCore` · `InputCore` · `UnrealEd` · `LevelEditor` · `ToolMenus` · `Json` |
 
@@ -622,7 +638,7 @@ Domain modules depend only on CortexCore (and shared infrastructure: CortexGraph
 
 ### Cook and Packaging Safety
 
-All 19 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
+All 20 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
 
 ### Generic Serialization
 

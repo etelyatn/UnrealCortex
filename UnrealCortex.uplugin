@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 123,
-  "VersionName": "0.4.102",
+  "Version": 124,
+  "VersionName": "0.4.103",
   "FriendlyName": "Unreal Cortex",
   "Description": "Modular MCP plugin for AI-powered Unreal Engine development",
   "Category": "Developer Tools",
@@ -45,6 +45,10 @@
     },
     {
       "Name": "ModelViewViewModel",
+      "Enabled": true
+    },
+    {
+      "Name": "Mutable",
       "Enabled": true
     }
   ],
@@ -141,6 +145,11 @@
     },
     {
       "Name": "CortexMVVM",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "CortexCustomizableObject",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit"
     }

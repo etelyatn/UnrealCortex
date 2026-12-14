@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.102",
+  "plugin_version": "0.4.103",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -12515,6 +12515,426 @@
               "type": "boolean",
               "required": false,
               "description": "Compile first so the messages are current; default false"
+            }
+          ]
+        }
+      ]
+    },
+    "customizable_object": {
+      "name": "Cortex CustomizableObject",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "list_instances",
+          "description": "List CustomizableObjectInstance assets from the Asset Registry, sorted by asset path with a native limit/offset page. Read-only.",
+          "params": [
+            {
+              "name": "path_filter",
+              "type": "string",
+              "required": false,
+              "description": "Mounted content path to search recursively; default /Game"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Page size 1..200; default 200"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "required": false,
+              "description": "Page offset; default 0"
+            }
+          ]
+        },
+        {
+          "name": "get_instance",
+          "description": "Read one CustomizableObjectInstance: owning object, compile state, stored/effective parameters with types, allowed options and values, and generated components. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObjectInstance asset path"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Parameter page size 1..200; default 100"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "required": false,
+              "description": "Parameter page offset; default 0"
+            },
+            {
+              "name": "parameter",
+              "type": "string",
+              "required": false,
+              "description": "Select one parameter by name"
+            },
+            {
+              "name": "option_offset",
+              "type": "number",
+              "required": false,
+              "description": "Enum option page offset; default 0"
+            },
+            {
+              "name": "option_limit",
+              "type": "number",
+              "required": false,
+              "description": "Enum option page size 1..200; default 200"
+            }
+          ]
+        },
+        {
+          "name": "set_parameter",
+          "description": "Validate and write one instance parameter with readback. Invalid options are refused with INVALID_OPTION (and the rejected attempt is reported by the next update_instance). Mutating; save defaults to false.",
+          "params": [
+            {
+              "name": "instance",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObjectInstance asset path"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": true,
+              "description": "Parameter name"
+            },
+            {
+              "name": "value",
+              "type": "any",
+              "required": true,
+              "description": "Parameter value in its JSON representation"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the instance package after the write; default false"
+            }
+          ]
+        },
+        {
+          "name": "update_instance",
+          "description": "Validate/apply optional parameter values (invalid ones are reported in ignored, never applied), validate the stored descriptor, then regenerate the instance asynchronously and return a job_id pollable with get_job.",
+          "params": [
+            {
+              "name": "instance",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObjectInstance asset path"
+            },
+            {
+              "name": "parameters",
+              "type": "object",
+              "required": false,
+              "description": "Map of parameter name -> JSON value to apply before updating"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the instance package after applying valid values; default false"
+            }
+          ]
+        },
+        {
+          "name": "bake",
+          "description": "Bake an instance to real assets asynchronously and return a job_id. save must be literally true unless dry_run is true; packages written are reported by get_job.",
+          "params": [
+            {
+              "name": "instance",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObjectInstance asset path"
+            },
+            {
+              "name": "output_path",
+              "type": "string",
+              "required": true,
+              "description": "Writable long package folder, e.g. /Game/Baked/Character"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Must be literally true to bake; absent/false returns SAVE_REQUIRED. dry_run does not require it"
+            },
+            {
+              "name": "base_name",
+              "type": "string",
+              "required": false,
+              "description": "Asset base name; default the instance asset name"
+            },
+            {
+              "name": "export_all_resources",
+              "type": "boolean",
+              "required": false,
+              "description": "Export all resources rather than only used ones; default false"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without saving or starting a job; default false"
+            }
+          ]
+        },
+        {
+          "name": "get_graph",
+          "description": "Read a CustomizableObject graph: a native limit/offset page of nodes with pins, links, groups, graph parameters and the whole-graph fingerprint. Supports node selection with pin paging and independent link paging. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "include_properties",
+              "type": "boolean",
+              "required": false,
+              "description": "Include top-level editable node properties; default false"
+            },
+            {
+              "name": "include_pins",
+              "type": "boolean",
+              "required": false,
+              "description": "Include node pins; default true"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Node page size 1..200; default 50"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "required": false,
+              "description": "Node page offset; default 0"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": false,
+              "description": "Select one node by its exposed name; ignores node offset/limit"
+            },
+            {
+              "name": "pin_offset",
+              "type": "number",
+              "required": false,
+              "description": "Selected node pin offset; default 0"
+            },
+            {
+              "name": "pin_limit",
+              "type": "number",
+              "required": false,
+              "description": "Per-node pin page size 1..200; default 100"
+            },
+            {
+              "name": "link_offset",
+              "type": "number",
+              "required": false,
+              "description": "Output-node link page offset; default 0"
+            },
+            {
+              "name": "link_limit",
+              "type": "number",
+              "required": false,
+              "description": "Output-node link page size 1..200; default 100"
+            }
+          ]
+        },
+        {
+          "name": "add_node",
+          "description": "Add one self-initializing node by class to a graph, optionally wiring its Object output into an Object Group; guarded by expected_fingerprint. dry_run validates without mutating; save defaults to false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "class",
+              "type": "string",
+              "required": true,
+              "description": "Short class name or /Script/Module.Class of a non-abstract CustomizableObject node"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from get_graph"
+            },
+            {
+              "name": "group",
+              "type": "string",
+              "required": false,
+              "description": "NodeName of an Object Group node to link the new node into"
+            },
+            {
+              "name": "position",
+              "type": "array",
+              "required": false,
+              "description": "Optional [x, y] graph position"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the Customizable Object package; default false"
+            }
+          ]
+        },
+        {
+          "name": "link",
+          "description": "Link one output pin to one input pin using exposed addresses Node.Pin[#k]; refuses silent rewiring unless replace_existing is true. Guarded by expected_fingerprint; dry_run validates, save defaults to false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "from",
+              "type": "string",
+              "required": true,
+              "description": "Output pin address Node.Pin[#k]"
+            },
+            {
+              "name": "to",
+              "type": "string",
+              "required": true,
+              "description": "Input pin address Node.Pin[#k]"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from get_graph"
+            },
+            {
+              "name": "replace_existing",
+              "type": "boolean",
+              "required": false,
+              "description": "Allow breaking existing links reported as LINK_WOULD_REPLACE; default false"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the Customizable Object package; default false"
+            }
+          ]
+        },
+        {
+          "name": "set_node_props",
+          "description": "Edit safe reflected editable properties and/or editable pin names of one node in a guarded transaction. Group renames update same-CO root states or refuse CROSS_ASSET_EDIT. dry_run validates; save defaults to false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": true,
+              "description": "NodeName from get_graph"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from get_graph"
+            },
+            {
+              "name": "props",
+              "type": "object",
+              "required": false,
+              "description": "Map of node property path -> JSON value"
+            },
+            {
+              "name": "pin_names",
+              "type": "object",
+              "required": false,
+              "description": "Map of exposed pin name -> editable name text"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the Customizable Object package; default false"
+            }
+          ]
+        },
+        {
+          "name": "compile",
+          "description": "Enqueue an asynchronous compile of a CustomizableObject (or its owning root) and return a job_id immediately; poll get_job for status and diagnostics. Mutating (compiled data).",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            }
+          ]
+        },
+        {
+          "name": "get_job",
+          "description": "Poll a compile/update/bake job. Without field returns a compact scalar summary plus counts (and a bounded compile diagnostics preview); with field returns a native limit/offset page of diagnostics, saved_packages, applied, ignored or components. Read-only.",
+          "params": [
+            {
+              "name": "job_id",
+              "type": "string",
+              "required": true,
+              "description": "Job handle returned by compile, update_instance or bake"
+            },
+            {
+              "name": "field",
+              "type": "string",
+              "required": false,
+              "description": "diagnostics, saved_packages, applied, ignored or components"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "required": false,
+              "description": "Field page offset; default 0"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Field page size 1..200; default 50"
             }
           ]
         }
