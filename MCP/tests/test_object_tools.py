@@ -7,7 +7,7 @@ import json
 import pytest
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
-from cortex_mcp.capabilities import CORE_DOMAINS, minimal_router_docstrings
+from cortex_mcp.capabilities import CORE_DOMAINS, router_descriptions
 
 
 def _command(name: str) -> dict:
@@ -41,8 +41,9 @@ def test_object_fallback_commands_and_parameters():
 
 
 def test_object_router_docstring_routes_the_long_tail():
-    docstring = minimal_router_docstrings()["object"]
-    assert "object_cmd(command, params)" in docstring
+    docstring = router_descriptions(CORE_DOMAINS)["object"]
+    assert "object_cmd" in docstring
+    assert 'More: core_cmd capabilities {domain:"object"}.' in docstring
     assert "describe" in docstring
     assert "get" in docstring
     assert "set" in docstring

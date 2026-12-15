@@ -1,4 +1,4 @@
-"""Tests for capabilities cache loading and router docstring generation."""
+"""Tests for capabilities cache loading, fixed router descriptions and presets."""
 
 import json
 import logging
@@ -11,21 +11,22 @@ import pytest
 
 from cortex_mcp.capabilities import (
     CORE_DOMAINS,
-    _COMPOSITE_HINTS,
-    build_router_docstrings,
+    TOOL_DOMAINS,
+    anim_notes,
     get_registered_domains,
     load_capabilities_cache,
-    minimal_router_docstrings,
+    resolve_toolset,
+    router_descriptions,
 )
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS as _FALLBACK_STRUCTURED
+from cortex_mcp.tool_guides import TOOL_GUIDES
 from cortex_mcp.tools.routers import make_router
 
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
-# Public descriptions publish the routing envelope plus complete command *names*. Parameter
-# signatures (``dry_run: boolean = optional``) are not part of that contract any more, so this
-# pattern must never appear in a cache or fallback description.
+# Public router descriptions are fixed summaries with a discovery pointer. Parameter
+# signatures (``dry_run: boolean = optional``) must never appear in them.
 _PARAMETER_SIGNATURE = re.compile(
     r"\b[a-z_][a-z0-9_]*: (?:string|boolean|number|integer|array|object|any)\b"
 )
@@ -59,7 +60,7 @@ def test_capabilities_fixture_reports_current_plugin_version():
     fixture = json.loads(
         (FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8")
     )
-    assert fixture["plugin_version"] == "0.4.104"
+    assert fixture["plugin_version"] == "0.4.105"
 
 
 def test_load_capabilities_cache_reads_saved_cortex_file(tmp_path):
@@ -83,47 +84,48 @@ def test_load_capabilities_cache_reads_saved_cortex_file(tmp_path):
             os.environ["CORTEX_PROJECT_DIR"] = old_project_dir
 
 
-def test_build_router_docstring_lists_all_commands():
-    """Generated router docstrings should list every command name for the domain."""
-    capabilities = json.loads((FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8"))
+def test_router_descriptions_are_fixed_and_point_to_capability_discovery():
+    descriptions = router_descriptions(CORE_DOMAINS)
 
-    docstrings = build_router_docstrings(capabilities)
+    for domain in CORE_DOMAINS:
+        assert domain in descriptions
+        assert " = optional" not in descriptions[domain]
+        assert _PARAMETER_SIGNATURE.search(descriptions[domain]) is None
+        if domain == "core":
+            assert (
+                'core_cmd(command="capabilities", params={"domain":"<d>", "format":"text"})'
+                in descriptions["core"]
+            )
+            assert "never proves a command is executable" in descriptions["core"]
+            assert "graph.describe_node before graph.add_node" in descriptions["core"]
+            assert "umg.set_widget_variable" in descriptions["core"]
+        else:
+            assert descriptions[domain].endswith(
+                f'More: core_cmd capabilities {{domain:"{domain}"}}.'
+            )
 
-    assert "core" in docstrings
-    assert "core_cmd(command, params)" in docstrings["core"]
-    assert "save_asset" in docstrings["core"]
-    assert "query_datatable" in docstrings["data"]
-    assert "For large raw DataTable, StringTable, or DataAsset reads" in docstrings["data"]
-    assert "export_schema_json" in docstrings["data"]
-    assert "export_bulk_json" in docstrings["data"]
-    assert "compare_data_json" in docstrings["data"]
-    assert "compact summaries" in docstrings["data"]
+    assert "query_datatable" not in descriptions["data"]
+    assert "save_asset" not in descriptions["core"]
 
 
-def test_build_router_docstring_lists_compare_data_json():
-    """Data router docs should advertise compare_data_json in file-backed workflow hints."""
-    capabilities = json.loads((FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8"))
-    docstrings = build_router_docstrings(capabilities)
-    assert "compare_data_json" in docstrings["data"]
-
-
-def test_build_router_docstring_lists_export_schema_json():
-    """Data router docs should advertise export_schema_json in file-backed workflow hints."""
-    capabilities = json.loads((FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8"))
-    docstrings = build_router_docstrings(capabilities)
-    assert "export_schema_json" in docstrings["data"]
+def test_data_router_guide_keeps_large_read_guidance():
+    guide = TOOL_GUIDES["data_cmd"]
+    assert "For large raw DataTable, StringTable, or DataAsset reads" in guide
+    for command in (
+        "export_datatable_json", "export_string_table_json", "export_data_assets_json",
+        "export_schema_json", "export_bulk_json", "compare_data_json",
+    ):
+        assert command in guide
+    assert "compact summaries" in guide
 
 
 def test_editor_router_hint_warns_about_trusted_python():
     """Editor router docs should warn agents before using run_python."""
-    capabilities = json.loads((FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8"))
+    docstring = router_descriptions(CORE_DOMAINS)["editor"]
 
-    docstrings = build_router_docstrings(capabilities)
-
-    assert "editor" in docstrings
-    assert "high-trust escape hatch" in docstrings["editor"]
-    assert "prefer structured Cortex commands" in docstrings["editor"]
-    assert "mutate assets/files" in docstrings["editor"]
+    assert "high-trust escape hatch" in docstring
+    assert "prefer structured Cortex commands" in docstring
+    assert "mutate assets/files" in docstring
 
 
 def test_editor_capabilities_include_python_and_cvars():
@@ -196,22 +198,20 @@ def test_anim_absent_from_fallback_fixture_until_promoted():
     assert "animation" not in _FALLBACK_STRUCTURED
 
 
-def test_missing_cache_uses_minimal_fallback_and_logs_warning(caplog, tmp_path):
-    """Missing cache should fall back to minimal router docs and log a warning."""
+def test_missing_cache_logs_warning_and_descriptions_remain_fixed(caplog, tmp_path):
+    """Missing cache logs a warning; fixed router descriptions do not depend on it."""
     old_project_dir = os.environ.get("CORTEX_PROJECT_DIR")
     os.environ["CORTEX_PROJECT_DIR"] = str(tmp_path)
     try:
         with caplog.at_level(logging.WARNING):
             loaded = load_capabilities_cache()
-            docstrings = build_router_docstrings(loaded)
+            docstrings = router_descriptions()
 
         assert loaded is None
-        minimal = minimal_router_docstrings()
-        assert docstrings == minimal
         for domain in CORE_DOMAINS:
             assert domain in docstrings
-            for command in _FALLBACK_STRUCTURED[domain]:
-                assert command["name"] in docstrings[domain]
+            if domain != "core":
+                assert f'More: core_cmd capabilities {{domain:"{domain}"}}.' in docstrings[domain]
         assert "capabilities cache" in caplog.text.lower()
     finally:
         if old_project_dir is None:
@@ -260,10 +260,10 @@ def test_get_registered_domains_returns_core_when_malformed():
 
 
 def test_statetree_is_core_domain():
-    """StateTree should be exposed as a core router domain with a compose hint."""
+    """StateTree is a core domain backed by an on-demand statetree_compose guide."""
     assert "statetree" in CORE_DOMAINS
-    assert "statetree" in _COMPOSITE_HINTS
-    assert "statetree_compose" in _COMPOSITE_HINTS["statetree"]
+    assert "statetree_compose" in router_descriptions(CORE_DOMAINS)["statetree"]
+    assert "statetree_compose" in TOOL_GUIDES
 
 
 # --- Minimal router docstrings tests ---
@@ -272,236 +272,51 @@ def test_statetree_is_core_domain():
 DOMAINS_WITH_COMMANDS = list(CORE_DOMAINS)
 
 
-class TestMinimalRouterDocstrings:
-    """Fallback descriptions publish the router envelope plus every valid command name."""
-
+class TestFixedRouterDescriptions:
     @pytest.mark.parametrize("domain", DOMAINS_WITH_COMMANDS)
-    def test_domain_has_command_list(self, domain: str):
-        docstrings = minimal_router_docstrings()
-        assert domain in docstrings, f"Missing docstring for domain '{domain}'"
-        assert f"{domain}_cmd(command, params)" in docstrings[domain], (
-            f"Domain '{domain}' fallback docstring must publish the canonical router envelope"
-        )
-
-    @pytest.mark.parametrize("domain", DOMAINS_WITH_COMMANDS)
-    def test_domain_lists_every_fallback_command_name(self, domain: str):
-        text = minimal_router_docstrings()[domain]
-        names = {command["name"] for command in _FALLBACK_STRUCTURED[domain]}
-        assert names, f"Domain '{domain}' has no fallback command metadata"
-        for name in names:
-            assert name in text, f"Domain '{domain}' fallback omits command '{name}'"
+    def test_domain_points_to_on_demand_capabilities(self, domain: str):
+        text = router_descriptions(CORE_DOMAINS)[domain]
+        if domain == "core":
+            assert 'core_cmd(command="capabilities"' in text
+        else:
+            assert f'More: core_cmd capabilities {{domain:"{domain}"}}.' in text
 
     @pytest.mark.parametrize("domain", DOMAINS_WITH_COMMANDS)
     def test_domain_drops_parameter_signatures(self, domain: str):
-        text = minimal_router_docstrings()[domain]
+        text = router_descriptions(CORE_DOMAINS)[domain]
         assert " = optional" not in text
         assert _PARAMETER_SIGNATURE.search(text) is None
 
-
-class TestBuildRouterDocstringsNoneCache:
-    """A missing/empty capabilities cache uses the minimal fallback descriptions verbatim."""
-
-    def test_none_cache_returns_minimal_with_commands(self):
-        assert build_router_docstrings(None) == minimal_router_docstrings()
-
-    def test_empty_cache_returns_minimal_with_commands(self):
-        assert build_router_docstrings({}) == minimal_router_docstrings()
+    def test_descriptions_do_not_require_a_cache(self):
+        assert router_descriptions(None) == router_descriptions(CORE_DOMAINS)
 
 
 # --- gen-enabled registration path tests ---
 
 
-def test_gen_docstrings_included_when_cache_has_gen():
-    """When capabilities cache includes gen, build_router_docstrings should include gen."""
-    capabilities = {"domains": {"gen": {"commands": [{"name": "start_mesh", "params": []}]}}}
-    docstrings = build_router_docstrings(capabilities)
-    assert "gen" in docstrings
-    assert "gen_cmd" in docstrings["gen"]
+def test_gen_router_description_included_for_registered_domain():
+    descriptions = router_descriptions(CORE_DOMAINS + ("gen",))
+    assert "gen" in descriptions
+    assert 'More: core_cmd capabilities {domain:"gen"}.' in descriptions["gen"]
 
 
-def test_gen_docstrings_excluded_when_cache_missing():
-    """When no capabilities cache, gen should not appear in docstrings."""
-    docstrings = build_router_docstrings(None)
-    assert "gen" not in docstrings
+def test_optional_router_descriptions_excluded_without_registration():
+    descriptions = router_descriptions(None)
+    assert "gen" not in descriptions
+    assert "anim" not in descriptions
 
 
-def test_anim_docstrings_excluded_when_cache_missing():
-    """No capabilities cache should not expose anim_cmd."""
-    docstrings = build_router_docstrings(None)
-    assert "anim" not in docstrings
-
-
-def test_anim_docstrings_included_when_cache_has_anim():
-    """A live capabilities cache with anim should expose anim_cmd and its live command names."""
-    capabilities = {
-        "domains": {
-            "anim": {
-                "commands": [
-                    {
-                        "name": "get_sequence_info",
-                        "params": [
-                            {"name": "asset_path", "type": "string", "required": True},
-                            {"name": "notify_limit", "type": "number", "required": False},
-                        ],
-                    },
-                    {
-                        "name": "add_named_notify",
-                        "params": [
-                            {"name": "asset_path", "type": "string", "required": True},
-                            {"name": "notify_name", "type": "string", "required": True},
-                            {"name": "time", "type": "number", "required": True},
-                            {"name": "expected_fingerprint", "type": "object", "required": True},
-                            {"name": "dry_run", "type": "boolean", "required": False},
-                            {"name": "save", "type": "boolean", "required": False},
-                        ],
-                    },
-                    {
-                        "name": "update_named_notify",
-                        "params": [
-                            {"name": "asset_path", "type": "string", "required": True},
-                            {"name": "selector", "type": "object", "required": True},
-                            {"name": "expected_fingerprint", "type": "object", "required": True},
-                        ],
-                    },
-                    {
-                        "name": "remove_named_notify",
-                        "params": [
-                            {"name": "asset_path", "type": "string", "required": True},
-                            {"name": "selector", "type": "object", "required": True},
-                            {"name": "expected_fingerprint", "type": "object", "required": True},
-                        ],
-                    },
-                ]
-            }
-        }
-    }
-
-    docstrings = build_router_docstrings(capabilities)
-
-    assert "anim" in get_registered_domains(capabilities)
-    assert "anim" in docstrings
-    assert "anim_cmd(command, params)" in docstrings["anim"]
-    assert "get_sequence_info" in docstrings["anim"]
-    assert "add_named_notify" in docstrings["anim"]
-    assert "sequence named-notify authoring" in docstrings["anim"]
-    assert "Only call animation authoring commands that appear in live capabilities" in docstrings["anim"]
+def test_anim_notes_include_live_inspection_and_complete_family_commands():
+    notes = anim_notes(
+        ["get_sequence_info", "add_named_notify", "update_named_notify", "remove_named_notify"]
+    )
+    assert "get_sequence_info" in notes
+    assert "add_named_notify" in notes
+    assert "sequence named-notify authoring" in notes
+    assert "Only call animation authoring commands that appear in live capabilities" in notes
     for authoring_name in ("add_notify", "update_notify", "remove_notify", "set_curve_keys"):
-        assert authoring_name not in docstrings["anim"]
-    assert "save_asset" not in docstrings["anim"]
-
-
-def _fake_anim_capabilities(command_names: list[str]) -> dict:
-    common_asset = [{"name": "asset_path", "type": "string", "required": True}]
-    expected = {"name": "expected_fingerprint", "type": "object", "required": True}
-    optional_mutation = [
-        {"name": "dry_run", "type": "boolean", "required": False},
-        {"name": "save", "type": "boolean", "required": False},
-    ]
-    definitions = {
-        "add_named_notify": common_asset + [
-            {"name": "notify_name", "type": "string", "required": True},
-            {"name": "time", "type": "number", "required": True},
-            expected,
-            *optional_mutation,
-        ],
-        "update_named_notify": common_asset + [
-            {"name": "selector", "type": "object", "required": True},
-            expected,
-            {"name": "new_name", "type": "string", "required": False},
-            {"name": "new_time", "type": "number", "required": False},
-            *optional_mutation,
-        ],
-        "remove_named_notify": common_asset + [
-            {"name": "selector", "type": "object", "required": True}, expected, *optional_mutation
-        ],
-        "add_curve": common_asset + [
-            {"name": "curve_name", "type": "string", "required": True}, expected, *optional_mutation
-        ],
-        "set_curve_keys": common_asset + [
-            {"name": "curve_name", "type": "string", "required": True},
-            {"name": "keys", "type": "array", "required": True},
-            expected,
-            *optional_mutation,
-        ],
-        "remove_curve": common_asset + [
-            {"name": "curve_name", "type": "string", "required": True}, expected, *optional_mutation
-        ],
-        "add_montage_section": common_asset + [
-            {"name": "name", "type": "string", "required": True},
-            {"name": "start_time", "type": "number", "required": True},
-            expected,
-            {"name": "next_section", "type": "string", "required": False},
-            *optional_mutation,
-        ],
-        "update_montage_section": common_asset + [
-            {"name": "selector", "type": "object", "required": True},
-            expected,
-            {"name": "new_name", "type": "string", "required": False},
-            {"name": "new_start_time", "type": "number", "required": False},
-            {"name": "new_next_section", "type": "string", "required": False},
-            *optional_mutation,
-        ],
-        "remove_montage_section": common_asset + [
-            {"name": "selector", "type": "object", "required": True}, expected, *optional_mutation
-        ],
-        "add_socket": common_asset + [
-            {"name": "socket_name", "type": "string", "required": True},
-            {"name": "bone_name", "type": "string", "required": True},
-            expected,
-            {"name": "location", "type": "object", "required": False},
-            {"name": "rotation", "type": "object", "required": False},
-            {"name": "scale", "type": "object", "required": False},
-            *optional_mutation,
-        ],
-        "set_socket_transform": common_asset + [
-            {"name": "selector", "type": "object", "required": True},
-            expected,
-            {"name": "location", "type": "object", "required": False},
-            {"name": "rotation", "type": "object", "required": False},
-            {"name": "scale", "type": "object", "required": False},
-            *optional_mutation,
-        ],
-        "remove_socket": common_asset + [
-            {"name": "selector", "type": "object", "required": True}, expected, *optional_mutation
-        ],
-        "add_notify": common_asset + [
-            {"name": "notify_class_path", "type": "string", "required": True},
-            {"name": "time", "type": "number", "required": True}, expected, *optional_mutation,
-        ],
-        "update_notify": common_asset + [
-            {"name": "selector", "type": "object", "required": True}, expected,
-            {"name": "new_time", "type": "number", "required": True}, *optional_mutation,
-        ],
-        "remove_notify": common_asset + [
-            {"name": "selector", "type": "object", "required": True}, expected, *optional_mutation,
-        ],
-        "add_notify_state": common_asset + [
-            {"name": "notify_state_class_path", "type": "string", "required": True},
-            {"name": "start_time", "type": "number", "required": True},
-            {"name": "duration", "type": "number", "required": True}, expected, *optional_mutation,
-        ],
-        "update_notify_state": common_asset + [
-            {"name": "selector", "type": "object", "required": True}, expected,
-            {"name": "new_start_time", "type": "number", "required": False},
-            {"name": "new_duration", "type": "number", "required": False}, *optional_mutation,
-        ],
-        "remove_notify_state": common_asset + [
-            {"name": "selector", "type": "object", "required": True}, expected, *optional_mutation,
-        ],
-        "get_animbp_info": common_asset,
-        "sample_runtime_pose": [
-            {"name": "actor", "type": "string", "required": False},
-            {"name": "bones", "type": "array", "required": True},
-            {"name": "timeout_seconds", "type": "number", "required": False},
-        ],
-    }
-    return {
-        "domains": {
-            "anim": {
-                "commands": [{"name": name, "params": definitions[name]} for name in command_names]
-            }
-        }
-    }
+        assert authoring_name not in notes
+    assert "save_asset" not in notes
 
 
 def test_anim_docstrings_advertise_only_complete_phase_b2_families():
@@ -512,7 +327,7 @@ def test_anim_docstrings_advertise_only_complete_phase_b2_families():
         "add_montage_section", "update_montage_section", "remove_montage_section",
         "add_socket", "set_socket_transform", "remove_socket",
     ]
-    docstring = build_router_docstrings(_fake_anim_capabilities(command_names))["anim"]
+    docstring = anim_notes(command_names)
 
     for command_name in command_names:
         assert command_name in docstring
@@ -527,7 +342,7 @@ def test_anim_docstrings_advertise_only_complete_phase_c_families():
         "add_notify", "update_notify", "remove_notify",
         "add_notify_state", "update_notify_state", "remove_notify_state",
     ]
-    docstring = build_router_docstrings(_fake_anim_capabilities(commands))["anim"]
+    docstring = anim_notes(commands)
     assert "add_notify" in docstring
     assert "add_notify_state" in docstring
     assert "set_curve_keys" not in docstring
@@ -543,7 +358,7 @@ def test_anim_docstrings_advertise_only_complete_phase_c_families():
 )
 def test_anim_docstrings_do_not_promote_partial_phase_c_family(partial_family):
     """Object-notify and notify-state families are independently capability-gated."""
-    docstring = build_router_docstrings(_fake_anim_capabilities(partial_family))["anim"]
+    docstring = anim_notes(partial_family)
     for command_name in (
         "add_notify", "update_notify", "remove_notify",
         "add_notify_state", "update_notify_state", "remove_notify_state",
@@ -553,31 +368,13 @@ def test_anim_docstrings_do_not_promote_partial_phase_c_family(partial_family):
 
 def test_anim_docstrings_do_not_promote_incomplete_family():
     """A partial live cache must not advertise any incomplete B2 family."""
-    docstring = build_router_docstrings(_fake_anim_capabilities(["add_curve"]))["anim"]
+    docstring = anim_notes(["add_curve"])
     for command_name in ("add_curve", "set_curve_keys", "remove_curve", "add_montage_section", "add_socket"):
         assert command_name not in docstring
 
 
 def test_anim_docstrings_advertise_the_function_rebind_family():
-    capabilities = {
-        "domains": {
-            "anim": {
-                "commands": [
-                    {
-                        "name": "rebind_function",
-                        "params": [
-                            {"name": "asset_path", "type": "string", "required": True},
-                            {"name": "from", "type": "string", "required": True},
-                            {"name": "to", "type": "string", "required": True},
-                            {"name": "expected_fingerprint", "type": "object", "required": True},
-                            {"name": "dry_run", "type": "boolean", "required": False},
-                        ],
-                    }
-                ]
-            }
-        }
-    }
-    docstring = build_router_docstrings(capabilities)["anim"]
+    docstring = anim_notes(["rebind_function"])
     assert "rebind_function" in docstring
     assert "function rebind" in docstring
     assert "dry_run defaults to true" in docstring
@@ -593,11 +390,11 @@ def test_anim_docstrings_advertise_the_function_rebind_family():
 
 def test_anim_docstrings_advertise_runtime_pose_sampling_when_live():
     """sample_runtime_pose is a read-only PIE inspection command: advertised whenever the live editor exposes it."""
-    live = build_router_docstrings(_fake_anim_capabilities(["sample_runtime_pose"]))["anim"]
+    live = anim_notes(["sample_runtime_pose"])
     assert "sample_runtime_pose" in live
     assert "game time" in live
 
-    absent = build_router_docstrings(_fake_anim_capabilities(["get_animbp_info"]))["anim"]
+    absent = anim_notes(["get_animbp_info"])
     assert "sample_runtime_pose" not in absent
 
 
@@ -740,10 +537,9 @@ def test_batch_query_aliases_are_not_independently_required():
 
 
 def test_core_router_hint_requires_live_editor_proof():
-    capabilities = json.loads((FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8"))
-    docstrings = build_router_docstrings(capabilities)
-    assert "never proves a command is executable" in docstrings["core"]
-    assert "graph.describe_node before graph.add_node" in docstrings["core"]
+    docstring = router_descriptions(CORE_DOMAINS)["core"]
+    assert "never proves a command is executable" in docstring
+    assert "graph.describe_node before graph.add_node" in docstring
 
 
 # --- cached description rendering (names-only) ---
@@ -753,29 +549,21 @@ def _full_cache() -> dict:
     return json.loads((FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8"))
 
 
-def test_cached_router_descriptions_list_every_command_name():
-    """Cache-backed descriptions must still advertise every registered command name."""
+def test_router_descriptions_ignore_capabilities_command_lists():
+    """Fixed descriptions are independent of the capabilities command list."""
     capabilities = _full_cache()
-    docstrings = build_router_docstrings(capabilities)
-    for domain, domain_info in capabilities["domains"].items():
-        for command in domain_info.get("commands", []):
-            assert command["name"] in docstrings[domain], (domain, command["name"])
+    data_names = [command["name"] for command in capabilities["domains"]["data"]["commands"]]
+    description = router_descriptions(CORE_DOMAINS)["data"]
+    assert not any(name in description for name in data_names)
+    assert " = optional" not in description
+    assert _PARAMETER_SIGNATURE.search(description) is None
 
-
-def test_cached_router_descriptions_drop_parameter_signatures():
-    """Cache-backed descriptions carry names only; the signature metadata stays in the cache."""
-    capabilities = _full_cache()
-    docstrings = build_router_docstrings(capabilities)
-    for domain, text in docstrings.items():
-        assert " = optional" not in text, domain
-        assert _PARAMETER_SIGNATURE.search(text) is None, domain
-    # The cache itself keeps the parameter metadata the short description omits.
     core_save_asset = next(
         command
         for command in capabilities["domains"]["core"]["commands"]
         if command["name"] == "save_asset"
     )
-    assert core_save_asset["params"], "signature metadata must not be stripped from the cache"
+    assert core_save_asset["params"], "signature metadata must remain in the cache"
 
 
 # --- agent-facing capability inventory (names-only projection) ---
@@ -862,26 +650,35 @@ REMOVED_REFLECT_WRAPPERS = frozenset({
     "query_usages",
 })
 
-# ui: core/data/blueprint/graph/umg/editor routers; blueprint_compose, widget_compose;
-# profile_operation_schema, schema_generate, editor_restart, editor_start.
+# ui domains: core, umg, mvvm, blueprint, graph, data, editor.
 UI_TOOLSET = frozenset({
-    "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "umg_cmd", "editor_cmd",
-    "blueprint_compose", "widget_compose",
-    "profile_operation_schema", "schema_generate", "editor_restart", "editor_start",
+    "core_cmd", "umg_cmd", "mvvm_cmd", "blueprint_cmd", "graph_cmd", "data_cmd", "editor_cmd",
+    "widget_compose", "blueprint_compose", "profile_operation_schema", "schema_generate",
+    "apply_import_ops_json", "editor_restart", "editor_start",
 })
 
-# blueprint: core/data/blueprint/graph/editor/reflect routers; blueprint_compose; all 11
-# Reflect standalone tools; profile_operation_schema, schema_generate, editor_restart, editor_start.
+# blueprint domains: core, blueprint, graph, reflect, object, editor.
 BLUEPRINT_TOOLSET = frozenset({
-    "core_cmd", "object_cmd", "data_cmd", "blueprint_cmd", "graph_cmd", "editor_cmd", "reflect_cmd",
-    "blueprint_compose",
-    "profile_operation_schema", "schema_generate", "editor_restart", "editor_start",
+    "core_cmd", "blueprint_cmd", "graph_cmd", "reflect_cmd", "object_cmd", "editor_cmd",
+    "blueprint_compose", "editor_restart", "editor_start",
 }) | REFLECT_STANDALONE_TOOL_NAMES
 
-# data: core/data/editor routers; apply_import_ops_json, schema_generate, editor_restart, editor_start.
+# data domains: core, data, object, editor.
 DATA_TOOLSET = frozenset({
-    "core_cmd", "object_cmd", "data_cmd", "editor_cmd",
-    "apply_import_ops_json", "schema_generate", "editor_restart", "editor_start",
+    "core_cmd", "data_cmd", "object_cmd", "editor_cmd",
+    "schema_generate", "apply_import_ops_json", "editor_restart", "editor_start",
+})
+
+# fx domains: core, material, niagara, metasound, editor.
+FX_TOOLSET = frozenset({
+    "core_cmd", "material_cmd", "niagara_cmd", "metasound_cmd", "editor_cmd",
+    "material_compose", "material_instance_compose", "editor_restart", "editor_start",
+})
+
+# level domains: core, level, object, editor.
+LEVEL_TOOLSET = frozenset({
+    "core_cmd", "level_cmd", "object_cmd", "editor_cmd", "level_compose",
+    "editor_restart", "editor_start",
 })
 
 # ``all`` (the default) is the full registered surface for a project without optional domains.
@@ -911,40 +708,37 @@ def test_resolve_toolset_returns_the_exact_design_presets():
     assert _resolve_toolset("ui", CORE_DOMAINS) == UI_TOOLSET
     assert _resolve_toolset("blueprint", CORE_DOMAINS) == BLUEPRINT_TOOLSET
     assert _resolve_toolset("data", CORE_DOMAINS) == DATA_TOOLSET
+    assert _resolve_toolset("fx", CORE_DOMAINS) == FX_TOOLSET
+    assert _resolve_toolset("level", CORE_DOMAINS) == LEVEL_TOOLSET
 
 
 def test_resolve_toolset_refuses_an_unknown_name():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"all, blueprint, data, fx, level, ui"):
         _resolve_toolset("bogus", CORE_DOMAINS)
 
 
-class TestCompositeHints:
-    """Validate that _COMPOSITE_HINTS reference real composite tools."""
+class TestDescriptionToolReferences:
+    """Validate that summaries and guides only reference real public tool names."""
 
-    def test_hints_reference_existing_domains(self):
-        """Every domain in _COMPOSITE_HINTS must be a known domain."""
-        all_domains = set(CORE_DOMAINS) | {"gen", "anim"}
-        for domain in _COMPOSITE_HINTS:
-            assert domain in all_domains, (
-                f"_COMPOSITE_HINTS references unknown domain '{domain}'"
-            )
+    def _known_tools(self) -> set[str]:
+        return (
+            {f"{domain}_cmd" for domain in CORE_DOMAINS + ("gen", "anim", "replay")}
+            | set(TOOL_DOMAINS)
+        )
 
-    def test_hints_reference_compose_tools(self):
-        """Hints mentioning _compose tools should reference real MCP tool names."""
-        known_compose_tools = {
-            "material_compose",
-            "material_instance_compose",
-            "blueprint_compose",
-            "widget_compose",
-            "level_compose",
-            "statetree_compose",
-            "gen_compose",
-            "scenario_compose",
-        }
-        for domain, hint in _COMPOSITE_HINTS.items():
-            matches = re.findall(r"(\w+_compose)", hint)
-            for tool_name in matches:
-                assert tool_name in known_compose_tools, (
-                    f"_COMPOSITE_HINTS['{domain}'] references '{tool_name}' "
-                    f"which is not a known compose tool"
+    def test_summaries_reference_existing_tools(self):
+        known = self._known_tools()
+        all_domains = CORE_DOMAINS + ("gen", "anim", "replay")
+        for domain, description in router_descriptions(all_domains).items():
+            for tool_name in re.findall(r"(\w+_(?:cmd|compose))", description):
+                assert tool_name in known, (
+                    f"router summary '{domain}' references unknown tool '{tool_name}'"
+                )
+
+    def test_guides_reference_existing_tools(self):
+        known = self._known_tools()
+        for guide_name, guide in TOOL_GUIDES.items():
+            for tool_name in re.findall(r"(\w+_(?:cmd|compose))", guide):
+                assert tool_name in known, (
+                    f"TOOL_GUIDES['{guide_name}'] references unknown tool '{tool_name}'"
                 )

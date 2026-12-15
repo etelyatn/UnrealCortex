@@ -6,9 +6,12 @@ from typing import Optional
 
 from tools.umg.composites import register_umg_composite_tools
 
-_WIDGET_DISAMBIG = (
-    "COMPOSITE tool — use for creating a complete Widget Blueprint screen. "
-    "For individual UMG commands use umg_cmd.\n\n"
+_WIDGET_COMPOSE_DESCRIPTION = (
+    "COMPOSITE tool — create a complete Widget Blueprint screen with nested widgets, styling and "
+    "optional animations in one batch; a partial asset is cleaned up on failure. widgets support "
+    "class/name/children plus text, color, font, brush, padding, anchor, alignment, size, "
+    "visibility and generic properties; dry_run returns planned operations without editing. "
+    'Specs: core_cmd capabilities {domain:"umg"}.'
 )
 
 
@@ -28,7 +31,7 @@ def register_widget_compose_tools(mcp, connection) -> None:
     register_umg_composite_tools(_CaptureMCP(), connection)
 
     # Build description BEFORE decoration — FastMCP reads description= at decoration time
-    _widget_doc = _WIDGET_DISAMBIG + (captured.get("create_widget_screen").__doc__ or "")
+    _widget_doc = _WIDGET_COMPOSE_DESCRIPTION
 
     @mcp.tool(name="widget_compose", description=_widget_doc)
     def widget_compose(

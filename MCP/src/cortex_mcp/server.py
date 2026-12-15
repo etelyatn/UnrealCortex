@@ -6,10 +6,10 @@ import sys
 import json
 from mcp.server.fastmcp import FastMCP
 from .capabilities import (
-    build_router_docstrings,
     get_registered_domains,
     load_capabilities_cache,
     resolve_toolset,
+    router_descriptions,
 )
 from .project import resolve_project_dir as _resolve_project_dir
 from .response import format_response
@@ -82,7 +82,7 @@ def _register_explicit_tools(mcp_server, connection) -> None:
         allowed_tools=_resolve_toolset(registered),
         metrics=_resolve_response_metrics(),
     )
-    docstrings = build_router_docstrings(capabilities)
+    docstrings = router_descriptions(registered)
     register_router_tools(registrar, connection, docstrings, registered)
     register_blueprint_compose_tools(registrar, connection)
     register_material_compose_tools(registrar, connection)

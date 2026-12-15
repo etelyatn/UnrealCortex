@@ -8,66 +8,15 @@ from typing import Optional
 from cortex_mcp.graph_patch_boundary import dispatch_graph_apply_patch
 from tools.blueprint.composites import register_blueprint_composite_tools
 
-_BP_DISAMBIG = (
-    "COMPOSITE tool — use for creating or updating a Blueprint with variables, "
-    "functions, and graph logic. For individual Blueprint commands use blueprint_cmd.\n"
-)
-
-_CREATE_DOC = (
-    "\nmode='create' (default) creates a new Blueprint in one stop-on-error batch: variables,\n"
-    "functions, graph nodes, pin values and connections. A partial asset is deleted when a step\n"
-    "fails; this is recovery, not an atomic transaction. Fields: name, path, type (Actor,\n"
-    "Component, Interface, FunctionLibrary — Widget Blueprints use widget_compose), parent_class\n"
-    "(optional C++ class path, e.g. \"/Script/Engine.Character\"), graph_name (default\n"
-    "\"EventGraph\"), variables ([{name, type, default_value?, is_exposed?, category?}]),\n"
-    "functions ([{name}]), nodes, connections.\n"
-    "\n"
-    "nodes: [{name, class, params?, pin_values?, pin_text_values?}]. Common classes: Event,\n"
-    "CustomEvent, CallFunction, Branch, Sequence, VariableGet, VariableSet, SpawnActor, CastTo,\n"
-    "Timeline (params.timeline_name), MacroInstance (params.macro_path), AddDelegate/BindEvent\n"
-    "(params.delegate_name + optional params.delegate_class; RemoveDelegate/UnbindEvent and\n"
-    "ClearDelegate/UnbindAllEvents take the same params), CreateDelegate/CreateEvent\n"
-    "(params.function_name — bare name, not Class.Function). ForEach loops are CallFunction with\n"
-    "function_name \"KismetArrayLibrary.Array_ForEach\". pin_text_values is a map keyed by pin\n"
-    "name: {\"InText\": {\"type\": \"FText\", \"source_kind\": \"string_table\", \"value\": \"Pay\",\n"
-    "\"string_table\": {\"table_id\": \"/Game/UI/ST_UI.ST_UI\", \"key\": \"Mail.Button.Pay\"}}}.\n"
-    "\n"
-    "connections: [{from: \"NodeName.PinName\", to: \"NodeName.PinName\"}] (e.g. \"BeginPlay.then\" ->\n"
-    "\"PrintString.execute\"). Common pin names: Event outputs \"then\"; CallFunction inputs\n"
-    "\"execute\", outputs \"then\"; Branch \"Condition\"/\"True\"/\"False\"; Sequence \"then 0\",\n"
-    "\"then 1\", ...; VariableGet output is the variable name; VariableSet inputs \"execute\" +\n"
-    "variable name, outputs \"then\"; AddDelegate/RemoveDelegate inputs \"self\" (Target) and\n"
-    "\"Delegate\" (Event); CreateDelegate inputs \"self\" (Object), outputs \"OutputDelegate\".\n"
-    "Self-context delegates (no delegate_class) require a pre-compiled Blueprint.\n"
-    "\n"
-    "Example:\n"
-    "  blueprint_compose(name=\"BP_HealthActor\", path=\"/Game/Blueprints/\",\n"
-    "    variables=[{\"name\": \"Health\", \"type\": \"float\", \"default_value\": \"100.0\", \"is_exposed\": True}],\n"
-    "    nodes=[{\"name\": \"BeginPlay\", \"class\": \"Event\", \"params\": {\"function_name\": \"Actor.ReceiveBeginPlay\"}},\n"
-    "           {\"name\": \"PrintHealth\", \"class\": \"CallFunction\", \"params\": {\"function_name\": \"KismetSystemLibrary.PrintString\"},\n"
-    "            \"pin_values\": {\"InString\": \"Actor spawned!\"}}],\n"
-    "    connections=[{\"from\": \"BeginPlay.then\", \"to\": \"PrintHealth.execute\"}])\n"
-)
-
-_SAFE_UPDATE_DOC = (
-    "\nSafe update mode:\n"
-    "  blueprint_compose(mode='update', asset_path='/Game/BP_X.BP_X', patch={...})\n"
-    "Updates other than `prune_island` and `retire_entries` use the normal reviewed patch flow. "
-    "`prune_island` and `retire_entries` are complete-approval migrations: their previews must be "
-    "complete and fit the response budget, and their applies require the validation hash from a "
-    "reviewed preview containing the exact approved GUID set, then use a bounded preflight followed "
-    "by one one-shot apply; an initial partition preview hash is not sufficient. If the apply result "
-    "is ambiguous, perform readback reconciliation and re-preview before any retry.\n"
-    "The MCP boundary refuses `limit`, `cursor`, `offset`, and `page` on every `graph.apply_patch` "
-    "before dispatch.\n"
-    "The facade adds `asset_path` and sends `patch` unchanged, so native validation remains authoritative for\n"
-    "remaining patch-envelope fields:\n"
-    "  {'patch_id': <uuid>, 'target': {'graph_ref'|'implementation': ...},\n"
-    "   'expected_fingerprint': <graph.get_authoring_context fingerprint>, 'nodes': [],\n"
-    "   'connections': [], 'pin_updates': [], 'dry_run': true, 'compile': true, 'save': false,\n"
-    "   'allow_noop': false, 'expected_validation_hash': <from a matching preview>}\n"
-    "Legacy update fields (nodes, connections, variables, functions, expected_fingerprint, ...) are\n"
-    "refused in update mode; the legacy batch update route was removed and is never a fallback.\n"
+_BLUEPRINT_COMPOSE_DESCRIPTION = (
+    "COMPOSITE tool — create a Blueprint in one stop-on-error batch or update via reviewed patch. "
+    "mode='create' takes name, path, type, parent_class, variables, functions, nodes and "
+    "connections; partial assets deleted on failure (recovery, not atomic). mode='update' requires "
+    "asset_path and patch={target, expected_fingerprint, nodes, connections, dry_run, compile, "
+    "save, allow_noop, expected_validation_hash}. Preview with dry_run=true, then apply with "
+    "matching expected_validation_hash. prune_island and retire_entries need a complete reviewed "
+    "preview hash one-shot apply; after an unclear apply, read back and re-preview first. Legacy "
+    'fields are refused; the removed batch route is never a fallback. Specs: core_cmd capabilities {domain:"blueprint"}.'
 )
 
 # Declared defaults of the legacy create-mode fields. A caller that supplies one of these values
@@ -185,7 +134,7 @@ def register_blueprint_compose_tools(mcp, connection) -> None:
     register_blueprint_composite_tools(_CaptureMCP(), connection)
 
     # Build description BEFORE decoration — FastMCP reads description= at decoration time
-    _bp_doc = _BP_DISAMBIG + _CREATE_DOC + _SAFE_UPDATE_DOC
+    _bp_doc = _BLUEPRINT_COMPOSE_DESCRIPTION
 
     @mcp.tool(name="blueprint_compose", description=_bp_doc)
     def blueprint_compose(

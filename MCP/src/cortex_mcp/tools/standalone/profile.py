@@ -10,10 +10,9 @@ def register_profile_standalone_tools(mcp, connection) -> None:
         name="profile_operation_schema",
         description=(
             "Return the operation contract for one profile/domain/command: live-schema availability, "
-            "the selected profile policy, the canonical execution shape and the remaining correction "
-            "budget. A failed live lookup retains the complete Unreal error triplet under "
-            "`unreal_error`. Requires a running editor for a live schema. `profile` must be "
-            "`UMGAuthoring`, the only profile.\n"
+            "profile policy, canonical execution shape and remaining correction budget. A failed "
+            "live lookup keeps the full Unreal error triplet under `unreal_error`; live schemas "
+            "require a running editor. The only profile is `UMGAuthoring`."
         ),
     )
     def profile_operation_schema(profile: str, domain: str, command: str) -> str:

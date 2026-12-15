@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
-from cortex_mcp.capabilities import CORE_DOMAINS, build_router_docstrings, get_registered_domains
+from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
+from cortex_mcp.tool_guides import TOOL_GUIDES
 
 
 METASOUND_COMMANDS = {
@@ -57,9 +58,13 @@ def test_metasound_mutators_require_a_fingerprint() -> None:
         assert params["save"]["required"] is False
 
 
-def test_metasound_router_docstring_lists_every_command() -> None:
-    docstring = build_router_docstrings(None)["metasound"]
-    assert "metasound_cmd" in docstring
-    for command in METASOUND_COMMANDS:
-        assert command in docstring
-    assert "expected_fingerprint" in docstring
+def test_metasound_router_summary_and_guide_cover_core_contract() -> None:
+    summary = router_descriptions(CORE_DOMAINS)["metasound"]
+    assert 'More: core_cmd capabilities {domain:"metasound"}.' in summary
+    assert "fingerprint-guarded" in summary
+    assert "save defaults to false" in summary
+
+    guide = TOOL_GUIDES["metasound_cmd"]
+    assert "expected_fingerprint" in guide
+    for term in ("get_graph", "add_node", "compile", "audition", "Namespace.Name"):
+        assert term in guide

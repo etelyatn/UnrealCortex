@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
-from cortex_mcp.capabilities import CORE_DOMAINS, build_router_docstrings, get_registered_domains
+from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
+from cortex_mcp.tool_guides import TOOL_GUIDES
 
 
 MVVM_COMMANDS = {
@@ -50,9 +51,15 @@ def test_mutators_compile_by_default_and_save_is_opt_in() -> None:
         assert params["save"]["required"] is False
 
 
-def test_mvvm_router_docstring_lists_every_command() -> None:
-    docstring = build_router_docstrings(None)["mvvm"]
-    assert "mvvm_cmd" in docstring
-    for command in MVVM_COMMANDS:
-        assert command in docstring
-    assert "CONVERSION_REQUIRED" in docstring
+def test_mvvm_router_summary_and_guide_cover_core_contract() -> None:
+    summary = router_descriptions(CORE_DOMAINS)["mvvm"]
+    assert 'More: core_cmd capabilities {domain:"mvvm"}.' in summary
+    assert "CONVERSION_REQUIRED" in summary
+
+    guide = TOOL_GUIDES["mvvm_cmd"]
+    for command in (
+        "create_viewmodel", "add_property", "attach", "bind_property",
+        "bind_event", "add_condition", "list_bindings", "repair",
+    ):
+        assert command in guide
+    assert "ClassName:FunctionName" in guide

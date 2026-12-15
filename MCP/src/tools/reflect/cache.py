@@ -38,14 +38,7 @@ def register_reflect_cache_tools(mcp, connection: UEConnection):
 
     @mcp.tool()
     def scan_project(root: str = "AActor", project_only: bool = True) -> str:
-        """Full project scan — builds the cache of class hierarchy and details.
-
-        Call this once at session start to populate the cache. `root='UObject'` scans everything
-        (the default `AActor` scans the actor hierarchy) and `project_only=false` includes engine
-        classes. Subsequent queries are served from the cache.
-
-        Returns the scan summary with class count and timing.
-        """
+        """Full project scan builds the class hierarchy cache (default AActor; UObject scans all); project_only=false includes engine classes; returns class count and timing."""
         try:
             start = time.time()
             response = connection.send_command_cached(
@@ -111,14 +104,7 @@ def register_reflect_cache_tools(mcp, connection: UEConnection):
 
     @mcp.tool()
     def reflect_cache_status() -> str:
-        """Use at session start to check if the project knowledge graph is cached and fresh.
-
-        Returns cache age, entry count, and whether it needs refreshing.
-        Fast call with no side effects.
-
-        Returns:
-            Cache metadata: cached (bool), age_seconds, class_count, stale flag.
-        """
+        """Return cache metadata (cached, age_seconds, class_count, stale) without side effects."""
         cache_dir = _get_cache_dir()
         cache_file = cache_dir / "reflect-cache.json"
         if cache_file.exists():
@@ -170,14 +156,7 @@ def register_reflect_cache_tools(mcp, connection: UEConnection):
 
     @mcp.tool()
     def rebuild_graph_cache() -> str:
-        """Force full refresh of the project knowledge graph cache.
-
-        Clears all cached data and re-scans the project.
-        Use after major changes like adding new C++ classes or bulk Blueprint operations.
-
-        Returns:
-            Rebuild summary with timing.
-        """
+        """Clear cached class data and rescan the project; returns the rebuild summary and timing."""
         # Clear in-memory TCP cache for reflect commands
         connection.invalidate_cache("reflect.")
 

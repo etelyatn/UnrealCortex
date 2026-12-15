@@ -1,0 +1,34 @@
+{
+  "plugin_version": "0.4.103",
+  "domains": {
+    "anim": {
+      "commands": [
+        {"name": "list_assets", "params": []},
+        {"name": "get_sequence_info", "params": [{"name": "asset_path", "required": true}]},
+        {"name": "get_montage_info", "params": [{"name": "asset_path", "required": true}]},
+        {"name": "get_skeleton_info", "params": [{"name": "asset_path", "required": true}]},
+        {"name": "get_animbp_info", "params": [{"name": "asset_path", "required": true}]},
+        {"name": "sample_runtime_pose", "params": [{"name": "bones", "required": true}]},
+        {"name": "rebind_function", "params": [{"name": "asset_path", "required": true}, {"name": "from", "required": true}, {"name": "to", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "add_named_notify", "params": [{"name": "asset_path", "required": true}, {"name": "notify_name", "required": true}, {"name": "time", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "update_named_notify", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "remove_named_notify", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "update_notify_state", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "remove_notify_state", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "add_notify_state", "params": [{"name": "asset_path", "required": true}, {"name": "notify_state_class_path", "required": true}, {"name": "start_time", "required": true}, {"name": "duration", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "add_notify", "params": [{"name": "asset_path", "required": true}, {"name": "notify_class_path", "required": true}, {"name": "time", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "update_notify", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}, {"name": "new_time", "required": true}]},
+        {"name": "remove_notify", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "add_curve", "params": [{"name": "asset_path", "required": true}, {"name": "curve_name", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "set_curve_keys", "params": [{"name": "asset_path", "required": true}, {"name": "curve_name", "required": true}, {"name": "keys", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "remove_curve", "params": [{"name": "asset_path", "required": true}, {"name": "curve_name", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "add_montage_section", "params": [{"name": "asset_path", "required": true}, {"name": "name", "required": true}, {"name": "start_time", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "update_montage_section", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "remove_montage_section", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "add_socket", "params": [{"name": "asset_path", "required": true}, {"name": "socket_name", "required": true}, {"name": "bone_name", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "set_socket_transform", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}]},
+        {"name": "remove_socket", "params": [{"name": "asset_path", "required": true}, {"name": "selector", "required": true}, {"name": "expected_fingerprint", "required": true}]}
+      ]
+    }
+  }
+}

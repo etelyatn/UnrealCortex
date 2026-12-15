@@ -56,14 +56,7 @@ def register_reflect_context_tools(mcp, connection: UEConnection):
         class_name: str,
         detail: str = "properties",
     ) -> str:
-        """Use when you need the full picture of a class: its parent, its own details, and its children.
-
-        Saves 3 separate calls: returns the parent summary, self at the requested `detail` level
-        ('summary', 'properties', or 'full'), and children summaries in a single response. Parent
-        and children always use the 'summary' level. Any other `detail` value is refused without
-        contacting the editor. `children_complete` reports whether the bounded child page is a
-        complete inventory.
-        """
+        """Return a class's parent, self at detail summary/properties/full, and children in one call; invalid detail is refused without contacting the editor; children_complete reports whether the bounded child page is complete."""
         if detail not in _VALID_DETAILS:
             return json.dumps(canonical_failure(
                 "INVALID_FIELD",

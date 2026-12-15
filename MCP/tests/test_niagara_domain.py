@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
-from cortex_mcp.capabilities import CORE_DOMAINS, build_router_docstrings, get_registered_domains
+from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
+from cortex_mcp.tool_guides import TOOL_GUIDES
 
 
 NIAGARA_COMMANDS = {
@@ -48,9 +49,13 @@ def test_niagara_fallback_parameter_signatures() -> None:
     assert "index" not in add_module
 
 
-def test_niagara_router_docstring_lists_every_command() -> None:
-    docstring = build_router_docstrings(None)["niagara"]
-    assert "niagara_cmd" in docstring
-    for command in NIAGARA_COMMANDS:
-        assert command in docstring
-    assert "expected_fingerprint" in docstring
+def test_niagara_router_summary_and_guide_cover_core_contract() -> None:
+    summary = router_descriptions(CORE_DOMAINS)["niagara"]
+    assert 'More: core_cmd capabilities {domain:"niagara"}.' in summary
+    assert "fingerprint-guarded" in summary
+    assert "save defaults to false" in summary
+
+    guide = TOOL_GUIDES["niagara_cmd"]
+    assert "expected_fingerprint" in guide
+    for term in ("get_system", "get_emitter", "compile", "get_compile_state"):
+        assert term in guide

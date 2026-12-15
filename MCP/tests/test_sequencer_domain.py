@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
-from cortex_mcp.capabilities import CORE_DOMAINS, build_router_docstrings, get_registered_domains
+from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
+from cortex_mcp.tool_guides import TOOL_GUIDES
 
 
 SEQUENCER_COMMANDS = {
@@ -29,10 +30,13 @@ def test_sequencer_fallback_exposes_all_nine_commands() -> None:
     assert commands == SEQUENCER_COMMANDS
 
 
-def test_sequencer_router_docstring_lists_every_command() -> None:
-    docstring = build_router_docstrings(None)["sequencer"]
-    assert "sequencer_cmd" in docstring
-    for command in SEQUENCER_COMMANDS:
-        assert command in docstring
-    assert "time_unit" in docstring
-    assert "expected_fingerprint" in docstring
+def test_sequencer_router_summary_and_guide_cover_core_contract() -> None:
+    summary = router_descriptions(CORE_DOMAINS)["sequencer"]
+    assert 'More: core_cmd capabilities {domain:"sequencer"}.' in summary
+    assert "time_unit" in summary
+    assert "fingerprint-guarded" in summary
+
+    guide = TOOL_GUIDES["sequencer_cmd"]
+    assert "expected_fingerprint" in guide
+    assert "time_unit" in guide
+    assert "validate" in guide

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from tools.level.composites import register_level_composite_tools
 
-_LEVEL_DISAMBIG = (
-    "COMPOSITE tool — use for batch actor operations. "
-    "For individual level commands use level_cmd.\n\n"
+_LEVEL_COMPOSE_DESCRIPTION = (
+    "COMPOSITE tool — run spawn, modify, delete, duplicate, attach and detach actor operations in "
+    "one round-trip. operations use op and per-op fields; $ops[id].name references earlier "
+    "spawns/duplicates; component keys are <component>.<property>; stop_on_error defaults false; "
+    "save=true calls save_level by default; dry_run previews without modifying. "
+    'Specs: core_cmd capabilities {domain:"level"}.'
 )
 
 
@@ -26,7 +29,7 @@ def register_level_compose_tools(mcp, connection) -> None:
     register_level_composite_tools(_CaptureMCP(), connection)
 
     # Build description BEFORE decoration — FastMCP reads description= at decoration time
-    _level_doc = _LEVEL_DISAMBIG + (captured.get("level_batch").__doc__ or "")
+    _level_doc = _LEVEL_COMPOSE_DESCRIPTION
 
     @mcp.tool(name="level_compose", description=_level_doc)
     def level_compose(

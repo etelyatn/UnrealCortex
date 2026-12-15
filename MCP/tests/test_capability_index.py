@@ -19,10 +19,12 @@ from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capability_index import (
     available_domains,
     build_payload,
+    fallback_document,
     load_capability_document,
     project_commands,
 )
 from cortex_mcp.response import MAX_RESPONSE_CHARS, compact_json
+from cortex_mcp.tool_guides import TOOL_GUIDES
 from cortex_mcp.tools.routers import capability_index_text, make_router
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -134,9 +136,102 @@ def test_text_names_the_live_source_and_every_command():
 def test_text_lists_required_params_after_the_command_name():
     text = build_payload(DOCUMENT, format="text")["text"]
 
-    assert "  create name path type parent_class" in text
-    assert "  open_asset asset_path" in text
-    assert "  list_dirty_packages\n" in text
+    assert "\ncreate name path type parent_class\n" in text
+    assert "\nopen_asset asset_path\n" in text
+    assert "\nlist_dirty_packages\n" in text
+    assert "  create name path type parent_class" not in text
+
+
+def test_full_index_has_no_notes_and_points_to_domain_notes():
+    payload = build_payload(DOCUMENT, format="text")
+    assert "notes" not in payload
+    text = payload["text"]
+    assert '# workflow notes and composite specs: core.capabilities {domain: "<domain>"}' in text
+    assert "# notes" not in text
+    assert "notes" not in build_payload(DOCUMENT)
+
+
+def test_domain_json_notes_serve_static_tool_guides():
+    blueprint = build_payload(DOCUMENT, domain="blueprint")
+    assert blueprint["notes"]["blueprint_compose"] == TOOL_GUIDES["blueprint_compose"]
+
+    data = build_payload(DOCUMENT, domain="data")
+    assert data["notes"]["data_cmd"] == TOOL_GUIDES["data_cmd"]
+
+    reflect = build_payload(DOCUMENT, domain="reflect")
+    assert reflect["notes"]["impact_analysis"] == TOOL_GUIDES["impact_analysis"]
+
+    editor = build_payload(DOCUMENT, domain="editor")
+    assert editor["notes"]["editor_restart"] == TOOL_GUIDES["editor_restart"]
+    assert editor["notes"]["editor_start"] == TOOL_GUIDES["editor_start"]
+
+
+def test_domain_notes_are_available_from_the_generated_fallback():
+    payload = build_payload(
+        fallback_document(),
+        domain="blueprint",
+        source="fallback",
+        editor_available=False,
+    )
+    assert payload["notes"]["blueprint_compose"] == TOOL_GUIDES["blueprint_compose"]
+
+
+def test_domain_text_embeds_notes_without_a_duplicate_json_key():
+    payload = build_payload(DOCUMENT, domain="blueprint", format="text")
+    assert "notes" not in payload
+    text = payload["text"]
+    assert "# notes" in text
+    assert "## blueprint_compose" in text
+    assert TOOL_GUIDES["blueprint_compose"] in text
+
+
+def _document_with_anim() -> dict:
+    anim = json.loads(
+        (FIXTURES_DIR / "capabilities_anim_live.json").read_text(encoding="utf-8")
+    )
+    return {
+        "plugin_version": DOCUMENT.get("plugin_version"),
+        "domains": {**DOCUMENT["domains"], "anim": anim["domains"]["anim"]},
+    }
+
+
+def test_combined_fixture_and_anim_text_index_stays_within_budget():
+    document = _document_with_anim()
+    payload = build_payload(document, format="text")
+    text = payload["text"]
+
+    assert payload["command_count"] == 436
+    assert len(text) <= 16_000
+    assert len(text) <= len(compact_json(document)) * 0.08
+
+
+def test_anim_domain_notes_follow_complete_live_families():
+    document = _document_with_anim()
+    notes = build_payload(document, domain="anim")["notes"]["anim_cmd"]
+    for command in (
+        "add_named_notify", "set_curve_keys", "add_montage_section",
+        "set_socket_transform", "add_notify", "update_notify_state",
+        "rebind_function", "sample_runtime_pose", "get_sequence_info",
+    ):
+        assert command in notes
+    assert "Callable commands:" in notes
+    assert "save defaults to false" in notes
+
+    partial = {
+        "domains": {
+            "anim": {
+                "commands": [
+                    command
+                    for command in document["domains"]["anim"]["commands"]
+                    if command["name"] != "remove_curve"
+                ]
+            }
+        }
+    }
+    partial_notes = build_payload(partial, domain="anim")["notes"]["anim_cmd"]
+    for command in ("add_curve", "set_curve_keys", "remove_curve"):
+        assert command not in partial_notes
+    assert "add_named_notify" in partial_notes
 
 
 def test_domain_scopes_both_formats():
@@ -147,7 +242,10 @@ def test_domain_scopes_both_formats():
     assert list(scoped_json["domains"]) == ["blueprint"]
     assert scoped_json["domain_count"] == 1
     assert scoped_json["command_count"] == len(DOCUMENT["domains"]["blueprint"]["commands"])
+    assert "blueprint_compose" in scoped_json["notes"]
+    assert "notes" not in scoped_text
     assert "blueprint:" in scoped_text["text"]
+    assert "# notes" in scoped_text["text"]
     assert "material:" not in scoped_text["text"]
 
 
@@ -219,6 +317,7 @@ def test_router_domain_scopes_the_index():
 
     assert payload["domain"] == "material"
     assert list(payload["domains"]) == ["material"]
+    assert "material_compose" in payload["notes"]
 
 
 def test_router_refuses_an_unknown_domain_with_the_available_domains():
@@ -306,7 +405,8 @@ def test_resource_returns_the_text_index_for_the_live_editor():
     assert "required params" in entry["options"]["description"]
     text = entry["fn"]()
     assert "live editor" in text
-    assert "  create name path type parent_class" in text
+    assert "create name path type parent_class" in text
+    assert "  create name path type parent_class" not in text
 
 
 def test_resource_marks_the_index_unavailable_without_a_connection(monkeypatch):
@@ -327,3 +427,4 @@ def test_capability_index_text_is_the_resource_body():
 
     assert text.startswith("# cortex capabilities")
     assert "create name path type parent_class" in text
+    assert "  create name path type parent_class" not in text

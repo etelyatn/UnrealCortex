@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock
 import importlib
 
-from cortex_mcp.capabilities import CORE_DOMAINS, minimal_router_docstrings
+from cortex_mcp.capabilities import CORE_DOMAINS, router_descriptions
 from cortex_mcp.tools.routers import register_router_tools
 from cortex_mcp.tools.composites.blueprint import register_blueprint_compose_tools
 from cortex_mcp.tools.composites.material import register_material_compose_tools
@@ -32,7 +32,7 @@ def test_explicit_registration_adds_router_composite_and_standalone_tools():
     mcp = MockMCP()
     connection = MagicMock()
 
-    register_router_tools(mcp, connection, minimal_router_docstrings())
+    register_router_tools(mcp, connection, router_descriptions(CORE_DOMAINS))
     register_blueprint_compose_tools(mcp, connection)
     register_material_compose_tools(mcp, connection)
     register_widget_compose_tools(mcp, connection)
@@ -77,7 +77,7 @@ def test_register_explicit_tools_includes_apply_import_ops_json(monkeypatch):
 
     monkeypatch.setattr(server, "load_capabilities_cache", lambda: {"domains": {"data": {"commands": []}}})
     monkeypatch.setattr(server, "get_registered_domains", lambda capabilities: ("data",))
-    monkeypatch.setattr(server, "build_router_docstrings", lambda capabilities: {"data": "data docs"})
+    monkeypatch.setattr(server, "router_descriptions", lambda domains: {"data": "data docs"})
 
     mcp = LocalMockMCP()
     connection = MagicMock()

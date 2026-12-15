@@ -6,8 +6,9 @@ import json
 from pathlib import Path
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
-from cortex_mcp.capabilities import CORE_DOMAINS, build_router_docstrings, get_registered_domains
+from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
 from cortex_mcp.response import MAX_RESPONSE_CHARS, compact_json, format_native_page
+from cortex_mcp.tool_guides import TOOL_GUIDES
 from cortex_mcp.tools.routers import NATIVE_LIMIT_COMMANDS
 
 
@@ -135,9 +136,15 @@ def test_customizable_object_job_summary_is_bounded_and_field_paging_continues()
     assert accepted["returned_count"] == 2
 
 
-def test_customizable_object_router_docstring_lists_every_command() -> None:
-    docstring = build_router_docstrings(None)["customizable_object"]
-    assert "customizable_object_cmd" in docstring
-    for command in CUSTOMIZABLE_OBJECT_COMMANDS:
-        assert command in docstring
-    assert "expected_fingerprint" in docstring
+def test_customizable_object_router_summary_and_guide_cover_core_contract() -> None:
+    summary = router_descriptions(CORE_DOMAINS)["customizable_object"]
+    assert 'More: core_cmd capabilities {domain:"customizable_object"}.' in summary
+    assert "job_id" in summary and "get_job" in summary
+
+    guide = TOOL_GUIDES["customizable_object_cmd"]
+    assert "expected_fingerprint" in guide
+    for command in (
+        "get_graph", "add_node", "link", "set_node_props", "compile",
+        "update_instance", "bake", "set_parameter", "get_job",
+    ):
+        assert command in guide

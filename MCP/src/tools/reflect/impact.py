@@ -86,20 +86,7 @@ def register_reflect_impact_tools(mcp, connection: UEConnection):
         path_filter: str = "",
         max_blueprints: int = 50,
     ) -> str:
-        """Use when you need a complete risk assessment before a breaking change.
-
-        Prefer this over manually calling reflect_cmd(command="get_referencers", ...) + reflect_cmd(command="find_usages", ...): it orchestrates discovery
-        and applies risk scoring. `change_type` is 'removed_function', 'removed_class',
-        'changed_property', 'removed_interface' or 'changed_hierarchy'; `deep_scan=true` loads
-        unloaded Blueprints for fuller coverage; `path_filter` scopes the analysis. `target_class`
-        accepts a native class name or any form of a Blueprint class: the package path
-        (`/Game/Dir/BP_Foo`), the object path (`/Game/Dir/BP_Foo.BP_Foo`) or the generated class
-        path (`/Game/Dir/BP_Foo.BP_Foo_C`). For simple asset
-        dependency checks use `reflect_cmd(command="get_referencers", params={"asset_path": ...})`.
-
-        Returns a summary plus affected Blueprints grouped by risk with usage details, and
-        not_scanned metadata when coverage is partial.
-        """
+        """Assess breaking-change risk for target_class + symbol in one call. change_type is removed_function, removed_class, changed_property, removed_interface or changed_hierarchy; deep_scan covers unloaded Blueprints; path_filter scopes. Returns risk summary, affected Blueprints and partial not_scanned; target_class accepts native or Blueprint paths. Specs: core_cmd capabilities {domain:"reflect"}."""
         try:
             usages_response = connection.send_command_cached(
                 "reflect.find_usages",
