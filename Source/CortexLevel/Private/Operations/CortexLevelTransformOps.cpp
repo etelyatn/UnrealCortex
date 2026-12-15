@@ -34,6 +34,7 @@ namespace
         Data->SetStringField(TEXT("name"), Actor->GetName());
         Data->SetStringField(TEXT("label"), Actor->GetActorLabel());
         Data->SetStringField(TEXT("class"), Actor->GetClass()->GetName());
+        Data->SetStringField(TEXT("object_path"), Actor->GetPathName());
         Data->SetStringField(TEXT("blueprint"), Actor->GetClass()->ClassGeneratedBy ? Actor->GetClass()->ClassGeneratedBy->GetPathName() : TEXT(""));
 
         FCortexLevelUtils::SetVectorArray(Data, TEXT("location"), Actor->GetActorLocation());
@@ -70,6 +71,7 @@ namespace
             TSharedPtr<FJsonObject> ComponentObj = MakeShared<FJsonObject>();
             ComponentObj->SetStringField(TEXT("name"), Component->GetName());
             ComponentObj->SetStringField(TEXT("class"), Component->GetClass()->GetName());
+            ComponentObj->SetStringField(TEXT("object_path"), Component->GetPathName());
             ComponentArray.Add(MakeShared<FJsonValueObject>(ComponentObj));
         }
 

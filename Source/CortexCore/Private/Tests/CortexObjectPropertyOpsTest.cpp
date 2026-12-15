@@ -817,4 +817,48 @@ bool FCortexObjectErrorsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexObjectDescriptionTest,
+	"Cortex.Core.Object.Description",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexObjectDescriptionTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	const FCortexObjectCommandHandler Handler;
+	const TArray<FCortexCommandInfo> Commands = Handler.GetSupportedCommands();
+	for (const TCHAR* CommandName : { TEXT("describe"), TEXT("get"), TEXT("set") })
+	{
+		const FCortexCommandInfo* Info = Commands.FindByPredicate(
+			[CommandName](const FCortexCommandInfo& Candidate)
+			{
+				return Candidate.Name == CommandName;
+			});
+		if (!TestNotNull(*FString::Printf(TEXT("%s command is declared"), CommandName), Info))
+		{
+			continue;
+		}
+
+		const FCortexParamInfo* ObjectPath = Info->Params.FindByPredicate(
+			[](const FCortexParamInfo& Param)
+			{
+				return Param.Name == TEXT("object_path");
+			});
+		if (!TestNotNull(*FString::Printf(TEXT("%s declares object_path"), CommandName), ObjectPath))
+		{
+			continue;
+		}
+
+		TestTrue(
+			*FString::Printf(TEXT("%s object_path description includes a concrete actor path example"), CommandName),
+			ObjectPath->Description.Contains(TEXT(":PersistentLevel.")));
+		TestTrue(
+			*FString::Printf(TEXT("%s object_path description includes a concrete CDO path example"), CommandName),
+			ObjectPath->Description.Contains(TEXT("Default__")));
+	}
+
+	return true;
+}
+
 #endif // WITH_EDITOR && WITH_AUTOMATION_TESTS

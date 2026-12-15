@@ -371,6 +371,7 @@ FCortexCommandResult FCortexLevelActorOps::SpawnActor(const TSharedPtr<FJsonObje
     Data->SetStringField(TEXT("name"), SpawnedActor->GetName());
     Data->SetStringField(TEXT("label"), SpawnedActor->GetActorLabel());
     Data->SetStringField(TEXT("class"), SpawnedActor->GetClass()->GetName());
+    Data->SetStringField(TEXT("object_path"), SpawnedActor->GetPathName());
     FCortexLevelUtils::SetVectorArray(Data, TEXT("location"), SpawnedActor->GetActorLocation());
     FCortexLevelUtils::SetVectorArray(Data, TEXT("rotation"), FVector(SpawnedActor->GetActorRotation().Pitch, SpawnedActor->GetActorRotation().Yaw, SpawnedActor->GetActorRotation().Roll));
     FCortexLevelUtils::SetVectorArray(Data, TEXT("scale"), SpawnedActor->GetActorScale3D());

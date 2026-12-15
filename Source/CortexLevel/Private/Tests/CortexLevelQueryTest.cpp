@@ -2,6 +2,7 @@
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "CortexCommandRouter.h"
+#include "CortexCoreModule.h"
 #include "CortexLevelCommandHandler.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -1117,5 +1118,283 @@ bool FCortexLevelGetBoundsRegionShapeTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("refusal names center"), Result.ErrorMessage.Contains(TEXT("center")));
     TestTrue(TEXT("refusal names extent"), Result.ErrorMessage.Contains(TEXT("extent")));
     TestTrue(TEXT("refusal names radius"), Result.ErrorMessage.Contains(TEXT("radius")));
+    return true;
+}
+
+namespace
+{
+    bool TryGetObjectPathQuery(const TSharedPtr<FJsonObject>& Json, FString& OutPath)
+    {
+        return Json.IsValid()
+            && Json->TryGetStringField(TEXT("object_path"), OutPath)
+            && !OutPath.IsEmpty();
+    }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexLevelQueryObjectPathTest,
+    "Cortex.Level.Query.ObjectPath",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexLevelQueryObjectPathTest::RunTest(const FString& Parameters)
+{
+    if (!GEditor)
+    {
+        AddInfo(TEXT("No editor - skipping"));
+        return true;
+    }
+
+    FCortexCoreModule& CoreModule = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"));
+    FCortexCommandRouter& Router = CoreModule.GetCommandRouter();
+
+    const FString Label = TEXT("Issue430_ObjectPath_Light");
+    const FString Folder = TEXT("Issue430_ObjectPath");
+
+    TSharedPtr<FJsonObject> SpawnParams = MakeShared<FJsonObject>();
+    SpawnParams->SetStringField(TEXT("class_name"), TEXT("PointLight"));
+    SpawnParams->SetStringField(TEXT("label"), Label);
+    SpawnParams->SetStringField(TEXT("folder"), Folder);
+    TArray<TSharedPtr<FJsonValue>> Location;
+    Location.Add(MakeShared<FJsonValueNumber>(0.0));
+    Location.Add(MakeShared<FJsonValueNumber>(0.0));
+    Location.Add(MakeShared<FJsonValueNumber>(100.0));
+    SpawnParams->SetArrayField(TEXT("location"), Location);
+
+    const FCortexCommandResult SpawnResult = Router.Execute(TEXT("level.spawn_actor"), SpawnParams);
+    if (!TestTrue(TEXT("spawn_actor succeeds"), SpawnResult.bSuccess) || !SpawnResult.Data.IsValid())
+    {
+        return true;
+    }
+
+    const FString ActorName = SpawnResult.Data->GetStringField(TEXT("name"));
+    struct FIssue430Cleanup
+    {
+        FCortexCommandRouter& Router;
+        FString ActorName;
+        ~FIssue430Cleanup()
+        {
+            if (!ActorName.IsEmpty())
+            {
+                TSharedPtr<FJsonObject> DeleteParams = MakeShared<FJsonObject>();
+                DeleteParams->SetStringField(TEXT("actor"), ActorName);
+                Router.Execute(TEXT("level.delete_actor"), DeleteParams);
+            }
+        }
+    } Cleanup{Router, ActorName};
+
+    FString SpawnObjectPath;
+    if (!TestTrue(TEXT("spawn_actor returns object_path"), TryGetObjectPathQuery(SpawnResult.Data, SpawnObjectPath)))
+    {
+        return true;
+    }
+
+    // The spawn path resolves through object.get without constructing the map path manually.
+    TSharedPtr<FJsonObject> GetParams = MakeShared<FJsonObject>();
+    GetParams->SetStringField(TEXT("object_path"), SpawnObjectPath);
+    GetParams->SetStringField(TEXT("property_path"), TEXT("bHidden"));
+    const FCortexCommandResult GetActorPathResult = Router.Execute(TEXT("object.get"), GetParams);
+    TestTrue(TEXT("object.get resolves the actor object_path from spawn_actor"), GetActorPathResult.bSuccess);
+    if (TestTrue(TEXT("object.get returns data"), GetActorPathResult.Data.IsValid()))
+    {
+        TestTrue(TEXT("object.get reports the bHidden value"), GetActorPathResult.Data->HasField(TEXT("value")));
+    }
+
+    // get_actor carries the actor path and component paths.
+    TSharedPtr<FJsonObject> ActorParams = MakeShared<FJsonObject>();
+    ActorParams->SetStringField(TEXT("actor"), ActorName);
+    const FCortexCommandResult GetActorResult = Router.Execute(TEXT("level.get_actor"), ActorParams);
+    TestTrue(TEXT("get_actor succeeds"), GetActorResult.bSuccess);
+
+    FString ComponentObjectPath;
+    if (GetActorResult.bSuccess && TestTrue(TEXT("get_actor returns data"), GetActorResult.Data.IsValid()))
+    {
+        FString GetActorObjectPath;
+        TestTrue(TEXT("get_actor returns actor object_path"), TryGetObjectPathQuery(GetActorResult.Data, GetActorObjectPath));
+        TestEqual(TEXT("get_actor actor object_path matches spawn_actor"), GetActorObjectPath, SpawnObjectPath);
+
+        const TArray<TSharedPtr<FJsonValue>>* Components = nullptr;
+        if (TestTrue(
+                TEXT("get_actor returns components"),
+                GetActorResult.Data->TryGetArrayField(TEXT("components"), Components) && Components != nullptr))
+        {
+            TestTrue(TEXT("get_actor lists at least one component"), Components->Num() > 0);
+            for (const TSharedPtr<FJsonValue>& ComponentValue : *Components)
+            {
+                const TSharedPtr<FJsonObject> Component = ComponentValue->AsObject();
+                FString ComponentPath;
+                TestTrue(TEXT("get_actor component has object_path"), TryGetObjectPathQuery(Component, ComponentPath));
+                TestTrue(
+                    TEXT("get_actor component object_path is nested under the actor path"),
+                    ComponentPath.StartsWith(SpawnObjectPath + TEXT(".")));
+
+                FString ClassName;
+                if (Component.IsValid()
+                    && Component->TryGetStringField(TEXT("class"), ClassName)
+                    && ClassName.Contains(TEXT("LightComponent"))
+                    && ComponentObjectPath.IsEmpty())
+                {
+                    ComponentObjectPath = ComponentPath;
+                }
+            }
+        }
+        TestFalse(TEXT("get_actor returns a light component with an object_path"), ComponentObjectPath.IsEmpty());
+    }
+
+    // list_actors carries the same actor path.
+    TSharedPtr<FJsonObject> ListParams = MakeShared<FJsonObject>();
+    ListParams->SetStringField(TEXT("folder"), Folder);
+    const FCortexCommandResult ListResult = Router.Execute(TEXT("level.list_actors"), ListParams);
+    TestTrue(TEXT("list_actors succeeds"), ListResult.bSuccess);
+    if (ListResult.bSuccess && ListResult.Data.IsValid())
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Actors = nullptr;
+        if (TestTrue(
+                TEXT("list_actors returns actors"),
+                ListResult.Data->TryGetArrayField(TEXT("actors"), Actors) && Actors != nullptr))
+        {
+            bool bFoundLabel = false;
+            for (const TSharedPtr<FJsonValue>& ActorValue : *Actors)
+            {
+                const TSharedPtr<FJsonObject> ActorJson = ActorValue->AsObject();
+                if (!ActorJson.IsValid() || ActorJson->GetStringField(TEXT("label")) != Label)
+                {
+                    continue;
+                }
+                bFoundLabel = true;
+                FString ListObjectPath;
+                TestTrue(TEXT("list_actors actor has object_path"), TryGetObjectPathQuery(ActorJson, ListObjectPath));
+                TestEqual(TEXT("list_actors object_path matches spawn_actor"), ListObjectPath, SpawnObjectPath);
+            }
+            TestTrue(TEXT("list_actors includes the spawned actor in its folder"), bFoundLabel);
+        }
+    }
+
+    // list_components carries component paths matching get_actor.
+    TSharedPtr<FJsonObject> ListComponentsParams = MakeShared<FJsonObject>();
+    ListComponentsParams->SetStringField(TEXT("actor"), ActorName);
+    const FCortexCommandResult ListComponentsResult =
+        Router.Execute(TEXT("level.list_components"), ListComponentsParams);
+    TestTrue(TEXT("list_components succeeds"), ListComponentsResult.bSuccess);
+    if (ListComponentsResult.bSuccess && ListComponentsResult.Data.IsValid())
+    {
+        const TArray<TSharedPtr<FJsonValue>>* ListedComponents = nullptr;
+        if (TestTrue(
+                TEXT("list_components returns components"),
+                ListComponentsResult.Data->TryGetArrayField(TEXT("components"), ListedComponents)
+                    && ListedComponents != nullptr))
+        {
+            bool bFoundComponent = false;
+            for (const TSharedPtr<FJsonValue>& ComponentValue : *ListedComponents)
+            {
+                const TSharedPtr<FJsonObject> ComponentJson = ComponentValue->AsObject();
+                FString ComponentPath;
+                TestTrue(TEXT("list_components component has object_path"), TryGetObjectPathQuery(ComponentJson, ComponentPath));
+                if (!ComponentObjectPath.IsEmpty() && ComponentPath == ComponentObjectPath)
+                {
+                    bFoundComponent = true;
+                }
+            }
+            TestTrue(TEXT("list_components reports the get_actor component path"), bFoundComponent);
+        }
+    }
+
+    // The returned component path resolves through object.describe with editable properties.
+    if (!ComponentObjectPath.IsEmpty())
+    {
+        TSharedPtr<FJsonObject> DescribeParams = MakeShared<FJsonObject>();
+        DescribeParams->SetStringField(TEXT("object_path"), ComponentObjectPath);
+        DescribeParams->SetNumberField(TEXT("depth"), 2);
+        DescribeParams->SetNumberField(TEXT("max_properties"), 2000);
+        const FCortexCommandResult DescribeResult = Router.Execute(TEXT("object.describe"), DescribeParams);
+        TestTrue(TEXT("object.describe resolves the returned component path"), DescribeResult.bSuccess);
+        if (DescribeResult.bSuccess && TestTrue(TEXT("describe returns data"), DescribeResult.Data.IsValid()))
+        {
+            const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
+            if (TestTrue(
+                    TEXT("describe returns properties"),
+                    DescribeResult.Data->TryGetArrayField(TEXT("properties"), Rows) && Rows != nullptr))
+            {
+                bool bFoundRelativeLocation = false;
+                bool bFoundEditable = false;
+                FString RelativeLocationCategory;
+                for (const TSharedPtr<FJsonValue>& RowValue : *Rows)
+                {
+                    const TSharedPtr<FJsonObject> Row = RowValue->AsObject();
+                    if (!Row.IsValid())
+                    {
+                        continue;
+                    }
+                    FString RowPath;
+                    Row->TryGetStringField(TEXT("path"), RowPath);
+                    bool bEditable = false;
+                    Row->TryGetBoolField(TEXT("editable"), bEditable);
+                    if (RowPath == TEXT("RelativeLocation"))
+                    {
+                        bFoundRelativeLocation = true;
+                        Row->TryGetStringField(TEXT("category"), RelativeLocationCategory);
+                        if (bEditable)
+                        {
+                            bFoundEditable = true;
+                        }
+                    }
+                }
+                TestTrue(TEXT("describe includes RelativeLocation"), bFoundRelativeLocation);
+                TestTrue(TEXT("describe lists editable component properties"), bFoundEditable);
+                TestEqual(
+                    TEXT("RelativeLocation category is Transform"),
+                    RelativeLocationCategory,
+                    FString(TEXT("Transform")));
+            }
+        }
+    }
+
+    // find_actors and get_bounds actor entries also carry object_path.
+    TSharedPtr<FJsonObject> FindParams = MakeShared<FJsonObject>();
+    FindParams->SetStringField(TEXT("pattern"), Label);
+    FindParams->SetBoolField(TEXT("include_components"), true);
+    const FCortexCommandResult FindResult = Router.Execute(TEXT("level.find_actors"), FindParams);
+    TestTrue(TEXT("find_actors succeeds"), FindResult.bSuccess);
+    if (FindResult.bSuccess && FindResult.Data.IsValid())
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Matches = nullptr;
+        if (TestTrue(
+                TEXT("find_actors returns matches"),
+                FindResult.Data->TryGetArrayField(TEXT("matches"), Matches) && Matches != nullptr))
+        {
+            TestEqual(TEXT("find_actors finds the spawned actor"), Matches->Num(), 1);
+            if (Matches->Num() == 1)
+            {
+                const TSharedPtr<FJsonObject> Match = (*Matches)[0]->AsObject();
+                FString MatchPath;
+                TestTrue(TEXT("find_actors match has object_path"), TryGetObjectPathQuery(Match, MatchPath));
+                TestEqual(TEXT("find_actors object_path matches spawn_actor"), MatchPath, SpawnObjectPath);
+
+                const TArray<TSharedPtr<FJsonValue>>* MatchComponents = nullptr;
+                if (TestTrue(
+                        TEXT("find_actors includes components"),
+                        Match.IsValid()
+                            && Match->TryGetArrayField(TEXT("components"), MatchComponents)
+                            && MatchComponents != nullptr))
+                {
+                    bool bFoundComponent = false;
+                    for (const TSharedPtr<FJsonValue>& ComponentValue : *MatchComponents)
+                    {
+                        const TSharedPtr<FJsonObject> ComponentJson = ComponentValue->AsObject();
+                        FString ComponentPath;
+                        TestTrue(
+                            TEXT("find_actors component has object_path"),
+                            TryGetObjectPathQuery(ComponentJson, ComponentPath));
+                        if (!ComponentObjectPath.IsEmpty() && ComponentPath == ComponentObjectPath)
+                        {
+                            bFoundComponent = true;
+                        }
+                    }
+                    TestTrue(TEXT("find_actors reports the get_actor component path"), bFoundComponent);
+                }
+            }
+        }
+    }
+
     return true;
 }
