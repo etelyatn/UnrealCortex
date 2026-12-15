@@ -6084,7 +6084,7 @@
         },
         {
           "name": "act",
-          "description": "Hit-tested input on a live PIE widget ref. Before sending, the widget must be built, effectively visible and enabled (Collapsed/Hidden or disabled ancestors refuse the subtree), non-zero sized, inside the PIE viewport and unoccluded on the PIE window's hit-test path; otherwise the result is success with refused=true, refused_reason (hidden, not_built, not_hit_test_visible, disabled, zero_size, offscreen, not_in_viewport, occluded, not_focusable, focus_failed, not_text_entry, text_not_consumed), refused_detail and refused_by naming the hidden/disabled ancestor or the occluding widget. Actions: click, double_click, right_click (press now, release on the next tick, deferred answer; not allowed in core.batch_query; a second overlapping pointer act is INVALID_OPERATION until the first releases), type (UEditableText/UEditableTextBox only; text required; reports text_applied/text_total), scroll (amount), focus, release_held. dry_run performs the same resolution, hit test and type/focusability validation without sending; release_held with dry_run reports held_count and releases nothing. handler names the deepest UWidget on the hit path; handled is Slate's aggregate reply. hit_path_truncated marks a hit path longer than the 32-entry report. A stale or unknown ref returns WIDGET_REF_STALE. Requires PIE",
+          "description": "Hit-tested input on a live PIE widget ref. Before sending, the widget must be built, effectively visible and enabled (Collapsed/Hidden or disabled ancestors refuse the subtree), non-zero sized, inside the PIE viewport and unoccluded on the PIE window's hit-test path; otherwise the result is success with refused=true, refused_reason (hidden, not_built, not_hit_test_visible, disabled, zero_size, offscreen, not_in_viewport, occluded, not_focusable, focus_failed, not_text_entry, text_not_consumed), refused_detail and refused_by naming the hidden/disabled ancestor or the occluding widget. Actions: click, double_click, right_click (press now, release on the next tick, deferred answer; not allowed in core.batch_query; a second overlapping pointer act is INVALID_OPERATION until the first releases), type (UEditableText/UEditableTextBox only; text required; reports text_applied/text_total), scroll (amount), focus, release_held. dry_run performs the same resolution, hit test and type/focusability validation without sending; release_held with dry_run reports held_count and releases nothing. handler names the deepest UWidget on the hit path; handled is Slate's aggregate reply. hit_path is omitted by default; include_hit_path=true returns the complete Slate hit path (window root to leaf) whenever the hit test ran. A stale or unknown ref returns WIDGET_REF_STALE. Requires PIE",
           "params": [
             {
               "name": "action",
@@ -6121,6 +6121,12 @@
               "type": "number",
               "required": false,
               "description": "PIE local player index 0-255 (default 0)"
+            },
+            {
+              "name": "include_hit_path",
+              "type": "boolean",
+              "required": false,
+              "description": "Include the complete Slate hit path (hit_path, window root to leaf) when the hit test ran; omitted by default, ignored for release_held"
             }
           ]
         }
