@@ -1969,7 +1969,6 @@ constexpr int32 LiveFindMaximumLimit = 200;
 constexpr int32 LiveMaximumPlayerIndex = 255;
 constexpr int32 LiveMaximumTreeDepth = 64;
 constexpr int32 LiveMaximumTreeNodes = 5000;
-constexpr int32 LiveMaximumHitPathEntries = 32;
 constexpr double LiveDefaultScrollAmount = 1.0;
 constexpr float LiveReleaseDelaySeconds = 0.001f;
 
@@ -2021,6 +2020,7 @@ struct FLiveActRequest
     FString Text;
     float ScrollAmount = static_cast<float>(LiveDefaultScrollAmount);
     bool bDryRun = false;
+    bool bIncludeHitPath = false;
     int32 PlayerIndex = 0;
 };
 
@@ -2727,12 +2727,13 @@ TSharedPtr<FJsonObject> LiveBuildFindMatchJson(
 	return Json;
 }
 
-TSharedPtr<FJsonObject> LiveHitPathJson(
+TArray<TSharedPtr<FJsonValue>> LiveHitPathArray(
     const FWidgetPath& Path,
     const TMap<const SWidget*, UWidget*>& SlateMap)
 {
     TArray<TSharedPtr<FJsonValue>> Entries;
-    for (int32 Index = 0; Index < Path.Widgets.Num() && Entries.Num() < LiveMaximumHitPathEntries; ++Index)
+    Entries.Reserve(Path.Widgets.Num());
+    for (int32 Index = 0; Index < Path.Widgets.Num(); ++Index)
     {
         const SWidget* SlateWidget = &Path.Widgets[Index].Widget.Get();
         TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
@@ -2750,13 +2751,7 @@ TSharedPtr<FJsonObject> LiveHitPathJson(
         Entry->SetStringField(TEXT("slate_type"), Path.Widgets[Index].Widget->GetTypeAsString());
         Entries.Add(MakeShared<FJsonValueObject>(Entry));
     }
-    TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
-    Json->SetArrayField(TEXT("hit_path"), Entries);
-    if (Path.Widgets.Num() > Entries.Num())
-    {
-        Json->SetBoolField(TEXT("hit_path_truncated"), true);
-    }
-    return Json;
+    return Entries;
 }
 
 TSharedPtr<FJsonObject> LiveDeepestWidgetOnPath(
@@ -3098,7 +3093,8 @@ bool LiveParseActRequest(
     {
         return false;
     }
-    if (!LiveTryGetOptionalBool(Params, TEXT("dry_run"), OutRequest.bDryRun, OutError))
+    if (!LiveTryGetOptionalBool(Params, TEXT("dry_run"), OutRequest.bDryRun, OutError)
+        || !LiveTryGetOptionalBool(Params, TEXT("include_hit_path"), OutRequest.bIncludeHitPath, OutError))
     {
         return false;
     }
@@ -3168,19 +3164,9 @@ TSharedPtr<FJsonObject> LiveBuildActEnvelope(
     Data->SetBoolField(TEXT("dry_run"), Request.bDryRun);
     Data->SetStringField(TEXT("ref"), Request.Ref);
     Data->SetObjectField(TEXT("target"), LiveWidgetIdentityJson(Context.Widget));
-    if (Context.HitPath.IsValid())
+    if (Request.bIncludeHitPath && Context.HitPath.IsValid())
     {
-        const TSharedPtr<FJsonObject> HitPath = LiveHitPathJson(Context.HitPath, Context.SlateMap);
-        const TSharedPtr<FJsonValue> HitPathValue = HitPath->TryGetField(TEXT("hit_path"));
-        if (HitPathValue.IsValid())
-        {
-            Data->SetField(TEXT("hit_path"), HitPathValue);
-        }
-        bool bHitPathTruncated = false;
-        if (HitPath->TryGetBoolField(TEXT("hit_path_truncated"), bHitPathTruncated) && bHitPathTruncated)
-        {
-            Data->SetBoolField(TEXT("hit_path_truncated"), true);
-        }
+        Data->SetArrayField(TEXT("hit_path"), LiveHitPathArray(Context.HitPath, Context.SlateMap));
     }
     return Data;
 }

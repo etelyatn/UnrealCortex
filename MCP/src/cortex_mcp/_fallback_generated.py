@@ -2735,4 +2735,7 @@ FALLBACK_COMMANDS: dict[str, list[dict]] = {   'blueprint': [   {   'name': 'cre
                                  {'name': 'text', 'required': False, 'type': 'string'},
                                  {'name': 'amount', 'required': False, 'type': 'number'},
                                  {'name': 'dry_run', 'required': False, 'type': 'boolean'},
-                                 {'name': 'player', 'required': False, 'type': 'number'}]}]}
+                                 {'name': 'player', 'required': False, 'type': 'number'},
+                                 {   'name': 'include_hit_path',
+                                     'required': False,
+                                     'type': 'boolean'}]}]}

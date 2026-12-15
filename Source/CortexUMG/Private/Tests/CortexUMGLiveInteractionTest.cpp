@@ -28,6 +28,8 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "Slate/SceneViewport.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
@@ -250,6 +252,32 @@ namespace CortexLiveActTest
 	const TArray<TSharedPtr<FJsonValue>>* Array(const FCortexCommandResult& Result, const TCHAR* Field)
 	{
 		return Array(Result.Data, Field);
+	}
+
+	FString SerializeCondensed(const TSharedPtr<FJsonObject>& Object)
+	{
+		FString Text;
+		const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+			TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Text);
+		if (Object.IsValid())
+		{
+			FJsonSerializer::Serialize(Object.ToSharedRef(), Writer);
+		}
+		return Text;
+	}
+
+	bool HitPathContainsName(const TArray<TSharedPtr<FJsonValue>>& Entries, const TCHAR* Name)
+	{
+		for (const TSharedPtr<FJsonValue>& Entry : Entries)
+		{
+			const TSharedPtr<FJsonObject> Object = Entry.IsValid() ? Entry->AsObject() : nullptr;
+			FString EntryName;
+			if (Object.IsValid() && Object->TryGetStringField(TEXT("name"), EntryName) && EntryName == Name)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	bool ReadPoint(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, FVector2D& OutPoint)
@@ -699,7 +727,7 @@ bool FCortexUMGLiveInteractionOverlayTest::RunTest(const FString& Parameters)
 		BeginDeferredAct(ActParams(TEXT("click"), *ButtonRef), FirstClick);
 		return true;
 	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, FirstClick]()
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, FirstClick, ButtonRef]()
 	{
 		if (State->bSkipped)
 		{
@@ -713,12 +741,61 @@ bool FCortexUMGLiveInteractionOverlayTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("occluded click refused"), FirstClick->Final.Data->GetBoolField(TEXT("refused")));
 			TestEqual(TEXT("occluded click reason"), FirstClick->Final.Data->GetStringField(TEXT("refused_reason")), FString(TEXT("occluded")));
+			TestFalse(TEXT("default occluded reply omits hit_path"),
+				FirstClick->Final.Data->HasField(TEXT("hit_path")));
+			TestFalse(TEXT("default occluded reply omits hit_path_truncated"),
+				FirstClick->Final.Data->HasField(TEXT("hit_path_truncated")));
 			const TSharedPtr<FJsonObject> BlockedBy = SubObject(FirstClick->Final.Data, TEXT("refused_by"));
 			if (TestNotNull(TEXT("occluded click names the blocker"), BlockedBy.Get()))
 			{
 				TestEqual(TEXT("occluded click blocker name"), BlockedBy->GetStringField(TEXT("name")), FString(TEXT("Overlay")));
 			}
 		}
+
+		TSharedPtr<FJsonObject> OccludedFull = ActParams(TEXT("click"), *ButtonRef, /*bDryRun=*/true);
+		OccludedFull->SetBoolField(TEXT("include_hit_path"), true);
+		const FCortexCommandResult OccludedFullResult = RunUMG(TEXT("umg.act"), OccludedFull);
+		if (ExpectSuccess(*this, TEXT("occluded click with hit path"), OccludedFullResult))
+		{
+			TestTrue(TEXT("occluded opt-in is refused"), OccludedFullResult.Data->GetBoolField(TEXT("refused")));
+			TestEqual(TEXT("occluded opt-in reason"),
+				OccludedFullResult.Data->GetStringField(TEXT("refused_reason")), FString(TEXT("occluded")));
+			const TSharedPtr<FJsonObject> OptBlockedBy = SubObject(OccludedFullResult.Data, TEXT("refused_by"));
+			if (TestNotNull(TEXT("occluded opt-in names the blocker"), OptBlockedBy.Get()))
+			{
+				TestEqual(TEXT("occluded opt-in blocker name"),
+					OptBlockedBy->GetStringField(TEXT("name")), FString(TEXT("Overlay")));
+			}
+			TestFalse(TEXT("full path has no truncation flag"),
+				OccludedFullResult.Data->HasField(TEXT("hit_path_truncated")));
+			const TArray<TSharedPtr<FJsonValue>>* Path = Array(OccludedFullResult, TEXT("hit_path"));
+			if (TestNotNull(TEXT("include_hit_path returns hit_path"), Path))
+			{
+				TestTrue(TEXT("full path has frames"), Path->Num() > 0);
+				TestTrue(TEXT("full path reaches the blocking overlay"), HitPathContainsName(*Path, TEXT("Overlay")));
+				bool bEntriesComplete = true;
+				for (const TSharedPtr<FJsonValue>& Entry : *Path)
+				{
+					const TSharedPtr<FJsonObject> Object = Entry.IsValid() ? Entry->AsObject() : nullptr;
+					if (!Object.IsValid() || !Object->HasField(TEXT("name"))
+						|| !Object->HasField(TEXT("class")) || !Object->HasField(TEXT("slate_type")))
+					{
+						bEntriesComplete = false;
+					}
+				}
+				TestTrue(TEXT("hit path entries carry name/class/slate_type"), bEntriesComplete);
+			}
+		}
+
+		TSharedPtr<FJsonObject> BadInclude = ActParams(TEXT("type"), *ButtonRef, /*bDryRun=*/true);
+		BadInclude->SetStringField(TEXT("text"), TEXT("No"));
+		BadInclude->SetStringField(TEXT("include_hit_path"), TEXT("yes"));
+		const FCortexCommandResult BadIncludeResult = RunUMG(TEXT("umg.act"), BadInclude);
+		TestFalse(TEXT("non-boolean include_hit_path fails"), BadIncludeResult.bSuccess);
+		TestEqual(TEXT("non-boolean include_hit_path is INVALID_FIELD"),
+			BadIncludeResult.ErrorCode, CortexErrorCodes::InvalidField);
+		TestTrue(TEXT("non-boolean include_hit_path explains the type"),
+			BadIncludeResult.ErrorMessage.Contains(TEXT("include_hit_path must be a boolean")));
 		return true;
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
@@ -748,7 +825,7 @@ bool FCortexUMGLiveInteractionOverlayTest::RunTest(const FString& Parameters)
 		BeginDeferredAct(ActParams(TEXT("click"), *ButtonRef), SecondClick);
 		return true;
 	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, SecondClick]()
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, SecondClick, ButtonRef]()
 	{
 		if (State->bSkipped)
 		{
@@ -762,10 +839,38 @@ bool FCortexUMGLiveInteractionOverlayTest::RunTest(const FString& Parameters)
 		{
 			TestFalse(TEXT("unoccluded click is not refused"), SecondClick->Final.Data->GetBoolField(TEXT("refused")));
 			TestTrue(TEXT("unoccluded click handled"), SecondClick->Final.Data->GetBoolField(TEXT("handled")));
+			TestFalse(TEXT("default click omits hit_path"),
+				SecondClick->Final.Data->HasField(TEXT("hit_path")));
+			TestFalse(TEXT("default click omits hit_path_truncated"),
+				SecondClick->Final.Data->HasField(TEXT("hit_path_truncated")));
+			const TSharedPtr<FJsonObject> Target = SubObject(SecondClick->Final.Data, TEXT("target"));
+			if (TestNotNull(TEXT("unoccluded click names the target"), Target.Get()))
+			{
+				TestEqual(TEXT("target is the button"), Target->GetStringField(TEXT("name")), FString(TEXT("Button")));
+			}
 			const TSharedPtr<FJsonObject> Handler = SubObject(SecondClick->Final.Data, TEXT("handler"));
 			if (TestNotNull(TEXT("unoccluded click names a handler"), Handler.Get()))
 			{
 				TestEqual(TEXT("handler is the button"), Handler->GetStringField(TEXT("name")), FString(TEXT("Button")));
+			}
+			const FString Compact = SerializeCondensed(SecondClick->Final.Data);
+			TestTrue(FString::Printf(TEXT("default click reply stays under 600 chars (got %d)"), Compact.Len()),
+				Compact.Len() < 600);
+		}
+
+		TSharedPtr<FJsonObject> FullPreview = ActParams(TEXT("click"), *ButtonRef, /*bDryRun=*/true);
+		FullPreview->SetBoolField(TEXT("include_hit_path"), true);
+		const FCortexCommandResult FullResult = RunUMG(TEXT("umg.act"), FullPreview);
+		if (ExpectSuccess(*this, TEXT("click preview with hit path"), FullResult))
+		{
+			TestFalse(TEXT("preview with hit path is accepted"), FullResult.Data->GetBoolField(TEXT("refused")));
+			TestFalse(TEXT("full path has no truncation flag"),
+				FullResult.Data->HasField(TEXT("hit_path_truncated")));
+			const TArray<TSharedPtr<FJsonValue>>* Path = Array(FullResult, TEXT("hit_path"));
+			if (TestNotNull(TEXT("include_hit_path returns hit_path"), Path))
+			{
+				TestTrue(TEXT("full path has frames"), Path->Num() > 0);
+				TestTrue(TEXT("full path reaches the target button"), HitPathContainsName(*Path, TEXT("Button")));
 			}
 		}
 		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0

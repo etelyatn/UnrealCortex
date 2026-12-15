@@ -185,16 +185,20 @@ Acceptance mapping:
    the accepted text-entry widgets.
 10. **Response shape.** `umg.act` returns
     `{action, dry_run, ref, target: {name, class, slate_type}, refused, refused_reason?,
-    refused_detail?, refused_by?, handled?, handler?, hit_path?, hit_path_truncated?,
+    refused_detail?, refused_by?, handled?, handler?, hit_path?,
     text_applied?, text_total?, released?, held_count?, interrupted?}`. `handler` is the deepest UWidget on the hit path with its class and Slate
     type; it is the dispatch target, not a claim about which internal handler consumed the
-    event. A dry run performs the same resolution and hit test and returns
+    event. `hit_path` is omitted by default; `include_hit_path: true` returns the complete
+    Slate path (window root to leaf) whenever the hit test ran. A dry run performs the same
+    resolution and hit test and returns
     `{dry_run: true, refused, target, refused_reason?, refused_by?}`; `handled` is absent and
     nothing is sent. No response echoes `amount` or `text` unnecessarily.
 11. **`umg.act` parameters.** Required `ref` (except `release_held`, where it is optional and
     ignored) and `action` (one of `click`, `double_click`, `right_click`, `type`, `scroll`,
     `focus`, `release_held`). Optional `player` (default 0) selects the PIE viewport exactly
-    as in the read commands. `text` is required and non-empty for `type` and forbidden for
+    as in the read commands. Optional `include_hit_path` (boolean, default **false**, ignored
+    for `release_held`) includes the diagnostic `hit_path`; a non-boolean is `INVALID_FIELD`.
+    `text` is required and non-empty for `type` and forbidden for
     every other action. `amount` (finite non-zero, default 1.0) is the wheel delta for
     `scroll` and forbidden otherwise. `dry_run` is a boolean defaulting to **false**, because
     the command's purpose is to act; a preview is always explicit. `release_held` ignores
@@ -224,8 +228,9 @@ Acceptance mapping:
     `not_in_viewport`, `occluded`. `focus` and `type` add `not_focusable` / `focus_failed` /
     `not_text_entry` / `text_not_consumed`. `hidden` and `disabled` carry `refused_by` with the
     nearest blocking ancestor; `occluded` carries the deepest UWidget on the hit path (or the
-    deepest Slate type when no UMG widget is on the path). `hit_path_truncated: true` marks a
-    hit path longer than the 32-entry report, so the consumer/blocker is never silently dropped.
+    deepest Slate type when no UMG widget is on the path). The opt-in `hit_path` is the complete
+    Slate path (window root to leaf) and is not truncated, so the consumer/blocker is never
+    silently dropped; `refused_by`/`handler` carry it even when the path is omitted.
 15. **Error codes.** `PIE_NOT_ACTIVE` and `VIEWPORT_NOT_FOUND` for the PIE gate, a new
     `WIDGET_REF_STALE` for expired/unknown refs, and `INVALID_FIELD` for malformed params
     (unknown action, missing text/amount, bad bounds, a class filter that does not resolve).
