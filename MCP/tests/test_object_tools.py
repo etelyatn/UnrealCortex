@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -10,8 +12,18 @@ from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, router_descriptions
 
 
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
 def _command(name: str) -> dict:
     return next(cmd for cmd in FALLBACK_COMMANDS["object"] if cmd["name"] == name)
+
+
+def _fixture_command(name: str) -> dict:
+    fixture = json.loads(
+        (FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8")
+    )
+    return next(cmd for cmd in fixture["domains"]["object"]["commands"] if cmd["name"] == name)
 
 
 def test_object_is_a_core_router_domain():
@@ -48,6 +60,17 @@ def test_object_router_docstring_routes_the_long_tail():
     assert "get" in docstring
     assert "set" in docstring
     assert "run_python" in docstring
+
+
+def test_object_path_description_includes_actor_and_cdo_examples():
+    actor_example = re.compile(r"/[A-Za-z0-9_/]+\.[A-Za-z0-9_]+:PersistentLevel\.[A-Za-z0-9_]+")
+    cdo_example = re.compile(r"/[A-Za-z0-9_/]+\.Default__[A-Za-z0-9_]+")
+
+    for name in ("describe", "get", "set"):
+        params = {param["name"]: param for param in _fixture_command(name)["params"]}
+        description = params["object_path"]["description"]
+        assert actor_example.search(description), f"{name}: {description}"
+        assert cdo_example.search(description), f"{name}: {description}"
 
 
 @pytest.mark.anyio

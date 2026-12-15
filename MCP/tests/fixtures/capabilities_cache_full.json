@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.107",
+  "plugin_version": "0.4.108",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -322,7 +322,7 @@
               "name": "object_path",
               "type": "string",
               "required": true,
-              "description": "Object path: an asset path, an object path, an actor/component path, or a native/Blueprint CDO path"
+              "description": "Object path, e.g. asset /Game/Data/DA_Balance.DA_Balance, map actor /Game/Maps/Demo.Demo:PersistentLevel.PointLight_0, component /Game/Maps/Demo.Demo:PersistentLevel.PointLight_0.LightComponent0, or Blueprint CDO /Game/Blueprints/BP_Lift.Default__BP_Lift_C. Level replies return object_path values usable here"
             },
             {
               "name": "depth",
@@ -352,7 +352,7 @@
               "name": "object_path",
               "type": "string",
               "required": true,
-              "description": "Object path: an asset path, an object path, an actor/component path, or a native/Blueprint CDO path"
+              "description": "Object path, e.g. asset /Game/Data/DA_Balance.DA_Balance, map actor /Game/Maps/Demo.Demo:PersistentLevel.PointLight_0, component /Game/Maps/Demo.Demo:PersistentLevel.PointLight_0.LightComponent0, or Blueprint CDO /Game/Blueprints/BP_Lift.Default__BP_Lift_C. Level replies return object_path values usable here"
             },
             {
               "name": "property_path",
@@ -370,7 +370,7 @@
               "name": "object_path",
               "type": "string",
               "required": true,
-              "description": "Object path: an asset path, an object path, an actor/component path, or a native/Blueprint CDO path"
+              "description": "Object path, e.g. asset /Game/Data/DA_Balance.DA_Balance, map actor /Game/Maps/Demo.Demo:PersistentLevel.PointLight_0, component /Game/Maps/Demo.Demo:PersistentLevel.PointLight_0.LightComponent0, or Blueprint CDO /Game/Blueprints/BP_Lift.Default__BP_Lift_C. Level replies return object_path values usable here"
             },
             {
               "name": "property_path",

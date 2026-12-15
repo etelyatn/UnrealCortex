@@ -544,6 +544,7 @@ TSharedPtr<FJsonObject> FCortexLevelUtils::SerializeActorSummary(AActor* Actor)
     Json->SetStringField(TEXT("name"), Actor->GetName());
     Json->SetStringField(TEXT("label"), Actor->GetActorLabel());
     Json->SetStringField(TEXT("class"), Actor->GetClass()->GetName());
+    Json->SetStringField(TEXT("object_path"), Actor->GetPathName());
 
     SetVectorArray(Json, TEXT("location"), Actor->GetActorLocation());
 
@@ -580,6 +581,7 @@ void FCortexLevelUtils::AppendComponentSummary(AActor* Actor, TSharedPtr<FJsonOb
         TSharedPtr<FJsonObject> CompObj = MakeShared<FJsonObject>();
         CompObj->SetStringField(TEXT("name"), Component->GetName());
         CompObj->SetStringField(TEXT("class"), Component->GetClass()->GetName());
+        CompObj->SetStringField(TEXT("object_path"), Component->GetPathName());
         ComponentArray.Add(MakeShared<FJsonValueObject>(CompObj));
     }
 

@@ -189,6 +189,7 @@ namespace
         TSharedPtr<FJsonObject> ComponentJson = MakeShared<FJsonObject>();
         ComponentJson->SetStringField(TEXT("name"), Component->GetName());
         ComponentJson->SetStringField(TEXT("class"), Component->GetClass()->GetName());
+        ComponentJson->SetStringField(TEXT("object_path"), Component->GetPathName());
         ComponentJson->SetBoolField(TEXT("is_root"), Component == RootComponent);
         ComponentJson->SetStringField(TEXT("creation_method"), CreationMethodToString(Component->CreationMethod));
 
