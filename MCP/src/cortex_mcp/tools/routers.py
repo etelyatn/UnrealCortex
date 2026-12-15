@@ -764,10 +764,7 @@ def _batch_contains_replay_start(route_params: dict) -> bool:
 _TIMEOUT_S_RANGE = (1.0, 3600.0)
 _TIMEOUT_S_SCHEMA = {
     "type": "number",
-    "description": (
-        "Optional seconds to wait for the editor on this call, clamped to 1-3600. "
-        "Replaces the default window (60 s; longer for known long commands)."
-    ),
+    "description": "Per-call editor wait seconds (1-3600); overrides the command default window.",
 }
 
 
@@ -1225,9 +1222,10 @@ def _capabilities(connection, params: dict) -> str:
 
     ``domain`` and ``format`` are Python-owned presentation over the same authoritative
     ``get_capabilities`` document ``get_capabilities`` reads; the native command never receives
-    them. The text form is one line per command with its required params. When no editor is
-    connected the projection is served from the Saved cache or the generated fallback, marked
-    unavailable.
+    them. The text form is one line per command with its required params. With ``domain``, JSON
+    adds static workflow ``notes`` and composite specs, and text embeds them under ``# notes``.
+    When no editor is connected the projection is served from the Saved cache or the generated
+    fallback, marked unavailable.
     """
     output_format = params.get("format", "json")
     if output_format not in INDEX_FORMATS:

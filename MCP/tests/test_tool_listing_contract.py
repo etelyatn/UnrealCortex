@@ -91,9 +91,9 @@ def test_blueprint_compose_description_documents_both_modes(default_surface):
 @pytest.mark.parametrize(
     ("tool_name", "bound"),
     [
-        ("blueprint_compose", 4200),
-        ("material_compose", 4200),
-        ("widget_compose", 3100),
+        ("blueprint_compose", 750),
+        ("material_compose", 500),
+        ("widget_compose", 500),
     ],
 )
 def test_composite_descriptions_stay_bounded(default_surface, tool_name, bound):
@@ -103,17 +103,18 @@ def test_composite_descriptions_stay_bounded(default_surface, tool_name, bound):
 
 
 def test_default_surface_has_no_duplicate_reflect_wrappers():
-    from cortex_mcp.capabilities import CORE_DOMAINS, resolve_toolset
+    from cortex_mcp.capabilities import CORE_DOMAINS, TOOLSET_NAMES, resolve_toolset
 
     surface = resolve_toolset("all", CORE_DOMAINS)
     assert surface is None  # no filter means the registered surface itself must exclude them
-    from cortex_mcp.capabilities import _TOOLSETS
-
-    for preset in _TOOLSETS.values():
-        assert not (preset & {
-            "get_dependencies", "get_referencers", "query_class_detail",
-            "query_class_hierarchy", "query_overrides", "query_usages",
-        })
+    removed = {
+        "get_dependencies", "get_referencers", "query_class_detail",
+        "query_class_hierarchy", "query_overrides", "query_usages",
+    }
+    for preset in TOOLSET_NAMES:
+        surface = resolve_toolset(preset, CORE_DOMAINS)
+        if surface is not None:
+            assert not (surface & removed), preset
 
 
 def test_default_surface_registers_no_duplicate_reflect_wrappers(default_surface):

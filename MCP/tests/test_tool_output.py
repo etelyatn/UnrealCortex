@@ -31,14 +31,15 @@ from mcp.client.stdio import stdio_client
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
 
-from cortex_mcp._fallback_generated import FALLBACK_COMMANDS as _FALLBACK_STRUCTURED
 from cortex_mcp.tcp_client import UEConnection
 
-# Design §2.2 toolset memberships are shared with the capabilities unit tests.
+# Issue #432 toolset memberships are shared with the capabilities unit tests.
 from test_capabilities import (
     BLUEPRINT_TOOLSET,
     DATA_TOOLSET,
     DEFAULT_TOOLSET_SURFACE,
+    FX_TOOLSET,
+    LEVEL_TOOLSET,
     UI_TOOLSET,
 )
 
@@ -609,6 +610,8 @@ async def _list_tool_names(session) -> set[str]:
         ("ui", UI_TOOLSET),
         ("blueprint", BLUEPRINT_TOOLSET),
         ("data", DATA_TOOLSET),
+        ("fx", FX_TOOLSET),
+        ("level", LEVEL_TOOLSET),
     ],
 )
 def test_startup_toolset_exposes_exactly_the_design_surface(tmp_path, toolset, expected):
@@ -675,8 +678,9 @@ def test_tools_list_falls_back_without_a_capabilities_cache(tmp_path):
             assert set(tools) == set(DEFAULT_TOOLSET_SURFACE)
 
             core_desc = tools["core_cmd"].description or ""
-            for command in _FALLBACK_STRUCTURED["core"]:
-                assert command["name"] in core_desc
+            assert 'core_cmd(command="capabilities"' in core_desc
+            assert "get_operation_schema" in core_desc
+            assert "graph.describe_node before graph.add_node" in core_desc
             assert " = optional" not in core_desc
             assert _SIGNATURE_TOKEN.search(core_desc) is None
 
@@ -713,6 +717,28 @@ def test_tools_list_uses_the_capabilities_cache_description_path(tmp_path):
             assert "schema_status" in core_desc
             assert " = optional" not in core_desc
             assert _SIGNATURE_TOKEN.search(core_desc) is None
+
+    _run(scenario)
+
+
+def test_core_capabilities_domain_notes_work_without_an_editor(tmp_path):
+    project = _write_project(tmp_path, cache=False)
+
+    async def scenario():
+        async with open_test_client(project) as session:
+            result = await session.call_tool(
+                "core_cmd",
+                {
+                    "command": "capabilities",
+                    "params": {"domain": "blueprint", "format": "text"},
+                },
+            )
+            payload = json.loads(_single_text(result))
+            assert payload["source"] == "fallback"
+            assert "# notes" in payload["text"]
+            assert "## blueprint_compose" in payload["text"]
+            assert "mode='update'" in payload["text"]
+            assert "expected_validation_hash" in payload["text"]
 
     _run(scenario)
 

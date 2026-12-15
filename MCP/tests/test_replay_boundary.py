@@ -898,14 +898,20 @@ def test_pre_dispatch_connection_refused_is_not_unknown_outcome():
 
 
 def test_replay_is_an_optional_domain_discovered_from_live_capabilities():
-    from cortex_mcp.capabilities import CORE_DOMAINS, build_router_docstrings, get_registered_domains
+    from cortex_mcp.capabilities import (
+        CORE_DOMAINS,
+        get_registered_domains,
+        router_descriptions,
+    )
 
     assert "replay" not in CORE_DOMAINS
     assert get_registered_domains(None) == CORE_DOMAINS
 
     cache = {"domains": {"replay": {"commands": []}}}
     assert get_registered_domains(cache) == CORE_DOMAINS + ("replay",)
-    assert "replay" in build_router_docstrings(cache)
+    descriptions = router_descriptions(CORE_DOMAINS + ("replay",))
+    assert "replay" in descriptions
+    assert 'More: core_cmd capabilities {domain:"replay"}.' in descriptions["replay"]
 
 
 def test_capabilities_fixture_declares_replay_command_signatures():

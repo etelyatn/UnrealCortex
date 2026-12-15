@@ -15,7 +15,8 @@ from __future__ import annotations
 from typing import Any
 
 from ._fallback_generated import FALLBACK_COMMANDS
-from .capabilities import load_capabilities_cache
+from .capabilities import TOOL_DOMAINS, anim_notes, load_capabilities_cache
+from .tool_guides import TOOL_GUIDES
 
 INDEX_FORMATS = ("json", "text")
 INDEX_PARAMS = frozenset({"domain", "format"})
@@ -90,6 +91,22 @@ def _command_count(projected: dict[str, list[dict]]) -> int:
     return sum(len(commands) for commands in projected.values())
 
 
+def domain_notes(domain: str, document: Any) -> dict[str, str]:
+    """Static workflow notes and moved composite specs for one domain (issue #432)."""
+    notes: dict[str, str] = {}
+    if domain == "anim":
+        commands = project_commands(document, domain).get(domain, [])
+        notes["anim_cmd"] = anim_notes([command["name"] for command in commands])
+    else:
+        router_guide = TOOL_GUIDES.get(f"{domain}_cmd")
+        if router_guide:
+            notes[f"{domain}_cmd"] = router_guide
+    for tool_name, owner in TOOL_DOMAINS.items():
+        if owner == domain and tool_name in TOOL_GUIDES:
+            notes[tool_name] = TOOL_GUIDES[tool_name]
+    return notes
+
+
 def _header(source: str, editor_available: bool, plugin_version: str | None) -> str:
     if editor_available:
         suffix = f" {plugin_version}" if plugin_version else ""
@@ -106,6 +123,7 @@ def render_text(
     editor_available: bool,
     plugin_version: str | None,
     domain: str | None = None,
+    notes: dict[str, str] | None = None,
 ) -> str:
     """The minimum-token map: one line per command with its required params, no descriptions."""
     lines = [_header(source, editor_available, plugin_version)]
@@ -121,12 +139,21 @@ def render_text(
         "every command requires the live editor; required params follow each command"
     )
     lines.append('# exact contracts: core.get_operation_schema {operation: "domain.command"}')
+    if domain is None:
+        lines.append(
+            '# workflow notes and composite specs: core.capabilities {domain: "<domain>"}'
+        )
 
     for name, commands in projected.items():
         lines.append(f"{name}:")
         for command in commands:
             required = " ".join(command["required"])
-            lines.append(f"  {command['name']} {required}".rstrip())
+            lines.append(f"{command['name']} {required}".rstrip())
+    if notes:
+        lines.append("# notes")
+        for tool_name, note in notes.items():
+            lines.append(f"## {tool_name}")
+            lines.append(note)
     return "\n".join(lines)
 
 
@@ -150,6 +177,7 @@ def build_payload(
         "domain_count": len(projected),
         "command_count": _command_count(projected),
     }
+    notes = domain_notes(domain, document) if domain is not None else None
     if domain is not None:
         payload["domain"] = domain
     if format == "text":
@@ -159,9 +187,12 @@ def build_payload(
             editor_available=editor_available,
             plugin_version=plugin_version,
             domain=domain,
+            notes=notes,
         )
     else:
         payload["domains"] = {
             name: {"commands": commands} for name, commands in projected.items()
         }
+        if notes is not None:
+            payload["notes"] = notes
     return payload
