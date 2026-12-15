@@ -391,6 +391,10 @@ FCortexCommandResult FCortexLevelStreamingOps::SaveAll(const TSharedPtr<FJsonObj
 {
     (void)Params;
 
+    // SaveDirtyPackages deliberately skips never-saved empty external packages; without
+    // this cleanup they would stay dirty while save_all reports success.
+    FCortexLevelUtils::ClearEmptyNewExternalPackageDirtyFlags();
+
     const bool bSaved = FEditorFileUtils::SaveDirtyPackages(
         /*bPromptUserToSave*/false,
         /*bSaveMapPackages*/true,

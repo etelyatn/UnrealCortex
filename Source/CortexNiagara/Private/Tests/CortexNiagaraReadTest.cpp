@@ -5,6 +5,8 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "NiagaraSystem.h"
+#include "NiagaraTypes.h"
+#include "NiagaraUserRedirectionParameterStore.h"
 #include "UObject/UObjectGlobals.h"
 
 namespace
@@ -70,6 +72,39 @@ namespace
 		}
 		return (*Emitters)[0].IsValid() ? (*Emitters)[0]->AsObject() : nullptr;
 	}
+
+	TSharedPtr<FJsonObject> FindUserParameter(const TSharedPtr<FJsonObject>& SystemData, const FString& Name)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* UserParams = nullptr;
+		if (!SystemData.IsValid() || !SystemData->TryGetArrayField(TEXT("user_params"), UserParams)
+			|| UserParams == nullptr)
+		{
+			return nullptr;
+		}
+		for (const TSharedPtr<FJsonValue>& Value : *UserParams)
+		{
+			const TSharedPtr<FJsonObject> Param = Value.IsValid() ? Value->AsObject() : nullptr;
+			FString ParamName;
+			if (Param.IsValid() && Param->TryGetStringField(TEXT("name"), ParamName) && ParamName == Name)
+			{
+				return Param;
+			}
+		}
+		return nullptr;
+	}
+
+	FString CompactJsonOf(const TSharedPtr<FJsonObject>& Data)
+	{
+		FString Out;
+		if (!Data.IsValid())
+		{
+			return Out;
+		}
+		TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+			TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Out);
+		FJsonSerializer::Serialize(Data.ToSharedRef(), Writer);
+		return Out;
+	}
 } // namespace
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -101,25 +136,131 @@ bool FCortexNiagaraReadSystemInventoryTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("get_system reports bounds"),
 		SystemData->TryGetObjectField(TEXT("bounds"), Bounds) && Bounds != nullptr);
 
-	const TSharedPtr<FJsonObject> Emitter = FirstEmitter(SystemData);
-	if (TestNotNull(TEXT("get_system reports the first emitter"), Emitter.Get()))
+	const TArray<TSharedPtr<FJsonValue>>* Emitters = nullptr;
+	if (TestTrue(TEXT("get_system reports emitters"),
+		SystemData->TryGetArrayField(TEXT("emitters"), Emitters) && Emitters != nullptr))
 	{
-		FString Module;
-		FString Input;
-		TSharedPtr<FJsonValue> Value;
-		if (!FindLocalInputValue(Emitter, Module, Input, Value))
+		TestEqual(TEXT("get_system reports one entry per emitter"), Emitters->Num(), NumEmitters);
+		for (const TSharedPtr<FJsonValue>& EmitterValue : *Emitters)
 		{
-			FString EmitterJson;
-			TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
-				TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&EmitterJson);
-			FJsonSerializer::Serialize(Emitter.ToSharedRef(), Writer);
-			AddInfo(FString::Printf(TEXT("first emitter json: %s"), *EmitterJson.Left(6000)));
+			const TSharedPtr<FJsonObject> Emitter = EmitterValue.IsValid() ? EmitterValue->AsObject() : nullptr;
+			TestFalse(TEXT("default get_system omits emitter stacks"),
+				Emitter.IsValid() && Emitter->HasField(TEXT("stacks")));
 		}
-		TestTrue(
-			TEXT("get_system lists a module input with a local value"),
-			FindLocalInputValue(Emitter, Module, Input, Value));
 	}
 
+	const FString DefaultSummary = CompactJsonOf(SystemData);
+	TestTrue(
+		*FString::Printf(TEXT("default get_system summary fits 40000 chars (got %d)"), DefaultSummary.Len()),
+		DefaultSummary.Len() < 40000);
+
+	TSharedPtr<FJsonObject> StackParams = CortexNiagaraTest::ParamsWithPath(CortexNiagaraTest::SystemTemplateFountain);
+	StackParams->SetArrayField(TEXT("include"), { MakeShared<FJsonValueString>(TEXT("stacks")) });
+	const FCortexCommandResult StackResult = CortexNiagaraTest::Run(Handler, TEXT("get_system"), StackParams);
+	if (TestTrue(*FString::Printf(TEXT("get_system include stacks succeeds: %s"), *StackResult.ErrorMessage), StackResult.bSuccess))
+	{
+		const TSharedPtr<FJsonObject> Emitter = FirstEmitter(StackResult.Data);
+		if (TestNotNull(TEXT("get_system include stacks reports the first emitter"), Emitter.Get()))
+		{
+			FString Module;
+			FString Input;
+			TSharedPtr<FJsonValue> Value;
+			if (!FindLocalInputValue(Emitter, Module, Input, Value))
+			{
+				FString EmitterJson;
+				TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+					TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&EmitterJson);
+				FJsonSerializer::Serialize(Emitter.ToSharedRef(), Writer);
+				AddInfo(FString::Printf(TEXT("first emitter json: %s"), *EmitterJson.Left(6000)));
+			}
+			TestTrue(
+				TEXT("get_system with include stacks lists a module input with a local value"),
+				FindLocalInputValue(Emitter, Module, Input, Value));
+		}
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexNiagaraReadSystemSummaryBudgetTest,
+	"Cortex.Niagara.Read.SystemSummaryBudget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexNiagaraReadSystemSummaryBudgetTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FCortexNiagaraCommandHandler Handler;
+	const TSharedPtr<FJsonObject> StockData = CortexNiagaraTest::ReadSystem(
+		*this, Handler, CortexNiagaraTest::SystemTemplateFountain);
+	if (!TestNotNull(TEXT("SimpleExplosion summary returns data"), StockData.Get()))
+	{
+		return false;
+	}
+	const int32 StockEmitters = StockData->GetIntegerField(TEXT("num_emitters"));
+	TestEqual(TEXT("SimpleExplosion summary reports three emitters"), StockEmitters, 3);
+	TestTrue(
+		*FString::Printf(TEXT("SimpleExplosion summary fits 40000 chars (got %d)"),
+			CompactJsonOf(StockData).Len()),
+		CompactJsonOf(StockData).Len() < 40000);
+
+	const FString AssetPath = CortexNiagaraTest::MakeAssetPath(TEXT("NS_SummaryBudget"));
+	if (!TestNotNull(TEXT("create_system returns data"),
+		CortexNiagaraTest::CreateSystem(*this, Handler, AssetPath,
+			CortexNiagaraTest::SystemTemplateFountain, false).Get()))
+	{
+		CortexNiagaraTest::DeleteAsset(AssetPath);
+		CortexNiagaraTest::DeleteFolder(AssetPath);
+		return false;
+	}
+
+	UNiagaraSystem* System = LoadObject<UNiagaraSystem>(nullptr, *AssetPath);
+	if (!TestNotNull(TEXT("the copied system loads"), System))
+	{
+		CortexNiagaraTest::DeleteAsset(AssetPath);
+		CortexNiagaraTest::DeleteFolder(AssetPath);
+		return false;
+	}
+	FNiagaraUserRedirectionParameterStore& Exposed = System->GetExposedParameters();
+	const FNiagaraVariable UserVariable(FNiagaraTypeDefinition::GetFloatDef(), FName(TEXT("User.TestFloat")));
+	TestTrue(TEXT("the user parameter is added"), Exposed.AddParameter(UserVariable));
+	Exposed.SetParameterValue(0.25f, UserVariable);
+	System->RequestCompile(false);
+	System->WaitForCompilationComplete(true);
+
+	const TSharedPtr<FJsonObject> ProjectData = CortexNiagaraTest::ReadSystem(*this, Handler, AssetPath);
+	if (TestNotNull(TEXT("the project system summary returns data"), ProjectData.Get()))
+	{
+		TestEqual(TEXT("the project system summary reports three emitters"),
+			ProjectData->GetIntegerField(TEXT("num_emitters")), 3);
+		const TSharedPtr<FJsonObject> Param = FindUserParameter(ProjectData, TEXT("User.TestFloat"));
+		if (TestNotNull(TEXT("the default summary lists the user parameter"), Param.Get()))
+		{
+			const TSharedPtr<FJsonValue> Default = Param->TryGetField(TEXT("default"));
+			TestTrue(TEXT("the default summary lists the user parameter default"),
+				Default.IsValid() && FMath::IsNearlyEqual(Default->AsNumber(), 0.25, 1.0e-4));
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Emitters = nullptr;
+		if (TestTrue(TEXT("the project system summary lists emitters"),
+			ProjectData->TryGetArrayField(TEXT("emitters"), Emitters) && Emitters != nullptr))
+		{
+			for (const TSharedPtr<FJsonValue>& EmitterValue : *Emitters)
+			{
+				const TSharedPtr<FJsonObject> Emitter = EmitterValue.IsValid() ? EmitterValue->AsObject() : nullptr;
+				TestFalse(TEXT("the project system summary omits emitter stacks"),
+					Emitter.IsValid() && Emitter->HasField(TEXT("stacks")));
+			}
+		}
+		const int32 SummaryLength = CompactJsonOf(ProjectData).Len();
+		TestTrue(
+			*FString::Printf(TEXT("the project system summary fits 40000 chars (got %d)"), SummaryLength),
+			SummaryLength < 40000);
+	}
+
+	CortexNiagaraTest::DeleteAsset(AssetPath);
+	CortexNiagaraTest::DeleteFolder(AssetPath);
 	return true;
 }
 
