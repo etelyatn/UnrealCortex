@@ -1201,7 +1201,7 @@ bool FCortexLevelQueryObjectPathTest::RunTest(const FString& Parameters)
     }
 
     // get_actor carries the actor path and component paths.
-    // The actor label from list_actors resolves get_actor without hand-building the map path.
+    // The actor label resolves get_actor without hand-building the map path.
     TSharedPtr<FJsonObject> ActorParams = MakeShared<FJsonObject>();
     ActorParams->SetStringField(TEXT("actor"), Label);
     const FCortexCommandResult GetActorResult = Router.Execute(TEXT("level.get_actor"), ActorParams);
