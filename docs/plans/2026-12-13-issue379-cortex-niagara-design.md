@@ -22,7 +22,7 @@ write, so `set_user_parameter` is added.
 | Command | Mutates | Purpose |
 |---|---|---|
 | `list_systems` | no | Asset Registry inventory of `UNiagaraSystem` assets. |
-| `get_system` | no | Emitters with their four stacks, modules and input values; user parameters; bounds; last compile state; fingerprint. |
+| `get_system` | no | Summary: emitter identity (version, sim target, renderers), user parameters with defaults, bounds, last compile state, fingerprint; `include: ["stacks"]` adds the four stacks with modules and input values. |
 | `get_emitter` | no | One emitter's stacks: modules, inputs, modes and values. |
 | `get_compile_state` | no | Per-script last compile status and events with module/pin attribution. |
 | `list_component_vars` | no | A `UNiagaraComponent`'s user parameters, declared defaults and authored overrides. |
@@ -141,8 +141,10 @@ run `compile {wait:true}` after a structural batch. `set_user_parameter` request
     truncated }
 ```
 
-Defaults to every section; `stacks` is what satisfies acceptance 1. Values are produced while
-walking, so only the bounded entries are serialized.
+Defaults to the summary sections (emitter identity, user parameters, bounds, compile); `stacks` is
+what satisfies acceptance 1 and is opt-in via `include: ["stacks"]` (issue 429) to keep first-contact
+reads inside the 40,000-character MCP budget. `get_emitter` remains the per-emitter detail read.
+Values are produced while walking, so only the bounded entries are serialized.
 
 ### get_emitter
 

@@ -167,6 +167,13 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
         "Pass 'timeline_name' to read one timeline and 'max_keys' to bound the keys per curve; "
         "the full key data is never silently truncated."
     ),
+    "niagara.get_system": (
+        "The default omits stacks. Lower 'param_limit' (user_params) or 'emitter_limit' "
+        "(emitters). When 'include' has 'stacks', lower 'module_limit' or 'input_limit', or "
+        "read one emitter with niagara.get_emitter and 'usage'. Narrow 'include' (for example "
+        "['emitters','user_params'] drops the compile script list, or ['user_params'] alone); "
+        "'stacks' is opt-in."
+    ),
     # Counts, `truncated`, `summary` and `differences_truncated` describe the whole native result.
     "umg.get_live_widgets": (
         "Request fewer 'widgets', set include_properties=false, or lower 'max_instances'."

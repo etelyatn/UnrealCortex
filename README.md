@@ -117,7 +117,7 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 <br>
 
-**Inspection:** List system assets; read emitters with their version, sim target and per-script compile status; read each emitter's four script stacks with module inputs, value modes and resolved values; read user parameters and their defaults; read the last compile result with events attributed to the calling module and pin. Read paths never construct a Niagara view model, so they never request a compile or restart a live instance.
+**Inspection:** List system assets; read emitters with their version, sim target and per-script compile status; read each emitter's four script stacks with module inputs, value modes and resolved values; read user parameters and their defaults; read the last compile result with events attributed to the calling module and pin. `get_system` defaults to a budget-safe summary (emitters, user parameters, bounds, compile) and returns module/input stacks only with `include: ["stacks"]`; `get_emitter` reads one emitter's stacks. Read paths never construct a Niagara view model, so they never request a compile or restart a live instance.
 
 **Guarded authoring:** Create a system (empty or from a template), add an emitter from a template, add a module to a stack with optional inputs, set one local module input value, and set a user parameter default. Mutations require `expected_fingerprint` (a Niagara content CRC over graph change IDs, rapid-iteration stores and exposed parameters), support `dry_run`, and default `save` to `false`. Structural edits run through Niagara's own external edit utilities, which request one compile and reinitialize that system's live instances exactly as the editor does.
 

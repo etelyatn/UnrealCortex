@@ -36,10 +36,13 @@ namespace
 		static const TArray<FString> AllSections = {
 			TEXT("emitters"), TEXT("stacks"), TEXT("user_params"), TEXT("bounds"), TEXT("compile")
 		};
+		static const TArray<FString> DefaultSections = {
+			TEXT("emitters"), TEXT("user_params"), TEXT("bounds"), TEXT("compile")
+		};
 
 		if (!Params.IsValid() || !Params->HasField(TEXT("include")))
 		{
-			for (const FString& Section : AllSections)
+			for (const FString& Section : DefaultSections)
 			{
 				OutSections.Add(Section);
 			}
