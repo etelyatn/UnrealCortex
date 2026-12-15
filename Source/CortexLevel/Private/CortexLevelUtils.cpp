@@ -1,18 +1,23 @@
 #include "CortexLevelUtils.h"
 
+#include "ActorFolder.h"
 #include "Components/ActorComponent.h"
 #include "CortexPIEUtils.h"
 #include "CortexPropertyUtils.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
+#include "EditorActorFolders.h"
 #include "Engine/Blueprint.h"
 #include "Engine/Engine.h"
+#include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Folder.h"
 #include "GameFramework/Actor.h"
 #include "Misc/PackageName.h"
+#include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 
 UWorld* FCortexLevelUtils::GetEditorWorld(FCortexCommandResult& OutError)
@@ -111,6 +116,202 @@ bool FCortexLevelUtils::ParseWorldMode(
 bool FCortexLevelUtils::ShouldTransact(UWorld* World)
 {
     return World != nullptr && World->WorldType != EWorldType::PIE;
+}
+
+bool FCortexLevelUtils::IsEmptyNewExternalPackage(UPackage* Package)
+{
+    return Package != nullptr
+        && Package->HasAnyPackageFlags(PKG_NewlyCreated)
+        && Package->HasAnyPackageFlags(PKG_ContainsMapData)
+        && !Package->HasAnyPackageFlags(PKG_PlayInEditor)
+        && UPackage::IsEmptyPackage(Package);
+}
+
+void FCortexLevelUtils::ClearEmptyNewExternalPackageDirtyFlags()
+{
+    for (TObjectIterator<UPackage> It; It; ++It)
+    {
+        UPackage* Package = *It;
+        if (Package->IsDirty() && IsEmptyNewExternalPackage(Package))
+        {
+            Package->SetDirtyFlag(false);
+        }
+    }
+}
+
+namespace
+{
+TSet<FName> GTransientActorFolderPackages;
+
+void CollectActorFolderPackagesAlongPath(ULevel* Level, const FName& FolderPath, TSet<FName>& OutPackages)
+{
+    if (!Level || FolderPath.IsNone())
+    {
+        return;
+    }
+
+    TArray<FString> Parts;
+    FolderPath.ToString().ParseIntoArray(Parts, TEXT("/"), true);
+    FString Prefix;
+    for (const FString& Part : Parts)
+    {
+        if (!Prefix.IsEmpty())
+        {
+            Prefix += TEXT("/");
+        }
+        Prefix += Part;
+        if (UObject* FolderObject = Level->GetActorFolder(FName(*Prefix)))
+        {
+            if (UPackage* Package = FolderObject->GetPackage())
+            {
+                OutPackages.Add(Package->GetFName());
+            }
+        }
+    }
+}
+
+/** True when nothing in the world still points at this tracked transient actor folder. */
+bool IsTransientActorFolderUnreferenced(UWorld* World, const FFolder& Folder)
+{
+    const FName FolderPath = Folder.GetPath();
+    if (FolderPath.IsNone())
+    {
+        return false;
+    }
+
+    const FString FolderPathString = FolderPath.ToString();
+    const FString ChildPrefix = FolderPathString + TEXT("/");
+    for (TActorIterator<AActor> It(World); It; ++It)
+    {
+        const AActor* Actor = *It;
+        if (!IsValid(Actor) || Actor->GetFolderRootObject() != Folder.GetRootObject())
+        {
+            continue;
+        }
+        const FString ActorFolderPath = Actor->GetFolderPath().ToString();
+        if (ActorFolderPath == FolderPathString || ActorFolderPath.StartsWith(ChildPrefix, ESearchCase::IgnoreCase))
+        {
+            return false;
+        }
+    }
+
+    bool bHasChildFolder = false;
+    FActorFolders::Get().ForEachFolder(*World, [&](const FFolder& OtherFolder)
+    {
+        if (OtherFolder.GetRootObject() != Folder.GetRootObject())
+        {
+            return true;
+        }
+        if (OtherFolder.GetPath() == FolderPath)
+        {
+            return true;
+        }
+        if (OtherFolder.GetPath().ToString().StartsWith(ChildPrefix, ESearchCase::IgnoreCase))
+        {
+            bHasChildFolder = true;
+            return false;
+        }
+        return true;
+    });
+    if (bHasChildFolder)
+    {
+        return false;
+    }
+
+    TSet<FName> FolderPathsToCheck;
+    FolderPathsToCheck.Add(FolderPath);
+    bool bHasUnloadedActor = false;
+    FActorFolders::ForEachActorDescInstanceInFolders(*World, FolderPathsToCheck,
+        [&bHasUnloadedActor](const FWorldPartitionActorDescInstance*)
+        {
+            bHasUnloadedActor = true;
+            return false;
+        }, Folder.GetRootObject());
+    return !bHasUnloadedActor;
+}
+}
+
+void FCortexLevelUtils::SetActorFolderTrackingCreated(AActor* Actor, const FName& FolderPath)
+{
+    if (!Actor)
+    {
+        return;
+    }
+
+    ULevel* Level = Actor->GetLevel();
+    UWorld* World = Actor->GetWorld();
+    const bool bEditorActorFolderLevel = Level && World
+        && World->WorldType != EWorldType::PIE
+        && Level->IsUsingActorFolders()
+        && !FolderPath.IsNone();
+
+    TSet<FName> ExistingPackages;
+    if (bEditorActorFolderLevel)
+    {
+        CollectActorFolderPackagesAlongPath(Level, FolderPath, ExistingPackages);
+    }
+
+    Actor->SetFolderPath(FolderPath);
+
+    if (!bEditorActorFolderLevel)
+    {
+        return;
+    }
+
+    TSet<FName> CurrentPackages;
+    CollectActorFolderPackagesAlongPath(Level, Actor->GetFolderPath(), CurrentPackages);
+    for (const FName& PackageName : CurrentPackages)
+    {
+        if (ExistingPackages.Contains(PackageName))
+        {
+            continue;
+        }
+        UPackage* Package = FindPackage(nullptr, *PackageName.ToString());
+        if (Package
+            && Package->HasAnyPackageFlags(PKG_NewlyCreated)
+            && Package->HasAnyPackageFlags(PKG_ContainsMapData))
+        {
+            GTransientActorFolderPackages.Add(PackageName);
+        }
+    }
+}
+
+bool FCortexLevelUtils::IsTrackedNewActorFolderPackage(const UPackage* Package)
+{
+    return Package != nullptr && GTransientActorFolderPackages.Contains(Package->GetFName());
+}
+
+void FCortexLevelUtils::CleanupTransientActorFolders(UWorld* World, ULevel* Level, const FFolder& StartFolder)
+{
+    if (!World || !Level || !Level->IsUsingActorFolders())
+    {
+        return;
+    }
+
+    FFolder Folder = StartFolder;
+    while (Folder.IsValid() && !Folder.IsNone())
+    {
+        UObject* FolderObject = Level->GetActorFolder(Folder.GetPath());
+        if (!FolderObject)
+        {
+            break;
+        }
+        UPackage* FolderPackage = FolderObject->GetPackage();
+        if (!IsTrackedNewActorFolderPackage(FolderPackage)
+            || !FolderPackage->HasAnyPackageFlags(PKG_NewlyCreated)
+            || !FolderPackage->HasAnyPackageFlags(PKG_ContainsMapData)
+            || !IsTransientActorFolderUnreferenced(World, Folder))
+        {
+            break;
+        }
+
+        FActorFolders::Get().DeleteFolder(*World, Folder);
+        if (IsEmptyNewExternalPackage(FolderPackage))
+        {
+            FolderPackage->SetDirtyFlag(false);
+        }
+        Folder = Folder.GetParent();
+    }
 }
 
 bool FCortexLevelUtils::ApplyWorldToBatchRequest(

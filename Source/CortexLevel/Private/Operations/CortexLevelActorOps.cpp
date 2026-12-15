@@ -1,24 +1,29 @@
 #include "Operations/CortexLevelActorOps.h"
 
+#include "ActorFolder.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "CortexAssetFingerprint.h"
 #include "CortexBatchMutation.h"
 #include "CortexLevelModule.h"
 #include "CortexLevelUtils.h"
 #include "CortexPIEUtils.h"
 #include "CortexTypes.h"
-#include "Components/StaticMeshComponent.h"
 #include "Dom/JsonValue.h"
 #include "Editor.h"
+#include "EditorActorFolders.h"
+#include "Engine/Level.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Folder.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInterface.h"
 #include "ScopedTransaction.h"
 #include "Subsystems/EditorActorSubsystem.h"
+#include "UObject/Package.h"
 
 namespace
 {
@@ -290,7 +295,7 @@ FCortexCommandResult FCortexLevelActorOps::SpawnActor(const TSharedPtr<FJsonObje
     FString Folder;
     if (Params->TryGetStringField(TEXT("folder"), Folder) && !Folder.IsEmpty())
     {
-        SpawnedActor->SetFolderPath(FName(*Folder));
+        FCortexLevelUtils::SetActorFolderTrackingCreated(SpawnedActor, FName(*Folder));
     }
 
     FCortexCommandResult Result = FCortexCommandRouter::Success(MakeShared<FJsonObject>());
@@ -436,6 +441,10 @@ FCortexCommandResult FCortexLevelActorOps::DeleteActor(const TSharedPtr<FJsonObj
     FString ActorName = Actor->GetName();
     FString ActorLabel = Actor->GetActorLabel();
     FString ActorClass = Actor->GetClass()->GetName();
+    UPackage* ActorExternalPackage = Actor->GetExternalPackage();
+    ULevel* ActorLevel = Actor->GetLevel();
+    const FName ActorFolderPath = Actor->GetFolderPath();
+    const FFolder::FRootObject ActorFolderRoot = Actor->GetFolderRootObject();
 
     FCortexLevelPIETransactionScope PIEScope(World);
 
@@ -450,6 +459,20 @@ FCortexCommandResult FCortexLevelActorOps::DeleteActor(const TSharedPtr<FJsonObj
 
         FScopedTransaction Transaction(FText::FromString(TEXT("Cortex: Delete Actor")));
         bDeleted = ActorSubsystem->DestroyActor(Actor);
+        if (bDeleted)
+        {
+            // A transient actor's never-saved external package is left dirty with only garbage objects
+            // after DestroyActor; there is nothing to save, so do not leave it as unsaved work. Saved
+            // packages (PKG_NewlyCreated cleared) stay dirty so the deletion itself can be persisted.
+            if (FCortexLevelUtils::IsEmptyNewExternalPackage(ActorExternalPackage))
+            {
+                ActorExternalPackage->SetDirtyFlag(false);
+            }
+            if (!ActorFolderPath.IsNone())
+            {
+                FCortexLevelUtils::CleanupTransientActorFolders(World, ActorLevel, FFolder(ActorFolderRoot, ActorFolderPath));
+            }
+        }
     }
     else
     {

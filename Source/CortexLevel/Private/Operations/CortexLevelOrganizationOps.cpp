@@ -6,6 +6,7 @@
 #include "CortexLevelUtils.h"
 #include "CortexTypes.h"
 #include "Editor/GroupActor.h"
+#include "Folder.h"
 #include "GameFramework/Actor.h"
 #include "ScopedTransaction.h"
 
@@ -439,11 +440,19 @@ FCortexCommandResult FCortexLevelOrganizationOps::SetFolder(const TSharedPtr<FJs
 
     FCortexLevelPIETransactionScope PIEScope(World);
 
+    ULevel* ActorLevel = Actor->GetLevel();
+    const FName OldFolderPath = Actor->GetFolderPath();
+    const FFolder::FRootObject OldFolderRoot = Actor->GetFolderRootObject();
+
     FScopedTransaction Transaction(
         FText::FromString(TEXT("Cortex: Set Folder")),
         FCortexLevelUtils::ShouldTransact(World));
     Actor->Modify();
-    Actor->SetFolderPath(FName(*Folder));
+    FCortexLevelUtils::SetActorFolderTrackingCreated(Actor, FName(*Folder));
+    if (!OldFolderPath.IsNone() && OldFolderPath != Actor->GetFolderPath())
+    {
+        FCortexLevelUtils::CleanupTransientActorFolders(World, ActorLevel, FFolder(OldFolderRoot, OldFolderPath));
+    }
 
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
     Data->SetStringField(TEXT("name"), Actor->GetName());
