@@ -6,7 +6,7 @@ Design: `docs/plans/2026-12-15-issue433-umg-act-hit-path-design.md`
 
 | Path | Change |
 |---|---|
-| `Source/CortexUMG/Private/Operations/CortexUMGLiveWidgetOps.cpp` | `FLiveActRequest::bIncludeHitPath`; parse optional boolean `include_hit_path` in `LiveParseActRequest`; `LiveBuildActEnvelope` emits `hit_path` only when `bIncludeHitPath` is true; `LiveHitPathJson` emits every path frame (drop the 32-entry cap and `hit_path_truncated`). |
+| `Source/CortexUMG/Private/Operations/CortexUMGLiveWidgetOps.cpp` | `FLiveActRequest::bIncludeHitPath`; parse optional boolean `include_hit_path` in `LiveParseActRequest`; `LiveBuildActEnvelope` emits `hit_path` only when `bIncludeHitPath` is true; `LiveHitPathArray` emits every path frame (drop the 32-entry cap and `hit_path_truncated`). |
 | `Source/CortexUMG/Private/CortexUMGCommandHandler.cpp` | `umg.act` description notes hit path is opt-in and full; declare `.Optional(TEXT("include_hit_path"), TEXT("boolean"), ...)`. |
 | `Source/CortexUMG/Private/Tests/CortexUMGLiveInteractionTest.cpp` | Unoccluded Button click payload assertions (no hit path, condensed length < 600, actionable fields present); overlay refusal default/opt-in assertions (plus full-path entry asserting target frame present); non-boolean refusal assertion with message. |
 | `MCP/tests/fixtures/capabilities_cache_full.json` | Update `umg.act` description and append `include_hit_path` parameter metadata to match the handler declaration. |
