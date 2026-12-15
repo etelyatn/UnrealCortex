@@ -81,10 +81,10 @@ TArray<FCortexCommandInfo> FCortexNiagaraCommandHandler::GetSupportedCommands() 
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("get_system"),
-			TEXT("Inspect a Niagara system: emitters with versions and per-script compile status, user parameters with defaults, fixed bounds, warmup, effect type and fingerprint. Read-only.")
+			TEXT("Inspect a Niagara system summary: emitters with versions and renderers, user parameters with defaults, fixed bounds, warmup, effect type, compile summary and fingerprint. Read-only; pass include=[\"stacks\"] or use get_emitter for module stacks and input values.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Niagara system asset path"))
-			.Optional(TEXT("include"), TEXT("array"), TEXT("Opt-in sections: emitters, stacks, user_params, bounds, compile. Unknown entries are INVALID_FIELD; absent returns every section"))
+			.Optional(TEXT("include"), TEXT("array"), TEXT("Opt-in sections: emitters, stacks, user_params, bounds, compile. Unknown entries are INVALID_FIELD; absent returns the summary (emitters, user_params, bounds, compile) and omits stacks; pass 'stacks' for full module/input details"))
 			.Optional(TEXT("emitter_limit"), TEXT("number"), TEXT("Maximum emitters returned; default 50, max 200"))
 			.Optional(TEXT("module_limit"), TEXT("number"), TEXT("Maximum modules per stack returned; default 100, max 300"))
 			.Optional(TEXT("input_limit"), TEXT("number"), TEXT("Maximum inputs per module returned; default 64, max 200"))

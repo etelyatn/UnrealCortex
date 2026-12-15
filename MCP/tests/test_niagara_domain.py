@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
+from unittest.mock import MagicMock
+
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, build_router_docstrings, get_registered_domains
+from cortex_mcp.tools.routers import make_router
 
 
 NIAGARA_COMMANDS = {
@@ -54,3 +58,53 @@ def test_niagara_router_docstring_lists_every_command() -> None:
     for command in NIAGARA_COMMANDS:
         assert command in docstring
     assert "expected_fingerprint" in docstring
+
+
+def test_niagara_get_system_oversize_refusal_names_selectors() -> None:
+    data = {
+        "asset_path": "/Game/Test/NS_Bench",
+        "package": "/Game/Test/NS_Bench",
+        "num_emitters": 3,
+        "emitters": [
+            {"id": f"0000000000000000000000000000000{i}", "name": f"Emitter{i}"}
+            for i in range(3)
+        ],
+        "user_params": [
+            {"name": "User.Color", "type": "LinearColor", "default": [1.0, 0.0, 0.0, 1.0]}
+        ],
+        "compile": {
+            "status": "Error",
+            "scripts": [
+                {
+                    "emitter": f"Emitter{i % 3}",
+                    "script": "ParticleUpdateScript",
+                    "status": "Error",
+                }
+                for i in range(700)
+            ],
+        },
+    }
+    connection = MagicMock()
+    connection.send_command.return_value = {"success": True, "data": data}
+    router = make_router("niagara", connection, "niagara docs")
+
+    payload = json.loads(router("get_system", {"asset_path": "/Game/Test/NS_Bench"}))
+
+    assert payload["_error"] == "RESPONSE_TOO_LARGE"
+    assert payload["reader_complete"] is False
+    assert "_truncated" not in payload
+    assert "truncatable array" not in payload["_message"].lower()
+    suggestion = payload["_suggestion"]
+    for selector in (
+        "emitter_limit",
+        "module_limit",
+        "input_limit",
+        "param_limit",
+        "include",
+        "stacks",
+        "user_params",
+    ):
+        assert selector in suggestion
+    connection.send_command.assert_called_once_with(
+        "niagara.get_system", {"asset_path": "/Game/Test/NS_Bench"}
+    )

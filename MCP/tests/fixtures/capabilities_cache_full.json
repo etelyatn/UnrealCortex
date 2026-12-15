@@ -11392,7 +11392,7 @@
         },
         {
           "name": "get_system",
-          "description": "Inspect a Niagara system: emitters with versions and per-script compile status, user parameters with defaults, fixed bounds, warmup, effect type and fingerprint. Read-only.",
+          "description": "Inspect a Niagara system summary: emitters with versions and renderers, user parameters with defaults, fixed bounds, warmup, effect type, compile summary and fingerprint. Read-only; pass include=[\"stacks\"] or use get_emitter for module stacks and input values.",
           "params": [
             {
               "name": "asset_path",
@@ -11404,7 +11404,7 @@
               "name": "include",
               "type": "array",
               "required": false,
-              "description": "Opt-in sections: emitters, stacks, user_params, bounds, compile. Unknown entries are INVALID_FIELD; absent returns every section"
+              "description": "Opt-in sections: emitters, stacks, user_params, bounds, compile. Unknown entries are INVALID_FIELD; absent returns the summary (emitters, user_params, bounds, compile) and omits stacks; pass 'stacks' for full module/input details"
             },
             {
               "name": "emitter_limit",
