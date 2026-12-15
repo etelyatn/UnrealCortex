@@ -1,9 +1,55 @@
 #include "Misc/AutomationTest.h"
 #include "CortexMaterialCommandHandler.h"
 #include "CortexTypes.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
 #include "Misc/Guid.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
+
+namespace
+{
+	bool AddMaterialParameterNode(
+		FCortexMaterialCommandHandler& Handler,
+		const FString& MaterialPath,
+		const TCHAR* ExpressionClass,
+		const TCHAR* ParameterName,
+		const TCHAR* MaterialInput)
+	{
+		TSharedPtr<FJsonObject> AddParams = MakeShared<FJsonObject>();
+		AddParams->SetStringField(TEXT("asset_path"), MaterialPath);
+		AddParams->SetStringField(TEXT("expression_class"), ExpressionClass);
+		const FCortexCommandResult AddResult = Handler.Execute(TEXT("add_node"), AddParams);
+		if (!AddResult.bSuccess || !AddResult.Data.IsValid())
+		{
+			return false;
+		}
+
+		FString NodeId;
+		if (!AddResult.Data->TryGetStringField(TEXT("node_id"), NodeId))
+		{
+			return false;
+		}
+
+		TSharedPtr<FJsonObject> NameParams = MakeShared<FJsonObject>();
+		NameParams->SetStringField(TEXT("asset_path"), MaterialPath);
+		NameParams->SetStringField(TEXT("node_id"), NodeId);
+		NameParams->SetStringField(TEXT("property_name"), TEXT("ParameterName"));
+		NameParams->SetStringField(TEXT("value"), ParameterName);
+		if (!Handler.Execute(TEXT("set_node_property"), NameParams).bSuccess)
+		{
+			return false;
+		}
+
+		TSharedPtr<FJsonObject> ConnectParams = MakeShared<FJsonObject>();
+		ConnectParams->SetStringField(TEXT("asset_path"), MaterialPath);
+		ConnectParams->SetStringField(TEXT("source_node"), NodeId);
+		ConnectParams->SetNumberField(TEXT("source_output"), 0);
+		ConnectParams->SetStringField(TEXT("target_node"), TEXT("MaterialResult"));
+		ConnectParams->SetStringField(TEXT("target_input"), MaterialInput);
+		return Handler.Execute(TEXT("connect"), ConnectParams).bSuccess;
+	}
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexMaterialListParamsTest,
@@ -122,6 +168,9 @@ bool FCortexMaterialSetParamTest::RunTest(const FString& Parameters)
 	MatParams->SetStringField(TEXT("asset_path"), Dir);
 	MatParams->SetStringField(TEXT("name"), MatName);
 	Handler.Execute(TEXT("create_material"), MatParams);
+	TestTrue(TEXT("scalar parameter node added"),
+		AddMaterialParameterNode(Handler, MatPath,
+			TEXT("MaterialExpressionScalarParameter"), TEXT("TestScalar"), TEXT("Roughness")));
 
 	TSharedPtr<FJsonObject> InstParams = MakeShared<FJsonObject>();
 	InstParams->SetStringField(TEXT("asset_path"), Dir);
@@ -129,7 +178,7 @@ bool FCortexMaterialSetParamTest::RunTest(const FString& Parameters)
 	InstParams->SetStringField(TEXT("parent_material"), MatPath);
 	Handler.Execute(TEXT("create_instance"), InstParams);
 
-	// Set a scalar parameter (even if it doesn't exist, instance should accept it)
+	// Set a scalar parameter that exists on the parent material.
 	TSharedPtr<FJsonObject> SetParams = MakeShared<FJsonObject>();
 	SetParams->SetStringField(TEXT("asset_path"), InstPath);
 	SetParams->SetStringField(TEXT("parameter_name"), TEXT("TestScalar"));
@@ -170,6 +219,9 @@ bool FCortexMaterialSetParamsBatchTest::RunTest(const FString& Parameters)
 	MatParams->SetStringField(TEXT("asset_path"), Dir);
 	MatParams->SetStringField(TEXT("name"), MatName);
 	Handler.Execute(TEXT("create_material"), MatParams);
+	TestTrue(TEXT("scalar parameter node added"),
+		AddMaterialParameterNode(Handler, MatPath,
+			TEXT("MaterialExpressionScalarParameter"), TEXT("TestScalar"), TEXT("Roughness")));
 
 	TSharedPtr<FJsonObject> InstParams = MakeShared<FJsonObject>();
 	InstParams->SetStringField(TEXT("asset_path"), Dir);
@@ -223,6 +275,9 @@ bool FCortexMaterialSetParamsVectorObjectTest::RunTest(const FString& Parameters
 	MatParams->SetStringField(TEXT("asset_path"), Dir);
 	MatParams->SetStringField(TEXT("name"), MatName);
 	Handler.Execute(TEXT("create_material"), MatParams);
+	TestTrue(TEXT("vector parameter node added"),
+		AddMaterialParameterNode(Handler, MatPath,
+			TEXT("MaterialExpressionVectorParameter"), TEXT("TestColor"), TEXT("BaseColor")));
 
 	TSharedPtr<FJsonObject> InstParams = MakeShared<FJsonObject>();
 	InstParams->SetStringField(TEXT("asset_path"), Dir);
@@ -319,6 +374,15 @@ bool FCortexMaterialSetParameterMissingValueTest::RunTest(const FString& Paramet
 	MatParams->SetStringField(TEXT("asset_path"), Dir);
 	MatParams->SetStringField(TEXT("name"), MatName);
 	TestTrue(TEXT("create_material succeeds"), Handler.Execute(TEXT("create_material"), MatParams).bSuccess);
+	TestTrue(TEXT("scalar parameter node added"),
+		AddMaterialParameterNode(Handler, MatPath,
+			TEXT("MaterialExpressionScalarParameter"), TEXT("TestScalar"), TEXT("Roughness")));
+	TestTrue(TEXT("vector parameter node added"),
+		AddMaterialParameterNode(Handler, MatPath,
+			TEXT("MaterialExpressionVectorParameter"), TEXT("TestColor"), TEXT("BaseColor")));
+	TestTrue(TEXT("texture parameter node added"),
+		AddMaterialParameterNode(Handler, MatPath,
+			TEXT("MaterialExpressionTextureSampleParameter2D"), TEXT("TestTexture"), TEXT("EmissiveColor")));
 
 	TSharedPtr<FJsonObject> InstParams = MakeShared<FJsonObject>();
 	InstParams->SetStringField(TEXT("asset_path"), Dir);
