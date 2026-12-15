@@ -6,13 +6,18 @@ from typing import Optional
 
 from tools.material.composites import register_material_composite_tools
 
-_MAT_DISAMBIG = (
-    "COMPOSITE tool — use for creating a full material graph from scratch. "
-    "For individual material commands use material_cmd.\n\n"
+_MATERIAL_COMPOSE_DESCRIPTION = (
+    "COMPOSITE tool — create a full UMaterial graph from expression nodes and connections in one "
+    "stop-on-error batch; a partial asset is cleaned up on failure. nodes=[{name, class, params?}], "
+    "connections=[{from, to}], plus optional material_properties and instances; dry_run returns the "
+    "planned operations without editing; compile compiles shaders when true (otherwise "
+    'compile_status="deferred"). Specs: core_cmd capabilities {domain:"material"}.'
 )
-_MAT_INST_DISAMBIG = (
-    "COMPOSITE tool — use for creating a material instance with parameter overrides. "
-    "For individual material commands use material_cmd.\n\n"
+_MATERIAL_INSTANCE_COMPOSE_DESCRIPTION = (
+    "COMPOSITE tool — create a UMaterialInstanceConstant with parameter overrides in one batch; a "
+    "partial instance is cleaned up on failure. parameters=[{name, type, value}] are validated "
+    "against the parent's global parameters; unknown names are refused. dry_run previews; compile "
+    'compiles shaders when true. Specs: core_cmd capabilities {domain:"material"}.'
 )
 
 
@@ -32,8 +37,8 @@ def register_material_compose_tools(mcp, connection) -> None:
     register_material_composite_tools(_CaptureMCP(), connection)
 
     # Build descriptions BEFORE decoration — FastMCP reads description= at decoration time
-    _mat_doc = _MAT_DISAMBIG + (captured.get("create_material_graph").__doc__ or "")
-    _mat_inst_doc = _MAT_INST_DISAMBIG + (captured.get("create_material_instance").__doc__ or "")
+    _mat_doc = _MATERIAL_COMPOSE_DESCRIPTION
+    _mat_inst_doc = _MATERIAL_INSTANCE_COMPOSE_DESCRIPTION
 
     @mcp.tool(name="material_compose", description=_mat_doc)
     def material_compose(

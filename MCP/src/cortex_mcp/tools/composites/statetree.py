@@ -6,9 +6,13 @@ from typing import Optional
 
 from tools.statetree.composites import register_statetree_composite_tools
 
-_STATETREE_DISAMBIG = (
-    "COMPOSITE tool — use for creating or updating a full StateTree structure. "
-    "For individual StateTree commands use statetree_cmd.\n\n"
+_STATETREE_COMPOSE_DESCRIPTION = (
+    "COMPOSITE tool — create or update a StateTree asset with sequential mutation steps. "
+    "mode='create' requires schema_class; mode='update' requires expected_fingerprint (refreshed "
+    "after each step); validate/compile/save gate trailing steps. operations and/or "
+    "states/transitions/removals synthesize add_state/add_transition/remove_state/"
+    "remove_transition calls. Create failures attempt delete_asset cleanup. "
+    'Specs: core_cmd capabilities {domain:"statetree"}.'
 )
 
 
@@ -26,7 +30,7 @@ def register_statetree_compose_tools(mcp, connection) -> None:
 
     register_statetree_composite_tools(_CaptureMCP(), connection)
 
-    statetree_doc = _STATETREE_DISAMBIG + (captured.get("create_statetree_tree").__doc__ or "")
+    statetree_doc = _STATETREE_COMPOSE_DESCRIPTION
 
     @mcp.tool(name="statetree_compose", description=statetree_doc)
     def statetree_compose(
