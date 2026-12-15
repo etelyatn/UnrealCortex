@@ -1,8 +1,8 @@
 # Issue 432 — tool surface budget verification
 
 **Issue:** [UnrealCortex#432](https://github.com/etelyatn/UnrealCortex/issues/432)
-**Branch:** `feat/issue432-tool-surface-budget` in `Plugins/UnrealCortex` (base `origin/main` `a880f98c`)
-**Versions:** UnrealCortex plugin `0.4.105`, MCP package `0.2.98`, cortex-toolkit `0.12.67`
+**Branch:** `feat/issue432-tool-surface-budget` in `Plugins/UnrealCortex` (integrated `origin/main` `505be5e9`, including #429/#431)
+**Versions:** UnrealCortex plugin `0.4.107`, MCP package `0.2.100`, cortex-toolkit `0.12.68`
 **Plan:** `docs/plans/2026-12-15-issue432-tool-surface-budget-design.md` and
 `docs/plans/2026-12-15-issue432-tool-surface-budget-impl.md`
 **Plan review:** drafted with the omp PLAN model (`anthropic/claude-opus-5-5:high`), independently
@@ -24,7 +24,7 @@ and toolkit sites, `rtk` commands).
 All via `rtk` from `CortexSandbox`:
 
 - `cd Plugins/UnrealCortex/MCP && uv run --no-sync pytest tests/ -m "not e2e and not scenario and not stress" -q`
-  -> **1548 passed, 279 deselected** (no warnings reported; after the final code/version edits).
+  -> **1549 passed, 279 deselected** (no warnings reported; after the final merged code/version edits).
 - `uv run --frozen --project Plugins/UnrealCortex/MCP python cortex-toolkit/scripts/sync-cortex-mcp-surface.py --plugin Plugins/UnrealCortex --check`
   -> `surface snapshot valid; 0 plugin addition(s) not in snapshot`.
 - `cd cortex-toolkit && uv run --frozen --project ../Plugins/UnrealCortex/MCP pytest tests/test_cortex_tool_names.py tests/test_surface_script.py -q`
@@ -56,4 +56,6 @@ fixed before integration: the default budget test now fails only at the 27,000 h
 the 25,000 target. P3 findings were also fixed: restored dropped Reflect standalone facts, added a
 domain-scoped live-like response-budget test, corrected the `cortex://capabilities` resource
 description (full index without domain notes), reused `project_commands` in `domain_notes`, and
-fixed toolkit/tech-debt doc nits. Tests were rerun after these fixes (1548 passed).
+fixed toolkit/tech-debt doc nits. After merging updated `origin/main` (#429/#431) and resolving
+the niagara test conflict, the version bump was advanced to 0.4.107 / 0.2.100 and the fast suite
+was rerun (1549 passed, 279 deselected).
