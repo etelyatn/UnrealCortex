@@ -159,6 +159,33 @@ def _is_vector_value(value):
     return False
 
 
+def _first_parameter_step_error(errors):
+    """Return (error_code, message) from a native set_parameters errors entry."""
+    if not isinstance(errors, list) or not errors:
+        return None, None
+    text = str(errors[0])
+    code, sep, message = text.partition(": ")
+    if not sep:
+        return "INVALID_FIELD", text
+    return code, message
+
+
+def _set_parameters_failure(entry):
+    """Return a failed-step entry when set_parameters reports entry errors."""
+    if not isinstance(entry, dict) or entry.get("command") != "material.set_parameters":
+        return None
+    container = entry.get("data") if entry.get("success") else entry.get("details")
+    if not isinstance(container, dict):
+        return None
+    code, message = _first_parameter_step_error(container.get("errors"))
+    if not message:
+        return None
+    failure = dict(entry)
+    failure["error_code"] = code or failed_step_code(entry)
+    failure["error_message"] = message
+    return failure
+
+
 def _validate_spec(name, path, nodes, connections, material_properties=None, instances=None):
     """Validate the material graph spec. Raises ValueError on invalid spec."""
     if not isinstance(name, str) or not name:
@@ -370,9 +397,10 @@ def _validate_instance_spec(name, path, parent, parameters):
                 f"Invalid parameter type '{param['type']}' for '{param['name']}'. "
                 f"Must be one of: {sorted(_VALID_PARAM_TYPES)}"
             )
-        if param["name"] in seen_names:
+        folded_name = str(param["name"]).casefold()
+        if folded_name in seen_names:
             raise ValueError(f"Duplicate parameter name: '{param['name']}'")
-        seen_names.add(param["name"])
+        seen_names.add(folded_name)
         _validate_parameter_value(param["name"], param["type"], param["value"])
 
 
@@ -728,11 +756,15 @@ def register_material_composite_tools(mcp, connection: UEConnection):
 
         for entry in results:
             if entry.get("success"):
+                failure = _set_parameters_failure(entry)
+                if failure is not None:
+                    failed_step = failure
+                    break
                 completed_count += 1
                 if entry.get("index") == 0 and "data" in entry:
                     asset_path = entry["data"].get("asset_path")
             else:
-                failed_step = entry
+                failed_step = _set_parameters_failure(entry) or entry
                 break
 
         # A layout-only failure keeps the composed asset and graph: today's separate call was
@@ -945,6 +977,8 @@ def register_material_composite_tools(mcp, connection: UEConnection):
             path: Directory path.
             parent: Parent material or material instance asset path (UMaterial or UMaterialInstanceConstant).
             parameters: Optional array of parameter overrides with {name,type,value}.
+                Names and types are validated against the parent's effective global
+                parameters; unknown names are refused and the partial instance is removed.
             dry_run: Static validation only: returns the planned create/parent/parameters
                 list without creating or verifying anything.
             compile: Synchronously compile the created instance's shaders for the editor's
@@ -953,7 +987,8 @@ def register_material_composite_tools(mcp, connection: UEConnection):
 
         Returns:
             JSON result including asset_path, parent_material, parameter_count, and
-            compile_status ("deferred" unless compile=True).
+            compile_status ("deferred" unless compile=True). Verification reports verified=true
+            only when every requested override is stored and resolves on the parent.
             On failure returns error summary and failed step info.
         """
         params = parameters or []
@@ -997,13 +1032,16 @@ def register_material_composite_tools(mcp, connection: UEConnection):
         completed_count = 0
 
         for entry in results:
-            if entry.get("success"):
-                completed_count += 1
-                if entry.get("index") == 0 and "data" in entry:
-                    asset_path = entry["data"].get("asset_path")
-            else:
-                failed_step = entry
+            if not entry.get("success"):
+                failed_step = _set_parameters_failure(entry) or entry
                 break
+            failure = _set_parameters_failure(entry)
+            if failure is not None:
+                failed_step = failure
+                break
+            completed_count += 1
+            if entry.get("index") == 0 and "data" in entry:
+                asset_path = entry["data"].get("asset_path")
 
         if failed_step is not None:
             recovery_action = None
@@ -1075,14 +1113,73 @@ def register_material_composite_tools(mcp, connection: UEConnection):
             )
             inst_result = instance_data.get("data", instance_data)
             overrides = inst_result.get("overrides", {})
-            override_count = sum(len(v) for v in overrides.values() if isinstance(v, list))
-            if override_count != len(params):
-                response["warning"] = f"Expected {len(params)} overrides, found {override_count}"
-            response["verification"] = {
-                "verified": override_count == len(params),
+            if not isinstance(overrides, dict):
+                overrides = {}
+            override_count = sum(
+                len(entries) for entries in overrides.values() if isinstance(entries, list)
+            )
+
+            def _name_key(parameter_type, name):
+                return (parameter_type, name.casefold())
+
+            unresolved = []
+            if params:
+                parameter_data = connection.send_command(
+                    "material.list_parameters",
+                    {"asset_path": asset_path},
+                    timeout=VERIFICATION_TIMEOUT,
+                )
+                parameter_payload = parameter_data.get("data", parameter_data)
+                effective = parameter_payload.get("parameters")
+                if not isinstance(effective, dict):
+                    raise ValueError("material.list_parameters did not report parameters")
+
+                stored_keys = set()
+                for parameter_type in ("scalar", "vector", "texture"):
+                    entries = overrides.get(parameter_type)
+                    if not isinstance(entries, list):
+                        continue
+                    for entry in entries:
+                        if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                            stored_keys.add(_name_key(parameter_type, entry["name"]))
+
+                resolved_keys = set()
+                for parameter_type in ("scalar", "vector", "texture"):
+                    entries = effective.get(parameter_type)
+                    if not isinstance(entries, list):
+                        continue
+                    for entry in entries:
+                        if (
+                            isinstance(entry, dict)
+                            and isinstance(entry.get("name"), str)
+                            and entry.get("is_overridden") is True
+                        ):
+                            resolved_keys.add(_name_key(parameter_type, entry["name"]))
+
+                for param in params:
+                    key = _name_key(param["type"], param["name"])
+                    if key not in stored_keys or key not in resolved_keys:
+                        unresolved.append({"name": param["name"], "type": param["type"]})
+
+            verified = override_count == len(params) and not unresolved
+            if not verified:
+                reasons = []
+                if unresolved:
+                    reasons.append(
+                        "unresolved on parent: "
+                        + ", ".join(f"{item['type']}:{item['name']}" for item in unresolved)
+                    )
+                if override_count != len(params):
+                    reasons.append(f"expected {len(params)} overrides, found {override_count}")
+                response["warning"] = "Verification failed: " + "; ".join(reasons or ["override mismatch"])
+            verification = {
+                "verified": verified,
                 "override_count": override_count,
                 "expected_count": len(params),
             }
+            if unresolved:
+                verification["unresolved"] = unresolved
+            response["verification"] = verification
         except Exception as exc:
             logger.warning("Instance verification readback failed: %s", exc, exc_info=True)
             response["verification"] = {

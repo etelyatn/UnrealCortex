@@ -8,6 +8,99 @@
 #include "Dom/JsonValue.h"
 #include "ScopedTransaction.h"
 
+namespace
+{
+	FString FormatParameterNameList(const TArray<FString>& Names)
+	{
+		TArray<FString> Quoted;
+		Quoted.Reserve(Names.Num());
+		for (const FString& Name : Names)
+		{
+			Quoted.Add(FString::Printf(TEXT("'%s'"), *Name));
+		}
+		return FString::Printf(TEXT("[%s]"), *FString::Join(Quoted, TEXT(", ")));
+	}
+
+	void CollectGlobalParameterNames(UMaterialInterface* Parent, EMaterialParameterType Type, TArray<FString>& OutNames)
+	{
+		OutNames.Reset();
+		if (Parent == nullptr)
+		{
+			return;
+		}
+
+		TArray<FMaterialParameterInfo> Infos;
+		TArray<FGuid> Guids;
+		if (Type == EMaterialParameterType::Scalar)
+		{
+			Parent->GetAllScalarParameterInfo(Infos, Guids);
+		}
+		else if (Type == EMaterialParameterType::Vector)
+		{
+			Parent->GetAllVectorParameterInfo(Infos, Guids);
+		}
+		else if (Type == EMaterialParameterType::Texture)
+		{
+			Parent->GetAllTextureParameterInfo(Infos, Guids);
+		}
+		else
+		{
+			return;
+		}
+
+		for (const FMaterialParameterInfo& Info : Infos)
+		{
+			// set_parameter writes global parameters (FName converts with GlobalParameter/INDEX_NONE).
+			if (Info.Association == EMaterialParameterAssociation::GlobalParameter)
+			{
+				OutNames.AddUnique(Info.Name.ToString());
+			}
+		}
+		OutNames.Sort();
+	}
+
+	struct FCortexParentParameterNames
+	{
+		TArray<FString> Scalar;
+		TArray<FString> Vector;
+		TArray<FString> Texture;
+
+		static bool Contains(const TArray<FString>& Names, const FString& Name)
+		{
+			return Names.ContainsByPredicate([&Name](const FString& Candidate)
+			{
+				return Candidate.Equals(Name, ESearchCase::IgnoreCase);
+			});
+		}
+	};
+
+	void CollectParentParameterNames(UMaterialInterface* Parent, FCortexParentParameterNames& OutNames)
+	{
+		CollectGlobalParameterNames(Parent, EMaterialParameterType::Scalar, OutNames.Scalar);
+		CollectGlobalParameterNames(Parent, EMaterialParameterType::Vector, OutNames.Vector);
+		CollectGlobalParameterNames(Parent, EMaterialParameterType::Texture, OutNames.Texture);
+	}
+
+	void RefreshParentParameterCacheInBatch(UMaterialInterface* Parent)
+	{
+		if (Parent == nullptr || !FCortexCommandRouter::IsInBatch())
+		{
+			return;
+		}
+
+		UMaterial* BaseMaterial = Parent->GetMaterial();
+		if (BaseMaterial == nullptr || BaseMaterial->GetPackage() == nullptr
+			|| BaseMaterial->GetPackage()->HasAnyPackageFlags(PKG_Cooked))
+		{
+			return;
+		}
+
+		// Batch graph edits defer PostEditChange until batch exit; refresh the parameter cache so
+		// same-batch compositions validate against parameters authored earlier in the batch.
+		BaseMaterial->UpdateCachedExpressionData();
+	}
+}
+
 FCortexCommandResult FCortexMaterialParamOps::ListParameters(const TSharedPtr<FJsonObject>& Params)
 {
 	FString AssetPath;
@@ -372,7 +465,7 @@ FCortexCommandResult FCortexMaterialParamOps::GetParameter(const TSharedPtr<FJso
 		FString::Printf(TEXT("Parameter not found: %s"), *ParameterName));
 }
 
-FCortexCommandResult FCortexMaterialParamOps::SetParameter(const TSharedPtr<FJsonObject>& Params)
+static FCortexCommandResult SetParameterImpl(const TSharedPtr<FJsonObject>& Params, bool bRefreshParentCache)
 {
 	FString AssetPath;
 	FString ParameterName;
@@ -404,35 +497,99 @@ FCortexCommandResult FCortexMaterialParamOps::SetParameter(const TSharedPtr<FJso
 	}
 
 	FName ParamName(*ParameterName);
-
-	// Auto-detect parameter_type from parent material when not provided
-	if (!Params->TryGetStringField(TEXT("parameter_type"), ParameterType))
+	UMaterialInterface* Parent = Instance->Parent;
+	if (bRefreshParentCache)
 	{
-		UMaterialInterface* Parent = Instance->Parent;
-		if (Parent)
+		RefreshParentParameterCacheInBatch(Parent);
+	}
+
+	const bool bHasExplicitType = Params->TryGetStringField(TEXT("parameter_type"), ParameterType);
+	if (bHasExplicitType
+		&& ParameterType != TEXT("scalar")
+		&& ParameterType != TEXT("vector")
+		&& ParameterType != TEXT("texture"))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidParameter,
+			FString::Printf(TEXT("Unknown parameter type: %s"), *ParameterType));
+	}
+
+	FCortexParentParameterNames ParentParameters;
+	CollectParentParameterNames(Parent, ParentParameters);
+	const bool bHasScalar = FCortexParentParameterNames::Contains(ParentParameters.Scalar, ParameterName);
+	const bool bHasVector = FCortexParentParameterNames::Contains(ParentParameters.Vector, ParameterName);
+	const bool bHasTexture = FCortexParentParameterNames::Contains(ParentParameters.Texture, ParameterName);
+
+	if (!bHasExplicitType)
+	{
+		if (bHasScalar)
 		{
-			float ScalarValue;
-			FLinearColor VectorValue;
-			UTexture* TextureValue = nullptr;
-			if (Parent->GetScalarParameterValue(ParamName, ScalarValue))
-			{
-				ParameterType = TEXT("scalar");
-			}
-			else if (Parent->GetVectorParameterValue(ParamName, VectorValue))
-			{
-				ParameterType = TEXT("vector");
-			}
-			else if (Parent->GetTextureParameterValue(ParamName, TextureValue))
-			{
-				ParameterType = TEXT("texture");
-			}
+			ParameterType = TEXT("scalar");
 		}
-		if (ParameterType.IsEmpty())
+		else if (bHasVector)
 		{
-			return FCortexCommandRouter::Error(
-				CortexErrorCodes::InvalidField,
-				TEXT("Missing required param: parameter_type (could not auto-detect)"));
+			ParameterType = TEXT("vector");
 		}
+		else if (bHasTexture)
+		{
+			ParameterType = TEXT("texture");
+		}
+	}
+
+	if (!bHasScalar && !bHasVector && !bHasTexture)
+	{
+		TArray<FString> AvailableNames = ParentParameters.Scalar;
+		for (const FString& Name : ParentParameters.Vector)
+		{
+			AvailableNames.AddUnique(Name);
+		}
+		for (const FString& Name : ParentParameters.Texture)
+		{
+			AvailableNames.AddUnique(Name);
+		}
+		AvailableNames.Sort();
+
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::ParameterNotFound,
+			FString::Printf(
+				TEXT("Parameter '%s' not found in parent material. Available: %s"),
+				*ParameterName, *FormatParameterNameList(AvailableNames)));
+	}
+
+	const bool bTypeMatches =
+		(ParameterType == TEXT("scalar") && bHasScalar)
+		|| (ParameterType == TEXT("vector") && bHasVector)
+		|| (ParameterType == TEXT("texture") && bHasTexture);
+	if (!bTypeMatches)
+	{
+		TArray<FString> FoundTypes;
+		if (bHasScalar)
+		{
+			FoundTypes.Add(TEXT("scalar"));
+		}
+		if (bHasVector)
+		{
+			FoundTypes.Add(TEXT("vector"));
+		}
+		if (bHasTexture)
+		{
+			FoundTypes.Add(TEXT("texture"));
+		}
+
+		const TArray<FString>& AvailableOfType =
+			ParameterType == TEXT("scalar") ? ParentParameters.Scalar
+			: ParameterType == TEXT("vector") ? ParentParameters.Vector
+			: ParentParameters.Texture;
+
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::ParameterNotFound,
+			FString::Printf(
+				TEXT("Parameter '%s' is not a %s parameter on parent material (found as %s). Available %s parameters: %s"),
+				*ParameterName,
+				*ParameterType,
+				*FString::Join(FoundTypes, TEXT(", ")),
+				*ParameterType,
+				*FormatParameterNameList(AvailableOfType)));
 	}
 
 	// Refusals below leave the transaction empty, so it records nothing. Instances saved by create_instance
@@ -565,6 +722,11 @@ FCortexCommandResult FCortexMaterialParamOps::SetParameter(const TSharedPtr<FJso
 	return FCortexCommandRouter::Success(Data);
 }
 
+FCortexCommandResult FCortexMaterialParamOps::SetParameter(const TSharedPtr<FJsonObject>& Params)
+{
+	return SetParameterImpl(Params, true);
+}
+
 FCortexCommandResult FCortexMaterialParamOps::SetParameters(const TSharedPtr<FJsonObject>& Params)
 {
 	FString AssetPath;
@@ -595,6 +757,7 @@ FCortexCommandResult FCortexMaterialParamOps::SetParameters(const TSharedPtr<FJs
 
 	// One undo step for every parameter this call sets.
 	FScopedTransaction Transaction(FText::FromString(TEXT("Cortex: Set Material Parameters")), !FCortexCommandRouter::IsInBatch());
+	RefreshParentParameterCacheInBatch(Instance->Parent);
 
 	int32 SuccessCount = 0;
 	TArray<FString> Errors;
@@ -623,7 +786,7 @@ FCortexCommandResult FCortexMaterialParamOps::SetParameters(const TSharedPtr<FJs
 			SingleParams->Values.Add(Pair.Key, Pair.Value);
 		}
 
-		FCortexCommandResult Result = SetParameter(SingleParams);
+		FCortexCommandResult Result = SetParameterImpl(SingleParams, false);
 		if (Result.bSuccess)
 		{
 			SuccessCount++;

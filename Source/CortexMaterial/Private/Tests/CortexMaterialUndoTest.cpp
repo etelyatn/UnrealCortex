@@ -5,6 +5,7 @@
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionColorRamp.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "Curves/CurveLinearColor.h"
 #include "Misc/ScopeExit.h"
 #include "Materials/MaterialInstanceConstant.h"
@@ -18,13 +19,14 @@
 
 namespace
 {
-/** In-memory material with a Constant wired into BaseColor and into a Multiply's A input. Nothing touches disk. */
+/** In-memory material with a Constant wired into BaseColor, a Multiply's A input, and scalar parameters wired into Roughness, Metallic and Specular. Nothing touches disk. */
 struct FUndoFixture
 {
 	UPackage* Package;
 	UMaterial* Material;
 	UMaterialExpressionConstant* Constant;
 	UMaterialExpressionMultiply* Multiply;
+	TArray<UMaterialExpressionScalarParameter*> ScalarParameters;
 	UMaterialInstanceConstant* Instance;
 	FCortexMaterialCommandHandler Handler;
 
@@ -44,6 +46,24 @@ struct FUndoFixture
 		Data->ExpressionCollection.Expressions.Add(Multiply);
 		Data->BaseColor.Connect(0, Constant);
 
+		auto AddScalarParameter = [this](const TCHAR* Name, float DefaultValue)
+		{
+			UMaterialExpressionScalarParameter* Parameter =
+				NewObject<UMaterialExpressionScalarParameter>(Material, *FString::Printf(TEXT("Param_%s"), Name));
+			Parameter->ParameterName = FName(Name);
+			Parameter->DefaultValue = DefaultValue;
+			Material->GetEditorOnlyData()->ExpressionCollection.Expressions.Add(Parameter);
+			ScalarParameters.Add(Parameter);
+			return Parameter;
+		};
+		UMaterialExpressionScalarParameter* RoughnessParam = AddScalarParameter(TEXT("Roughness"), 0.5f);
+		UMaterialExpressionScalarParameter* MetallicParam = AddScalarParameter(TEXT("Metallic"), 0.0f);
+		UMaterialExpressionScalarParameter* SpecularParam = AddScalarParameter(TEXT("Specular"), 0.5f);
+		Data->Roughness.Connect(0, RoughnessParam);
+		Data->Metallic.Connect(0, MetallicParam);
+		Data->Specular.Connect(0, SpecularParam);
+		Material->UpdateCachedExpressionData();
+
 		const FString InstanceName = TEXT("MI_Undo_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
 		UPackage* InstancePackage = CreatePackage(*(TEXT("/Game/Temp/CortexMaterialUndo/") + InstanceName));
 		// Same flags as create_instance, which does not mark the instance transactional.
@@ -61,6 +81,13 @@ struct FUndoFixture
 		InstancePackage->MarkAsGarbage();
 		Constant->MarkAsGarbage();
 		Multiply->MarkAsGarbage();
+		for (UMaterialExpressionScalarParameter* Parameter : ScalarParameters)
+		{
+			if (Parameter != nullptr)
+			{
+				Parameter->MarkAsGarbage();
+			}
+		}
 		Material->GetEditorOnlyData()->MarkAsGarbage();
 		Material->MarkAsGarbage();
 		Package->SetDirtyFlag(false);
