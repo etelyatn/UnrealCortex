@@ -13,11 +13,13 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FCortexAssetMutationGuardTest::RunTest(const FString& Parameters)
 {
 	UPackage* Package = CreatePackage(TEXT("/Game/Temp/CortexGuardProbe"));
-	UObject* Asset = NewObject<UDataTable>(Package, TEXT("CortexGuardProbe"));
+	UDataTable* Asset = NewObject<UDataTable>(Package, TEXT("CortexGuardProbe"));
 	if (!TestNotNull(TEXT("Probe package"), Package) || !TestNotNull(TEXT("Probe asset"), Asset))
 	{
 		return false;
 	}
+
+	Asset->RowStruct = FTableRowBase::StaticStruct();
 
 	const FString AssetPath = Asset->GetPathName();
 	const FString PackageName = Package->GetName();

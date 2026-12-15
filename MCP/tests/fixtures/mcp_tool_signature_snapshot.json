@@ -1207,7 +1207,9 @@
         "folder",
         "level",
         "mesh",
-        "material"
+        "material",
+        "anchor",
+        "world"
       ]
     },
     "ungroup_actors": {

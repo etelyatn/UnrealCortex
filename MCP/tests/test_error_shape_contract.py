@@ -469,19 +469,23 @@ def test_apply_import_ops_connection_failure_is_a_canonical_connection_error():
 # Declared parameter surface: editor.start_pie declares only what it reads
 # --------------------------------------------------------------------------------------
 
-def test_editor_start_pie_schema_declares_only_mode():
+def test_editor_start_pie_schema_declares_only_its_parameters():
     from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 
     fallback = {command["name"]: command for command in FALLBACK_COMMANDS["editor"]}
     assert fallback["start_pie"]["params"] == [
-        {"name": "mode", "required": False, "type": "string"}
+        {"name": "mode", "required": False, "type": "string"},
+        {"name": "disable_blueprint_breakpoints", "required": False, "type": "boolean"},
     ]
 
     fixture = json.loads((_FIXTURES / "capabilities_cache_full.json").read_text(encoding="utf-8"))
     published = {
         command["name"]: command for command in fixture["domains"]["editor"]["commands"]
     }
-    assert [param["name"] for param in published["start_pie"]["params"]] == ["mode"]
+    assert [param["name"] for param in published["start_pie"]["params"]] == [
+        "mode",
+        "disable_blueprint_breakpoints",
+    ]
 
 
 # --------------------------------------------------------------------------------------
