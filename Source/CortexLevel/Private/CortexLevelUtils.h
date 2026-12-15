@@ -6,8 +6,11 @@
 
 class AActor;
 class UActorComponent;
+class ULevel;
 class UWorld;
 class UJsonObject;
+class UPackage;
+struct FFolder;
 
 /** Detaches the editor transaction buffer while a PIE write runs. PIE world clones retain
  *  RF_Transactional and an outer core.batch transaction keeps GUndo active, so an engine setter
@@ -66,6 +69,22 @@ public:
     /** Add the placement metadata fields to an actor reply: world-space
      *  `bounds {min,max,center,extent}` and `pivot` (the actor's world transform origin). */
     static void AppendPlacementMetadata(AActor* Actor, TSharedPtr<FJsonObject> Json);
+
+    /** True for a never-saved external package (PKG_NewlyCreated external map data) whose objects
+     *  are all garbage/transient: a deleted transient actor or folder left nothing to save. */
+    static bool IsEmptyNewExternalPackage(UPackage* Package);
+
+    /** Clear the dirty flag on every loaded empty new external package. */
+    static void ClearEmptyNewExternalPackageDirtyFlags();
+
+    /** Assign an actor's folder, remembering never-saved external actor folders this command created. */
+    static void SetActorFolderTrackingCreated(AActor* Actor, const FName& FolderPath);
+
+    /** True for an external actor folder package created by SetActorFolderTrackingCreated. */
+    static bool IsTrackedNewActorFolderPackage(const UPackage* Package);
+
+    /** Delete tracked, newly-created, empty folders at/above StartFolder, clearing their packages. */
+    static void CleanupTransientActorFolders(UWorld* World, ULevel* Level, const FFolder& StartFolder);
 
     /** Resolve a sublevel by short name (e.g. "LVL_Cubic_Campus_BPs") to its loaded ULevel*. */
     static ULevel* ResolveSublevel(UWorld* World, const FString& SublevelName, FCortexCommandResult& OutError);
