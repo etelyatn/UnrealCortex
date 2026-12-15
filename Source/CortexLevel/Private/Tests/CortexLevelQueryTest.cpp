@@ -1176,9 +1176,9 @@ bool FCortexLevelQueryObjectPathTest::RunTest(const FString& Parameters)
         {
             if (!ActorName.IsEmpty())
             {
-                TSharedPtr<FJsonObject> DeleteParams = MakeShared<FJsonObject>();
-                DeleteParams->SetStringField(TEXT("actor"), ActorName);
-                Router.Execute(TEXT("level.delete_actor"), DeleteParams);
+                TArray<FString> Names;
+                Names.Add(ActorName);
+                DeleteActorsQuery(Router, Names);
             }
         }
     } Cleanup{Router, ActorName};
@@ -1201,8 +1201,9 @@ bool FCortexLevelQueryObjectPathTest::RunTest(const FString& Parameters)
     }
 
     // get_actor carries the actor path and component paths.
+    // The actor label from list_actors resolves get_actor without hand-building the map path.
     TSharedPtr<FJsonObject> ActorParams = MakeShared<FJsonObject>();
-    ActorParams->SetStringField(TEXT("actor"), ActorName);
+    ActorParams->SetStringField(TEXT("actor"), Label);
     const FCortexCommandResult GetActorResult = Router.Execute(TEXT("level.get_actor"), ActorParams);
     TestTrue(TEXT("get_actor succeeds"), GetActorResult.bSuccess);
 
@@ -1349,7 +1350,7 @@ bool FCortexLevelQueryObjectPathTest::RunTest(const FString& Parameters)
         }
     }
 
-    // find_actors and get_bounds actor entries also carry object_path.
+    // find_actors actor and component entries also carry object_path.
     TSharedPtr<FJsonObject> FindParams = MakeShared<FJsonObject>();
     FindParams->SetStringField(TEXT("pattern"), Label);
     FindParams->SetBoolField(TEXT("include_components"), true);

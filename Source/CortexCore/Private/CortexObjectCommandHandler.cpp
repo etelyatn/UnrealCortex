@@ -33,7 +33,7 @@ TArray<FCortexCommandInfo> FCortexObjectCommandHandler::GetSupportedCommands() c
 		"Object path, e.g. asset /Game/Data/DA_Balance.DA_Balance, map actor "
 		"/Game/Maps/Demo.Demo:PersistentLevel.PointLight_0, component "
 		"/Game/Maps/Demo.Demo:PersistentLevel.PointLight_0.LightComponent0, or Blueprint CDO "
-		"/Game/Blueprints/BP_Lift.Default__BP_Lift_C. level replies return object_path values usable here");
+		"/Game/Blueprints/BP_Lift.Default__BP_Lift_C. Level replies return object_path values usable here");
 	return {
 		FCortexCommandInfo{ TEXT("describe"), TEXT("Enumerate an object's reflected property tree: path, type, export-text value, editability (CPF_Edit without EditConst/Transient/Deprecated), category and the blocking reason. Descends into struct members and array elements up to `depth`; object references are not descended") }
 			.Required(TEXT("object_path"), TEXT("string"), ObjectPathDescription)
