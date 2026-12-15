@@ -56,7 +56,7 @@ def register_reflect_context_tools(mcp, connection: UEConnection):
         class_name: str,
         detail: str = "properties",
     ) -> str:
-        """Return a class's parent, self at detail summary/properties/full, and children in one call; invalid detail is refused without contacting the editor; children_complete reports whether the bounded child page is complete."""
+        """Return a class's parent, self at detail summary/properties/full, and children in one call; parent and children always use summary; invalid detail is refused without contacting the editor; children_complete reports whether the bounded child page is complete."""
         if detail not in _VALID_DETAILS:
             return json.dumps(canonical_failure(
                 "INVALID_FIELD",

@@ -205,6 +205,15 @@ def test_combined_fixture_and_anim_text_index_stays_within_budget():
     assert len(text) <= len(compact_json(document)) * 0.08
 
 
+def test_domain_scoped_live_like_payloads_fit_the_response_budget():
+    document = _document_with_anim()
+    for domain in ("blueprint", "data", "reflect", "editor", "anim"):
+        json_payload = build_payload(document, domain=domain)
+        text_payload = build_payload(document, domain=domain, format="text")
+        assert len(compact_json(json_payload)) <= MAX_RESPONSE_CHARS, domain
+        assert len(compact_json(text_payload)) <= MAX_RESPONSE_CHARS, domain
+
+
 def test_anim_domain_notes_follow_complete_live_families():
     document = _document_with_anim()
     notes = build_payload(document, domain="anim")["notes"]["anim_cmd"]

@@ -38,7 +38,7 @@ def register_reflect_cache_tools(mcp, connection: UEConnection):
 
     @mcp.tool()
     def scan_project(root: str = "AActor", project_only: bool = True) -> str:
-        """Full project scan builds the class hierarchy cache (default AActor; UObject scans all); project_only=false includes engine classes; returns class count and timing."""
+        """Full project scan builds the class hierarchy cache (default AActor; UObject scans all); call once at session start, then queries are served from the cache; project_only=false includes engine classes; returns class count and timing."""
         try:
             start = time.time()
             response = connection.send_command_cached(
@@ -156,7 +156,7 @@ def register_reflect_cache_tools(mcp, connection: UEConnection):
 
     @mcp.tool()
     def rebuild_graph_cache() -> str:
-        """Clear cached class data and rescan the project; returns the rebuild summary and timing."""
+        """Clear cached class data and rescan the project; use after major changes like adding C++ classes or bulk Blueprint operations; returns the rebuild summary and timing."""
         # Clear in-memory TCP cache for reflect commands
         connection.invalidate_cache("reflect.")
 

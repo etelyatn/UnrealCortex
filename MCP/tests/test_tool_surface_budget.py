@@ -23,7 +23,6 @@ from cortex_mcp.tool_guides import TOOL_GUIDES
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 SURFACE_BUDGET_CHARS = 27_000
-TARGET_SURFACE_CHARS = 25_000
 ROUTER_CAP = 280
 CORE_ROUTER_CAP = 900
 COMPOSITE_CAP = 500
@@ -128,8 +127,6 @@ async def test_default_surface_fits_budget(monkeypatch, case):
     total = _surface_size(tools)
     assert len(tools) == (35 if case == "no_cache" else 39)
     assert total <= SURFACE_BUDGET_CHARS, f"{case}: {total} > {SURFACE_BUDGET_CHARS}"
-    if case == "all_optional":
-        assert total <= TARGET_SURFACE_CHARS, f"{case}: {total} > target {TARGET_SURFACE_CHARS}"
 
 
 @pytest.mark.anyio

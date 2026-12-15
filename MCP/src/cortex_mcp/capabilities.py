@@ -83,21 +83,21 @@ if _missing:
 #
 # Descriptions are fixed per domain and deliberately do not list command names: the
 # capabilities cache, Saved cache, generated fallback and live editor already own that
-# discovery surface (core_capabilities / core.get_operation_schema).  This keeps the
+# discovery surface (core.capabilities / core.get_operation_schema).  This keeps the
 # always-loaded tools/list payload independent of the project's command count.
 
 _ROUTER_SUMMARIES: dict[str, str] = {
     "core": (
-        "Core asset lifecycle, redirectors, undo, batch_query and shutdown. Every *_cmd takes "
-        "the `{command, params}` envelope (operation fields belong inside params, not top "
-        "level). Discover a domain with "
+        "Core asset lifecycle, redirectors, undo, batch_query and shutdown. Every *_cmd uses "
+        "the `{command, params}` envelope (operation fields go inside params, not top level). "
+        "Discover with "
         'core_cmd(command="capabilities", params={"domain":"<d>", "format":"text"}) '
-        "(text is smallest; domain scope adds workflow notes and composite specs; Saved cache "
-        "fallback works when the editor is down). capabilities without domain lists commands "
-        "and required params. core.get_operation_schema {operation: \"domain.command\"} returns "
-        "the live contract; a cache never proves a command is executable. Python-side core "
-        "commands: get_status, switch_editor, schema_status, get_data_catalog, get_capabilities. "
-        "Use graph.describe_node before graph.add_node, and umg.set_widget_variable before "
+        "(text is smallest; domain adds notes/specs; Saved cache works offline). capabilities "
+        "alone lists commands and required params. "
+        "core.get_operation_schema {operation: \"domain.command\"} is the live contract; a "
+        "cache never proves a command is executable. Python-side core commands: get_status, "
+        "switch_editor, schema_status, get_data_catalog, get_capabilities. Use "
+        "graph.describe_node before graph.add_node, and umg.set_widget_variable before "
         "referencing a designer widget from a graph."
     ),
     "object": (

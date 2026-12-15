@@ -82,8 +82,8 @@ def _register_explicit_tools(mcp_server, connection) -> None:
         allowed_tools=_resolve_toolset(registered),
         metrics=_resolve_response_metrics(),
     )
-    docstrings = router_descriptions(registered)
-    register_router_tools(registrar, connection, docstrings, registered)
+    descriptions = router_descriptions(registered)
+    register_router_tools(registrar, connection, descriptions, registered)
     register_blueprint_compose_tools(registrar, connection)
     register_material_compose_tools(registrar, connection)
     register_widget_compose_tools(registrar, connection)

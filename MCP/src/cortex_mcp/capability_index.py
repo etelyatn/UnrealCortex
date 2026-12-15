@@ -95,15 +95,8 @@ def domain_notes(domain: str, document: Any) -> dict[str, str]:
     """Static workflow notes and moved composite specs for one domain (issue #432)."""
     notes: dict[str, str] = {}
     if domain == "anim":
-        domains = document.get("domains") if isinstance(document, dict) else None
-        body = domains.get("anim") if isinstance(domains, dict) else None
-        commands = body.get("commands") if isinstance(body, dict) else None
-        command_names = [
-            command["name"]
-            for command in (commands or [])
-            if isinstance(command, dict) and isinstance(command.get("name"), str)
-        ]
-        notes["anim_cmd"] = anim_notes(command_names)
+        commands = project_commands(document, domain).get(domain, [])
+        notes["anim_cmd"] = anim_notes([command["name"] for command in commands])
     else:
         router_guide = TOOL_GUIDES.get(f"{domain}_cmd")
         if router_guide:
