@@ -917,6 +917,19 @@ class TestInstanceValidation:
                 ],
             )
 
+    def test_duplicate_parameter_names_case_insensitive(self):
+        """FName equality makes case-only duplicates the same parameter."""
+        with pytest.raises(ValueError, match="Duplicate parameter name"):
+            _validate_instance_spec(
+                "MI_Test",
+                "/Game/",
+                "/Game/M_Parent",
+                [
+                    {"name": "Roughness", "type": "scalar", "value": 0.5},
+                    {"name": "roughness", "type": "scalar", "value": 0.8},
+                ],
+            )
+
     def test_empty_parameters_allowed(self):
         """Empty parameters list is valid (instance with no overrides)."""
         _validate_instance_spec("MI_Test", "/Game/", "/Game/M_Parent", [])
@@ -1046,6 +1059,16 @@ class TestCreateMaterialInstanceTool:
                     },
                 },
             },
+            {
+                "data": {
+                    "asset_path": "/Game/Materials/MI_Test",
+                    "parameters": {
+                        "scalar": [{"name": "Roughness", "is_overridden": True}],
+                        "vector": [{"name": "Color", "is_overridden": True}],
+                        "texture": [],
+                    },
+                },
+            },
         ]
 
         tools = _extract_tools(mock_conn)
@@ -1063,6 +1086,7 @@ class TestCreateMaterialInstanceTool:
         assert result["asset_path"] == "/Game/Materials/MI_Test"
         assert result["parameter_count"] == 2
         assert result["parent_material"] == "/Game/Materials/M_Parent"
+        assert result["verification"]["verified"] is True
 
     def test_validation_error(self):
         """Invalid spec returns error without calling batch."""
@@ -1261,6 +1285,16 @@ class TestCreateMaterialInstanceTool:
                     },
                 },
             },
+            {
+                "data": {
+                    "asset_path": "/Game/UI/Materials/MI_Child",
+                    "parameters": {
+                        "scalar": [{"name": "Roughness", "is_overridden": True}],
+                        "vector": [],
+                        "texture": [],
+                    },
+                },
+            },
         ]
 
         tools = _extract_tools(mock_conn)
@@ -1279,9 +1313,247 @@ class TestCreateMaterialInstanceTool:
         assert batch_commands[0]["params"]["parent_material"] == "/Game/UI/Materials/MI_Example"
         assert "umaterialinstanceconstant" in (tools["create_material_instance"].__doc__ or "").lower()
 
+    def test_unknown_parameter_all_failed_surfaces_diagnostic_and_cleans_up(self):
+        """A failed set_parameters step surfaces its entry diagnostic and deletes the instance."""
+        error_text = (
+            "Parameter 'NoSuchParam' not found in parent material. "
+            "Available: ['Alpha', 'Roughness']"
+        )
+        mock_conn = MagicMock()
+        mock_conn.send_command.side_effect = [
+            {
+                "success": True,
+                "data": {
+                    "results": [
+                        {
+                            "index": 0,
+                            "success": True,
+                            "command": "material.create_instance",
+                            "data": {"asset_path": "/Game/MI_Bad"},
+                        },
+                        {
+                            "index": 1,
+                            "success": False,
+                            "command": "material.set_parameters",
+                            "error_code": "PARAMETER_NOT_FOUND",
+                            "error_message": "No parameters were set (1 failed)",
+                            "details": {
+                                "success_count": 0,
+                                "total_count": 1,
+                                "errors": [f"PARAMETER_NOT_FOUND: {error_text}"],
+                            },
+                        },
+                    ],
+                    "total_timing_ms": 2,
+                },
+            },
+            {"success": True, "data": {}},
+        ]
+
+        tools = _extract_tools(mock_conn)
+        result = json.loads(tools["create_material_instance"](
+            name="MI_Bad",
+            path="/Game/",
+            parent="/Game/M_Parent",
+            parameters=[{"name": "NoSuchParam", "type": "scalar", "value": 1.0}],
+        ))
+
+        assert result["success"] is False
+        assert result["_error"] == "PARAMETER_NOT_FOUND"
+        assert error_text in result["_message"]
+        assert error_text in result["failed_step"]["error"]
+        assert result["recovery_action"]["action"] == "deleted_partial"
+        delete_calls = [
+            c for c in mock_conn.send_command.call_args_list
+            if c.args[0] == "material.delete_instance"
+        ]
+        assert len(delete_calls) == 1
+
+    def test_partial_set_parameters_errors_fail_and_clean_up(self):
+        """Partial set_parameters errors must not let the composite report success."""
+        error_text = (
+            "Parameter 'NoSuchParam' not found in parent material. "
+            "Available: ['Alpha', 'Roughness']"
+        )
+        mock_conn = MagicMock()
+        mock_conn.send_command.side_effect = [
+            {
+                "success": True,
+                "data": {
+                    "results": [
+                        {
+                            "index": 0,
+                            "success": True,
+                            "command": "material.create_instance",
+                            "data": {"asset_path": "/Game/MI_Partial"},
+                        },
+                        {
+                            "index": 1,
+                            "success": True,
+                            "command": "material.set_parameters",
+                            "data": {
+                                "success_count": 1,
+                                "total_count": 2,
+                                "errors": [f"PARAMETER_NOT_FOUND: {error_text}"],
+                            },
+                        },
+                    ],
+                    "total_timing_ms": 2,
+                },
+            },
+            {"success": True, "data": {}},
+        ]
+
+        tools = _extract_tools(mock_conn)
+        result = json.loads(tools["create_material_instance"](
+            name="MI_Partial",
+            path="/Game/",
+            parent="/Game/M_Parent",
+            parameters=[
+                {"name": "Alpha", "type": "scalar", "value": 0.5},
+                {"name": "NoSuchParam", "type": "scalar", "value": 1.0},
+            ],
+        ))
+
+        assert result["success"] is False
+        assert result["_error"] == "PARAMETER_NOT_FOUND"
+        assert error_text in result["_message"]
+        assert result["recovery_action"]["action"] == "deleted_partial"
+        delete_calls = [
+            c for c in mock_conn.send_command.call_args_list
+            if c.args[0] == "material.delete_instance"
+        ]
+        assert len(delete_calls) == 1
+
+    def test_verification_rejects_override_not_resolved_on_parent(self):
+        """A stored override for an unknown parent parameter must not verify true."""
+        mock_conn = MagicMock()
+        mock_conn.send_command.side_effect = [
+            {
+                "success": True,
+                "data": {
+                    "results": [
+                        {
+                            "index": 0,
+                            "success": True,
+                            "command": "material.create_instance",
+                            "data": {"asset_path": "/Game/MI_Bogus"},
+                        },
+                        {
+                            "index": 1,
+                            "success": True,
+                            "command": "material.set_parameters",
+                            "data": {"success_count": 1, "total_count": 1},
+                        },
+                    ],
+                    "total_timing_ms": 2,
+                },
+            },
+            {
+                "data": {
+                    "name": "MI_Bogus",
+                    "asset_path": "/Game/MI_Bogus",
+                    "parent_material": "/Game/M_Parent",
+                    "overrides": {
+                        "scalar": [{"name": "NoSuchParam", "value": 1.0}],
+                        "vector": [],
+                        "texture": [],
+                    },
+                },
+            },
+            {
+                "data": {
+                    "asset_path": "/Game/MI_Bogus",
+                    "parameters": {
+                        "scalar": [
+                            {"name": "Alpha", "is_overridden": False},
+                            {"name": "Roughness", "is_overridden": False},
+                        ],
+                        "vector": [],
+                        "texture": [],
+                        "static_switch": [],
+                    },
+                },
+            },
+        ]
+
+        tools = _extract_tools(mock_conn)
+        result = json.loads(tools["create_material_instance"](
+            name="MI_Bogus",
+            path="/Game/",
+            parent="/Game/M_Parent",
+            parameters=[{"name": "NoSuchParam", "type": "scalar", "value": 1.0}],
+        ))
+
+        assert result["success"] is True
+        assert result["verification"]["verified"] is False
+        assert {"name": "NoSuchParam", "type": "scalar"} in result["verification"]["unresolved"]
+        assert "NoSuchParam" in result["warning"]
+
+    def test_verification_matches_parameter_names_case_insensitively(self):
+        """FName equality means 'roughness' resolves the authored 'Roughness' parameter."""
+        mock_conn = MagicMock()
+        mock_conn.send_command.side_effect = [
+            {
+                "success": True,
+                "data": {
+                    "results": [
+                        {
+                            "index": 0,
+                            "success": True,
+                            "command": "material.create_instance",
+                            "data": {"asset_path": "/Game/MI_Case"},
+                        },
+                        {
+                            "index": 1,
+                            "success": True,
+                            "command": "material.set_parameters",
+                            "data": {"success_count": 1, "total_count": 1},
+                        },
+                    ],
+                    "total_timing_ms": 2,
+                },
+            },
+            {
+                "data": {
+                    "name": "MI_Case",
+                    "asset_path": "/Game/MI_Case",
+                    "parent_material": "/Game/M_Parent",
+                    "overrides": {
+                        "scalar": [{"name": "roughness", "value": 0.5}],
+                        "vector": [],
+                        "texture": [],
+                    },
+                },
+            },
+            {
+                "data": {
+                    "asset_path": "/Game/MI_Case",
+                    "parameters": {
+                        "scalar": [{"name": "Roughness", "is_overridden": True}],
+                        "vector": [],
+                        "texture": [],
+                    },
+                },
+            },
+        ]
+
+        tools = _extract_tools(mock_conn)
+        result = json.loads(tools["create_material_instance"](
+            name="MI_Case",
+            path="/Game/",
+            parent="/Game/M_Parent",
+            parameters=[{"name": "roughness", "type": "scalar", "value": 0.5}],
+        ))
+
+        assert result["success"] is True
+        assert result["verification"]["verified"] is True
+        assert "warning" not in result
+
 
 class TestCreateMaterialGraphWithInstances:
     """Tests for create_material_graph with instances parameter."""
+
 
     def _make_batch_success(self, num_steps, instance_paths=None):
         """Build a mock batch success response."""
@@ -1410,8 +1682,77 @@ class TestCreateMaterialGraphWithInstances:
         assert result["success"] is False
         assert "recovery_action" in result
 
+    def test_instance_set_parameters_errors_fail_and_clean_up(self):
+        """Native set_parameters errors in an instance step fail the composite and clean up."""
+        error_text = (
+            "Parameter 'Roughness' not found in parent material. "
+            "Available: ['Alpha']"
+        )
+        mock_conn = MagicMock()
+
+        nodes = [
+            {"name": "R", "class": "ScalarParameter", "params": {"ParameterName": "Roughness"}},
+        ]
+        instances = [{"name": "MI_A", "parameters": {"Roughness": 0.3}}]
+        commands = _build_batch_commands("M_Test", "/Game/", nodes, [], instances=instances)
+        inst_idx = next(
+            i for i, command in enumerate(commands) if command["command"] == "material.create_instance"
+        )
+        set_params_idx = next(
+            i for i, command in enumerate(commands) if command["command"] == "material.set_parameters"
+        )
+
+        batch_results = []
+        for i in range(len(commands)):
+            entry = {"index": i, "success": True, "timing_ms": 1}
+            if i == 0:
+                entry["command"] = commands[i]["command"]
+                entry["data"] = {"asset_path": "/Game/M_Test"}
+            elif i == inst_idx:
+                entry["command"] = commands[i]["command"]
+                entry["data"] = {"asset_path": "/Game/MI_A"}
+            elif i == set_params_idx:
+                entry["command"] = commands[i]["command"]
+                entry["data"] = {
+                    "success_count": 0,
+                    "total_count": 1,
+                    "errors": [f"PARAMETER_NOT_FOUND: {error_text}"],
+                }
+            else:
+                entry["command"] = commands[i]["command"]
+                entry["data"] = {"node_id": f"Expr_{i}"}
+            batch_results.append(entry)
+
+        mock_conn.send_command.side_effect = [
+            {"success": True, "data": {"results": batch_results, "total_timing_ms": 10}},
+            {"success": True, "data": {}},
+            {"success": True, "data": {}},
+        ]
+
+        tools = _extract_tools(mock_conn)
+        result = json.loads(tools["create_material_graph"](
+            name="M_Test",
+            path="/Game/",
+            nodes=nodes,
+            connections=[],
+            instances=instances,
+        ))
+
+        assert result["success"] is False
+        assert result["_error"] == "PARAMETER_NOT_FOUND"
+        assert error_text in result["_message"]
+        assert error_text in result["failed_step"]["error"]
+        assert result["failed_step"]["command"] == "material.set_parameters"
+        assert result["recovery_action"]["action"] == "deleted_partial"
+        delete_commands = [
+            c.args[0] for c in mock_conn.send_command.call_args_list
+            if c.args[0].startswith("material.delete_")
+        ]
+        assert delete_commands == ["material.delete_instance", "material.delete_material"]
+
     def test_instance_failure_cleanup_reports_partial_failure(self):
         """Cleanup failure reports explicit partial cleanup failure action."""
+
         mock_conn = MagicMock()
 
         nodes = [
