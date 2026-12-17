@@ -14,4 +14,7 @@ class UCortexListRedirectorsTestReferencer : public UDataAsset
 public:
 	UPROPERTY()
 	TSoftObjectPtr<UObject> Target;
+
+	UPROPERTY()
+	TSoftObjectPtr<UObject> AltTargets[2];
 };

@@ -50,6 +50,10 @@
     {
       "Name": "Mutable",
       "Enabled": true
+    },
+    {
+      "Name": "DataValidation",
+      "Enabled": true
     }
   ],
   "Modules": [

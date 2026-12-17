@@ -3,9 +3,11 @@
 #include "CortexPluginIdentity.h"
 #include "CortexCommandRouter.h"
 #include "Operations/CortexAssetFingerprintOps.h"
+#include "Operations/CortexAssetHygieneOps.h"
 #include "Operations/CortexDirtyPackageOps.h"
 #include "Operations/CortexAssetDeletionOps.h"
 #include "Operations/CortexAssetOps.h"
+#include "CortexRedirectorOps.h"
 #include "Operations/CortexShutdownOps.h"
 #include "Containers/Ticker.h"
 #include "Editor.h"
@@ -72,6 +74,26 @@ FCortexCommandResult FCortexCoreCommandHandler::Execute(
 	if (Command == TEXT("list_redirectors"))
 	{
 		return FCortexAssetOps::ListRedirectors(Params);
+	}
+	if (Command == TEXT("validate_assets"))
+	{
+		return FCortexAssetHygieneOps::ValidateAssets(Params);
+	}
+	if (Command == TEXT("get_asset_metadata"))
+	{
+		return FCortexAssetHygieneOps::GetAssetMetadata(Params);
+	}
+	if (Command == TEXT("set_asset_metadata"))
+	{
+		return FCortexAssetHygieneOps::SetAssetMetadata(Params);
+	}
+	if (Command == TEXT("diff_asset"))
+	{
+		return FCortexAssetHygieneOps::DiffAsset(Params);
+	}
+	if (Command == TEXT("fixup_redirectors"))
+	{
+		return FCortexRedirectorOps::FixupRedirectors(Params);
 	}
 	if (Command == TEXT("asset_fingerprint"))
 	{
@@ -573,6 +595,32 @@ TArray<FCortexCommandInfo> FCortexCoreCommandHandler::GetSupportedCommands() con
 		FCortexCommandInfo{ TEXT("list_redirectors"), TEXT("Read-only listing of the redirectors under a content folder: per redirector its object path, destination (from the registry tag; a redirector without one is loaded) and the packages that still reference it. Scans the folder synchronously; nothing is fixed up, deleted or saved") }
 			.Required(TEXT("path"), TEXT("string"), TEXT("Content folder, for example /Game/Ripper"))
 			.Optional(TEXT("recursive"), TEXT("boolean"), TEXT("Include subfolders (default true)"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("validate_assets"), TEXT("Run the editor Data Validation subsystem over assets or a content folder, including project validators. Results are paged by asset (limit/offset) before validation; fix applies validator FFixTokens to the returned page (one-shot, refused inside batch_query) and reports applied/planned fixes, dirty-marked packages and any packages saved by the fixers. dry_run previews fixes without applying. Read-only forms use native limit/offset paging.") }
+			.Optional(TEXT("assets"), TEXT("array"), TEXT("Asset paths to validate; mutually exclusive with path (one of assets or path is required)"))
+			.Optional(TEXT("path"), TEXT("string"), TEXT("Content folder to discover and validate assets from; mutually exclusive with assets"))
+			.Optional(TEXT("recursive"), TEXT("boolean"), TEXT("With path: include subfolders (default true)"))
+			.Optional(TEXT("fix"), TEXT("boolean"), TEXT("Apply validator fix tokens to the returned page (default false); refused inside batch_query unless dry_run is true"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("With fix: report planned fixes without applying (default false)"))
+			.Optional(TEXT("limit"), TEXT("number"), TEXT("Assets per page, 1..200 (default 50)"))
+			.Optional(TEXT("offset"), TEXT("number"), TEXT("Assets to skip in the sorted match list before validation (default 0)")),
+		FCortexCommandInfo{ TEXT("get_asset_metadata"), TEXT("Read the asset registry tags the editor holds for an asset: asset class, package path and stored tag values. Not actor Tags.") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Exact asset object path, or package path when the package has one asset"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("set_asset_metadata"), TEXT("Set writable asset registry tags on an asset (properties marked AssetRegistrySearchable, or BlueprintDescription/BlueprintCategory/BlueprintDisplayName on a Blueprint). Derived/read-only tags and instanced sub-object metadata are refused with a reason; changes are transactional and undoable, and stay unsaved until core.save_asset.") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Exact asset object path, or package path when the package has one asset"))
+			.Required(TEXT("tags"), TEXT("object"), TEXT("Map of writable asset registry tag name to JSON value"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Preview changed tags without mutating (default false)"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("diff_asset"), TEXT("Structured deterministic property diff between two assets (reflected property paths for same-class assets, DataTable rows, or top-level export text for class mismatch). detail=summary omits old/new values.") }
+			.Required(TEXT("asset_a"), TEXT("string"), TEXT("First asset path"))
+			.Required(TEXT("asset_b"), TEXT("string"), TEXT("Second asset path"))
+			.Optional(TEXT("detail"), TEXT("string"), TEXT("summary (paths/kinds only) or full (include old/new; default full)"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("fixup_redirectors"), TEXT("Inspect or fix up redirectors under a content folder. dry_run reports unreferenced/referenced counts and referencer packages without changing anything. Real runs force-delete unreferenced redirectors; referenced redirectors are refused before mutation because Unreal's fixup requires its interactive Report dialog. Requires a writable mounted content path.") }
+			.Required(TEXT("path"), TEXT("string"), TEXT("Content folder to scan"))
+			.Optional(TEXT("recursive"), TEXT("boolean"), TEXT("Include subfolders (default true)"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Report classification and referencer packages without changing anything (default false)"))
 			.StrictParams(),
 		FCortexCommandInfo{ TEXT("asset_fingerprint"), TEXT("Read fingerprint metadata for asset path(s)") }
 			.Required(TEXT("paths"), TEXT("array"), TEXT("Asset paths to fingerprint")),

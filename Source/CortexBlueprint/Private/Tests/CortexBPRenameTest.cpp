@@ -1,6 +1,6 @@
 #include "Misc/AutomationTest.h"
 #include "Operations/CortexBPAssetOps.h"
-#include "Operations/CortexBPRedirectorOps.h"
+#include "CortexRedirectorOps.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Blueprint.h"
@@ -83,7 +83,7 @@ bool FCortexBPRenameBasicTest::RunTest(const FString& Parameters)
 	TSharedPtr<FJsonObject> FixupParams = MakeShared<FJsonObject>();
 	FixupParams->SetStringField(TEXT("path"), FolderPath);
 	FixupParams->SetBoolField(TEXT("recursive"), true);
-	FCortexBPRedirectorOps::FixupRedirectors(FixupParams);
+	FCortexRedirectorOps::FixupRedirectors(FixupParams);
 	FlushRenameTestAssetRegistryEvents();
 
 	if (GEngine)
@@ -158,7 +158,7 @@ bool FCortexBPRenameBatchSwapTest::RunTest(const FString& Parameters)
 	TSharedPtr<FJsonObject> FixupParams = MakeShared<FJsonObject>();
 	FixupParams->SetStringField(TEXT("path"), FolderPath);
 	FixupParams->SetBoolField(TEXT("recursive"), true);
-	FCortexBPRedirectorOps::FixupRedirectors(FixupParams);
+	FCortexRedirectorOps::FixupRedirectors(FixupParams);
 	FlushRenameTestAssetRegistryEvents();
 
 	if (GEngine)

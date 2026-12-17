@@ -59,6 +59,23 @@ bool FCortexBPFixupRedirectorsTest::RunTest(const FString& Parameters)
 	SaveParams->SetStringField(TEXT("asset_path"), DestPath);
 	TestTrue(TEXT("Save renamed BP succeeded"), Handler.Execute(TEXT("save"), SaveParams).bSuccess);
 
+	TSharedPtr<FJsonObject> DryRunParams = MakeShared<FJsonObject>();
+	DryRunParams->SetStringField(TEXT("path"), FolderPath);
+	DryRunParams->SetBoolField(TEXT("recursive"), true);
+	DryRunParams->SetBoolField(TEXT("dry_run"), true);
+	const FCortexCommandResult DryRunResult = Handler.Execute(TEXT("fixup_redirectors"), DryRunParams);
+	if (TestTrue(TEXT("Dry-run redirectors succeeded"), DryRunResult.bSuccess) && TestTrue(TEXT("dry-run data"), DryRunResult.Data.IsValid()))
+	{
+		TestTrue(TEXT("alias dry-run flag"), DryRunResult.Data->GetBoolField(TEXT("dry_run")));
+		TestTrue(TEXT("alias dry-run found redirector"), DryRunResult.Data->GetNumberField(TEXT("redirectors_found")) > 0);
+		TestEqual(TEXT("alias dry-run fixes nothing"), static_cast<int32>(DryRunResult.Data->GetNumberField(TEXT("redirectors_fixed"))), 0);
+		const TArray<TSharedPtr<FJsonValue>>* Deleted = nullptr;
+		if (DryRunResult.Data->TryGetArrayField(TEXT("deleted_packages"), Deleted) && Deleted != nullptr)
+		{
+			TestEqual(TEXT("alias dry-run deletes nothing"), Deleted->Num(), 0);
+		}
+	}
+
 	TSharedPtr<FJsonObject> FixupParams = MakeShared<FJsonObject>();
 	FixupParams->SetStringField(TEXT("path"), FolderPath);
 	FixupParams->SetBoolField(TEXT("recursive"), true);
