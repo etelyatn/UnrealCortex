@@ -6,6 +6,7 @@
 #include "CortexSerializer.h"
 #include "Engine/DataTable.h"
 #include "Engine/CompositeDataTable.h"
+#include "StructUtils/UserDefinedStruct.h"
 #include "Engine/CurveTable.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/TextProperty.h"
@@ -1830,6 +1831,17 @@ UScriptStruct* FCortexDataTableOps::ResolveRowStruct(const FString& StructName, 
 		}
 	}
 
+	// Saved user-defined structs may not be loaded yet; resolve mounted object/package paths.
+	if (Resolved == nullptr)
+	{
+		UScriptStruct* MountedStruct = nullptr;
+		FString ResolveError;
+		if (CortexDataStructResolver::ResolveStructByName(StructName, MountedStruct, ResolveError))
+		{
+			Resolved = MountedStruct;
+		}
+	}
+
 	if (Resolved == nullptr)
 	{
 		OutError = FCortexCommandRouter::Error(
@@ -1839,12 +1851,22 @@ UScriptStruct* FCortexDataTableOps::ResolveRowStruct(const FString& StructName, 
 		return nullptr;
 	}
 
-	// Must derive from FTableRowBase
-	if (!Resolved->IsChildOf(FTableRowBase::StaticStruct()))
+	// The engine's DataTable editor accepts FTableRowBase children and user-defined structs.
+	const bool bTableRowBase = Resolved->IsChildOf(FTableRowBase::StaticStruct());
+	const bool bUserDefined = Resolved->IsA<UUserDefinedStruct>();
+	if (!bTableRowBase && !bUserDefined)
 	{
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidStructType,
-			FString::Printf(TEXT("Struct '%s' does not inherit from FTableRowBase"), *StructName)
+			FString::Printf(TEXT("Struct '%s' is not a valid DataTable row struct (must inherit from FTableRowBase or be a user-defined struct)"), *StructName)
+		);
+		return nullptr;
+	}
+	if (Resolved->GetOutermost() == GetTransientPackage())
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidStructType,
+			FString::Printf(TEXT("Struct '%s' is transient and cannot be used as a DataTable row struct"), *StructName)
 		);
 		return nullptr;
 	}
@@ -1944,6 +1966,10 @@ FCortexCommandResult FCortexDataTableOps::CreateDataTable(const TSharedPtr<FJson
 			CortexErrorCodes::SaveFailed,
 			FString::Printf(TEXT("Failed to save DataTable to disk: %s"), *TablePath)
 		);
+	}
+	if (IAssetRegistry* Registry = IAssetRegistry::Get())
+	{
+		Registry->ScanFilesSynchronous({ PackageFilename }, true);
 	}
 
 	FCortexEditorUtils::NotifyAssetModified(NewTable);

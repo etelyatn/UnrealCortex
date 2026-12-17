@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.109",
+  "plugin_version": "0.4.110",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -1697,6 +1697,204 @@
               "type": "string",
               "required": false,
               "description": "Write the full per-asset result to this file and keep the response bounded"
+            }
+          ]
+        },
+        {
+          "name": "list_user_types",
+          "description": "List user-defined struct (UDS) and enum (UDE) assets from the Asset Registry. Loads each matched asset to report field_count (struct member count or enum value count excluding _MAX) and is_blueprint (usable as a Blueprint variable type). path_filter is an asset path prefix",
+          "params": [
+            {
+              "name": "kind",
+              "type": "string",
+              "required": false,
+              "description": "Filter by kind: struct or enum; any other value is refused"
+            },
+            {
+              "name": "path_filter",
+              "type": "string",
+              "required": false,
+              "description": "Optional asset path prefix filter"
+            }
+          ]
+        },
+        {
+          "name": "create_user_struct",
+          "description": "Create and save a user-defined struct (UDS) asset. fields entries: {name, type, default?, tooltip?}; name is a unique Blueprint-compatible identifier, type accepts bool/int/int64/float/double/string/text/name, struct or enum names/asset paths, Class* object refs, TSubclassOf<Class> class refs and TArray<T> (no nested containers). The engine default boolean member is kept when fields is omitted. dry_run validates everything in a transient package without creating or saving the asset",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Target struct asset path (package or object path under a writable mount)"
+            },
+            {
+              "name": "fields",
+              "type": "array",
+              "required": false,
+              "description": "Initial fields: array of {name, type, default?, tooltip?} objects"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without creating the asset (default: false)"
+            }
+          ]
+        },
+        {
+          "name": "get_user_struct",
+          "description": "Read a user-defined struct (UDS): fields with name (editor friendly name), property_name (GUID-suffixed FProperty name used by DataTable row JSON), type (canonical round-trippable type string), guid, default, tooltip and editable",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "User-defined struct asset path"
+            }
+          ]
+        },
+        {
+          "name": "update_user_struct",
+          "description": "Edit a user-defined struct in one transaction: add fields, remove field names, rename {old: new}, change_type {field: type}. Names in remove/rename/change_type refer to fields before the call; final field names must stay unique and the struct cannot be emptied. Reports operations, affected hard referencers (DataTables/DataAssets/Blueprints/nested structs), recompiled dependent Blueprints and stale_dependents. dry_run previews; save defaults to true",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "User-defined struct asset path"
+            },
+            {
+              "name": "add",
+              "type": "array",
+              "required": false,
+              "description": "Fields to add: array of {name, type, default?, tooltip?} objects"
+            },
+            {
+              "name": "remove",
+              "type": "array",
+              "required": false,
+              "description": "Field names to remove"
+            },
+            {
+              "name": "rename",
+              "type": "object",
+              "required": false,
+              "description": "Map of existing field name to new name"
+            },
+            {
+              "name": "change_type",
+              "type": "object",
+              "required": false,
+              "description": "Map of field name (existing or added in this call) to new type string"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without mutating (default: false)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the edited asset package after applying (default: true)"
+            },
+            {
+              "name": "out_path",
+              "type": "string",
+              "required": false,
+              "description": "Write the complete preview/apply result with all referencers to this file and keep the response bounded"
+            }
+          ]
+        },
+        {
+          "name": "create_user_enum",
+          "description": "Create and save a user-defined enum (UDE) asset. values entries: {name, display_name?} with unique name tokens (stable Blueprint/DataTable identifiers) and display names; up to 254 values; values are stored 0..N-1 in order. dry_run validates in a transient package without creating or saving the asset",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Target enum asset path (package or object path under a writable mount)"
+            },
+            {
+              "name": "values",
+              "type": "array",
+              "required": true,
+              "description": "Enum values: array of {name, display_name?} objects"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without creating the asset (default: false)"
+            }
+          ]
+        },
+        {
+          "name": "get_user_enum",
+          "description": "Read a user-defined enum (UDE): values with name (stable short token), display_name, value (integer) and hidden (per-entry Hidden metadata)",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "User-defined enum asset path"
+            }
+          ]
+        },
+        {
+          "name": "update_user_enum",
+          "description": "Edit a user-defined enum in one transaction: add values, rename display names (stable token/value kept; map key is name or display_name), remove values (renumbers surviving values sequentially; reports renumbered old/new values; refuses HAS_REFERENCES unless force=true, then remaps DataTable row values and warns where not possible). Reports operations, affected_assets, recompiled dependents and stale_dependents. dry_run previews; save defaults to true",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "User-defined enum asset path"
+            },
+            {
+              "name": "add",
+              "type": "array",
+              "required": false,
+              "description": "Values to append: array of {name, display_name?} objects (or plain name strings)"
+            },
+            {
+              "name": "rename",
+              "type": "object",
+              "required": false,
+              "description": "Map of enum value key (name or display_name) to new display_name"
+            },
+            {
+              "name": "remove",
+              "type": "array",
+              "required": false,
+              "description": "Enum value keys (name or display_name) to remove"
+            },
+            {
+              "name": "force",
+              "type": "boolean",
+              "required": false,
+              "description": "Allow removing values that are in use or whose removal renumbers surviving values (default: false)"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without mutating (default: false)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the edited asset package after applying (default: true)"
+            },
+            {
+              "name": "out_path",
+              "type": "string",
+              "required": false,
+              "description": "Write the complete preview/apply result with all referencers to this file and keep the response bounded"
             }
           ]
         }

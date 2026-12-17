@@ -834,3 +834,119 @@ class TestAnalyzeForMigrationResponsePolicy:
 
         assert seen == [f"node_{i}" for i in range(900)]
         assert connection.send_command.call_count == 1
+
+class TestUserTypeUpdateResponseBudget:
+    """Oversized user type update outcomes stay delivered under the MCP budget."""
+
+    @staticmethod
+    def _oversized_update(command: str) -> dict:
+        operations = [
+            {
+                "op": "remove",
+                "name": "Active",
+                "referencer_count": 100,
+                "referencers_returned": 100,
+                "referencers_truncated": False,
+                "referencers": [
+                    {
+                        "asset_path": "/Game/Temp/DT_LargeReport.DT_LargeReport",
+                        "kind": "datatable",
+                        "category": "datatable_row",
+                        "value": 1,
+                        "row_name": f"Row_{i}_" + ("R" * 500),
+                        "property": "State",
+                    }
+                    for i in range(100)
+                ],
+            }
+        ]
+        return {
+            "asset_path": "/Game/Data/UDE_Large",
+            "kind": "enum",
+            "dry_run": False,
+            "applied": True,
+            "would_apply": False,
+            "saved": True,
+            "report_path": "Saved/CortexUserTypes/UDE_Large_abcd1234.json",
+            "operations": operations,
+            "affected_assets": [
+                {"asset_path": "/Game/Temp/DT_LargeReport.DT_LargeReport", "kind": "datatable", "row_struct": False}
+            ],
+            "dependents": [],
+            "stale_dependents": [],
+            "values": [{"name": "Idle", "display_name": "Idle", "value": 0, "hidden": False}],
+            "warnings": [],
+        }
+
+    def test_router_keeps_applied_saved_outcome_and_bounds_nested_referencers(self):
+        payload = self._oversized_update("data.update_user_enum")
+        router, _ = _router_with_mock("data", payload)
+
+        text = router("update_user_enum", {"asset_path": "/Game/Data/UDE_Large"})
+        result = json.loads(text)
+
+        assert len(text) <= MAX_RESPONSE_CHARS
+        assert result.get("_error") is None
+        assert result["applied"] is True
+        assert result["saved"] is True
+        assert result["asset_path"] == "/Game/Data/UDE_Large"
+        assert result["report_path"] == "Saved/CortexUserTypes/UDE_Large_abcd1234.json"
+        assert result["reader_complete"] is False
+        assert result.get("referencers_truncated") is True
+        assert "_outcome_detail_omitted" in result
+        if "operations" in result:
+            assert len(result["operations"][0]["referencers"]) < 100
+
+    def test_oversized_has_references_error_preserves_code_message_and_counts(self):
+        payload = {
+            "success": False,
+            "_error": "HAS_REFERENCES",
+            "_message": (
+                "Cannot remove enum value(s) "
+                + ("LongValue_" + ("V" * 600) + ", ") * 80
+                + "Active: 100 reference(s) use values whose meaning changes; pass force=true to remove and remap"
+            ),
+            "asset_path": "/Game/Data/UDE_Large",
+            "removed_values": ["Active"],
+            "usage_count": 100,
+            "renumbering": [
+                {"name": f"V{i}", "old_value": i, "new_value": i - 1, "note": "N" * 500}
+                for i in range(100)
+            ],
+            "referencers": [
+                {"asset_path": "/Game/Temp/DT_LargeReport.DT_LargeReport", "row_name": f"Row_{i}_" + ("R" * 500)}
+                for i in range(100)
+            ],
+        }
+        router, _ = _router_with_mock("data", payload)
+
+        text = router("update_user_enum", {"asset_path": "/Game/Data/UDE_Large", "remove": ["Active"]})
+        result = json.loads(text)
+
+        assert len(text) <= MAX_RESPONSE_CHARS
+        assert result["success"] is False
+        assert result["_error"] == "HAS_REFERENCES"
+        assert "force=true" in result["_message"]
+        assert result["asset_path"] == "/Game/Data/UDE_Large"
+        assert result["usage_count"] == 100
+        assert result["referencers_count"] == 100
+        assert result["renumbering_count"] == 100
+        assert result["reader_complete"] is False
+        assert result.get("_outcome_detail_omitted")
+
+    def test_dry_run_outcome_is_preserved(self):
+        payload = self._oversized_update("data.update_user_enum")
+        payload.update({"dry_run": True, "applied": False, "would_apply": True, "saved": False})
+        payload.pop("report_path", None)
+        router, _ = _router_with_mock("data", payload)
+
+        text = router("update_user_enum", {"asset_path": "/Game/Data/UDE_Large", "dry_run": True})
+        result = json.loads(text)
+
+        assert len(text) <= MAX_RESPONSE_CHARS
+        assert result.get("_error") is None
+        assert result["dry_run"] is True
+        assert result["would_apply"] is True
+        assert result["applied"] is False
+        assert result["reader_complete"] is False
+        assert "out_path" in result["_suggestion"]
