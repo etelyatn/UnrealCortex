@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.108",
+  "plugin_version": "0.4.109",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -175,6 +175,138 @@
               "type": "boolean",
               "required": false,
               "description": "Include subfolders (default true)"
+            }
+          ]
+        },
+        {
+          "name": "validate_assets",
+          "description": "Run the editor Data Validation subsystem over assets or a content folder, including project validators. Results are paged by asset (limit/offset) before validation; fix applies validator FFixTokens to the returned page (one-shot, refused inside batch_query) and reports applied/planned fixes, dirty-marked packages and any packages saved by the fixers. dry_run previews fixes without applying. Read-only forms use native limit/offset paging.",
+          "params": [
+            {
+              "name": "assets",
+              "type": "array",
+              "required": false,
+              "description": "Asset paths to validate; mutually exclusive with path (one of assets or path is required)"
+            },
+            {
+              "name": "path",
+              "type": "string",
+              "required": false,
+              "description": "Content folder to discover and validate assets from; mutually exclusive with assets"
+            },
+            {
+              "name": "recursive",
+              "type": "boolean",
+              "required": false,
+              "description": "With path: include subfolders (default true)"
+            },
+            {
+              "name": "fix",
+              "type": "boolean",
+              "required": false,
+              "description": "Apply validator fix tokens to the returned page (default false); refused inside batch_query unless dry_run is true"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "With fix: report planned fixes without applying (default false)"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Assets per page, 1..200 (default 50)"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "required": false,
+              "description": "Assets to skip in the sorted match list before validation (default 0)"
+            }
+          ]
+        },
+        {
+          "name": "get_asset_metadata",
+          "description": "Read the asset registry tags the editor holds for an asset: asset class, package path and stored tag values. Not actor Tags.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Exact asset object path, or package path when the package has one asset"
+            }
+          ]
+        },
+        {
+          "name": "set_asset_metadata",
+          "description": "Set writable asset registry tags on an asset (properties marked AssetRegistrySearchable, or BlueprintDescription/BlueprintCategory/BlueprintDisplayName on a Blueprint). Derived/read-only tags and instanced sub-object metadata are refused with a reason; changes are transactional and undoable, and stay unsaved until core.save_asset.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Exact asset object path, or package path when the package has one asset"
+            },
+            {
+              "name": "tags",
+              "type": "object",
+              "required": true,
+              "description": "Map of writable asset registry tag name to JSON value"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Preview changed tags without mutating (default false)"
+            }
+          ]
+        },
+        {
+          "name": "diff_asset",
+          "description": "Structured deterministic property diff between two assets (reflected property paths for same-class assets, DataTable rows, or top-level export text for class mismatch). detail=summary omits old/new values.",
+          "params": [
+            {
+              "name": "asset_a",
+              "type": "string",
+              "required": true,
+              "description": "First asset path"
+            },
+            {
+              "name": "asset_b",
+              "type": "string",
+              "required": true,
+              "description": "Second asset path"
+            },
+            {
+              "name": "detail",
+              "type": "string",
+              "required": false,
+              "description": "summary (paths/kinds only) or full (include old/new; default full)"
+            }
+          ]
+        },
+        {
+          "name": "fixup_redirectors",
+          "description": "Inspect or fix up redirectors under a content folder. dry_run reports unreferenced/referenced counts and referencer packages without changing anything. Real runs force-delete unreferenced redirectors; referenced redirectors are refused before mutation because Unreal's fixup requires its interactive Report dialog. Requires a writable mounted content path.",
+          "params": [
+            {
+              "name": "path",
+              "type": "string",
+              "required": true,
+              "description": "Content folder to scan"
+            },
+            {
+              "name": "recursive",
+              "type": "boolean",
+              "required": false,
+              "description": "Include subfolders (default true)"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Report classification and referencer packages without changing anything (default false)"
             }
           ]
         },
@@ -3996,7 +4128,7 @@
         },
         {
           "name": "fixup_redirectors",
-          "description": "Fix up redirectors under a content path",
+          "description": "Compatibility alias for core.fixup_redirectors: inspect or fix up redirectors under a content path. dry_run reports unreferenced/referenced counts and referencer packages without changing anything; real runs force-delete unreferenced redirectors and refuse referenced redirectors before mutation (interactive engine dialog).",
           "params": [
             {
               "name": "path",
@@ -4008,7 +4140,13 @@
               "name": "recursive",
               "type": "boolean",
               "required": false,
-              "description": "Recurse into subfolders"
+              "description": "Recurse into subfolders (default true)"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Report classification and referencer packages without changing anything (default false)"
             }
           ]
         },
