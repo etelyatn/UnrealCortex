@@ -293,8 +293,11 @@ structs living in the transient package; mounted paths are resolved through
   suppresses enum transaction capture so no standard `UEnum` record is left behind. DataTable
   remaps use a custom per-table cell snapshot for the same single-step undo.
 - Validation includes the generated `_MAX` display name so a rename can never fail late on the
-  sentinel; if an unexpected late setter failure occurs, the pre-mutation enum and reflected
-  snapshots are restored before discarding the transaction (canceling alone does not revert).
+  sentinel; planned sentinel display names after add/remove are checked against final value
+  displays in preflight (including `dry_run`), so appending a value whose token changes the enum
+  prefix cannot pass preview and fail after native append. If an unexpected late setter failure
+  occurs, the pre-mutation enum and reflected snapshots are restored before discarding the
+  transaction (canceling alone does not revert).
 - Probe structs/enums used by `dry_run` and default validation suppress editor transaction
   recording while they are mutated and clear transactional flags, so a preview or rejected request
   never clears the redo stack or adds undo entries. `dry_run` runs the same hashed-container row
@@ -307,9 +310,14 @@ structs living in the transient package; mounted paths are resolved through
 - Enum removal renumbers following values because UDE persistence forces sequential values from
   zero; `renumbered` reports old/new values, dry_run previews them, in-use values of both the
   removed entry and renumbered survivors refuse unless forced, and forced removal remaps reflected
-  DataTable row values (removed/out-of-range -> new `_MAX`, renumbered -> shifted value; set
-  elements/map keys that would change are refused before mutation) and reports write failures in
-  `warnings`. Appending maps existing `_MAX` values (rows and reflected CDOs) to the new `_MAX`.
+  DataTable row values and reflected UObject cells (removed/out-of-range -> new `_MAX`, renumbered
+  -> shifted value; hashed DataTable and reflected set elements/map keys that would change are
+  refused before mutation) and reports DataTable write failures in `warnings`. Reflected UObject
+  snapshots recursively cover enums inside structs, arrays, sets and maps for affected Blueprint
+  CDOs and DataAsset instances (including loaded unsaved instances of dirty Blueprint classes), and
+  are explicitly remapped and restored on undo/redo rather than relying on engine
+  `BroadcastChanges`, which only discovers direct enum properties. Appending maps existing `_MAX`
+  values (rows and reflected cells) to the new `_MAX`.
 - Declared string/boolean parameters and nested descriptors require exact JSON types (`EJson::String`
   / `EJson::Boolean`; numbers are not coerced). Case-only struct renames are refused in preflight
   because the engine's uniqueness check would abort after partial operations; failed update

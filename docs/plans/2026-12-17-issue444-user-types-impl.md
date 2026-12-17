@@ -38,6 +38,15 @@
   preflight; enum undo snapshots path-keyed reflected UObject values (Blueprint CDO and DataAsset
   instances survive Blueprint reinstancing); `RF_Transactional` is restored after every update and
   enum creation suppresses standard enum transaction capture.
+  Pass-3 review findings were also addressed: planned post-add/post-remove `_MAX` display names are
+  validated against final value displays before preview or mutation; reflected UObject enum cells
+  are captured recursively (structs, arrays, sets, maps) for affected Blueprint CDOs and DataAsset
+  instances, with hashed container changes refused before mutation and non-hashed cells explicitly
+  remapped and restored on undo/redo (including container-only enum properties the engine
+  `BroadcastChanges` path does not discover); loaded in-memory DataAsset instances of dirty
+  Blueprint classes are included in affected-asset discovery and usage scans. New regressions:
+  `EnumSentinelDisplayPreview`, `EnumReflectedMapKeyRefusal`, `EnumArrayDataAssetRemap`,
+  `EnumUnsavedDataAssetInstanceInUse`.
 
 ## Changes
 
