@@ -29,6 +29,7 @@ from cortex_mcp.response import (
     compact_json,
     format_native_page,
     format_response,
+    format_validate_assets_fix_outcome,
 )
 from cortex_mcp.schema_generator import (
     SCHEMA_VERSION,
@@ -42,7 +43,7 @@ from cortex_mcp.tcp_client import (
     _is_editor_alive,
     connected_editor_info,
 )
-from cortex_mcp.tcp_client import CALL_TIMEOUT, UECommandError
+from cortex_mcp.tcp_client import CALL_TIMEOUT, UECommandError, UECommandNotDispatchedError
 from cortex_mcp.tool_output import CONNECTION_ERROR_CODE, canonical_failure, strip_schema_titles
 
 
@@ -184,6 +185,9 @@ NATIVE_LIMIT_COMMANDS = frozenset({
     ("customizable_object", "get_instance"),
     ("customizable_object", "get_graph"),
     ("customizable_object", "get_job"),
+    # Read-only and dry-run validate_assets pages are native-owned; real fix has its own one-shot
+    # branch before this set (see make_router).
+    ("core", "validate_assets"),
 })
 
 # Cache-owned unbounded reads: qualified read command -> the owner's primary array. Only simple
@@ -585,6 +589,13 @@ def _batch_query(connection, route_params: dict) -> str:
             "core_cmd(batch_query); call graph_cmd directly so the MCP one-shot "
             "boundary runs before mutation.",
         ))
+    if _batch_contains_validate_assets_fix({"commands": commands}):
+        return json.dumps(canonical_failure(
+            "INVALID_OPERATION",
+            "core.validate_assets with fix=true is a one-shot mutation and cannot run inside "
+            "core_cmd(batch_query); call core_cmd validate_assets directly so the MCP one-shot "
+            "boundary and bounded outcome formatter run before mutation.",
+        ))
 
     response = connection.send_command("batch", batch_params)
     data = _response_data(response)
@@ -720,6 +731,38 @@ def _batch_shape_error(params) -> str | None:
     return None
 
 
+def _is_validate_assets_command(command) -> bool:
+    """Case-insensitive match for native validate_assets spellings (Unreal accepts mixed case)."""
+    return isinstance(command, str) and command.lower() in {
+        "validate_assets",
+        "core.validate_assets",
+    }
+
+
+def _batch_contains_validate_assets_fix(route_params: dict) -> bool:
+    """True when a core batch carries a real validate_assets fix step (one-shot mutation)."""
+    raw = route_params.get("commands")
+    if raw is None:
+        raw = route_params.get("steps")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return False
+    if not isinstance(raw, list):
+        return False
+    for step in raw:
+        if not isinstance(step, dict):
+            continue
+        command = step.get("command")
+        if not _is_validate_assets_command(command):
+            continue
+        params = step.get("params")
+        if isinstance(params, dict) and params.get("fix") is True and params.get("dry_run") is not True:
+            return True
+    return False
+
+
 def _batch_contains_graph_text_apply(route_params: dict) -> bool:
     """True when a core batch carries a graph.apply_text step."""
     raw = route_params.get("commands")
@@ -822,6 +865,7 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
 
     def router(command: str, params: dict | None = None) -> str:
         route_params = params or {}
+        command_key = command.lower() if isinstance(command, str) else command
         qualified = _qualify_command(domain, command)
         record_tool = getattr(connection, "record_tool_invocation", None)
         if callable(record_tool):
@@ -854,6 +898,17 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                     "graph.apply_text is a standalone mutation and cannot run inside "
                     "core_cmd(batch/batch_query); call graph_cmd directly so the MCP "
                     "one-shot boundary runs before mutation.",
+                ))
+            if (
+                domain == "core"
+                and command in {"batch", "batch_query"}
+                and _batch_contains_validate_assets_fix(route_params)
+            ):
+                return json.dumps(canonical_failure(
+                    "INVALID_OPERATION",
+                    "core.validate_assets with fix=true is a one-shot mutation and cannot run inside "
+                    "core_cmd(batch/batch_query); call core_cmd validate_assets directly so the MCP "
+                    "one-shot boundary and bounded outcome formatter run before mutation.",
                 ))
 
             # Handle core special commands first (no pagination for these)
@@ -981,10 +1036,48 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                     detail=detail,
                 )
 
+            # A real validate_assets fix is a one-shot mutation: never replay after dispatch, and
+            # never replace its applied outcome with the read-page refusal/retry advice. Its
+            # read-only forms (fix=false or dry_run=true) stay in NATIVE_LIMIT_COMMANDS below.
+            if (
+                domain == "core"
+                and command_key == "validate_assets"
+                and route_params.get("fix") is True
+                and route_params.get("dry_run") is not True
+            ):
+                if "cursor" in route_params:
+                    return _invalid_cursor(
+                        "cursor is unsupported for native-owned core.validate_assets; "
+                        "pass native limit/offset instead."
+                    )
+                try:
+                    response = connection.send_command_once(qualified, route_params)
+                except UECommandNotDispatchedError as exc:
+                    return json.dumps(canonical_failure(
+                        "CONNECTION_ERROR",
+                        "core.validate_assets fix was not dispatched; no fixes were applied and the "
+                        "command is safe to retry. " + str(exc),
+                    ))
+                except UECommandError as exc:
+                    return _format_ue_command_error(
+                        exc,
+                        command=command,
+                        qualified_command=qualified,
+                        request_params=route_params,
+                    )
+                except ConnectionError as exc:
+                    return json.dumps(canonical_failure(
+                        "UNKNOWN_OUTCOME",
+                        "core.validate_assets fix was dispatched but its outcome is unknown. Do not "
+                        "re-run with fix=true; reconcile with core.list_dirty_packages and "
+                        "core.validate_assets(fix=false). " + str(exc),
+                    ))
+                return format_validate_assets_fix_outcome(_response_data(response))
+
             # Native-owned pagination: the native window/selector is authoritative. A Python
             # cursor is unsupported for these reads and refuses before dispatch, and an oversized
             # native page is complete-or-refuse instead of being shortened.
-            if (domain, command) in NATIVE_LIMIT_COMMANDS:
+            if (domain, command_key) in NATIVE_LIMIT_COMMANDS:
                 if "cursor" in route_params:
                     return _invalid_cursor(
                         f"cursor is unsupported for native-owned {qualified}; "

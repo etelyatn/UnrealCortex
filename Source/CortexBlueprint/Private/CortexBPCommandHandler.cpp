@@ -15,7 +15,7 @@
 #include "Operations/CortexBPAdoptSCSOps.h"
 #include "Operations/CortexBPSwapSCSClassOps.h"
 #include "Operations/CortexBPGraphMetricsOps.h"
-#include "Operations/CortexBPRedirectorOps.h"
+#include "CortexRedirectorOps.h"
 #include "Operations/CortexBPReparentOps.h"
 #include "Operations/CortexBPRenameMemberOps.h"
 #include "Operations/CortexBPSearchOps.h"
@@ -249,7 +249,7 @@ FCortexCommandResult FCortexBPCommandHandler::Execute(
 
 	if (Command == TEXT("fixup_redirectors"))
 	{
-		return FCortexBPRedirectorOps::FixupRedirectors(Params);
+		return FCortexRedirectorOps::FixupRedirectors(Params);
 	}
 
 	if (Command == TEXT("compare_blueprints"))
@@ -569,9 +569,11 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after rename")));
 	Commands.Add(FCortexCommandInfo{TEXT("recompile_dependents"), TEXT("Recompile Blueprints that depend on a target Blueprint; the response lists the packages the run newly dirtied in dirty_packages")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path")));
-	Commands.Add(FCortexCommandInfo{TEXT("fixup_redirectors"), TEXT("Fix up redirectors under a content path")}
+	Commands.Add(FCortexCommandInfo{TEXT("fixup_redirectors"), TEXT("Compatibility alias for core.fixup_redirectors: inspect or fix up redirectors under a content path. dry_run reports unreferenced/referenced counts and referencer packages without changing anything; real runs force-delete unreferenced redirectors and refuse referenced redirectors before mutation (interactive engine dialog).")}
 		.Required(TEXT("path"), TEXT("string"), TEXT("Content path to scan"))
-		.Optional(TEXT("recursive"), TEXT("boolean"), TEXT("Recurse into subfolders")));
+		.Optional(TEXT("recursive"), TEXT("boolean"), TEXT("Recurse into subfolders (default true)"))
+		.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Report classification and referencer packages without changing anything (default false)"))
+		.StrictParams());
 	Commands.Add(FCortexCommandInfo{TEXT("compare_blueprints"), TEXT("Compare two Blueprints and return structural differences")}
 		.Required(TEXT("source_path"), TEXT("string"), TEXT("Source Blueprint asset path"))
 		.Required(TEXT("target_path"), TEXT("string"), TEXT("Target Blueprint asset path"))

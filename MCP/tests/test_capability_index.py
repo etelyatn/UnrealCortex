@@ -200,7 +200,7 @@ def test_combined_fixture_and_anim_text_index_stays_within_budget():
     payload = build_payload(document, format="text")
     text = payload["text"]
 
-    assert payload["command_count"] == 443
+    assert payload["command_count"] == 448
     assert len(text) <= 16_000
     assert len(text) <= len(compact_json(document)) * 0.08
 

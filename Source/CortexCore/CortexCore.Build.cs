@@ -29,6 +29,8 @@ public class CortexCore : ModuleRules
             "SlateCore",
             // Shared asset registry access is used by asset operations and fingerprinting.
             "AssetRegistry",
+            // Editor Data Validation subsystem (validate_assets).
+            "DataValidation",
             // Test-only: required for CortexSerializerInstancedSubObjectTest.cpp (InputMappingContext, InputModifiers)
             // Not used in production CortexCore code.
             "EnhancedInput",

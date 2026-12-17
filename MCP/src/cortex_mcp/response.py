@@ -471,6 +471,212 @@ _REPLACE_NODE_REFERRAL = (
 )
 
 
+_VALIDATE_ASSETS_FIX_REFERRAL = (
+    "The validation fixes were applied; this is the authoritative outcome. Oversized per-asset detail "
+    "was omitted. Do not re-run with fix=true; read remaining details with core.validate_assets "
+    "fix=false and native limit/offset."
+)
+
+
+def format_validate_assets_fix_outcome(data: dict) -> str:
+    """Bound an applied core.validate_assets(fix=true) outcome without losing or retrying it.
+
+    A real fix has already mutated assets; an oversized response is never replaced by a generic
+    retry refusal. Per-asset error/warning detail is dropped first, then applied-fix messages, then
+    package lists and asset rows are truncated with explicit count metadata. The applied outcome
+    (valid, counts, fixed_count, changed_packages/saved_packages, per-asset fixed/applied_fixes) is
+    preserved as far as the budget allows.
+    """
+    text = compact_json(data)
+    if len(text) <= MAX_RESPONSE_CHARS:
+        return text
+
+    bounded = dict(data)
+    omitted: list[str] = []
+
+    def finalized(extra: tuple[str, ...] = ()) -> dict:
+        result = dict(bounded)
+        result["reader_complete"] = False
+        result["_outcome_detail_omitted"] = omitted + list(extra)
+        result["_suggestion"] = _VALIDATE_ASSETS_FIX_REFERRAL
+        return result
+
+    def fits(extra: tuple[str, ...] = ()) -> bool:
+        return len(compact_json(finalized(extra))) <= MAX_RESPONSE_CHARS
+
+    assets = bounded.get("assets")
+    if isinstance(assets, list):
+        minimal_assets = []
+        for asset in assets:
+            if isinstance(asset, dict):
+                minimal_assets.append({
+                    key: asset[key]
+                    for key in ("asset_path", "valid", "result", "fixed", "applied_fixes")
+                    if key in asset
+                })
+            else:
+                minimal_assets.append(asset)
+        bounded["assets"] = minimal_assets
+        omitted.append("assets.errors_warnings")
+
+    if not fits() and isinstance(bounded.get("assets"), list):
+        trimmed_assets = []
+        for asset in bounded["assets"]:
+            if isinstance(asset, dict) and isinstance(asset.get("applied_fixes"), list):
+                trimmed_asset = dict(asset)
+                trimmed_asset["applied_fixes"] = [
+                    {key: fix[key] for key in ("label", "success") if isinstance(fix, dict) and key in fix}
+                    for fix in asset["applied_fixes"]
+                ]
+                trimmed_assets.append(trimmed_asset)
+            else:
+                trimmed_assets.append(asset)
+        bounded["assets"] = trimmed_assets
+        omitted.append("assets.applied_fixes.message")
+
+    if not fits() and isinstance(bounded.get("assets"), list):
+        capped_assets = []
+        for asset in bounded["assets"]:
+            if isinstance(asset, dict) and isinstance(asset.get("applied_fixes"), list):
+                capped_fixes = []
+                changed = False
+                for fix in asset["applied_fixes"]:
+                    label = fix.get("label") if isinstance(fix, dict) else None
+                    if isinstance(label, str) and len(label) > 160:
+                        capped_fix = dict(fix)
+                        capped_fix["label"] = label[:160]
+                        capped_fix["label_truncated"] = True
+                        capped_fixes.append(capped_fix)
+                        changed = True
+                    else:
+                        capped_fixes.append(fix)
+                if changed:
+                    capped_asset = dict(asset)
+                    capped_asset["applied_fixes"] = capped_fixes
+                    capped_assets.append(capped_asset)
+                else:
+                    capped_assets.append(asset)
+            else:
+                capped_assets.append(asset)
+        bounded["assets"] = capped_assets
+        omitted.append("assets.applied_fixes.label")
+
+    if not fits() and isinstance(bounded.get("assets"), list):
+        bounded_fixes_assets = []
+        for asset in bounded["assets"]:
+            fixes = asset.get("applied_fixes") if isinstance(asset, dict) else None
+            if isinstance(fixes, list) and len(fixes) > 8:
+                trimmed_asset = dict(asset)
+                trimmed_asset["applied_fixes"] = fixes[:8]
+                trimmed_asset["applied_fixes_truncated"] = True
+                trimmed_asset["applied_fixes_total"] = len(fixes)
+                bounded_fixes_assets.append(trimmed_asset)
+            else:
+                bounded_fixes_assets.append(asset)
+        bounded["assets"] = bounded_fixes_assets
+        omitted.append("assets.applied_fixes.entries")
+
+    # Trim asset rows while package identities fit first. Only if the packages alone cannot fit
+    # does the loop below shorten them; this keeps small changed/saved package lists intact.
+    if not fits() and isinstance(bounded.get("assets"), list):
+        values = bounded["assets"]
+        total = len(values)
+        lo, hi, best = 0, total, 0
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            saved = bounded["assets"]
+            saved_truncated = bounded.get("assets_truncated")
+            saved_total = bounded.get("assets_total")
+            bounded["assets"] = values[:mid]
+            bounded["assets_truncated"] = True
+            bounded["assets_total"] = total
+            ok = fits(("assets",))
+            bounded["assets"] = saved
+            if saved_truncated is None:
+                bounded.pop("assets_truncated", None)
+            else:
+                bounded["assets_truncated"] = saved_truncated
+            if saved_total is None:
+                bounded.pop("assets_total", None)
+            else:
+                bounded["assets_total"] = saved_total
+            if ok:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        bounded["assets"] = values[:best]
+        bounded["assets_truncated"] = True
+        bounded["assets_total"] = total
+        omitted.append("assets")
+
+    def _snapshot_package_key(key: str):
+        return (
+            bounded.get(key),
+            bounded.get(f"{key}_total"),
+            bounded.get(f"{key}_truncated"),
+            list(omitted),
+        )
+
+    def _restore_package_key(key: str, snapshot) -> None:
+        values, total, truncated, saved_omitted = snapshot
+        if values is None:
+            bounded.pop(key, None)
+        else:
+            bounded[key] = values
+        if total is None:
+            bounded.pop(f"{key}_total", None)
+        else:
+            bounded[f"{key}_total"] = total
+        if truncated is None:
+            bounded.pop(f"{key}_truncated", None)
+        else:
+            bounded[f"{key}_truncated"] = truncated
+        omitted[:] = saved_omitted
+
+    def _truncate_package_key(key: str) -> None:
+        values = bounded.get(key)
+        if not isinstance(values, list) or not values:
+            return
+        total = len(values)
+        lo, hi, best = 0, total, 0
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            bounded[key] = values[:mid]
+            bounded[f"{key}_total"] = total
+            bounded[f"{key}_truncated"] = True
+            ok = fits((key,))
+            if ok:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if best < total:
+            bounded[key] = values[:best]
+            bounded[f"{key}_total"] = total
+            bounded[f"{key}_truncated"] = True
+            omitted.append(key)
+        else:
+            bounded[key] = values
+
+    if not fits():
+        # Try trimming either list alone while keeping the other intact, so a small list is never
+        # discarded because the other list overflowed.
+        for key in ("saved_packages", "changed_packages"):
+            snapshot = _snapshot_package_key(key)
+            _truncate_package_key(key)
+            if fits():
+                break
+            _restore_package_key(key, snapshot)
+        if not fits():
+            for key in ("changed_packages", "saved_packages"):
+                if fits():
+                    break
+                _truncate_package_key(key)
+
+    return compact_json(finalized())
+
+
 def _bound_replace_node_outcome(data: dict) -> str:
     """Bound an applied statetree.replace_node result without ever replacing it by an error.
 
