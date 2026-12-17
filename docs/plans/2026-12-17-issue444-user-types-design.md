@@ -78,9 +78,17 @@ Shared shapes:
   `struct_default` (`property`). `value` is the integer index/value of the usage. Referencer lists
   embedded in update operations are capped globally at 100 entries for the response (each operation
   reports `referencer_count`, `referencers_returned`, `referencers_truncated`, and top-level
-  `referencers_truncated`/`referencers_hint` flags the truncation); `out_path` writes the complete
-  preview/apply result including all referencers before bounding and returns `report_path` (a disk
-  write failure after mutation is reported as `report_write_error` without replacing the outcome).
+  `referencers_truncated`/`referencers_hint` flags the truncation). `out_path` must be a `.json`
+  file under the project `Saved` directory (validated before preview or mutation); it writes the
+  complete preview/apply result including all referencers before bounding and returns `report_path`
+  (a disk write failure after mutation is reported as `report_write_error` without replacing the
+  outcome). When an applied response would exceed 30,000 serialized chars or 100 inline
+  referencers and `out_path` is omitted, the native command writes the complete report under
+  `Saved/CortexUserTypes/<asset>_<id>.json` and returns its relative `report_path`. The MCP
+  `format_response` boundary additionally reduces the user-type update response by serialized size
+  (nested referencers first, then optional lists) while preserving `applied`/`saved`/`dry_run`/
+  `would_apply`/`report_path` and `reader_complete:false`, so a completed write is never replaced by
+  `RESPONSE_TOO_LARGE`.
 - Enum value keys in `rename`/`remove` resolve stable tokens first and fall back to unique
   display labels; swapped display labels therefore cannot make tokens unreachable. Ambiguous
   display-only labels still return `INVALID_FIELD`.
@@ -117,9 +125,11 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
   to `up_to_date|dirty|error|duplicate`. Native structs are emitted with the engine struct name
   (`Vector` for `FVector`, which the parser also accepts as `FVector`).
 - Failed struct updates: an already-erroring struct (`Status == UDSS_Error`) refuses with
-  `COMPILE_FAILED` before mutation; any failure after mutation cancels the transaction and restores
-  the pre-call `VariablesDescriptions` (including GUIDs/defaults) and recompiles the struct so a
-  field is never lost without an undo record.
+  `COMPILE_FAILED` before mutation; any failure after mutation finalizes the scoped transaction and
+  undoes it by transaction id (`UndoTransaction(false)`), then restores a pre-mutation snapshot of
+  affected DataTable rows, DataAsset/Blueprint CDO properties referencing the struct, and
+  referencing UDS default strings, with field-description/compile restoration as fallback. A field
+  or dependent value is never lost without an undo record.
 - `create_user_struct`: creates the asset through `FStructureEditorUtils::CreateUserDefinedStruct`
   (guarding null, e.g. UDS disabled by config) with `RF_Public | RF_Standalone | RF_Transactional`.
   The engine creates one default boolean member; when `fields` is supplied the first field reuses
@@ -198,12 +208,16 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
     `referencers` (the same scan as removal, non-blocking for rename).
   - Display-name and `_MAX` validation: the planned sentinel name is simulated using the engine's
     prefix algorithm and `TryNum` collision loop over the planned enumerator names/package lookup,
-    at both the apply stage (current values + additions) and the final surviving shape; any display
-    matching either actual sentinel is refused in preflight, including `dry_run`. UDS default
-    strings are cleared before each engine enum mutation so the engine resolver remaps the default
-    instance memory without trying to parse a removed/sentinel token, and direct enum fields are
-    resynchronized to full enumerator names (`_MAX` exports as `(INVALID)` through
-    `PropertyValueToString`); UDS/EditorData transactional capture is suppressed during the enum
+    and every generated sentinel name (including collision suffixes, apply shape, each descending
+    removal shape, and final shape) is length-checked before any `FName` construction or native
+    mutation; any display matching an actual sentinel is refused in preflight, including `dry_run`.
+    UDS default instances keep their complete `DefaultValue`/`CurrentDefaultValue` strings (refreshed
+    from memory before mutation) so nested unrelated overrides and array defaults survive engine
+    recompiles; enum cells in UDS defaults are snapshotted/remapped/restored alongside reflected
+    UObjects. A UDS default cell that would map to the `_MAX` sentinel is refused with
+    `INVALID_OPERATION` because `PropertyValueToString` exports `_MAX` as `(INVALID)` and native
+    UDS save/reload cannot persist it; surviving renumbered tokens keep their token text and round-
+    trip through save/reload. UDS/EditorData transactional capture is suppressed during the enum
     update so the custom enum change owns default restore on undo/redo.
   - `remove`: array of value keys (`name` or `display_name`). Because `UUserDefinedEnum::Serialize`
     renumbers persisted values sequentially from zero, removal uses the engine's

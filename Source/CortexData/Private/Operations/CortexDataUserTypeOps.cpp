@@ -50,6 +50,10 @@ namespace CortexDataUserTypePrivate
 	constexpr int32 MaxDependentsDiagnostics = 10;
 	constexpr int32 MaxStructFieldNameLength = NAME_SIZE - 1 - 44; // "_<uint32>_<32 hex guid>"
 	constexpr int32 MaxInlineReferencers = 100;
+	constexpr int32 MaxInlineResponseChars = 30000;
+#if WITH_DEV_AUTOMATION_TESTS
+	bool GFailUpdateStructAfterMutationForTest = false;
+#endif
 
 	bool TryReadJsonString(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, FString& OutValue);
 
@@ -100,12 +104,27 @@ namespace CortexDataUserTypePrivate
 			return false;
 		}
 		RequestedPath = RequestedPath.TrimStartAndEnd();
+		if (!FPaths::GetExtension(RequestedPath).Equals(TEXT("json"), ESearchCase::IgnoreCase))
+		{
+			OutError = MakeInvalidField(TEXT("out_path must be a .json report file"));
+			return false;
+		}
 		FString ErrorCode;
 		FString ErrorMessage;
 		FCortexResolvedFilePath Resolved;
 		if (!FCortexSafeFileContract::ResolveWritePath(RequestedPath, Resolved, ErrorCode, ErrorMessage))
 		{
 			OutError = FCortexCommandRouter::Error(ErrorCode, ErrorMessage);
+			return false;
+		}
+		FString SavedRoot = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir());
+		FPaths::NormalizeFilename(SavedRoot);
+		SavedRoot.RemoveFromEnd(TEXT("/"));
+		FString OutFull = FPaths::ConvertRelativePathToFull(Resolved.AbsolutePath);
+		FPaths::NormalizeFilename(OutFull);
+		if (!OutFull.StartsWith(SavedRoot + TEXT("/"), ESearchCase::IgnoreCase))
+		{
+			OutError = MakeInvalidField(TEXT("out_path must be a .json report file under the project Saved directory"));
 			return false;
 		}
 		OutOutPath = RequestedPath;
@@ -166,6 +185,25 @@ namespace CortexDataUserTypePrivate
 		}
 	}
 
+	int32 CountEmbeddedReferencers(const TArray<TSharedPtr<FJsonValue>>& Operations)
+	{
+		int32 Total = 0;
+		for (const TSharedPtr<FJsonValue>& Value : Operations)
+		{
+			if (!Value.IsValid() || Value->Type != EJson::Object)
+			{
+				continue;
+			}
+			const TSharedPtr<FJsonObject> Operation = Value->AsObject();
+			const TArray<TSharedPtr<FJsonValue>>* Referencers = nullptr;
+			if (Operation.IsValid() && Operation->TryGetArrayField(TEXT("referencers"), Referencers) && Referencers != nullptr)
+			{
+				Total += Referencers->Num();
+			}
+		}
+		return Total;
+	}
+
 	void FinalizeBoundedUserTypeResponse(
 		const TSharedPtr<FJsonObject>& Data,
 		TArray<TSharedPtr<FJsonValue>>& Operations,
@@ -182,6 +220,38 @@ namespace CortexDataUserTypePrivate
 			else
 			{
 				Data->SetStringField(TEXT("report_write_error"), WriteError);
+			}
+		}
+		else if (!Data->GetBoolField(TEXT("dry_run")))
+		{
+			const int32 EmbeddedCount = CountEmbeddedReferencers(Operations);
+			const int32 FullChars = FCortexSafeFileContract::SerializeCanonicalJson(Data.ToSharedRef()).Len();
+			if (EmbeddedCount > MaxInlineReferencers || FullChars > MaxInlineResponseChars)
+			{
+				const FString AssetName = FPaths::GetBaseFilename(Data->GetStringField(TEXT("asset_path")));
+				const FString DefaultRelativePath = FString::Printf(
+					TEXT("Saved/CortexUserTypes/%s_%s.json"),
+					*AssetName,
+					*FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(8));
+				FCortexResolvedFilePath ResolvedDefaultPath;
+				FString PathErrorCode;
+				FString PathErrorMessage;
+				if (FCortexSafeFileContract::ResolveWritePath(DefaultRelativePath, ResolvedDefaultPath, PathErrorCode, PathErrorMessage))
+				{
+					FString WriteError;
+					if (TryWriteUserTypeReport(DefaultRelativePath, ResolvedDefaultPath, Data, WriteError))
+					{
+						Data->SetStringField(TEXT("report_path"), DefaultRelativePath);
+					}
+					else
+					{
+						Data->SetStringField(TEXT("report_write_error"), WriteError);
+					}
+				}
+				else
+				{
+					Data->SetStringField(TEXT("report_write_error"), PathErrorMessage);
+				}
 			}
 		}
 		bool bTruncated = false;
@@ -2566,8 +2636,10 @@ namespace CortexDataUserTypePrivate
 	bool ComputeUserEnumSentinelDisplay(
 		const UUserDefinedEnum* Enum,
 		const TArray<FName>& PlannedFullNames,
-		FString& OutDisplay)
+		FString& OutDisplay,
+		bool& bOutTooLong)
 	{
+		bOutTooLong = false;
 		if (Enum == nullptr)
 		{
 			return false;
@@ -2586,6 +2658,11 @@ namespace CortexDataUserTypePrivate
 				? BasePrefix
 				: FString::Printf(TEXT("%s_%d"), *BasePrefix, TryNum - 1);
 			const FString MaxFullNameString = Enum->GenerateFullEnumName(*(EnumPrefix + TEXT("_MAX")));
+			if (MaxFullNameString.Len() >= NAME_SIZE)
+			{
+				bOutTooLong = true;
+				return false;
+			}
 			const FName MaxFullName(*MaxFullNameString);
 			if (PlannedSet.Contains(MaxFullName))
 			{
@@ -2607,6 +2684,23 @@ namespace CortexDataUserTypePrivate
 			return true;
 		}
 		return false;
+	}
+
+	bool ComputeUserEnumSentinelOrError(
+		const UUserDefinedEnum* Enum,
+		const TArray<FName>& PlannedFullNames,
+		FString& OutDisplay,
+		FCortexCommandResult& OutError)
+	{
+		bool bTooLong = false;
+		if (!ComputeUserEnumSentinelDisplay(Enum, PlannedFullNames, OutDisplay, bTooLong))
+		{
+			OutError = bTooLong
+				? MakeInvalidField(TEXT("Generated enum sentinel name exceeds the FName length limit; shorten the enum name or value tokens"))
+				: MakeInvalidOperation(TEXT("Unable to generate a unique sentinel name for this enum update"));
+			return false;
+		}
+		return true;
 	}
 
 	bool SetEnumValueByte(const FProperty* Property, void* ValuePtr, int64 NewValue);
@@ -2973,12 +3067,8 @@ namespace CortexDataUserTypePrivate
 		}
 	}
 
-	void ClearUdsDefaultStringsReferencingEnum(const TArray<FAffectedAsset>& AffectedAssets, const UEnum* TargetEnum)
+	void RefreshAffectedUdsDefaultStrings(const TArray<FAffectedAsset>& AffectedAssets)
 	{
-		if (TargetEnum == nullptr)
-		{
-			return;
-		}
 		for (const FAffectedAsset& Asset : AffectedAssets)
 		{
 			if (Asset.Kind != TEXT("struct"))
@@ -2986,34 +3076,13 @@ namespace CortexDataUserTypePrivate
 				continue;
 			}
 			UUserDefinedStruct* Struct = Cast<UUserDefinedStruct>(LoadAssetObjectForScan(Asset.AssetPath));
-			if (!IsValid(Struct) || Struct->Status == UDSS_Error)
+			if (!IsValid(Struct) || Struct->Status != UDSS_UpToDate)
 			{
 				continue;
 			}
-			bool bChanged = false;
-			for (FStructVariableDescription& Var : FStructureEditorUtils::GetVarDesc(Struct))
+			if (UUserDefinedStructEditorData* EditorData = Cast<UUserDefinedStructEditorData>(Struct->EditorData))
 			{
-				if (Var.DefaultValue.IsEmpty() && Var.CurrentDefaultValue.IsEmpty())
-				{
-					continue;
-				}
-				FProperty* Property = FindFProperty<FProperty>(Struct, Var.VarName);
-				if (Property == nullptr)
-				{
-					continue;
-				}
-				TSet<const UScriptStruct*> Visited;
-				Visited.Add(Struct);
-				if (PropertyReferencesObject(Property, TargetEnum, Visited))
-				{
-					Var.DefaultValue.Reset();
-					Var.CurrentDefaultValue.Reset();
-					bChanged = true;
-				}
-			}
-			if (bChanged)
-			{
-				Struct->MarkPackageDirty();
+				EditorData->RefreshValuesFromDefaultInstance();
 			}
 		}
 	}
@@ -3342,6 +3411,19 @@ namespace CortexDataUserTypePrivate
 			const FString FullName = Enum->GenerateFullEnumName(*Spec.Name);
 			Names.Emplace(FName(*FullName), Index);
 		}
+		{
+			TArray<FName> PlannedNames;
+			PlannedNames.Reserve(Names.Num());
+			for (const TPair<FName, int64>& Entry : Names)
+			{
+				PlannedNames.Add(Entry.Key);
+			}
+			FString SentinelDisplay;
+			if (!ComputeUserEnumSentinelOrError(Enum, PlannedNames, SentinelDisplay, OutError))
+			{
+				return false;
+			}
+		}
 
 		if (!Enum->SetEnums(Names, UEnum::ECppForm::Namespaced, UEnum::EUnderlyingType::uint8, EEnumFlags::None, UEnum::EAddMaxKeyIfMissing::Yes))
 		{
@@ -3610,15 +3692,18 @@ namespace CortexDataUserTypePrivate
 			for (const TPair<FString, FReflectedEnumCell>& CellEntry : StructEntry.Value)
 			{
 				const FReflectedEnumCell& Cell = CellEntry.Value;
-				if (!Cell.bHashedKey)
-				{
-					continue;
-				}
 				const int64 Mapped = RemapDataTableEnumValue(OldToNewValues, OldValidCount, NewMaxValue, Cell.Value);
-				if (Mapped != Cell.Value)
+				if (Cell.bHashedKey && Mapped != Cell.Value)
 				{
 					OutError = FString::Printf(
 						TEXT("Cannot remap enum value %lld in a user-defined struct default set element or map key at %s property %s"),
+						static_cast<long long>(Cell.Value), *StructEntry.Key, *CellEntry.Key);
+					return false;
+				}
+				if (Mapped == NewMaxValue)
+				{
+					OutError = FString::Printf(
+						TEXT("Cannot remap enum value %lld in the user-defined struct default %s property %s to the _MAX sentinel: UDS defaults cannot persist the sentinel token; edit the struct default first"),
 						static_cast<long long>(Cell.Value), *StructEntry.Key, *CellEntry.Key);
 					return false;
 				}
@@ -4533,12 +4618,224 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 	TArray<TSharedPtr<FJsonValue>> StaleJson;
 	TArray<FString> Warnings;
 
+	struct FTableRowRollbackBackup
+	{
+		FName RowName;
+		TArray<TPair<FString, FString>> FieldTexts;
+	};
+
+	struct FTableRollbackBackup
+	{
+		FString TablePath;
+		TArray<FTableRowRollbackBackup> Rows;
+	};
+
+	struct FPropertyRollbackBackup
+	{
+		FString ObjectPath;
+		FName PropertyName;
+		FString ValueText;
+	};
+
+	struct FUdsStringsRollbackBackup
+	{
+		FString StructPath;
+		TMap<FName, TPair<FString, FString>> Entries;
+	};
+
+	struct FStructUpdateRollbackSnapshot
+	{
+		TArray<FTableRollbackBackup> Tables;
+		TArray<FPropertyRollbackBackup> Properties;
+		TArray<FUdsStringsRollbackBackup> UdsStrings;
+	};
+	FStructUpdateRollbackSnapshot RollbackSnapshot;
+	{
+		TSet<FString> CapturedPropertyKeys;
+		auto CaptureObjectProperties = [&](UObject* Object)
+		{
+			if (!IsValid(Object))
+			{
+				return;
+			}
+			for (TFieldIterator<FProperty> It(Object->GetClass(), EFieldIteratorFlags::IncludeSuper); It; ++It)
+			{
+				FProperty* Property = *It;
+				if (Property == nullptr)
+				{
+					continue;
+				}
+				TSet<const UScriptStruct*> Visited;
+				if (!PropertyReferencesObject(Property, Struct, Visited))
+				{
+					continue;
+				}
+				const FString Key = Object->GetPathName() + TEXT(":") + Property->GetName();
+				if (CapturedPropertyKeys.Contains(Key))
+				{
+					continue;
+				}
+				CapturedPropertyKeys.Add(Key);
+				FPropertyRollbackBackup Backup;
+				Backup.ObjectPath = Object->GetPathName();
+				Backup.PropertyName = Property->GetFName();
+				Property->ExportTextItem_Direct(Backup.ValueText, Property->ContainerPtrToValuePtr<void>(Object), nullptr, Object, PPF_None);
+				RollbackSnapshot.Properties.Add(MoveTemp(Backup));
+			}
+		};
+
+		for (const FAffectedAsset& Asset : AffectedAssets)
+		{
+			if (Asset.Kind == TEXT("datatable"))
+			{
+				UDataTable* Table = Cast<UDataTable>(LoadAssetObjectForScan(Asset.AssetPath));
+				UScriptStruct* TableRowStruct = Table != nullptr ? const_cast<UScriptStruct*>(Table->GetRowStruct()) : nullptr;
+				if (Table == nullptr || TableRowStruct == nullptr || TableRowStruct->GetStructureSize() <= 0)
+				{
+					continue;
+				}
+				FTableRollbackBackup TableBackup;
+				TableBackup.TablePath = Table->GetPathName();
+				for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+				{
+					if (Row.Value == nullptr)
+					{
+						continue;
+					}
+					FTableRowRollbackBackup RowBackup;
+					RowBackup.RowName = Row.Key;
+					for (TFieldIterator<FProperty> It(TableRowStruct, EFieldIteratorFlags::IncludeSuper); It; ++It)
+					{
+						FProperty* Property = *It;
+						if (Property == nullptr)
+						{
+							continue;
+						}
+						FString Text;
+						Property->ExportTextItem_Direct(Text, Property->ContainerPtrToValuePtr<void>(Row.Value), nullptr, nullptr, PPF_None);
+						RowBackup.FieldTexts.Add(TPair<FString, FString>(Property->GetName(), MoveTemp(Text)));
+					}
+					TableBackup.Rows.Add(MoveTemp(RowBackup));
+				}
+				RollbackSnapshot.Tables.Add(MoveTemp(TableBackup));
+			}
+			else if (Asset.Kind == TEXT("data_asset"))
+			{
+				CaptureObjectProperties(LoadAssetObjectForScan(Asset.AssetPath));
+			}
+			else if (Asset.Kind == TEXT("blueprint"))
+			{
+				if (UBlueprint* Blueprint = Cast<UBlueprint>(LoadAssetObjectForScan(Asset.AssetPath)))
+				{
+					if (Blueprint->GeneratedClass != nullptr)
+					{
+						CaptureObjectProperties(Blueprint->GeneratedClass->GetDefaultObject());
+					}
+				}
+			}
+			else if (Asset.Kind == TEXT("struct"))
+			{
+				UUserDefinedStruct* OtherStruct = Cast<UUserDefinedStruct>(LoadAssetObjectForScan(Asset.AssetPath));
+				if (OtherStruct != nullptr && OtherStruct != Struct)
+				{
+					FUdsStringsRollbackBackup Backup;
+					Backup.StructPath = OtherStruct->GetPathName();
+					for (const FStructVariableDescription& Var : FStructureEditorUtils::GetVarDesc(OtherStruct))
+					{
+						Backup.Entries.Add(Var.VarName, TPair<FString, FString>(Var.DefaultValue, Var.CurrentDefaultValue));
+					}
+					RollbackSnapshot.UdsStrings.Add(MoveTemp(Backup));
+				}
+			}
+		}
+	}
+
+	auto RestoreRollbackSnapshot = [&]()
+	{
+		for (FUdsStringsRollbackBackup& Backup : RollbackSnapshot.UdsStrings)
+		{
+			UUserDefinedStruct* OtherStruct = Cast<UUserDefinedStruct>(LoadAssetObjectForScan(Backup.StructPath));
+			if (!IsValid(OtherStruct))
+			{
+				continue;
+			}
+			bool bChanged = false;
+			for (FStructVariableDescription& Var : FStructureEditorUtils::GetVarDesc(OtherStruct))
+			{
+				if (const TPair<FString, FString>* Saved = Backup.Entries.Find(Var.VarName))
+				{
+					if (Var.DefaultValue != Saved->Key || Var.CurrentDefaultValue != Saved->Value)
+					{
+						Var.DefaultValue = Saved->Key;
+						Var.CurrentDefaultValue = Saved->Value;
+						bChanged = true;
+					}
+				}
+			}
+			if (bChanged)
+			{
+				FStructureEditorUtils::ModifyStructData(OtherStruct);
+				FStructureEditorUtils::OnStructureChanged(OtherStruct);
+			}
+		}
+		for (FPropertyRollbackBackup& Backup : RollbackSnapshot.Properties)
+		{
+			UObject* Object = ResolveReflectedSnapshotObject(Backup.ObjectPath);
+			if (!IsValid(Object))
+			{
+				continue;
+			}
+			FProperty* Property = FindFProperty<FProperty>(Object->GetClass(), Backup.PropertyName);
+			if (Property == nullptr)
+			{
+				continue;
+			}
+			void* Dest = Property->ContainerPtrToValuePtr<void>(Object);
+			Property->DestroyValue(Dest);
+			Property->InitializeValue(Dest);
+			Property->ImportText_Direct(*Backup.ValueText, Dest, Object, PPF_None);
+		}
+		for (FTableRollbackBackup& Backup : RollbackSnapshot.Tables)
+		{
+			UDataTable* Table = Cast<UDataTable>(LoadAssetObjectForScan(Backup.TablePath));
+			UScriptStruct* CurrentRowStruct = Table != nullptr ? const_cast<UScriptStruct*>(Table->GetRowStruct()) : nullptr;
+			if (Table == nullptr || CurrentRowStruct == nullptr)
+			{
+				continue;
+			}
+			Table->EmptyTable();
+			for (const FTableRowRollbackBackup& Row : Backup.Rows)
+			{
+				void* Temp = FMemory::Malloc(CurrentRowStruct->GetStructureSize(), CurrentRowStruct->GetMinAlignment());
+				CurrentRowStruct->InitializeStruct(Temp);
+				for (const TPair<FString, FString>& Field : Row.FieldTexts)
+				{
+					FProperty* Property = FindFProperty<FProperty>(CurrentRowStruct, FName(*Field.Key));
+					if (Property == nullptr)
+					{
+						continue;
+					}
+					Property->ImportText_Direct(*Field.Value, Property->ContainerPtrToValuePtr<void>(Temp), nullptr, PPF_None);
+				}
+				Table->AddRow(Row.RowName, static_cast<const uint8*>(Temp), CurrentRowStruct);
+				CurrentRowStruct->DestroyStruct(Temp);
+				FMemory::Free(Temp);
+			}
+			Table->HandleDataTableChanged();
+		}
+	};
+
+	const bool bOuterTransaction = GEditor != nullptr && GEditor->IsTransactionActive();
 	Struct->SetFlags(RF_Transactional);
 	if (Struct->EditorData != nullptr)
 	{
 		Struct->EditorData->SetFlags(RF_Transactional);
 	}
-	FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Update User Struct %s"), *Struct->GetName())));
+	TUniquePtr<FScopedTransaction> Transaction = MakeUnique<FScopedTransaction>(
+		FText::FromString(FString::Printf(TEXT("Cortex: Update User Struct %s"), *Struct->GetName())));
+	const FGuid TransactionId = (!bOuterTransaction && GEditor != nullptr && GEditor->Trans != nullptr)
+		? GEditor->Trans->GetUndoContext(false).TransactionId
+		: FGuid();
 
 	auto FindDescGuid = [](const UUserDefinedStruct* TargetStruct, const FString& FriendlyName) -> FGuid
 	{
@@ -4663,9 +4960,8 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 		return true;
 	};
 
-	auto FailApply = [&](const FCortexCommandResult& Result)
+	auto RestoreStructDescriptions = [&]()
 	{
-		Transaction.Cancel();
 		if (UUserDefinedStructEditorData* EditorData = Cast<UUserDefinedStructEditorData>(Struct->EditorData))
 		{
 			EditorData->VariablesDescriptions = OriginalVarDescriptions;
@@ -4673,6 +4969,24 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 			FStructureEditorUtils::OnStructureChanged(Struct);
 			Struct->MarkPackageDirty();
 		}
+	};
+	auto FailApply = [&](const FCortexCommandResult& Result)
+	{
+		bool bUndone = false;
+		if (Transaction.IsValid())
+		{
+			Transaction.Reset();
+			if (!bOuterTransaction && TransactionId.IsValid() && GEditor != nullptr && GEditor->Trans != nullptr
+				&& GEditor->Trans->GetUndoContext(false).TransactionId == TransactionId)
+			{
+				bUndone = GEditor->UndoTransaction(/*bCanRedo=*/false);
+			}
+		}
+		if (!bUndone)
+		{
+			RestoreStructDescriptions();
+		}
+		RestoreRollbackSnapshot();
 		return Result;
 	};
 	if (bAllCurrentRemoved)
@@ -4724,6 +5038,12 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 		}
 	}
 
+#if WITH_DEV_AUTOMATION_TESTS
+	if (GFailUpdateStructAfterMutationForTest)
+	{
+		return FailApply(MakeInvalidOperation(TEXT("Test-injected late struct failure")));
+	}
+#endif
 	if (Struct->Status == UDSS_Error)
 	{
 		return FailApply(MakeCompileFailed(FString::Printf(TEXT("Struct compile failed: %s"), *Struct->ErrorMessage)));
@@ -4735,7 +5055,7 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 	const bool bSaved = bSave ? UserTypeSaveAssetPackage(Struct, SaveError) : false;
 	if (bSave && !bSaved)
 	{
-		return MakeSaveFailed(SaveError);
+		return FailApply(MakeSaveFailed(SaveError));
 	}
 	if (bSave)
 	{
@@ -4758,6 +5078,13 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 	FinalizeBoundedUserTypeResponse(Data, OperationsJson, OutPath, ResolvedOutPath);
 	return FCortexCommandRouter::Success(Data);
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+void FCortexDataUserTypeOps::SetFailUpdateStructAfterMutationForTest(const bool bEnable)
+{
+	CortexDataUserTypePrivate::GFailUpdateStructAfterMutationForTest = bEnable;
+}
+#endif
 
 FCortexCommandResult FCortexDataUserTypeOps::CreateUserEnum(const TSharedPtr<FJsonObject>& Params)
 {
@@ -5141,10 +5468,29 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 
 			FString ApplySentinelDisplay;
 			FString FinalSentinelDisplay;
-			if (!ComputeUserEnumSentinelDisplay(Enum, ApplyStageNames, ApplySentinelDisplay)
-				|| !ComputeUserEnumSentinelDisplay(Enum, FinalNames, FinalSentinelDisplay))
+			if (!ComputeUserEnumSentinelOrError(Enum, ApplyStageNames, ApplySentinelDisplay, Error)
+				|| !ComputeUserEnumSentinelOrError(Enum, FinalNames, FinalSentinelDisplay, Error))
 			{
-				return MakeInvalidOperation(TEXT("Unable to generate a unique sentinel name for this enum update"));
+				return Error;
+			}
+			// Simulate every descending removal stage so an intermediate sentinel name can never
+			// exceed the FName limit after the target was already mutated.
+			{
+				TArray<FName> StageNames = ApplyStageNames;
+				TArray<int32> DescendingRemoves = RemoveIndices;
+				DescendingRemoves.Sort([](const int32 A, const int32 B) { return A > B; });
+				for (const int32 RemoveIndex : DescendingRemoves)
+				{
+					if (StageNames.IsValidIndex(RemoveIndex))
+					{
+						StageNames.RemoveAt(RemoveIndex);
+					}
+					FString StageSentinelDisplay;
+					if (!ComputeUserEnumSentinelOrError(Enum, StageNames, StageSentinelDisplay, Error))
+					{
+						return Error;
+					}
+				}
 			}
 			auto FindSentinelCollision = [&](const FString& Display, const bool bCheckFinal, FString& OutSentinel) -> bool
 			{
@@ -5436,9 +5782,9 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 	// temporary tokens with the requested tokens while keeping the sequential values.
 	if (AddSpecs.Num() > 0)
 	{
+		RefreshAffectedUdsDefaultStrings(AffectedAssets);
 		for (int32 AddIndex = 0; AddIndex < AddSpecs.Num(); ++AddIndex)
 		{
-			ClearUdsDefaultStringsReferencingEnum(AffectedAssets, Enum);
 			FEnumEditorUtils::AddNewEnumeratorForUserDefinedEnum(Enum);
 		}
 		TArray<TPair<FName, int64>> Names;
@@ -5508,9 +5854,12 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 	{
 		TArray<int32> DescendingRemoves = RemoveIndices;
 		DescendingRemoves.Sort([](const int32 A, const int32 B) { return A > B; });
+		if (RemoveIndices.Num() > 0)
+		{
+			RefreshAffectedUdsDefaultStrings(AffectedAssets);
+		}
 		for (const int32 Index : DescendingRemoves)
 		{
-			ClearUdsDefaultStringsReferencingEnum(AffectedAssets, Enum);
 			FEnumEditorUtils::RemoveEnumeratorFromUserDefinedEnum(Enum, Index);
 			Enum->MarkPackageDirty();
 		}

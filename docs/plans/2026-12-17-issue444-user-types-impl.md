@@ -61,6 +61,21 @@
   transport error. New regressions: `EnumTokenPrecedence`,
   `CreatePathAndNameLengthLimits`, `EnumStructDefaultUsage`, `EnumInheritedDataAssetUsage`,
   `EnumUnsavedDataTable`, `StructFailedUpdateKeepsFields`, `EnumLargeReferencerReport`.
+  Pass-5 review corrections: `out_path` is restricted to `.json` files under the project `Saved`
+  directory and validated before preview/mutation; applied responses that would exceed 30,000
+  serialized chars or 100 inline referencers automatically write the complete report under
+  `Saved/CortexUserTypes/`, and the MCP response boundary reduces user-type update detail by
+  serialized size while preserving the applied/saved outcome and `report_path`; UDS defaults keep
+  their complete field strings (nested unrelated overrides and array defaults survive append/
+  undo/redo), while defaults mapping to `_MAX` are refused because native UDS save/reload exports
+  that sentinel as `(INVALID)`; renumbered surviving defaults round-trip save/reload; late struct
+  failures finalize and undo the transaction by id and restore a pre-mutation snapshot of affected
+  DataTable rows, DataAsset/Blueprint CDO properties and referencing UDS defaults; generated sentinel
+  names (including collision suffixes and every staged remove shape) are length-validated before any
+  `FName` construction. New regressions: `EnumNestedDefaultPreservation`,
+  `StructLateFailureRollback`, `EnumOversizedAutoReport`, extended
+  `CreatePathAndNameLengthLimits`, `EnumStructDefaultUsage`, `EnumLargeReferencerReport`, and MCP
+  response budget tests in `MCP/tests/test_response.py`.
 
 ## Changes
 

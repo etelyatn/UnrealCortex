@@ -16,4 +16,7 @@ public:
 	static FCortexCommandResult CreateUserEnum(const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult GetUserEnum(const TSharedPtr<FJsonObject>& Params);
 	static FCortexCommandResult UpdateUserEnum(const TSharedPtr<FJsonObject>& Params);
+#if WITH_DEV_AUTOMATION_TESTS
+	static void SetFailUpdateStructAfterMutationForTest(bool bEnable);
+#endif
 };
