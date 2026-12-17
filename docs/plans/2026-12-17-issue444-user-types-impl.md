@@ -47,6 +47,20 @@
   Blueprint classes are included in affected-asset discovery and usage scans. New regressions:
   `EnumSentinelDisplayPreview`, `EnumReflectedMapKeyRefusal`, `EnumArrayDataAssetRemap`,
   `EnumUnsavedDataAssetInstanceInUse`.
+  Pass-4 review findings were also addressed: preflight validates generated name lengths for struct
+  fields and enum tokens, explicit object-path create names must match the package leaf, and enum
+  value keys resolve stable tokens before display labels; broken-struct updates restore the
+  pre-call struct descriptions instead of deleting fields and discarding the undo record; enum
+  usage scans include standalone UDS default instances (`struct_default`), inherited DataAsset
+  properties, and loaded/unsaved DataTables by row-struct identity; forced enum removal/append and
+  undo/redo remap UDS defaults and resynchronize valid default strings with UDS transaction capture
+  suppressed; DataTables emit `HandleDataTableChanged()` after remaps and undo/redo restoration;
+  sentinel validation simulates the engine `TryNum` suffix loop at apply and final shapes; update
+  responses bound embedded referencers (100 total, per-operation counts/flags) and accept `out_path`
+  to write the complete report; oversized failure reports no longer replace a saved mutation with a
+  transport error. New regressions: `EnumTokenPrecedence`,
+  `CreatePathAndNameLengthLimits`, `EnumStructDefaultUsage`, `EnumInheritedDataAssetUsage`,
+  `EnumUnsavedDataTable`, `StructFailedUpdateKeepsFields`, `EnumLargeReferencerReport`.
 
 ## Changes
 

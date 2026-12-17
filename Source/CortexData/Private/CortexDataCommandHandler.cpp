@@ -485,6 +485,7 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Optional(TEXT("change_type"), TEXT("object"), TEXT("Map of field name (existing or added in this call) to new type string"))
             .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without mutating (default: false)"))
             .Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the edited asset package after applying (default: true)"))
+            .Optional(TEXT("out_path"), TEXT("string"), TEXT("Write the complete preview/apply result with all referencers to this file and keep the response bounded"))
             .StrictParams(),
         FCortexCommandInfo{ TEXT("create_user_enum"), TEXT("Create and save a user-defined enum (UDE) asset. values entries: {name, display_name?} with unique name tokens (stable Blueprint/DataTable identifiers) and display names; up to 254 values; values are stored 0..N-1 in order. dry_run validates in a transient package without creating or saving the asset") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Target enum asset path (package or object path under a writable mount)"))
@@ -502,6 +503,7 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Optional(TEXT("force"), TEXT("boolean"), TEXT("Allow removing values that are in use or whose removal renumbers surviving values (default: false)"))
             .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without mutating (default: false)"))
             .Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the edited asset package after applying (default: true)"))
+            .Optional(TEXT("out_path"), TEXT("string"), TEXT("Write the complete preview/apply result with all referencers to this file and keep the response bounded"))
             .StrictParams(),
     };
     return Infos;

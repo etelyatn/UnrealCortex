@@ -44,17 +44,20 @@ existing command contract table.
 
 All commands use `.StrictParams()`. `asset_path` accepts a package path or an object path
 (`/Game/Dir/UDS_Row` or `/Game/Dir/UDS_Row.UDS_Row`); create paths must be writable mounted paths
-validated by `FCortexEditorUtils::ValidateNewAssetPackageName`.
+validated by `FCortexEditorUtils::ValidateNewAssetPackageName` and an explicit object component
+must match the package leaf name. Struct field names reserve the generated `_<uint32>_<GUID>`
+overhead below the `FName` length limit; enum tokens are validated against `EnumName::` plus the
+name length limit before constructing any `FName`.
 
 | Command | Params | Success data |
 |---|---|---|
 | `list_user_types` | `kind?` (`struct`\|`enum`), `path_filter?` | `user_types: [{name, asset_path, kind, field_count, is_blueprint}]`, `count` |
 | `create_user_struct` | `asset_path`, `fields?: [{name, type, default?, tooltip?}]`, `dry_run?` | `asset_path`, `kind: "struct"`, `created`, `dry_run`, `would_create`, `fields[]` |
 | `get_user_struct` | `asset_path` | `asset_path`, `name`, `kind: "struct"`, `status`, `field_count`, `fields: [{name, property_name, type, guid, default, tooltip, editable}]` |
-| `update_user_struct` | `asset_path`, `add?`, `remove?`, `rename?`, `change_type?`, `dry_run?`, `save?` | `asset_path`, `kind`, `dry_run`, `applied`, `would_apply`, `saved`, `operations[]`, `affected_assets[]`, `dependents[]`, `stale_dependents[]`, `fields[]`, `warnings[]` |
+| `update_user_struct` | `asset_path`, `add?`, `remove?`, `rename?`, `change_type?`, `dry_run?`, `save?`, `out_path?` | `asset_path`, `kind`, `dry_run`, `applied`, `would_apply`, `saved`, `report_path?`, `referencers_truncated?`, `operations[]`, `affected_assets[]`, `dependents[]`, `stale_dependents[]`, `fields[]`, `warnings[]` |
 | `create_user_enum` | `asset_path`, `values: [{name, display_name?}]`, `dry_run?` | `asset_path`, `kind: "enum"`, `created`, `dry_run`, `would_create`, `values[]` |
 | `get_user_enum` | `asset_path` | `asset_path`, `name`, `kind: "enum"`, `value_count`, `values: [{name, display_name, value, hidden}]` |
-| `update_user_enum` | `asset_path`, `add?`, `rename?`, `remove?`, `force?`, `dry_run?`, `save?` | `asset_path`, `kind`, `dry_run`, `applied`, `would_apply`, `saved`, `operations[]`, `affected_assets[]`, `dependents[]`, `stale_dependents[]`, `values[]`, `warnings[]` |
+| `update_user_enum` | `asset_path`, `add?`, `rename?`, `remove?`, `force?`, `dry_run?`, `save?`, `out_path?` | `asset_path`, `kind`, `dry_run`, `applied`, `would_apply`, `saved`, `report_path?`, `referencers_truncated?`, `operations[]`, `affected_assets[]`, `dependents[]`, `stale_dependents[]`, `values[]`, `warnings[]` |
 
 Shared shapes:
 
@@ -71,8 +74,16 @@ Shared shapes:
 - Enum value usage entries (`referencers[]` in enum operations): `{asset_path, kind, category,
   value}` plus location fields per category: `blueprint_variable` (`variable`),
   `blueprint_pin` (`graph`, `node_class`, `pin`), `switch_enum_pin` (`graph`, `node_class`,
-  `pin`), `datatable_row` (`row_name`, `property`), `data_asset_property` (`property`). `value` is
-  the integer index/value of the usage.
+  `pin`), `datatable_row` (`row_name`, `property`), `data_asset_property` (`property`),
+  `struct_default` (`property`). `value` is the integer index/value of the usage. Referencer lists
+  embedded in update operations are capped globally at 100 entries for the response (each operation
+  reports `referencer_count`, `referencers_returned`, `referencers_truncated`, and top-level
+  `referencers_truncated`/`referencers_hint` flags the truncation); `out_path` writes the complete
+  preview/apply result including all referencers before bounding and returns `report_path` (a disk
+  write failure after mutation is reported as `report_write_error` without replacing the outcome).
+- Enum value keys in `rename`/`remove` resolve stable tokens first and fall back to unique
+  display labels; swapped display labels therefore cannot make tokens unreachable. Ambiguous
+  display-only labels still return `INVALID_FIELD`.
 
 Error codes: malformed or non-string params and invalid/unknown types/fields/values ->
 `INVALID_FIELD`; missing package/asset -> `ASSET_NOT_FOUND`; existing asset on create ->
@@ -105,6 +116,10 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
   `tooltip`, `editable` (`!bDontEditOnInstance`). `status` maps `UUserDefinedStruct::Status`
   to `up_to_date|dirty|error|duplicate`. Native structs are emitted with the engine struct name
   (`Vector` for `FVector`, which the parser also accepts as `FVector`).
+- Failed struct updates: an already-erroring struct (`Status == UDSS_Error`) refuses with
+  `COMPILE_FAILED` before mutation; any failure after mutation cancels the transaction and restores
+  the pre-call `VariablesDescriptions` (including GUIDs/defaults) and recompiles the struct so a
+  field is never lost without an undo record.
 - `create_user_struct`: creates the asset through `FStructureEditorUtils::CreateUserDefinedStruct`
   (guarding null, e.g. UDS disabled by config) with `RF_Public | RF_Standalone | RF_Transactional`.
   The engine creates one default boolean member; when `fields` is supplied the first field reuses
@@ -181,6 +196,15 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
     resolving; the display name map entry is updated and `BroadcastChanges` refreshes dependents.
     The operation reports `name`, `old_display_name`, `new_display_name` and the value-usage
     `referencers` (the same scan as removal, non-blocking for rename).
+  - Display-name and `_MAX` validation: the planned sentinel name is simulated using the engine's
+    prefix algorithm and `TryNum` collision loop over the planned enumerator names/package lookup,
+    at both the apply stage (current values + additions) and the final surviving shape; any display
+    matching either actual sentinel is refused in preflight, including `dry_run`. UDS default
+    strings are cleared before each engine enum mutation so the engine resolver remaps the default
+    instance memory without trying to parse a removed/sentinel token, and direct enum fields are
+    resynchronized to full enumerator names (`_MAX` exports as `(INVALID)` through
+    `PropertyValueToString`); UDS/EditorData transactional capture is suppressed during the enum
+    update so the custom enum change owns default restore on undo/redo.
   - `remove`: array of value keys (`name` or `display_name`). Because `UUserDefinedEnum::Serialize`
     renumbers persisted values sequentially from zero, removal uses the engine's
     `RemoveEnumeratorFromUserDefinedEnum` behavior and the operation reports
@@ -194,17 +218,23 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
     array elements, nested struct fields and map values are rewritten in place). Changes inside
     hashed containers (set elements and map keys) cannot be rewritten safely: any such change is
     detected in a preflight pass and refused with `INVALID_OPERATION` naming the table/row/property
-    before any mutation. Blueprint CDO/reflected properties are remapped by the engine's
-    `BroadcastChanges`; warnings report any value that could not be written. Every changed
-    DataTable cell is recorded in a custom `FChange` snapshot (before/after) so one undo restores
-    both the enum and the row values; append also moves old `_MAX` row values to the new `_MAX`.
-    The removal operation carries the usage `referencers` and `renumbered` list.
+    before any mutation. Blueprint CDO/reflected properties (including inherited properties, arrays,
+    maps and nested structs) are captured recursively and explicitly remapped; hashed reflected
+    cells that would change are refused before mutation; warnings report any DataTable value that
+    could not be written. Every changed DataTable cell is recorded in a custom `FChange` snapshot
+    (before/after) so one undo restores both the enum and the row values; append also moves old
+    `_MAX` row values to the new `_MAX`. DataTables emit `HandleDataTableChanged()` after final
+    remaps and after undo/redo restoration so composite tables and listeners refresh. The removal
+    operation carries the usage `referencers` and `renumbered` list.
     Datatable/DataAsset/Blueprint/UDS referencers are scanned via reflected properties as described
     below; `affected_assets` lists the hard referencers (direct plus one level through referencing
     user structs), including DataAsset instances of a Blueprint `UDataAsset` subclass that uses the
-    type. The scan seeds from the Asset Registry plus in-memory/loaded user structs and dirty
-    Blueprints that reference the target, so unsaved struct edits (for example `save=false`) are
-    not missed. Removing every value in one call refuses with `INVALID_OPERATION`.
+    type. The scan seeds from the Asset Registry plus in-memory/loaded user structs, dirty
+    Blueprints that reference the target, and loaded (including unsaved) DataTables whose row struct
+    references the type, so unsaved struct edits (for example `save=false`) and unsaved tables are
+    not missed. Standalone UDS default instances (`UUserDefinedStruct::GetDefaultInstance`) are
+    scanned for enum values and their defaults are snapshotted/remapped/restored alongside
+    reflected UObjects. Removing every value in one call refuses with `INVALID_OPERATION`.
 - `affected_assets` starts from `FCortexDataTypeReplacementOps::FindAffectedAssets` and follows
   hard referencers through assets whose kind is `struct` or `enum` (deduplicated by `asset_path`,
   sorted, visited set). Value usage (`referencers[]`) scans:
@@ -217,9 +247,11 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
   - Blueprint graph pins whose pin type references the enum and whose `DefaultValue` token resolves
     (via `GetIndexByNameString`) to a matching value, plus `UK2Node_SwitchEnum` nodes for the enum
     whose output pin name matches a value token.
-  - DataTables and DataAssets in the affected set: reflected enum/byte-enum properties scanned
-    recursively through struct members, arrays, sets and maps (and DataTable row map memory),
-    compared by integer value (usage `value` reports the index/value found).
+  - DataTables, DataAssets and user-defined structs in the affected set: reflected enum/byte-enum
+    properties scanned recursively through struct members, arrays, sets and maps (and DataTable row
+    map memory / UDS default instance), compared by integer value (usage `value` reports the
+    index/value found). DataAssets use inherited properties too, so a child Blueprint instance
+    overriding a parent-declared enum field is still reported and remapped.
   - DataAsset instances of a Blueprint `UDataAsset` subclass that uses the type are discovered
     through the Blueprint class (their package dependency points at the Blueprint class package)
     and added to `affected_assets`.

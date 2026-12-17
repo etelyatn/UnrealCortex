@@ -1667,6 +1667,12 @@
               "type": "boolean",
               "required": false,
               "description": "Save the edited asset package after applying (default: true)"
+            },
+            {
+              "name": "out_path",
+              "type": "string",
+              "required": false,
+              "description": "Write the complete preview/apply result with all referencers to this file and keep the response bounded"
             }
           ]
         },
@@ -1751,6 +1757,12 @@
               "type": "boolean",
               "required": false,
               "description": "Save the edited asset package after applying (default: true)"
+            },
+            {
+              "name": "out_path",
+              "type": "string",
+              "required": false,
+              "description": "Write the complete preview/apply result with all referencers to this file and keep the response bounded"
             }
           ]
         }
