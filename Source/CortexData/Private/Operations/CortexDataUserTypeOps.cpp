@@ -2438,6 +2438,24 @@ namespace CortexDataUserTypePrivate
 		return true;
 	}
 
+	bool ValidateNewEnumAssetNameLength(const FString& AssetName, FString& OutError)
+	{
+		if (AssetName.Len() >= NAME_SIZE)
+		{
+			OutError = FString::Printf(TEXT("Enum asset name '%s' is too long: maximum %d characters"), *AssetName, NAME_SIZE - 1);
+			return false;
+		}
+		const FString InitialSentinelFullName = FString::Printf(TEXT("%s::%s_MAX"), *AssetName, *AssetName);
+		if (InitialSentinelFullName.Len() >= NAME_SIZE)
+		{
+			OutError = FString::Printf(
+				TEXT("Enum asset name '%s' is too long: maximum %d characters for the generated _MAX sentinel"),
+				*AssetName, (NAME_SIZE - 7) / 2);
+			return false;
+		}
+		return true;
+	}
+
 	bool ValidateEnumTokenLength(const UUserDefinedEnum* Enum, const FString& Token, FString& OutError)
 	{
 		if (Enum == nullptr)
@@ -4679,7 +4697,7 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 				FPropertyRollbackBackup Backup;
 				Backup.ObjectPath = Object->GetPathName();
 				Backup.PropertyName = Property->GetFName();
-				Property->ExportTextItem_Direct(Backup.ValueText, Property->ContainerPtrToValuePtr<void>(Object), nullptr, Object, PPF_None);
+				Property->ExportTextItem_Direct(Backup.ValueText, Property->ContainerPtrToValuePtr<void>(Object), nullptr, Object, PPF_Copy | PPF_IncludeTransient);
 				RollbackSnapshot.Properties.Add(MoveTemp(Backup));
 			}
 		};
@@ -4712,7 +4730,7 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 							continue;
 						}
 						FString Text;
-						Property->ExportTextItem_Direct(Text, Property->ContainerPtrToValuePtr<void>(Row.Value), nullptr, nullptr, PPF_None);
+						Property->ExportTextItem_Direct(Text, Property->ContainerPtrToValuePtr<void>(Row.Value), nullptr, nullptr, PPF_Copy | PPF_IncludeTransient);
 						RowBackup.FieldTexts.Add(TPair<FString, FString>(Property->GetName(), MoveTemp(Text)));
 					}
 					TableBackup.Rows.Add(MoveTemp(RowBackup));
@@ -4750,8 +4768,9 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 		}
 	}
 
-	auto RestoreRollbackSnapshot = [&]()
+	auto RestoreRollbackSnapshot = [&]() -> bool
 	{
+		bool bComplete = true;
 		for (FUdsStringsRollbackBackup& Backup : RollbackSnapshot.UdsStrings)
 		{
 			UUserDefinedStruct* OtherStruct = Cast<UUserDefinedStruct>(LoadAssetObjectForScan(Backup.StructPath));
@@ -4793,7 +4812,10 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 			void* Dest = Property->ContainerPtrToValuePtr<void>(Object);
 			Property->DestroyValue(Dest);
 			Property->InitializeValue(Dest);
-			Property->ImportText_Direct(*Backup.ValueText, Dest, Object, PPF_None);
+			if (Property->ImportText_Direct(*Backup.ValueText, Dest, Object, PPF_Copy | PPF_IncludeTransient) == nullptr)
+			{
+				bComplete = false;
+			}
 		}
 		for (FTableRollbackBackup& Backup : RollbackSnapshot.Tables)
 		{
@@ -4815,7 +4837,10 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 					{
 						continue;
 					}
-					Property->ImportText_Direct(*Field.Value, Property->ContainerPtrToValuePtr<void>(Temp), nullptr, PPF_None);
+					if (Property->ImportText_Direct(*Field.Value, Property->ContainerPtrToValuePtr<void>(Temp), nullptr, PPF_Copy | PPF_IncludeTransient) == nullptr)
+					{
+						bComplete = false;
+					}
 				}
 				Table->AddRow(Row.RowName, static_cast<const uint8*>(Temp), CurrentRowStruct);
 				CurrentRowStruct->DestroyStruct(Temp);
@@ -4823,6 +4848,7 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 			}
 			Table->HandleDataTableChanged();
 		}
+		return bComplete;
 	};
 
 	const bool bOuterTransaction = GEditor != nullptr && GEditor->IsTransactionActive();
@@ -4986,8 +5012,13 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 		{
 			RestoreStructDescriptions();
 		}
-		RestoreRollbackSnapshot();
-		return Result;
+		FCortexCommandResult FinalResult = Result;
+		if (!RestoreRollbackSnapshot())
+		{
+			FinalResult.ErrorMessage = FString::Printf(
+				TEXT("%s; dependent value rollback was incomplete"), *FinalResult.ErrorMessage);
+		}
+		return FinalResult;
 	};
 	if (bAllCurrentRemoved)
 	{
@@ -5055,7 +5086,7 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserStruct(const TSharedPtr<F
 	const bool bSaved = bSave ? UserTypeSaveAssetPackage(Struct, SaveError) : false;
 	if (bSave && !bSaved)
 	{
-		return FailApply(MakeSaveFailed(SaveError));
+		return MakeSaveFailed(SaveError);
 	}
 	if (bSave)
 	{
@@ -5120,6 +5151,11 @@ FCortexCommandResult FCortexDataUserTypeOps::CreateUserEnum(const TSharedPtr<FJs
 	if (!PrepareCreatePath(AssetPath, PackagePath, ObjectPath, AssetName, PackageFilename, Error))
 	{
 		return Error;
+	}
+	FString EnumNameError;
+	if (!ValidateNewEnumAssetNameLength(AssetName, EnumNameError))
+	{
+		return MakeInvalidField(EnumNameError);
 	}
 
 	if (bDryRun)

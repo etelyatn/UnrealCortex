@@ -76,6 +76,19 @@
   `StructLateFailureRollback`, `EnumOversizedAutoReport`, extended
   `CreatePathAndNameLengthLimits`, `EnumStructDefaultUsage`, `EnumLargeReferencerReport`, and MCP
   response budget tests in `MCP/tests/test_response.py`.
+  Pass-6 review corrections: dependent rollback snapshots export/import with
+  `PPF_Copy | PPF_IncludeTransient` so enum `_MAX` cells restore as their enumerator instead of
+  `(INVALID)` and nested transient fields survive rollback (import failures append an
+  incomplete-rollback note to the error); `create_user_enum` validates the asset
+  name against the engine's initial `AssetName::AssetName_MAX` `FName` length limit before
+  `CreateUserDefinedEnum`; MCP user-type error payloads (for example oversized `HAS_REFERENCES`
+  with renumbering/referencer lists) keep `_error`, `_message`, scalar metadata and list counts
+  while explicitly omitting optional lists, and shorten only `_message` head/tail when it alone is
+  oversized (preserving trailing `force=true` guidance); struct save failure retains the documented
+  applied/dirty contract, matching `update_user_enum`. New regressions: `StructRollbackPreservesMaxEnum`,
+  the transient nested-field assertions in `StructLateFailureRollback`, the overlong enum asset
+  name checks in `CreatePathAndNameLengthLimits`, and
+  `test_oversized_has_references_error_preserves_code_message_and_counts`.
 
 ## Changes
 

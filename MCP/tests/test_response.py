@@ -897,6 +897,43 @@ class TestUserTypeUpdateResponseBudget:
         if "operations" in result:
             assert len(result["operations"][0]["referencers"]) < 100
 
+    def test_oversized_has_references_error_preserves_code_message_and_counts(self):
+        payload = {
+            "success": False,
+            "_error": "HAS_REFERENCES",
+            "_message": (
+                "Cannot remove enum value(s) "
+                + ("LongValue_" + ("V" * 600) + ", ") * 80
+                + "Active: 100 reference(s) use values whose meaning changes; pass force=true to remove and remap"
+            ),
+            "asset_path": "/Game/Data/UDE_Large",
+            "removed_values": ["Active"],
+            "usage_count": 100,
+            "renumbering": [
+                {"name": f"V{i}", "old_value": i, "new_value": i - 1, "note": "N" * 500}
+                for i in range(100)
+            ],
+            "referencers": [
+                {"asset_path": "/Game/Temp/DT_LargeReport.DT_LargeReport", "row_name": f"Row_{i}_" + ("R" * 500)}
+                for i in range(100)
+            ],
+        }
+        router, _ = _router_with_mock("data", payload)
+
+        text = router("update_user_enum", {"asset_path": "/Game/Data/UDE_Large", "remove": ["Active"]})
+        result = json.loads(text)
+
+        assert len(text) <= MAX_RESPONSE_CHARS
+        assert result["success"] is False
+        assert result["_error"] == "HAS_REFERENCES"
+        assert "force=true" in result["_message"]
+        assert result["asset_path"] == "/Game/Data/UDE_Large"
+        assert result["usage_count"] == 100
+        assert result["referencers_count"] == 100
+        assert result["renumbering_count"] == 100
+        assert result["reader_complete"] is False
+        assert result.get("_outcome_detail_omitted")
+
     def test_dry_run_outcome_is_preserved(self):
         payload = self._oversized_update("data.update_user_enum")
         payload.update({"dry_run": True, "applied": False, "would_apply": True, "saved": False})

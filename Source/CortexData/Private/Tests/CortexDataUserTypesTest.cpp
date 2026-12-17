@@ -6,6 +6,7 @@
 #include "AssetRegistry/IAssetRegistry.h"
 #include "CortexCommandRouter.h"
 #include "CortexDataCommandHandler.h"
+#include "CortexDataTypeReplacementTestTypes.h"
 #include "CortexTypes.h"
 #include "Operations/CortexDataUserTypeOps.h"
 #include "Dom/JsonObject.h"
@@ -3054,6 +3055,26 @@ bool FCortexDataUserTypesCreatePathAndNameLengthLimitsTest::RunTest(const FStrin
 	TestEqual(TEXT("overlong generated sentinel code"), SentinelLive.ErrorCode, CortexErrorCodes::InvalidField);
 	TestFalse(TEXT("overlong sentinel enum asset not created"),
 		FPackageName::DoesPackageExist(Fixture.PackagePath(SentinelEnumName)));
+
+	// The initial engine-created sentinel (`AssetName::AssetName_MAX`) must be length-checked
+	// before FEnumEditorUtils::CreateUserDefinedEnum constructs its FName.
+	const FString LongEnumAssetName = FString::ChrN(509, TEXT('E'));
+	auto MakeLongAssetNameParams = [&](const bool bDryRun) -> TSharedPtr<FJsonObject>
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), Fixture.ObjectPath(LongEnumAssetName));
+		Params->SetArrayField(TEXT("values"), { MakeShared<FJsonValueObject>(MakeValue444(TEXT("Idle"))) });
+		Params->SetBoolField(TEXT("dry_run"), bDryRun);
+		return Params;
+	};
+	const FCortexCommandResult LongAssetDry = Router.Execute(TEXT("data.create_user_enum"), MakeLongAssetNameParams(true));
+	TestFalse(TEXT("overlong enum asset name refused in dry_run"), LongAssetDry.bSuccess);
+	TestEqual(TEXT("overlong enum asset name dry_run code"), LongAssetDry.ErrorCode, CortexErrorCodes::InvalidField);
+	const FCortexCommandResult LongAssetLive = Router.Execute(TEXT("data.create_user_enum"), MakeLongAssetNameParams(false));
+	TestFalse(TEXT("overlong enum asset name refused"), LongAssetLive.bSuccess);
+	TestEqual(TEXT("overlong enum asset name code"), LongAssetLive.ErrorCode, CortexErrorCodes::InvalidField);
+	TestFalse(TEXT("overlong enum asset was not created"),
+		FPackageName::DoesPackageExist(Fixture.PackagePath(LongEnumAssetName)));
 	return true;
 }
 
@@ -3716,6 +3737,174 @@ bool FCortexDataUserTypesEnumNestedDefaultPreservationTest::RunTest(const FStrin
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataUserTypesStructRollbackPreservesMaxEnumTest,
+	"Cortex.Data.UserTypes.StructRollbackPreservesMaxEnum",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataUserTypesStructRollbackPreservesMaxEnumTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexIssue444DataTest;
+
+	if (GEditor == nullptr || !GEditor->CanTransact())
+	{
+		AddInfo(TEXT("Editor undo system not available - skipping"));
+		return true;
+	}
+
+	FFixture444 Fixture;
+	FCortexCommandRouter Router = FFixture444::MakeRouter();
+
+	const FString EnumPath = Fixture.ObjectPath(TEXT("UDE_MaxRollback"));
+	TSharedPtr<FJsonObject> EnumParams = MakeShared<FJsonObject>();
+	EnumParams->SetStringField(TEXT("asset_path"), EnumPath);
+	EnumParams->SetArrayField(TEXT("values"), {
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Idle"))),
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Active"))),
+	});
+	TestTrue(TEXT("enum created"), Router.Execute(TEXT("data.create_user_enum"), EnumParams).bSuccess);
+	UEnum* EnumAsset = Cast<UEnum>(LoadAsset444(EnumPath));
+
+	const FString StructPath = Fixture.ObjectPath(TEXT("UDS_MaxRollback"));
+	TestTrue(TEXT("struct created"), Router.Execute(
+		TEXT("data.create_user_struct"),
+		CreateStructParams444(StructPath, {
+			MakeField444(TEXT("Good"), TEXT("int")),
+			MakeField444(TEXT("State"), EnumPath),
+		})).bSuccess);
+	const TArray<TSharedPtr<FJsonObject>> Fields = GetStructFields444(Router, StructPath);
+	const FString GoodProp = FieldPropertyName444(Fields, TEXT("Good"));
+	const FString StateProp = FieldPropertyName444(Fields, TEXT("State"));
+	UUserDefinedStruct* StructAsset = Cast<UUserDefinedStruct>(LoadAsset444(StructPath));
+	if (!TestNotNull(TEXT("struct loads"), StructAsset) || GoodProp.IsEmpty() || StateProp.IsEmpty())
+	{
+		return false;
+	}
+
+	const FString TablePath = Fixture.ObjectPath(TEXT("DT_MaxRollback"));
+	TSharedPtr<FJsonObject> TableParams = MakeShared<FJsonObject>();
+	TableParams->SetStringField(TEXT("table_path"), TablePath);
+	TableParams->SetStringField(TEXT("row_struct"), StructPath);
+	TestTrue(TEXT("table created"), Router.Execute(TEXT("data.create_datatable"), TableParams).bSuccess);
+	TSharedPtr<FJsonObject> RowData = MakeShared<FJsonObject>();
+	RowData->SetNumberField(GoodProp, 9);
+	RowData->SetStringField(StateProp, TEXT("Active"));
+	TSharedPtr<FJsonObject> AddRowParams = MakeShared<FJsonObject>();
+	AddRowParams->SetStringField(TEXT("table_path"), TablePath);
+	AddRowParams->SetStringField(TEXT("row_name"), TEXT("R1"));
+	AddRowParams->SetObjectField(TEXT("row_data"), RowData);
+	const FCortexCommandResult RowAdded = Router.Execute(TEXT("data.add_datatable_row"), AddRowParams);
+	TestTrue(TEXT("row R1 added"), RowAdded.bSuccess);
+	if (!RowAdded.bSuccess)
+	{
+		AddError(RowAdded.ErrorMessage);
+		return false;
+	}
+
+	UBlueprint* DataAssetClassBlueprint = Fixture.MakeDataAssetBlueprintClass(TEXT("BP_DA_MaxRollback"), StructAsset);
+	if (!TestNotNull(TEXT("DataAsset class Blueprint"), DataAssetClassBlueprint)
+		|| !TestNotNull(TEXT("DataAsset class generated class"), DataAssetClassBlueprint->GeneratedClass.Get()))
+	{
+		return false;
+	}
+	const FString DataAssetPath = Fixture.ObjectPath(TEXT("DA_MaxRollback"));
+	TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+	Payload->SetNumberField(GoodProp, 8);
+	Payload->SetStringField(StateProp, TEXT("Active"));
+	TSharedPtr<FJsonObject> DataAssetProperties = MakeShared<FJsonObject>();
+	DataAssetProperties->SetObjectField(TEXT("Payload"), Payload);
+	TSharedPtr<FJsonObject> CreateDataAssetParams = MakeShared<FJsonObject>();
+	CreateDataAssetParams->SetStringField(TEXT("class_name"), DataAssetClassBlueprint->GeneratedClass->GetName());
+	CreateDataAssetParams->SetStringField(TEXT("asset_path"), DataAssetPath);
+	CreateDataAssetParams->SetObjectField(TEXT("properties"), DataAssetProperties);
+	const FCortexCommandResult DataAssetCreate = Router.Execute(TEXT("data.create_data_asset"), CreateDataAssetParams);
+	TestTrue(TEXT("DataAsset created with struct property"), DataAssetCreate.bSuccess);
+	if (!DataAssetCreate.bSuccess)
+	{
+		AddError(DataAssetCreate.ErrorMessage);
+		return false;
+	}
+
+	TSharedPtr<FJsonObject> ForceParams = MakeShared<FJsonObject>();
+	ForceParams->SetStringField(TEXT("asset_path"), EnumPath);
+	ForceParams->SetArrayField(TEXT("remove"), StringArray444({ TEXT("Active") }));
+	ForceParams->SetBoolField(TEXT("force"), true);
+	TestTrue(TEXT("forced enum removal succeeds"), Router.Execute(TEXT("data.update_user_enum"), ForceParams).bSuccess);
+	int64 TableState = -1;
+	TestTrue(TEXT("table enum value readable after forced removal"),
+		ReadTableRowEnum444(Cast<UDataTable>(LoadAsset444(TablePath)), FName(TEXT("R1")), StateProp, TableState));
+	TestEqual(TEXT("table row remapped to _MAX"), TableState, static_cast<int64>(1));
+	const int32 MaxValue = EnumAsset != nullptr ? EnumAsset->GetMaxEnumValue() : -1;
+	TestEqual(TEXT("enum max value is the generated sentinel"), MaxValue, 1);
+
+	auto ReadDataAssetState = [&]() -> int64
+	{
+		UDataAsset* DataAssetInstance = Cast<UDataAsset>(LoadAsset444(DataAssetPath));
+		if (DataAssetInstance == nullptr)
+		{
+			return -1;
+		}
+		const FStructProperty* PayloadProp = FindFProperty<FStructProperty>(DataAssetInstance->GetClass(), FName(TEXT("Payload")));
+		if (PayloadProp == nullptr)
+		{
+			return -1;
+		}
+		const FProperty* StateChild = FindFProperty<FProperty>(PayloadProp->Struct, FName(*StateProp));
+		if (StateChild == nullptr)
+		{
+			return -1;
+		}
+		const void* PayloadPtr = PayloadProp->ContainerPtrToValuePtr<void>(DataAssetInstance);
+		const void* StatePtr = StateChild->ContainerPtrToValuePtr<void>(PayloadPtr);
+		int64 Raw = -1;
+		return ReadEnumRaw444(StateChild, StatePtr, Raw) ? Raw : -1;
+	};
+	TestEqual(TEXT("DataAsset payload remapped to _MAX"), ReadDataAssetState(), static_cast<int64>(1));
+
+	TSharedPtr<FJsonObject> UpdateParams = MakeShared<FJsonObject>();
+	UpdateParams->SetStringField(TEXT("asset_path"), StructPath);
+	UpdateParams->SetArrayField(TEXT("remove"), StringArray444({ TEXT("Good") }));
+	FCortexDataUserTypeOps::SetFailUpdateStructAfterMutationForTest(true);
+	const FCortexCommandResult Refused = Router.Execute(TEXT("data.update_user_struct"), UpdateParams);
+	FCortexDataUserTypeOps::SetFailUpdateStructAfterMutationForTest(false);
+	TestFalse(TEXT("late struct failure refused"), Refused.bSuccess);
+	TestEqual(TEXT("late failure code"), Refused.ErrorCode, CortexErrorCodes::InvalidOperation);
+	TestFalse(TEXT("rollback restored dependent values completely"),
+		Refused.ErrorMessage.Contains(TEXT("rollback was incomplete")));
+
+	TestEqual(TEXT("fields restored"), GetStructFields444(Router, StructPath).Num(), 2);
+	UDataTable* Table = Cast<UDataTable>(LoadAsset444(TablePath));
+	TestTrue(TEXT("table enum value readable after rollback"),
+		ReadTableRowEnum444(Table, FName(TEXT("R1")), StateProp, TableState));
+	TestEqual(TEXT("table _MAX enum cell preserved after rollback"), TableState, static_cast<int64>(1));
+	if (Table != nullptr && Table->GetRowStruct() != nullptr)
+	{
+		const uint8* Row = Table->GetRowMap().FindRef(FName(TEXT("R1")));
+		const FIntProperty* GoodInt = FindFProperty<FIntProperty>(Table->GetRowStruct(), FName(*GoodProp));
+		if (TestNotNull(TEXT("row R1 present"), Row) && TestNotNull(TEXT("Good int property"), GoodInt))
+		{
+			TestEqual(TEXT("table Good preserved after rollback"), GoodInt->GetPropertyValue_InContainer(Row), 9);
+		}
+	}
+	TestEqual(TEXT("DataAsset _MAX enum cell preserved after rollback"), ReadDataAssetState(), static_cast<int64>(1));
+	if (UDataAsset* DataAssetInstance = Cast<UDataAsset>(LoadAsset444(DataAssetPath)))
+	{
+		const FStructProperty* PayloadProp = FindFProperty<FStructProperty>(DataAssetInstance->GetClass(), FName(TEXT("Payload")));
+		const FIntProperty* GoodInt = PayloadProp != nullptr
+			? FindFProperty<FIntProperty>(PayloadProp->Struct, FName(*GoodProp))
+			: nullptr;
+		if (TestNotNull(TEXT("DataAsset Payload property"), PayloadProp)
+			&& TestNotNull(TEXT("DataAsset Good property"), GoodInt))
+		{
+			const void* PayloadPtr = PayloadProp->ContainerPtrToValuePtr<void>(DataAssetInstance);
+			TestEqual(TEXT("DataAsset Good preserved after rollback"),
+				GoodInt->GetPropertyValue_InContainer(PayloadPtr), 8);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexDataUserTypesStructLateFailureRollbackTest,
 	"Cortex.Data.UserTypes.StructLateFailureRollback",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
@@ -3740,12 +3929,14 @@ bool FCortexDataUserTypesStructLateFailureRollbackTest::RunTest(const FString& P
 		CreateStructParams444(StructPath, {
 			MakeField444(TEXT("Good"), TEXT("int")),
 			MakeField444(TEXT("Bad"), TEXT("int")),
+			MakeField444(TEXT("TransientInner"), TEXT("CortexIssue444TransientInner")),
 		})).bSuccess);
 	const TArray<TSharedPtr<FJsonObject>> Fields = GetStructFields444(Router, StructPath);
 	const FString GoodProp = FieldPropertyName444(Fields, TEXT("Good"));
 	const FString BadProp = FieldPropertyName444(Fields, TEXT("Bad"));
+	const FString TransientInnerProp = FieldPropertyName444(Fields, TEXT("TransientInner"));
 	UUserDefinedStruct* StructAsset = Cast<UUserDefinedStruct>(LoadAsset444(StructPath));
-	if (!TestNotNull(TEXT("struct loads"), StructAsset) || GoodProp.IsEmpty() || BadProp.IsEmpty())
+	if (!TestNotNull(TEXT("struct loads"), StructAsset) || GoodProp.IsEmpty() || BadProp.IsEmpty() || TransientInnerProp.IsEmpty())
 	{
 		return false;
 	}
@@ -3758,6 +3949,9 @@ bool FCortexDataUserTypesStructLateFailureRollbackTest::RunTest(const FString& P
 	TSharedPtr<FJsonObject> RowData = MakeShared<FJsonObject>();
 	RowData->SetNumberField(GoodProp, 5);
 	RowData->SetNumberField(BadProp, 3);
+	TSharedPtr<FJsonObject> InitialInner = MakeShared<FJsonObject>();
+	InitialInner->SetNumberField(TEXT("Keep"), 7);
+	RowData->SetObjectField(TransientInnerProp, InitialInner);
 	TSharedPtr<FJsonObject> AddRowParams = MakeShared<FJsonObject>();
 	AddRowParams->SetStringField(TEXT("table_path"), TablePath);
 	AddRowParams->SetStringField(TEXT("row_name"), TEXT("R1"));
@@ -3780,6 +3974,9 @@ bool FCortexDataUserTypesStructLateFailureRollbackTest::RunTest(const FString& P
 	TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
 	Payload->SetNumberField(GoodProp, 8);
 	Payload->SetNumberField(BadProp, 2);
+	TSharedPtr<FJsonObject> InitialDataAssetInner = MakeShared<FJsonObject>();
+	InitialDataAssetInner->SetNumberField(TEXT("Keep"), 7);
+	Payload->SetObjectField(TransientInnerProp, InitialDataAssetInner);
 	TSharedPtr<FJsonObject> DataAssetProperties = MakeShared<FJsonObject>();
 	DataAssetProperties->SetObjectField(TEXT("Payload"), Payload);
 	TSharedPtr<FJsonObject> CreateDataAssetParams = MakeShared<FJsonObject>();
@@ -3794,6 +3991,62 @@ bool FCortexDataUserTypesStructLateFailureRollbackTest::RunTest(const FString& P
 		return false;
 	}
 
+	auto SetTransientFields = [&](const UStruct* RootStruct, void* RootPtr) -> bool
+	{
+		const FProperty* InnerProperty = FindFProperty<FProperty>(RootStruct, FName(*TransientInnerProp));
+		const FStructProperty* InnerStructProperty = CastField<FStructProperty>(InnerProperty);
+		if (InnerStructProperty == nullptr)
+		{
+			return false;
+		}
+		void* InnerPtr = InnerProperty->ContainerPtrToValuePtr<void>(RootPtr);
+		FIntProperty* KeepProp = FindFProperty<FIntProperty>(InnerStructProperty->Struct, FName(TEXT("Keep")));
+		FIntProperty* DuplicateProp = FindFProperty<FIntProperty>(InnerStructProperty->Struct, FName(TEXT("TransientValueA")));
+		FIntProperty* TextProp = FindFProperty<FIntProperty>(InnerStructProperty->Struct, FName(TEXT("TransientValueB")));
+		if (KeepProp == nullptr || DuplicateProp == nullptr || TextProp == nullptr)
+		{
+			return false;
+		}
+		KeepProp->SetPropertyValue_InContainer(InnerPtr, 7);
+		DuplicateProp->SetPropertyValue_InContainer(InnerPtr, 11);
+		TextProp->SetPropertyValue_InContainer(InnerPtr, 13);
+		return true;
+	};
+	auto ReadTransientFields = [&](const UStruct* RootStruct, const void* RootPtr, int32& OutKeep, int32& OutDuplicate, int32& OutText) -> bool
+	{
+		const FProperty* InnerProperty = FindFProperty<FProperty>(RootStruct, FName(*TransientInnerProp));
+		const FStructProperty* InnerStructProperty = CastField<FStructProperty>(InnerProperty);
+		if (InnerStructProperty == nullptr)
+		{
+			return false;
+		}
+		const void* InnerPtr = InnerProperty->ContainerPtrToValuePtr<void>(RootPtr);
+		const FIntProperty* KeepProp = FindFProperty<FIntProperty>(InnerStructProperty->Struct, FName(TEXT("Keep")));
+		const FIntProperty* DuplicateProp = FindFProperty<FIntProperty>(InnerStructProperty->Struct, FName(TEXT("TransientValueA")));
+		const FIntProperty* TextProp = FindFProperty<FIntProperty>(InnerStructProperty->Struct, FName(TEXT("TransientValueB")));
+		if (KeepProp == nullptr || DuplicateProp == nullptr || TextProp == nullptr)
+		{
+			return false;
+		}
+		OutKeep = KeepProp->GetPropertyValue_InContainer(InnerPtr);
+		OutDuplicate = DuplicateProp->GetPropertyValue_InContainer(InnerPtr);
+		OutText = TextProp->GetPropertyValue_InContainer(InnerPtr);
+		return true;
+	};
+	if (UDataTable* PreTable = Cast<UDataTable>(LoadAsset444(TablePath)))
+	{
+		uint8* PreRow = PreTable->GetRowMap().FindRef(FName(TEXT("R1")));
+		TestTrue(TEXT("table nested transient fields set"),
+			PreRow != nullptr && SetTransientFields(PreTable->GetRowStruct(), PreRow));
+	}
+	if (UDataAsset* PreDataAsset = Cast<UDataAsset>(LoadAsset444(DataAssetPath)))
+	{
+		const FStructProperty* PrePayloadProp = FindFProperty<FStructProperty>(PreDataAsset->GetClass(), FName(TEXT("Payload")));
+		void* PrePayloadPtr = PrePayloadProp != nullptr ? PrePayloadProp->ContainerPtrToValuePtr<void>(PreDataAsset) : nullptr;
+		TestTrue(TEXT("DataAsset nested transient fields set"),
+			PrePayloadProp != nullptr && PrePayloadPtr != nullptr && SetTransientFields(PrePayloadProp->Struct, PrePayloadPtr));
+	}
+
 	TSharedPtr<FJsonObject> UpdateParams = MakeShared<FJsonObject>();
 	UpdateParams->SetStringField(TEXT("asset_path"), StructPath);
 	UpdateParams->SetArrayField(TEXT("remove"), StringArray444({ TEXT("Good") }));
@@ -3806,7 +4059,7 @@ bool FCortexDataUserTypesStructLateFailureRollbackTest::RunTest(const FString& P
 	StructAsset = Cast<UUserDefinedStruct>(LoadAsset444(StructPath));
 	TestNotNull(TEXT("struct reloads after rollback"), StructAsset);
 	const TArray<TSharedPtr<FJsonObject>> FieldsAfter = GetStructFields444(Router, StructPath);
-	TestEqual(TEXT("fields restored after late rollback"), FieldsAfter.Num(), 2);
+	TestEqual(TEXT("fields restored after late rollback"), FieldsAfter.Num(), 3);
 	TestTrue(TEXT("Good field restored"), FindNamed444(FieldsAfter, TEXT("name"), TEXT("Good")).IsValid());
 	TestTrue(TEXT("Bad field still present"), FindNamed444(FieldsAfter, TEXT("name"), TEXT("Bad")).IsValid());
 
@@ -3820,6 +4073,17 @@ bool FCortexDataUserTypesStructLateFailureRollbackTest::RunTest(const FString& P
 		{
 			TestEqual(TEXT("table Good preserved after rollback"), GoodInt->GetPropertyValue_InContainer(Row), 5);
 			TestEqual(TEXT("table Bad preserved after rollback"), BadInt->GetPropertyValue_InContainer(Row), 3);
+		}
+		if (Row != nullptr)
+		{
+			int32 Keep = -1;
+			int32 Duplicate = -1;
+			int32 TextTransient = -1;
+			TestTrue(TEXT("table nested transient fields readable after rollback"),
+				ReadTransientFields(Table->GetRowStruct(), Row, Keep, Duplicate, TextTransient));
+			TestEqual(TEXT("table nested Keep preserved"), Keep, 7);
+			TestEqual(TEXT("table nested transient field A preserved"), Duplicate, 11);
+			TestEqual(TEXT("table nested transient field B preserved"), TextTransient, 13);
 		}
 	}
 
@@ -3843,6 +4107,22 @@ bool FCortexDataUserTypesStructLateFailureRollbackTest::RunTest(const FString& P
 	else
 	{
 		AddError(TEXT("DataAsset properties.Payload missing after rollback"));
+	}
+	if (UDataAsset* DataAssetInstance = Cast<UDataAsset>(LoadAsset444(DataAssetPath)))
+	{
+		const FStructProperty* PayloadProp = FindFProperty<FStructProperty>(DataAssetInstance->GetClass(), FName(TEXT("Payload")));
+		const void* PayloadPtr = PayloadProp != nullptr ? PayloadProp->ContainerPtrToValuePtr<void>(DataAssetInstance) : nullptr;
+		int32 Keep = -1;
+		int32 Duplicate = -1;
+		int32 TextTransient = -1;
+		if (TestNotNull(TEXT("DataAsset Payload property after rollback"), PayloadProp) && PayloadPtr != nullptr)
+		{
+			TestTrue(TEXT("DataAsset nested transient fields readable after rollback"),
+				ReadTransientFields(PayloadProp->Struct, PayloadPtr, Keep, Duplicate, TextTransient));
+			TestEqual(TEXT("DataAsset nested Keep preserved"), Keep, 7);
+			TestEqual(TEXT("DataAsset nested transient field A preserved"), Duplicate, 11);
+			TestEqual(TEXT("DataAsset nested transient field B preserved"), TextTransient, 13);
+		}
 	}
 	return true;
 }

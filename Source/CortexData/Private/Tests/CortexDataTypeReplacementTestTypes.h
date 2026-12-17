@@ -171,6 +171,22 @@ enum class ECortexIssue122Shifted : uint8
 	C = 3,
 };
 
+/** Native struct with transient fields; rollback snapshots must preserve them via PPF_IncludeTransient. */
+USTRUCT(BlueprintType)
+struct FCortexIssue444TransientInner
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 Keep = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Transient)
+	int32 TransientValueA = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Transient)
+	int32 TransientValueB = 0;
+};
+
 /** A data asset class that hard-references a struct asset through an object property (the way a DataAsset can reference a UDS). */
 UCLASS()
 class UCortexIssue122StructDataAsset : public UDataAsset

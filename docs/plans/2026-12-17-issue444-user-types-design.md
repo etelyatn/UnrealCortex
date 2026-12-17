@@ -88,7 +88,12 @@ Shared shapes:
   `format_response` boundary additionally reduces the user-type update response by serialized size
   (nested referencers first, then optional lists) while preserving `applied`/`saved`/`dry_run`/
   `would_apply`/`report_path` and `reader_complete:false`, so a completed write is never replaced by
-  `RESPONSE_TOO_LARGE`.
+  `RESPONSE_TOO_LARGE`. Refused user-type update errors (`_error` set, for example oversized
+  `HAS_REFERENCES` with referencer/renumbering lists) go through the same bounded formatter:
+  `success`, `_error`, `_message`, scalar metadata and list counts are preserved while optional
+  detail lists are omitted explicitly, never replaced by `RESPONSE_TOO_LARGE`. When the error
+  message alone exceeds the budget, only `_message` is shortened to a leading excerpt plus trailing
+  guidance (keeping `force=true`), with counts retained.
 - Enum value keys in `rename`/`remove` resolve stable tokens first and fall back to unique
   display labels; swapped display labels therefore cannot make tokens unreachable. Ambiguous
   display-only labels still return `INVALID_FIELD`.
@@ -128,8 +133,14 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
   `COMPILE_FAILED` before mutation; any failure after mutation finalizes the scoped transaction and
   undoes it by transaction id (`UndoTransaction(false)`), then restores a pre-mutation snapshot of
   affected DataTable rows, DataAsset/Blueprint CDO properties referencing the struct, and
-  referencing UDS default strings, with field-description/compile restoration as fallback. A field
-  or dependent value is never lost without an undo record.
+  referencing UDS default strings, with field-description/compile restoration as fallback.
+  Dependent snapshots are exported and imported with `PPF_Copy | PPF_IncludeTransient` so enum
+  `_MAX` cells serialize as their enumerator name (not `(INVALID)`) and nested transient fields
+  (skipped by text export without `PPF_IncludeTransient`) survive rollback; import failures are
+  reported in the returned error message. A field or dependent value is never lost without an undo
+  record.
+  A save failure (`SAVE_FAILED`) keeps the documented contract: the in-memory mutation stays
+  applied and dirty, matching `update_user_enum`.
 - `create_user_struct`: creates the asset through `FStructureEditorUtils::CreateUserDefinedStruct`
   (guarding null, e.g. UDS disabled by config) with `RF_Public | RF_Standalone | RF_Transactional`.
   The engine creates one default boolean member; when `fields` is supplied the first field reuses
@@ -176,7 +187,9 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
   underlying type is `uint8`; engine `SetEnums` ensures count < 255), each `{name, display_name?}`.
   `name` is the stable short token validated with `IsProperNameForUserDefinedEnumerator` plus
   XName rules; `display_name` defaults to `name` and final display names must be unique (engine
-  `SetEnumeratorDisplayName` rejects duplicates, empty/whitespace and `(INVALID)`). Creation uses
+  `SetEnumeratorDisplayName` rejects duplicates, empty/whitespace and `(INVALID)`). Before engine
+  creation, `asset_path`'s asset name is validated so the engine's initial
+  `AssetName::AssetName_MAX` sentinel cannot exceed the `FName` length limit. Creation uses
   `FEnumEditorUtils::CreateUserDefinedEnum` with `RF_Public | RF_Standalone | RF_Transactional`,
   builds full enumerator names with `Enum->GenerateFullEnumName(*name)` and values `0..N-1`, calls
   `SetEnums` (checking its bool return), `EnsureAllDisplayNamesExist`, then collision-safe

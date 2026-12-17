@@ -247,6 +247,17 @@ _USER_TYPE_OPTIONAL_DETAIL_KEYS = (
     "values",
     "warnings",
 )
+_USER_TYPE_ERROR_DETAIL_KEYS = (
+    "referencers",
+    "renumbering",
+    "removed_values",
+    "operations",
+    "affected_assets",
+    "dependents",
+    "stale_dependents",
+    "values",
+    "warnings",
+)
 
 
 def _user_type_operation_ref_count(operation) -> int:
@@ -272,17 +283,81 @@ def _user_type_finalize(bounded: dict, omitted: list[str]) -> dict:
     return result
 
 
+def _user_type_error_finalize(bounded: dict, omitted: list[str]) -> dict:
+    result = dict(bounded)
+    result["reader_complete"] = False
+    if omitted:
+        result["_outcome_detail_omitted"] = list(dict.fromkeys(omitted))
+    return result
+
+
 def _bound_user_type_update_outcome(data: dict) -> str:
-    """Preserve an applied/saved user-type update outcome under the MCP budget.
+    """Preserve a user-type update outcome under the MCP budget.
 
     Applied user-type updates carry per-operation referencer detail that can exceed the
-    transport budget even when every top-level list is small. Detail is reduced by serialized
-    size (nested referencers first, then optional top-level lists), while the applied/saved
-    outcome and report_path stay authoritative.
+    transport budget even when every top-level list is small. Refused updates can carry
+    oversized referencer/renumbering lists beside an actionable error code. Detail is reduced
+    by serialized size (nested referencers first, then optional top-level lists), while the
+    applied/saved outcome, error code, message and report_path stay authoritative.
     """
     text = compact_json(data)
     if len(text) <= MAX_RESPONSE_CHARS:
         return text
+
+    if data.get("_error"):
+        bounded = dict(data)
+        omitted: list[str] = []
+        for key in _USER_TYPE_ERROR_DETAIL_KEYS:
+            if len(compact_json(_user_type_error_finalize(bounded, omitted))) <= MAX_RESPONSE_CHARS:
+                break
+            value = bounded.get(key)
+            if isinstance(value, list):
+                bounded.setdefault(f"{key}_count", len(value))
+                bounded.pop(key, None)
+                omitted.append(key)
+        result = _user_type_error_finalize(bounded, omitted)
+        if len(compact_json(result)) > MAX_RESPONSE_CHARS:
+            result = {
+                key: value
+                for key, value in result.items()
+                if key in ("success", "_error", "_message", "reader_complete", "_outcome_detail_omitted")
+                or (not isinstance(value, (dict, list)) and len(str(value)) <= 1000)
+            }
+        if len(compact_json(result)) > MAX_RESPONSE_CHARS:
+            message = str(result.get("_message", ""))
+            base = dict(result)
+            base["_message"] = ""
+            if len(compact_json(base)) > MAX_RESPONSE_CHARS:
+                base = {
+                    key: value
+                    for key, value in base.items()
+                    if key in ("success", "_error", "reader_complete", "_outcome_detail_omitted")
+                    or (key.endswith("_count") and not isinstance(value, (dict, list)))
+                }
+            tail = message[-160:] if message else ""
+            lo, hi = 0, max(0, len(message) - len(tail))
+            best = tail
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                candidate = message[:mid] + (" ... " + tail) if mid > 0 else tail
+                trial = dict(base)
+                trial["_message"] = candidate
+                if len(compact_json(trial)) <= MAX_RESPONSE_CHARS:
+                    best = candidate
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            base["_message"] = best
+            if len(compact_json(base)) > MAX_RESPONSE_CHARS:
+                minimal = {
+                    key: base[key]
+                    for key in ("success", "_error", "_message", "reader_complete", "_outcome_detail_omitted")
+                    if key in base
+                }
+                minimal["_message"] = str(minimal.get("_message", ""))[:200]
+                base = minimal
+            result = base
+        return compact_json(result)
 
     bounded = dict(data)
     omitted: list[str] = []
@@ -685,7 +760,7 @@ def format_response(
         return _bound_replace_node_outcome(data)
     if command in ANIMATION_AUTHORING_COMMANDS:
         return _bound_authoring_response(data)
-    if qualified_command in _USER_TYPE_UPDATE_COMMANDS and not data.get("_error"):
+    if qualified_command in _USER_TYPE_UPDATE_COMMANDS:
         return _bound_user_type_update_outcome(data)
     if detail:
         return _format_detailed_read(data)
