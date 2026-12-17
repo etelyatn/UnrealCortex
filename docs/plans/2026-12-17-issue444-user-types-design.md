@@ -1,0 +1,290 @@
+# Issue 444: user-defined struct and enum creation and editing — design
+
+Issue: https://github.com/etelyatn/UnrealCortex/issues/444
+Owner: UnrealCortex — `CortexData`
+Related docs: `docs/systems/cortex-data.md` (parent workspace), `cortex-toolkit/resources/mcp-tool-reference.md`
+
+## Problem
+
+CortexData can read struct schemas, create DataTables from row structs, and `plan_type_replacement`
+already inspects `UUserDefinedStruct` (UDS) and `UUserDefinedEnum` (UDE) assets, but the domain has
+no command that creates or edits them. A project with no UDS/UDE cannot build a custom
+DataTable/DataAsset/Blueprint property layout through the structured data surface.
+
+Source evidence:
+
+- `FCortexDataCommandHandler::DataCommandInfos` declares no `*_user_*` command; the replacement
+  commands (`plan_type_replacement`, `verify_type_replacement`) only read/verify an existing type.
+- `FCortexDataTableOps::ResolveRowStruct` refuses any struct that is not
+  `IsChildOf(FTableRowBase::StaticStruct())`, although the engine's `FDataTableEditorUtils::IsValidTableStruct`
+  accepts `UUserDefinedStruct` assets explicitly.
+- `FCortexDataTypeReplacementOps::FindAffectedAssets` already classifies hard referencers of a
+  user-type package from Asset Registry metadata (`datatable`, `blueprint`, `struct`, `enum`,
+  `world`, `data_asset`, `other`) and is reusable by the new commands.
+- Engine editor utilities provide the mutation primitives: `FStructureEditorUtils`
+  (`CreateUserDefinedStruct`, `AddVariable`, `RemoveVariable`, `RenameVariable`,
+  `ChangeVariableType`, `ChangeVariableDefaultValue`, `ChangeVariableTooltip`, `GetVarDesc`,
+  `ChangeEditableOnBPInstance`, `CompileStructure`, `OnStructureChanged`,
+  `CanHaveAMemberVariableOfType`) and `FEnumEditorUtils` (`CreateUserDefinedEnum`,
+  `AddNewEnumeratorForUserDefinedEnum`, `RemoveEnumeratorFromUserDefinedEnum`,
+  `SetEnumeratorDisplayName`, `IsProperNameForUserDefinedEnumerator`,
+  `EnsureAllDisplayNamesExist`, `IsEnumeratorDisplayNameValid`). Struct edits compile through
+  `FUserDefinedStructureCompilerUtils::CompileStruct`: it reinstances referencing objects and calls
+  `CleanBeforeStructChange`/`RestoreAfterStructChange` on dependent DataTables, so row data survives
+  field add/rename by member GUID. Enum edits call `BroadcastChanges`, which remaps reflected UObject
+  properties and UDS defaults and refreshes dependent Blueprint nodes; DataTable row memory is not
+  reflected and needs explicit handling for renumbering removals.
+
+## Decision
+
+Add seven `data.*` commands backed by a new `FCortexDataUserTypeOps` operation class and the
+existing command contract table.
+
+### Command surface
+
+All commands use `.StrictParams()`. `asset_path` accepts a package path or an object path
+(`/Game/Dir/UDS_Row` or `/Game/Dir/UDS_Row.UDS_Row`); create paths must be writable mounted paths
+validated by `FCortexEditorUtils::ValidateNewAssetPackageName`.
+
+| Command | Params | Success data |
+|---|---|---|
+| `list_user_types` | `kind?` (`struct`\|`enum`), `path_filter?` | `user_types: [{name, asset_path, kind, field_count, is_blueprint}]`, `count` |
+| `create_user_struct` | `asset_path`, `fields?: [{name, type, default?, tooltip?}]`, `dry_run?` | `asset_path`, `kind: "struct"`, `created`, `dry_run`, `would_create`, `fields[]` |
+| `get_user_struct` | `asset_path` | `asset_path`, `name`, `kind: "struct"`, `status`, `field_count`, `fields: [{name, property_name, type, guid, default, tooltip, editable}]` |
+| `update_user_struct` | `asset_path`, `add?`, `remove?`, `rename?`, `change_type?`, `dry_run?`, `save?` | `asset_path`, `kind`, `dry_run`, `applied`, `would_apply`, `saved`, `operations[]`, `affected_assets[]`, `dependents[]`, `stale_dependents[]`, `fields[]`, `warnings[]` |
+| `create_user_enum` | `asset_path`, `values: [{name, display_name?}]`, `dry_run?` | `asset_path`, `kind: "enum"`, `created`, `dry_run`, `would_create`, `values[]` |
+| `get_user_enum` | `asset_path` | `asset_path`, `name`, `kind: "enum"`, `value_count`, `values: [{name, display_name, value, hidden}]` |
+| `update_user_enum` | `asset_path`, `add?`, `rename?`, `remove?`, `force?`, `dry_run?`, `save?` | `asset_path`, `kind`, `dry_run`, `applied`, `would_apply`, `saved`, `operations[]`, `affected_assets[]`, `dependents[]`, `stale_dependents[]`, `values[]`, `warnings[]` |
+
+Shared shapes:
+
+- `affected_assets[]`: `{asset_path, kind, row_struct}` where `kind` is
+  `datatable|blueprint|data_asset|struct|enum|world|other` (same classification as
+  `FCortexDataTypeReplacementOps::FindAffectedAssets`) and `row_struct` is true only when a
+  DataTable's `RowStructure` tag names the type.
+- `dependents[]`: `{asset_path, kind: "blueprint", compiled, status, error_count, warning_count,
+  errors[], warnings[]}`; `status` is `up_to_date|up_to_date_with_warnings|dirty|error|unknown|load_failed`;
+  `errors`/`warnings` hold at most 10 compiler messages. `stale_dependents[]` is the sorted list of
+  asset paths whose `compiled` is false (load failure or compile error). Compilation uses
+  `FCompilerResultsLog` with `bSilentMode=true` and `bAnnotateMentionedNodes=false` so diagnostics
+  are returned in the payload without polluting the editor log.
+- Enum value usage entries (`referencers[]` in enum operations): `{asset_path, kind, category,
+  value}` plus location fields per category: `blueprint_variable` (`variable`),
+  `blueprint_pin` (`graph`, `node_class`, `pin`), `switch_enum_pin` (`graph`, `node_class`,
+  `pin`), `datatable_row` (`row_name`, `property`), `data_asset_property` (`property`). `value` is
+  the integer index/value of the usage.
+
+Error codes: malformed or non-string params and invalid/unknown types/fields/values ->
+`INVALID_FIELD`; missing package/asset -> `ASSET_NOT_FOUND`; existing asset on create ->
+`ASSET_ALREADY_EXISTS`; asset of the wrong kind (struct command on an enum asset, enum command on a
+struct/other asset) -> `INVALID_OPERATION`; invalid new asset path or refused save ->
+`INVALID_FIELD` / `SAVE_FAILED`; removing the last struct field, engine creation returning null or
+a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use enum value without
+`force` -> `HAS_REFERENCES`; invalid DataTable row struct -> `INVALID_STRUCT_TYPE`.
+
+### Struct commands
+
+- `list_user_types`: Asset Registry query on `UUserDefinedStruct::StaticClass()->GetClassPathName()`
+  and `UUserDefinedEnum::StaticClass()->GetClassPathName()`, filtered by `kind` (unknown ->
+  `INVALID_FIELD`) and `path_filter` (asset-path prefix, same convention as `list_data_assets`),
+  sorted by `asset_path`. `field_count` is member count for a struct and value count excluding
+  `_MAX` for an enum; `is_blueprint` is `UEdGraphSchema_K2::IsAllowableBlueprintVariableType`
+  (whether the type can be a Blueprint variable). Asset Registry tags do not carry counts or
+  BlueprintType, so the command loads each matched UDS/UDE synchronously; this cost is documented in
+  the command description.
+- Field descriptor: `name` (editor friendly name; valid `FName::IsValidXName(name,
+  INVALID_OBJECTNAME_CHARACTERS)`, unique case-insensitively, and not matching the engine's
+  generated `MemberVar_<digits>` pattern which `AddVariable` checks with an assert),
+  `type` (grammar below), `default?` (non-empty string validated with the engine's
+  `ChangeVariableDefaultValue` on a throwaway probe struct), `tooltip?` (string applied with
+  `ChangeVariableTooltip`). `get_user_struct` reads `FStructVariableDescription` directly:
+  `name` (FriendlyName), `property_name` (VarName, the GUID-suffixed FProperty name stored by the
+  engine and required by DataTable row JSON), `type` (canonical string that round-trips through
+  `type`), `guid` (VarGuid), `default` (serialized `DefaultValue`, not `CurrentDefaultValue`;
+  the engine normalizes float/struct defaults on compile, e.g. `1.5` is stored as `1.500000`),
+  `tooltip`, `editable` (`!bDontEditOnInstance`). `status` maps `UUserDefinedStruct::Status`
+  to `up_to_date|dirty|error|duplicate`. Native structs are emitted with the engine struct name
+  (`Vector` for `FVector`, which the parser also accepts as `FVector`).
+- `create_user_struct`: creates the asset through `FStructureEditorUtils::CreateUserDefinedStruct`
+  (guarding null, e.g. UDS disabled by config) with `RF_Public | RF_Standalone | RF_Transactional`.
+  The engine creates one default boolean member; when `fields` is supplied the first field reuses
+  that member (`ChangeVariableType` only when the requested type differs from bool, then
+  `RenameVariable`, default, tooltip), subsequent fields use `AddVariable` (pre-checking
+  `CanHaveAMemberVariableOfType` first so the engine does not log its warning) + `RenameVariable`.
+  When `fields` is omitted/empty the default boolean member is kept. All fields are validated
+  (names, types, Blueprint allowance, recursion via `CanHaveAMemberVariableOfType`, defaults via
+  probe) before the package is created or the first mutation happens; creation happens in a
+  transaction and nothing is saved until
+  every field succeeds. A compile error (`Status == UDSS_Error`, `ErrorMessage`) or engine `false`
+  return marks the package/objects garbage without saving and returns an error. Success saves
+  through `UPackage::SavePackage` with `SAVE_NoError`, registers `AssetCreated` and calls
+  `FCortexEditorUtils::NotifyAssetModified`, matching `create_datatable`. Creation on disk is not
+  undoable as asset deletion.
+- `update_user_struct`: one `FScopedTransaction` wraps all operations (nested engine transactions
+  merge into it), so one undo reverts the whole call. Parsing/validation happens before mutation:
+  `remove` is an array of field names; `rename` and `change_type` are objects mapping old field
+  name -> new name / new type; `change_type` may also target a field added in the same call.
+  Request keys refer to the pre-call field snapshot. The final name set (after add/remove/rename)
+  must be non-empty, case-insensitively unique, valid XName and not reserved `MemberVar_<digits>`;
+  the final field count must stay >= 1 (`FStructureEditorUtils::RemoveVariable` refuses empty
+  structs). Apply order: remove (by captured GUID), rename (by captured GUID), add, change_type.
+  A rename whose new name is still held by another field after same-call removals (swap or chain)
+  refuses with `INVALID_FIELD` naming the collision; same-name renames and same-type
+  `change_type` are no-ops; `rename`/`change_type` regenerate the GUID-suffixed property name while
+  keeping `VarGuid` (operations report the new `property_name`), and `change_type` resets the
+  member default (engine behavior; operation reports `default_reset: true`). `remove` reports the
+  struct's hard referencers in `referencers` and `affected_assets`. Every engine write is
+  pre-validated and its return checked; `Struct->Status == UDSS_Error` after an operation returns
+  `COMPILE_FAILED` with `Struct->ErrorMessage`. Value retention through the engine reinstancer is
+  guaranteed by GUID for add/rename and compatible types; type changes may convert/drop incompatible
+  values and removals drop the field.
+- `save?` defaults to `true`: after mutations and dependent refresh the edited package is saved
+  through `UPackage::SavePackage` (`SAVE_NoError`); `save=false` leaves it dirty in memory. A
+  refused save returns `SAVE_FAILED` (the in-memory mutation stays applied/dirty). `dry_run=true`
+  validates every parameter, type, default, name and referencer computation in throwaway `/Temp`
+  probe packages (marked garbage, never registered or saved), mutates nothing and returns
+  `applied:false`, `would_apply:true` with the planned operations and `affected_assets`.
+
+### Enum commands
+
+- `create_user_enum`: `values` is a required non-empty array with at most 254 entries (UDE
+  underlying type is `uint8`; engine `SetEnums` ensures count < 255), each `{name, display_name?}`.
+  `name` is the stable short token validated with `IsProperNameForUserDefinedEnumerator` plus
+  XName rules; `display_name` defaults to `name` and final display names must be unique (engine
+  `SetEnumeratorDisplayName` rejects duplicates, empty/whitespace and `(INVALID)`). Creation uses
+  `FEnumEditorUtils::CreateUserDefinedEnum` with `RF_Public | RF_Standalone | RF_Transactional`,
+  builds full enumerator names with `Enum->GenerateFullEnumName(*name)` and values `0..N-1`, calls
+  `SetEnums` (checking its bool return), `EnsureAllDisplayNamesExist`, then
+  `SetEnumeratorDisplayName` for any display name differing from the default token text (which also
+  sets up stable localization keys), marks the package dirty, registers and saves the asset like
+  `create_user_struct` (transactional, nothing saved on failure, `dry_run` builds in a `/Temp`
+  probe). `get_user_enum` returns `NumEnums() - 1` values (skipping `_MAX`): `name`
+  (`GetNameStringByIndex`), `display_name` (`GetDisplayNameTextByIndex`), `value`
+  (`GetValueByIndex`) and `hidden` (per-entry `Hidden` package metadata, false when absent).
+- `update_user_enum`: one transaction; fixed apply order `add`, `rename`, `remove`.
+  - `add`: array of `{name, display_name?}` (same descriptors as create; plain name strings are
+    also accepted; token uniqueness and count limit validated). Existing full names/values are
+    copied unchanged and the new values are
+    appended with values continuing from the current count, so existing integer values and tokens
+    stay stable. Because `FEnumEditorUtils`' public add helper can only generate `NewEnumeratorN`
+    tokens, the update path calls `Enum->Modify()`, `SetEnums` with full names and sequential
+    values, `EnsureAllDisplayNamesExist`, then `SetEnumeratorDisplayName` for the appended entries
+    (which performs `PrepareForChange` and `BroadcastChanges` public refresh of dependent nodes and
+    Blueprints), mirroring the editor's change contract; `Enum->MarkPackageDirty()`.
+  - `rename`: object map from current value key (`name` or `display_name`) to new display name.
+    The stable short token and integer value are kept — this is the engine editor's rename
+    operation (`SetEnumeratorDisplayName`), so Blueprint defaults and DataTable tokens keep
+    resolving; the display name map entry is updated and `BroadcastChanges` refreshes dependents.
+    The operation reports `name`, `old_display_name`, `new_display_name` and the value-usage
+    `referencers` (the same scan as removal, non-blocking for rename).
+  - `remove`: array of value keys (`name` or `display_name`). Because `UUserDefinedEnum::Serialize`
+    renumbers persisted values sequentially from zero, removal uses the engine's
+    `RemoveEnumeratorFromUserDefinedEnum` behavior and the operation reports
+    `renumbered: [{name, old_value, new_value}]` for every surviving value whose integer changes.
+    The set of meaning-changed values is the removed value plus every renumbered surviving value.
+    Value usage is scanned for all of them (see below): if any usage exists and `force` is not
+    `true`, the call refuses with `HAS_REFERENCES` and `details: {asset_path, removed_value,
+    renumbering, usage_count, referencers[]}` before mutating. With `force=true`, DataTable rows
+    whose reflected enum properties hold an old value are rewritten to the new value (surviving
+    value -> shifted new value; removed or already out-of-range values -> the new `_MAX` value,
+    including array/set/map/struct members), Blueprint CDO/reflected properties are remapped by the
+    engine's `BroadcastChanges`, any value that could not be written is reported in `warnings`,
+    and the removal operation carries the usage `referencers` and `renumbered` list.
+    Datatable/DataAsset/Blueprint/UDS referencers are scanned via reflected properties as described
+    below; `affected_assets` lists the hard referencers (direct plus one level through referencing
+    user structs), including DataAsset instances of a Blueprint `UDataAsset` subclass that uses the
+    type. Removing every value in one call refuses with `INVALID_OPERATION`.
+- `affected_assets` starts from `FCortexDataTypeReplacementOps::FindAffectedAssets` and follows
+  hard referencers through assets whose kind is `struct` or `enum` (deduplicated by `asset_path`,
+  sorted, visited set). Value usage (`referencers[]`) scans:
+  - Blueprint variables whose `FBPVariableDescription::VarType` references the enum (direct or as
+    container/map element/key/value): compiled Blueprints expose defaults on
+    `GeneratedClass->GetDefaultObject()` (variables' `DefaultValue` string is cleared after full
+    compile); the property value is read recursively (direct enum byte, array/set elements, map
+    keys/values, nested struct members) and compared by integer value. Uncompiled Blueprints use
+    non-empty `DefaultValue` strings resolved with `UEnum::GetIndexByNameString` (tokens/full
+    names only) and compared by `GetValueByIndex`.
+  - Blueprint graph pins whose pin type references the enum and whose `DefaultValue` token resolves
+    (via `GetIndexByNameString`) to a matching value, plus `UK2Node_SwitchEnum` nodes for the enum
+    whose output pin name matches a value token.
+  - DataTables and DataAssets in the affected set: reflected enum/byte-enum properties scanned
+    recursively through struct members, arrays, sets and maps (and DataTable row map memory),
+    compared by integer value (usage `value` reports the index/value found).
+  - DataAsset instances of a Blueprint `UDataAsset` subclass that uses the type are discovered
+    through the Blueprint class (their package dependency points at the Blueprint class package)
+    and added to `affected_assets`.
+
+### Type grammar
+
+`type` strings accepted by `create_user_struct`, `update_user_struct.add` and `change_type`:
+
+- Scalars: `bool` (`Boolean`), `int`/`int32` (`Integer`), `int64` (`Integer64`), `float`
+  (`Float`: `PC_Real` + `PC_Float`), `double` (`Double`), `string`/`FString`, `text`/`FText`,
+  `name`/`FName`.
+- Structs: any `UScriptStruct` resolved by `CortexDataStructResolver::ResolveStructByName`
+  (`FVector`, `Vector`, native `/Script/...` paths, user struct short name or asset path);
+  Blueprint allowance checked with `UEdGraphSchema_K2::IsAllowableBlueprintVariableType`.
+- Enums: any `UEnum` by native short name / `/Script/...` path or user enum asset path / loaded
+  short name; Blueprint allowance checked.
+- Object reference: `<Class>*` where `<Class>` is a native class name (`AActor*`, `Actor*`),
+  `/Script/Module.Class`, or a loaded/asset Blueprint class path; `PC_Object` with
+  `PinSubCategoryObject = Class`.
+- Class reference: `TSubclassOf<<Class>>` (also `class<<Class>>`); `PC_Class` with
+  `PinSubCategoryObject = Class` (the allowed base class, matching the engine's K2 conversion of
+  `FClassProperty::MetaClass`).
+- Arrays: `TArray<T>`; nested containers (`TArray<TArray<T>>`, sets, maps, unknown container syntax)
+  are refused with `INVALID_FIELD` naming the unsupported type.
+
+Canonical `type` strings emitted by `get_user_struct`: scalars as above, native struct/enum names,
+full object paths for user structs/enums/classes, `ClassPath*` for object references and
+`TSubclassOf<ClassPath>` for class references, wrapped in `TArray<...>` for arrays.
+Parsed types are pre-validated with `FStructureEditorUtils::CanHaveAMemberVariableOfType`
+(recursion/unsupported category, without the engine's warning-logging write path) before any
+mutation. Defaults are validated on a throwaway probe struct using the same engine validation as
+`ChangeVariableDefaultValue`; passing the current default (including empty) is a valid no-op.
+
+### Row struct compatibility
+
+`FCortexDataTableOps::ResolveRowStruct` accepts `UUserDefinedStruct` (as well as existing
+`FTableRowBase` children, including `FTableRowBase` itself used by existing callers) and rejects
+structs living in the transient package; mounted paths are resolved through
+`CortexDataStructResolver` when the loaded-object lookup fails. Non-row structs still return
+`INVALID_STRUCT_TYPE`. `UDataTable` row JSON uses raw property names; `get_user_struct` exposes
+ `property_name` for callers. `create_datatable`, `create_data_asset` and user-type saves
+ synchronously refresh the saved package in the Asset Registry, so a user-type update issued
+ immediately after a create sees the new DataTable/DataAsset referencers.
+
+## Non-goals
+
+- No type deletion/rename of the user-type asset itself, no struct-level metadata editing beyond
+  field tooltips/defaults.
+- No Blueprint/DataAsset asset creation in this change; existing commands consume the new types.
+- No CoreRedirects and no enumerator token rename (display-name rename only, matching the engine
+  editor; changing a Blueprint default token would require redirects/migration), no explicit
+  reorder/renumber operation beyond the documented removal renumbering, no map/set/soft-reference
+  syntax.
+- No new module dependency: `CortexData` keeps CortexCore + existing engine modules; no direct
+  use of `KismetCompiler`-private compiler utilities.
+- No change to `get_struct_schema`, DataTable row JSON property naming, or `plan_type_replacement`
+  / `verify_type_replacement` behavior.
+
+## Compatibility and risks
+
+- Additive commands and response fields; existing commands keep their shapes except
+  `create_datatable` now accepts a UDS row struct (which the engine's table editor allows).
+- Nested `FScopedTransaction` calls from `FStructureEditorUtils`/`FEnumEditorUtils` merge into the
+  outer operation transaction (`UTransBuffer` active-count nesting), giving one undo step per
+  update call; asset creation on disk is not undoable as deletion.
+- Engine `CompileStruct`/`BroadcastChanges` mutate global state (reinstancing, Blueprint dirty
+  flags). Tests follow the issue-122 fixture pattern (reset undo history before GC, unload/reload
+  saved assets, delete files, `ScanFilesSynchronous`) and clean `/Game/Temp/Issue444_*` packages.
+- Enum removal renumbers following values because UDE persistence forces sequential values from
+  zero; `renumbered` reports old/new values, dry_run previews them, in-use values of both the
+  removed entry and renumbered survivors refuse unless forced, and forced removal remaps reflected
+  DataTable row values (removed/out-of-range -> new `_MAX`, renumbered -> shifted value) and
+  reports write failures in `warnings`.
+- Rename changes display names only; callers wanting token changes must create a new value and
+  migrate.
+- Dependent Blueprint compile failures are reported in `dependents`/`stale_dependents` and do not
+  fail the mutation; the edited package is saved only after user-type operations succeed.
+  Compiler logs are silenced via `FCompilerResultsLog::bSilentMode`.
