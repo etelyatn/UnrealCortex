@@ -155,9 +155,10 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
   `FEnumEditorUtils::CreateUserDefinedEnum` with `RF_Public | RF_Standalone | RF_Transactional`,
   builds full enumerator names with `Enum->GenerateFullEnumName(*name)` and values `0..N-1`, calls
   `SetEnums` (checking its bool return), `EnsureAllDisplayNamesExist`, then collision-safe
-  `SetEnumeratorDisplayName` calls for display names (including display names that coincide with
-  another appended token's default display, with a temporary unique display name to break cycles;
-  this sets up stable localization keys), marks the package dirty, registers and saves the asset like
+  `SetEnumeratorDisplayName` calls for display names (including the generated `_MAX` sentinel
+  display name in validation and display names that coincide with another appended token's default
+  display, with a temporary unique display name to break cycles; this sets up stable localization
+  keys), marks the package dirty, registers and saves the asset like
   `create_user_struct` (transactional, nothing saved on failure, `dry_run` builds in a `/Temp`
   probe). `get_user_enum` returns `NumEnums() - 1` values (skipping `_MAX`): `name`
   (`GetNameStringByIndex`), `display_name` (`GetDisplayNameTextByIndex`), `value`
@@ -285,12 +286,21 @@ structs living in the transient package; mounted paths are resolved through
   outer operation transaction (`UTransBuffer` active-count nesting), giving one undo step per
   update call; asset creation on disk is not undoable as deletion. Because `UEnum::Serialize`
   asserts (`check(NumValues == 0)`) when a standard transaction record reloads a non-empty enum,
-  enum updates clear `RF_Transactional` and store a custom `FChange` state snapshot (full names,
-  values, display-name map) so undo/redo works; DataTable remaps use a custom per-table cell
-  snapshot for the same single-step undo.
+  enum updates suppress `RF_Transactional` only for the mutation scope (restoring the prior flag on
+  every exit, including create) and store a custom `FChange` state snapshot (full names, values,
+  display-name map, and path-keyed reflected UObject enum values that survive Blueprint
+  reinstancing) so undo/redo restores enum, DataTable cells and reflected values. Creation also
+  suppresses enum transaction capture so no standard `UEnum` record is left behind. DataTable
+  remaps use a custom per-table cell snapshot for the same single-step undo.
+- Validation includes the generated `_MAX` display name so a rename can never fail late on the
+  sentinel; if an unexpected late setter failure occurs, the pre-mutation enum and reflected
+  snapshots are restored before discarding the transaction (canceling alone does not revert).
 - Probe structs/enums used by `dry_run` and default validation suppress editor transaction
   recording while they are mutated and clear transactional flags, so a preview or rejected request
-  never clears the redo stack or adds undo entries.
+  never clears the redo stack or adds undo entries. `dry_run` runs the same hashed-container row
+  preflight as apply.
+- Loaded-reference traversal in `CollectAffectedAssets` walks in-memory struct/blueprint edges at
+  every hop as well as Asset Registry edges, covering unsaved multi-struct chains.
 - Engine `CompileStruct`/`BroadcastChanges` mutate global state (reinstancing, Blueprint dirty
   flags). Tests follow the issue-122 fixture pattern (reset undo history before GC, unload/reload
   saved assets, delete files, `ScanFilesSynchronous`) and clean `/Game/Temp/Issue444_*` packages.

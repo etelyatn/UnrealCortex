@@ -37,7 +37,9 @@
 #include "StructUtils/UserDefinedStruct.h"
 #include "UObject/EnumProperty.h"
 #include "UObject/Package.h"
+#include "UObject/PropertyIterator.h"
 #include "UObject/SavePackage.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UserDefinedStructure/UserDefinedStructEditorData.h"
 
@@ -1286,20 +1288,26 @@ namespace CortexDataUserTypePrivate
 		VisitedPackages.Add(FPackageName::ObjectPathToPackageName(UserTypePath));
 
 		// The Asset Registry only records saved dependencies; include in-memory types/blueprints that
-		// reference the target (for example after update_user_struct with save=false).
-		if (UObject* TargetObject = LoadAssetObjectForScan(UserTypePath))
+		// reference any visited type (for example after update_user_struct with save=false), so
+		// unsaved chains A -> B -> table/blueprint are traversed at every hop.
+		auto AddLoadedReferencers = [&](const FString& CurrentPath)
 		{
+			UObject* CurrentObject = LoadAssetObjectForScan(CurrentPath);
+			if (CurrentObject == nullptr)
+			{
+				return;
+			}
 			for (TObjectIterator<UUserDefinedStruct> It; It; ++It)
 			{
 				UUserDefinedStruct* LoadedStruct = *It;
-				if (!IsValid(LoadedStruct) || LoadedStruct == TargetObject
+				if (!IsValid(LoadedStruct) || LoadedStruct == CurrentObject
 					|| LoadedStruct->GetOutermost() == nullptr
 					|| LoadedStruct->GetOutermost() == GetTransientPackage()
 					|| LoadedStruct->GetOutermost()->GetName().StartsWith(TEXT("/Temp/")))
 				{
 					continue;
 				}
-				if (!LoadedStructReferencesObject(LoadedStruct, TargetObject))
+				if (!LoadedStructReferencesObject(LoadedStruct, CurrentObject))
 				{
 					continue;
 				}
@@ -1319,12 +1327,12 @@ namespace CortexDataUserTypePrivate
 			for (TObjectIterator<UBlueprint> It; It; ++It)
 			{
 				UBlueprint* LoadedBlueprint = *It;
-				if (!IsValid(LoadedBlueprint) || LoadedBlueprint == TargetObject
+				if (!IsValid(LoadedBlueprint) || LoadedBlueprint == CurrentObject
 					|| LoadedBlueprint->GetOutermost() == nullptr || !LoadedBlueprint->GetOutermost()->IsDirty())
 				{
 					continue;
 				}
-				if (!BlueprintReferencesObject(LoadedBlueprint, TargetObject))
+				if (!BlueprintReferencesObject(LoadedBlueprint, CurrentObject))
 				{
 					continue;
 				}
@@ -1341,13 +1349,16 @@ namespace CortexDataUserTypePrivate
 				Result.Add(Entry);
 				Queue.Add(LoadedPath);
 			}
-		}
+		};
+
+		AddLoadedReferencers(UserTypePath);
 
 		int32 Guard = 0;
 		while (Queue.Num() > 0 && Guard++ < 512)
 		{
 			const FString Current = Queue[0];
 			Queue.RemoveAt(0);
+			AddLoadedReferencers(Current);
 			const TArray<FCortexDataTypeReplacementAsset> Direct = FCortexDataTypeReplacementOps::FindAffectedAssets(Current);
 			for (const FCortexDataTypeReplacementAsset& Asset : Direct)
 			{
@@ -2101,16 +2112,17 @@ namespace CortexDataUserTypePrivate
 			return false;
 		}
 		const int32 Count = UserTypeEnumValueCount(Enum);
+		const int32 AllCount = Enum->NumEnums();
 		TArray<FString> Current;
-		Current.Reserve(Count);
-		for (int32 Index = 0; Index < Count; ++Index)
+		Current.Reserve(AllCount);
+		for (int32 Index = 0; Index < AllCount; ++Index)
 		{
 			Current.Add(Enum->GetDisplayNameTextByIndex(Index).ToString());
 		}
 		TArray<FString> Final = Current;
 		for (const TPair<int32, FString>& Pair : DesiredDisplays)
 		{
-			if (!Current.IsValidIndex(Pair.Key))
+			if (Pair.Key < 0 || Pair.Key >= Count)
 			{
 				OutError = MakeInvalidField(FString::Printf(TEXT("Enum value index %d is out of range"), Pair.Key));
 				return false;
@@ -2151,7 +2163,7 @@ namespace CortexDataUserTypePrivate
 				const int32 Index = Pending[PendingIndex];
 				const FString& Desired = Final[Index];
 				bool bBlocked = false;
-				for (int32 Other = 0; Other < Count; ++Other)
+				for (int32 Other = 0; Other < AllCount; ++Other)
 				{
 					if (Other != Index && Current[Other].Equals(Desired, ESearchCase::IgnoreCase))
 					{
@@ -2198,10 +2210,187 @@ namespace CortexDataUserTypePrivate
 		return true;
 	}
 
+	bool SetEnumValueByte(const FProperty* Property, void* ValuePtr, int64 NewValue);
+
+	using FReflectedObjectValues = TMap<FString, int64>;
+	using FReflectedEnumSnapshot = TMap<FString, FReflectedObjectValues>;
+
+	UObject* ResolveReflectedSnapshotObject(const FString& ObjectPath)
+	{
+		if (ObjectPath.IsEmpty())
+		{
+			return nullptr;
+		}
+		if (ObjectPath.Contains(TEXT(".Default__")))
+		{
+			const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
+			if (FPackageName::IsValidLongPackageName(PackageName))
+			{
+				const FString AssetPath = FString::Printf(TEXT("%s.%s"), *PackageName, *FPackageName::GetShortName(PackageName));
+				if (UBlueprint* Blueprint = Cast<UBlueprint>(LoadAssetObjectForScan(AssetPath)))
+				{
+					if (Blueprint->GeneratedClass != nullptr)
+					{
+						return Blueprint->GeneratedClass->GetDefaultObject();
+					}
+				}
+			}
+		}
+		if (UObject* Existing = FindObject<UObject>(nullptr, *ObjectPath))
+		{
+			if (IsValid(Existing))
+			{
+				return Existing;
+			}
+		}
+		return LoadAssetObjectForScan(ObjectPath);
+	}
+
+	void CaptureReflectedEnumValues(const UEnum* TargetEnum, FReflectedEnumSnapshot& OutValues)
+	{
+		OutValues.Reset();
+		if (TargetEnum == nullptr)
+		{
+			return;
+		}
+		TSet<UClass*> ClassesToCheck;
+		for (TPropertyIterator<FByteProperty> It; It; ++It)
+		{
+			const FByteProperty* Property = *It;
+			if (Property != nullptr && Property->GetIntPropertyEnum() == TargetEnum)
+			{
+				if (UClass* OwnerClass = Property->GetOwnerClass())
+				{
+					ClassesToCheck.Add(OwnerClass);
+				}
+			}
+		}
+		for (TPropertyIterator<FEnumProperty> It; It; ++It)
+		{
+			const FEnumProperty* Property = *It;
+			if (Property != nullptr && Property->GetEnum() == TargetEnum)
+			{
+				if (UClass* OwnerClass = Property->GetOwnerClass())
+				{
+					ClassesToCheck.Add(OwnerClass);
+				}
+			}
+		}
+		if (ClassesToCheck.Num() == 0)
+		{
+			return;
+		}
+
+		// Match BroadcastChanges' object set, including class default objects and loaded instances.
+		for (FThreadSafeObjectIterator It; It; ++It)
+		{
+			UObject* Object = *It;
+			if (!IsValid(Object) || Object == TargetEnum)
+			{
+				continue;
+			}
+			// The transient skeleton class CDO can share the generated class CDO path; only the
+			// generated class (ClassGeneratedBy->GeneratedClass) is the live default object.
+			if (const UBlueprintGeneratedClass* ObjectClass = Cast<UBlueprintGeneratedClass>(Object->GetClass()))
+			{
+				if (const UBlueprint* OwningBlueprint = Cast<UBlueprint>(ObjectClass->ClassGeneratedBy))
+				{
+					if (OwningBlueprint->GeneratedClass.Get() != ObjectClass)
+					{
+						continue;
+					}
+				}
+			}
+			bool bMatchesClass = false;
+			for (UClass* Class : ClassesToCheck)
+			{
+				if (Class != nullptr && Object->IsA(Class))
+				{
+					bMatchesClass = true;
+					break;
+				}
+			}
+			if (!bMatchesClass)
+			{
+				continue;
+			}
+			FReflectedObjectValues Values;
+			const auto Visitor = [&](const FProperty* /*Property*/, void* /*ValuePtr*/, const int64 Value, const FString& Path, const bool bHashedKey)
+			{
+				if (!bHashedKey)
+				{
+					Values.Add(Path, Value);
+				}
+			};
+			for (TFieldIterator<FProperty> PropertyIt(Object->GetClass(), EFieldIteratorFlags::IncludeSuper); PropertyIt; ++PropertyIt)
+			{
+				const FProperty* Property = *PropertyIt;
+				if (Property == nullptr)
+				{
+					continue;
+				}
+				VisitEnumProperties(Property, Property->ContainerPtrToValuePtr<void>(Object), TargetEnum, Property->GetName(), Visitor);
+			}
+			if (Values.Num() > 0)
+			{
+				const FString ObjectPath = Object->GetPathName();
+				if (!ObjectPath.IsEmpty())
+				{
+					OutValues.Add(ObjectPath, MoveTemp(Values));
+				}
+			}
+		}
+	}
+
+	void RestoreReflectedEnumValues(const UEnum* TargetEnum, const FReflectedEnumSnapshot& Values)
+	{
+		if (TargetEnum == nullptr)
+		{
+			return;
+		}
+		for (const TPair<FString, FReflectedObjectValues>& ObjectEntry : Values)
+		{
+			UObject* Object = ResolveReflectedSnapshotObject(ObjectEntry.Key);
+			if (!IsValid(Object))
+			{
+				continue;
+			}
+			bool bChanged = false;
+			const auto Visitor = [&](const FProperty* Property, void* ValuePtr, const int64 CurrentValue, const FString& Path, const bool bHashedKey)
+			{
+				if (bHashedKey)
+				{
+					return;
+				}
+				if (const int64* Desired = ObjectEntry.Value.Find(Path))
+				{
+					if (*Desired != CurrentValue && SetEnumValueByte(Property, ValuePtr, *Desired))
+					{
+						bChanged = true;
+					}
+				}
+			};
+			for (TFieldIterator<FProperty> PropertyIt(Object->GetClass(), EFieldIteratorFlags::IncludeSuper); PropertyIt; ++PropertyIt)
+			{
+				const FProperty* Property = *PropertyIt;
+				if (Property == nullptr)
+				{
+					continue;
+				}
+				VisitEnumProperties(Property, Property->ContainerPtrToValuePtr<void>(Object), TargetEnum, Property->GetName(), Visitor);
+			}
+			if (bChanged)
+			{
+				Object->MarkPackageDirty();
+			}
+		}
+	}
+
 	struct FUserEnumStateSnapshot
 	{
 		TArray<TPair<FName, int64>> FullNames;
 		TMap<FName, FText> DisplayNames;
+		FReflectedEnumSnapshot ReflectedValues;
 	};
 
 	FUserEnumStateSnapshot CaptureEnumState(const UUserDefinedEnum* Enum)
@@ -2218,13 +2407,30 @@ namespace CortexDataUserTypePrivate
 			Snapshot.FullNames.Emplace(Enum->GetNameByIndex(Index), Enum->GetValueByIndex(Index));
 		}
 		Snapshot.DisplayNames = Enum->DisplayNameMap;
+		CaptureReflectedEnumValues(Enum, Snapshot.ReflectedValues);
 		return Snapshot;
+	}
+
+	void RestoreEnumState(UUserDefinedEnum* Enum, const FUserEnumStateSnapshot& State)
+	{
+		if (Enum == nullptr)
+		{
+			return;
+		}
+		TArray<TPair<FName, int64>> Names = State.FullNames;
+		Enum->SetEnums(Names, UEnum::ECppForm::Namespaced, UEnum::EUnderlyingType::uint8, EEnumFlags::None, UEnum::EAddMaxKeyIfMissing::Yes);
+		Enum->DisplayNameMap = State.DisplayNames;
+		FEnumEditorUtils::EnsureAllDisplayNamesExist(Enum);
+		FEnumEditorUtils::PostEditUndo(Enum);
+		RestoreReflectedEnumValues(Enum, State.ReflectedValues);
+		Enum->MarkPackageDirty();
 	}
 
 	/**
 	 * UEnum transacts its Names through custom Serialize(), which core checks with
 	 * check(NumValues == 0) when a transaction reloads it; a standard enum transaction record
-	 * asserts on undo. This command change snapshots the enum names/values/display map instead.
+	 * asserts on undo. This command change snapshots the enum names/values/display map and
+	 * reflected UObject enum values instead.
 	 */
 	class FCortexUserEnumStateChange : public FCommandChange
 	{
@@ -2253,21 +2459,40 @@ namespace CortexDataUserTypePrivate
 	private:
 		static void Restore(UObject* Object, const FUserEnumStateSnapshot& State)
 		{
-			UUserDefinedEnum* Enum = Cast<UUserDefinedEnum>(Object);
-			if (Enum == nullptr)
-			{
-				return;
-			}
-			TArray<TPair<FName, int64>> Names = State.FullNames;
-			Enum->SetEnums(Names, UEnum::ECppForm::Namespaced, UEnum::EUnderlyingType::uint8, EEnumFlags::None, UEnum::EAddMaxKeyIfMissing::Yes);
-			Enum->DisplayNameMap = State.DisplayNames;
-			FEnumEditorUtils::EnsureAllDisplayNamesExist(Enum);
-			FEnumEditorUtils::PostEditUndo(Enum);
-			Enum->MarkPackageDirty();
+			RestoreEnumState(Cast<UUserDefinedEnum>(Object), State);
 		}
 
 		FUserEnumStateSnapshot Before;
 		FUserEnumStateSnapshot After;
+	};
+
+	class FScopedEnumTransactionSuppression
+	{
+	public:
+		explicit FScopedEnumTransactionSuppression(UEnum* InEnum)
+			: Enum(InEnum)
+		{
+			if (Enum != nullptr)
+			{
+				bHadTransactional = Enum->HasAnyFlags(RF_Transactional);
+				Enum->ClearFlags(RF_Transactional);
+			}
+		}
+
+		~FScopedEnumTransactionSuppression()
+		{
+			if (Enum != nullptr && bHadTransactional)
+			{
+				Enum->SetFlags(RF_Transactional);
+			}
+		}
+
+		FScopedEnumTransactionSuppression(const FScopedEnumTransactionSuppression&) = delete;
+		FScopedEnumTransactionSuppression& operator=(const FScopedEnumTransactionSuppression&) = delete;
+
+	private:
+		UEnum* Enum = nullptr;
+		bool bHadTransactional = false;
 	};
 
 	bool ValidateNewEnumSpecsPre(const TArray<FEnumValueSpec>& Specs, FCortexCommandResult& OutError)
@@ -2466,6 +2691,79 @@ namespace CortexDataUserTypePrivate
 		return false;
 	}
 
+	int64 RemapDataTableEnumValue(
+		const TMap<int64, int64>& OldToNewValues,
+		const int64 OldValidCount,
+		const int64 NewMaxValue,
+		const int64 Value)
+	{
+		if (const int64* Mapped = OldToNewValues.Find(Value))
+		{
+			return *Mapped;
+		}
+		if (Value < 0 || Value >= OldValidCount)
+		{
+			return NewMaxValue;
+		}
+		return Value;
+	}
+
+	bool PreflightDataTableEnumRemap(
+		const TArray<FAffectedAsset>& AffectedAssets,
+		const UEnum* TargetEnum,
+		const TMap<int64, int64>& OldToNewValues,
+		const int64 OldValidCount,
+		const int64 NewMaxValue,
+		FString& OutError)
+	{
+		// Hashed containers (set elements, map keys) cannot be edited in place. Refuse any such
+		// change before the first table or row is modified.
+		for (const FAffectedAsset& Asset : AffectedAssets)
+		{
+			if (Asset.Kind != TEXT("datatable"))
+			{
+				continue;
+			}
+			UDataTable* Table = Cast<UDataTable>(LoadAssetObjectForScan(Asset.AssetPath));
+			if (Table == nullptr || Table->GetRowStruct() == nullptr)
+			{
+				continue;
+			}
+			for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+			{
+				if (Row.Value == nullptr)
+				{
+					continue;
+				}
+				FString FoundError;
+				const auto Preflight = [&](const FProperty* /*Property*/, void* /*ValuePtr*/, const int64 Value, const FString& Path, const bool bHashedKey)
+				{
+					if (bHashedKey && RemapDataTableEnumValue(OldToNewValues, OldValidCount, NewMaxValue, Value) != Value && FoundError.IsEmpty())
+					{
+						FoundError = FString::Printf(
+							TEXT("Cannot remap enum value %lld in a set element or map key at DataTable %s row %s property %s"),
+							static_cast<long long>(Value), *Asset.AssetPath, *Row.Key.ToString(), *Path);
+					}
+				};
+				for (TFieldIterator<FProperty> It(Table->GetRowStruct(), EFieldIteratorFlags::ExcludeSuper); It; ++It)
+				{
+					FProperty* Property = *It;
+					if (Property == nullptr)
+					{
+						continue;
+					}
+					VisitEnumProperties(Property, Property->ContainerPtrToValuePtr<void>(Row.Value), TargetEnum, Property->GetName(), Preflight);
+				}
+				if (!FoundError.IsEmpty())
+				{
+					OutError = FoundError;
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
 	using FDataTableEnumSnapshot = TMap<FName, TMap<FString, int64>>;
 
 	/** Records the enum cells a forced removal/append rewrites in one DataTable. */
@@ -2555,64 +2853,15 @@ namespace CortexDataUserTypePrivate
 		TArray<FString>& OutWarnings,
 		FString& OutError)
 	{
+		if (!PreflightDataTableEnumRemap(AffectedAssets, TargetEnum, OldToNewValues, OldValidCount, NewMaxValue, OutError))
+		{
+			return false;
+		}
+
 		auto RemapValue = [&](const int64 Value) -> int64
 		{
-			if (const int64* Mapped = OldToNewValues.Find(Value))
-			{
-				return *Mapped;
-			}
-			if (Value < 0 || Value >= OldValidCount)
-			{
-				return NewMaxValue;
-			}
-			return Value;
+			return RemapDataTableEnumValue(OldToNewValues, OldValidCount, NewMaxValue, Value);
 		};
-
-		// Preflight: hashed containers (set elements, map keys) cannot be edited in place. Refuse any
-		// such change before the first table or row is modified.
-		for (const FAffectedAsset& Asset : AffectedAssets)
-		{
-			if (Asset.Kind != TEXT("datatable"))
-			{
-				continue;
-			}
-			UDataTable* Table = Cast<UDataTable>(LoadAssetObjectForScan(Asset.AssetPath));
-			if (Table == nullptr || Table->GetRowStruct() == nullptr)
-			{
-				continue;
-			}
-			for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
-			{
-				if (Row.Value == nullptr)
-				{
-					continue;
-				}
-				FString FoundError;
-				const auto Preflight = [&](const FProperty* /*Property*/, void* /*ValuePtr*/, const int64 Value, const FString& Path, const bool bHashedKey)
-				{
-					if (bHashedKey && RemapValue(Value) != Value && FoundError.IsEmpty())
-					{
-						FoundError = FString::Printf(
-							TEXT("Cannot remap enum value %lld in a set element or map key at DataTable %s row %s property %s"),
-							static_cast<long long>(Value), *Asset.AssetPath, *Row.Key.ToString(), *Path);
-					}
-				};
-				for (TFieldIterator<FProperty> It(Table->GetRowStruct(), EFieldIteratorFlags::ExcludeSuper); It; ++It)
-				{
-					FProperty* Property = *It;
-					if (Property == nullptr)
-					{
-						continue;
-					}
-					VisitEnumProperties(Property, Property->ContainerPtrToValuePtr<void>(Row.Value), TargetEnum, Property->GetName(), Preflight);
-				}
-				if (!FoundError.IsEmpty())
-				{
-					OutError = FoundError;
-					return false;
-				}
-			}
-		}
 
 		for (const FAffectedAsset& Asset : AffectedAssets)
 		{
@@ -3634,8 +3883,11 @@ FCortexCommandResult FCortexDataUserTypeOps::CreateUserEnum(const TSharedPtr<FJs
 
 	FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Create User Enum %s"), *AssetName)));
 	UPackage* Package = CreatePackage(*PackagePath);
+	// Creation starts without RF_Transactional so display-name setters cannot create a standard
+	// UEnum transaction record (UEnum::Serialize asserts on transaction reload); the flag is
+	// restored after the mutation block and the creation transaction has no enum record.
 	UEnum* Created = FEnumEditorUtils::CreateUserDefinedEnum(
-		Package, FName(*AssetName), RF_Public | RF_Standalone | RF_Transactional);
+		Package, FName(*AssetName), RF_Public | RF_Standalone);
 	UUserDefinedEnum* NewEnum = Cast<UUserDefinedEnum>(Created);
 	if (NewEnum == nullptr)
 	{
@@ -3651,16 +3903,24 @@ FCortexCommandResult FCortexDataUserTypeOps::CreateUserEnum(const TSharedPtr<FJs
 	}
 
 	FCortexCommandResult ApplyError;
-	if (!ApplyNewEnumValues(NewEnum, Specs, ApplyError))
+	bool bApplied = false;
 	{
+		FScopedEnumTransactionSuppression EnumFlagGuard(NewEnum);
+		bApplied = ApplyNewEnumValues(NewEnum, Specs, ApplyError);
+	}
+	if (!bApplied)
+	{
+		Transaction.Cancel();
 		DiscardCreatedObject(NewEnum, PackageFilename);
 		return ApplyError;
 	}
+	NewEnum->SetFlags(RF_Transactional);
 
 	FAssetRegistryModule::AssetCreated(NewEnum);
 	FString SaveError;
 	if (!UserTypeSaveAssetPackage(NewEnum, SaveError))
 	{
+		Transaction.Cancel();
 		DiscardCreatedObject(NewEnum, PackageFilename);
 		return MakeSaveFailed(SaveError);
 	}
@@ -3757,7 +4017,6 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 	}
 
 	const TArray<FEnumValueSnapshot> Snapshot = SnapshotEnumValues(Enum);
-	const FUserEnumStateSnapshot EnumStateBefore = CaptureEnumState(Enum);
 
 	enum class EEnumOpKind : uint8 { None, Rename, Remove };
 	TArray<EEnumOpKind> ValueOps;
@@ -3832,6 +4091,10 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 		{
 			ExistingTokens.Add(Value.Name.ToLower());
 			TakenDisplays.Add(Value.DisplayName.ToLower());
+		}
+		if (Enum->NumEnums() > Snapshot.Num())
+		{
+			TakenDisplays.Add(Enum->GetDisplayNameTextByIndex(Enum->NumEnums() - 1).ToString().ToLower());
 		}
 		TSet<FString> AddedTokens;
 		for (const FEnumValueSpec& Spec : AddSpecs)
@@ -4026,6 +4289,34 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 		return nullptr;
 	};
 
+	// Compute the row remap plan and validate hashed container constraints before preview so dry_run
+	// reports the same refusal as apply.
+	const int64 NewMaxValue = FinalValues.Num();
+	TMap<int64, int64> OldToNew;
+	for (const FFinalEnumValue& Value : FinalValues)
+	{
+		if (Value.OldIndex != INDEX_NONE && Value.OldValue != Value.Value)
+		{
+			OldToNew.Add(Value.OldValue, Value.Value);
+		}
+	}
+	for (int32 Index = 0; Index < Snapshot.Num(); ++Index)
+	{
+		if (ValueOps[Index] == EEnumOpKind::Remove)
+		{
+			OldToNew.Add(Snapshot[Index].Value, NewMaxValue);
+		}
+	}
+	const bool bRewriteRows = AddSpecs.Num() > 0 || (RemoveIndices.Num() > 0 && bForce);
+	if (bRewriteRows)
+	{
+		FString PreflightError;
+		if (!PreflightDataTableEnumRemap(AffectedAssets, Enum, OldToNew, Snapshot.Num(), NewMaxValue, PreflightError))
+		{
+			return MakeInvalidOperation(PreflightError);
+		}
+	}
+
 	TArray<TSharedPtr<FJsonValue>> PreviewOps;
 	for (int32 Index = 0; Index < Snapshot.Num(); ++Index)
 	{
@@ -4073,43 +4364,17 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 	TArray<TSharedPtr<FJsonValue>> DependentsJson;
 	TArray<TSharedPtr<FJsonValue>> StaleJson;
 
+	const FUserEnumStateSnapshot EnumStateBefore = CaptureEnumState(Enum);
 	// Standard transaction serialization of UUserDefinedEnum asserts when loading its Names; record
-	// the enum state as a custom change instead (UEnum::Modify is suppressed by clearing the flag).
-	Enum->ClearFlags(RF_Transactional);
+	// the enum state as a custom change instead and suppress UEnum::Modify capture for this scope.
+	FScopedEnumTransactionSuppression EnumFlagGuard(Enum);
 	FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Update User Enum %s"), *Enum->GetName())));
-
-	// DataTable row values that use a changed value must be rewritten while the old values are still valid.
-	// Appending also moves old _MAX sentinel values to the new _MAX (never to the newly appended token).
-	const int64 NewMaxValue = FinalValues.Num();
-	TMap<int64, int64> OldToNew;
-	for (const FFinalEnumValue& Value : FinalValues)
+	auto FailApply = [&](const FCortexCommandResult& Result)
 	{
-		if (Value.OldIndex != INDEX_NONE && Value.OldValue != Value.Value)
-		{
-			OldToNew.Add(Value.OldValue, Value.Value);
-		}
-	}
-	for (int32 Index = 0; Index < Snapshot.Num(); ++Index)
-	{
-		if (ValueOps[Index] == EEnumOpKind::Remove)
-		{
-			OldToNew.Add(Snapshot[Index].Value, NewMaxValue);
-		}
-	}
-	const bool bRewriteRows = AddSpecs.Num() > 0 || (RemoveIndices.Num() > 0 && bForce);
-	if (bRewriteRows)
-	{
-		FString RewriteError;
-		if (!RewriteDataTableEnumValues(AffectedAssets, Enum, OldToNew, Snapshot.Num(), NewMaxValue, Warnings, RewriteError))
-		{
-			Transaction.Cancel();
-			return MakeInvalidOperation(RewriteError);
-		}
-		if (RemoveIndices.Num() > 0 && bForce)
-		{
-			Warnings.Add(TEXT("Forced enum removal: DataTable rows using removed values were set to the _MAX value; rows using renumbered surviving values were updated."));
-		}
-	}
+		RestoreEnumState(Enum, EnumStateBefore);
+		Transaction.Cancel();
+		return Result;
+	};
 
 	TArray<FName> ExistingFullNames;
 	ExistingFullNames.Reserve(Snapshot.Num());
@@ -4142,8 +4407,7 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 		Enum->Modify();
 		if (!Enum->SetEnums(Names, UEnum::ECppForm::Namespaced, UEnum::EUnderlyingType::uint8, EEnumFlags::None, UEnum::EAddMaxKeyIfMissing::Yes))
 		{
-			Transaction.Cancel();
-			return MakeInvalidOperation(TEXT("Failed to append enum values: enumerator name collides with the generated _MAX entry"));
+			return FailApply(MakeInvalidOperation(TEXT("Failed to append enum values: enumerator name collides with the generated _MAX entry")));
 		}
 		FEnumEditorUtils::EnsureAllDisplayNamesExist(Enum);
 		Enum->MarkPackageDirty();
@@ -4170,10 +4434,24 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 		FCortexCommandResult DisplayError;
 		if (!ApplyEnumDisplayNames(Enum, DesiredDisplays, DisplayError))
 		{
-			Transaction.Cancel();
-			return DisplayError;
+			return FailApply(DisplayError);
 		}
 		Enum->MarkPackageDirty();
+	}
+
+	// DataTable rows use old numeric values until this point; rewrite them after all validation and
+	// enum-shaping steps that can fail, but before removal BroadcastChanges.
+	if (bRewriteRows)
+	{
+		FString RewriteError;
+		if (!RewriteDataTableEnumValues(AffectedAssets, Enum, OldToNew, Snapshot.Num(), NewMaxValue, Warnings, RewriteError))
+		{
+			return FailApply(MakeInvalidOperation(RewriteError));
+		}
+		if (RemoveIndices.Num() > 0 && bForce)
+		{
+			Warnings.Add(TEXT("Forced enum removal: DataTable rows using removed values were set to the _MAX value; rows using renumbered surviving values were updated."));
+		}
 	}
 
 	// Removes: descending original indices so earlier indices stay valid; the engine remaps UObject
@@ -4188,6 +4466,8 @@ FCortexCommandResult FCortexDataUserTypeOps::UpdateUserEnum(const TSharedPtr<FJs
 		}
 	}
 
+	// Capture reflected values before dependent Blueprint compilation may reinstance CDOs and
+	// DataAsset instances; the path-keyed snapshot resolves the live objects on undo/redo.
 	if (GUndo != nullptr)
 	{
 		GUndo->StoreUndo(Enum, MakeUnique<FCortexUserEnumStateChange>(EnumStateBefore, CaptureEnumState(Enum)));

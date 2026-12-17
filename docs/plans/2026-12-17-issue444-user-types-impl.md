@@ -32,6 +32,12 @@
   resolve through `CortexDataStructResolver`; case-only struct renames refuse in preflight and
   failed updates cancel transactions; declared JSON strings/booleans require exact JSON types;
   hashed set/map key remaps refuse in a preflight pass.
+  Pass-2 review findings were also addressed: in-memory reference traversal runs at every hop
+  (unsaved struct chains); generated `_MAX` display names participate in display planning and late
+  setter failures restore the pre-mutation enum/reflected snapshot; dry_run runs the hashed-container
+  preflight; enum undo snapshots path-keyed reflected UObject values (Blueprint CDO and DataAsset
+  instances survive Blueprint reinstancing); `RF_Transactional` is restored after every update and
+  enum creation suppresses standard enum transaction capture.
 
 ## Changes
 
