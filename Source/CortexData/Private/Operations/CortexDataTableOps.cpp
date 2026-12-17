@@ -1831,6 +1831,17 @@ UScriptStruct* FCortexDataTableOps::ResolveRowStruct(const FString& StructName, 
 		}
 	}
 
+	// Saved user-defined structs may not be loaded yet; resolve mounted object/package paths.
+	if (Resolved == nullptr)
+	{
+		UScriptStruct* MountedStruct = nullptr;
+		FString ResolveError;
+		if (CortexDataStructResolver::ResolveStructByName(StructName, MountedStruct, ResolveError))
+		{
+			Resolved = MountedStruct;
+		}
+	}
+
 	if (Resolved == nullptr)
 	{
 		OutError = FCortexCommandRouter::Error(

@@ -154,23 +154,26 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
   `SetEnumeratorDisplayName` rejects duplicates, empty/whitespace and `(INVALID)`). Creation uses
   `FEnumEditorUtils::CreateUserDefinedEnum` with `RF_Public | RF_Standalone | RF_Transactional`,
   builds full enumerator names with `Enum->GenerateFullEnumName(*name)` and values `0..N-1`, calls
-  `SetEnums` (checking its bool return), `EnsureAllDisplayNamesExist`, then
-  `SetEnumeratorDisplayName` for any display name differing from the default token text (which also
-  sets up stable localization keys), marks the package dirty, registers and saves the asset like
+  `SetEnums` (checking its bool return), `EnsureAllDisplayNamesExist`, then collision-safe
+  `SetEnumeratorDisplayName` calls for display names (including display names that coincide with
+  another appended token's default display, with a temporary unique display name to break cycles;
+  this sets up stable localization keys), marks the package dirty, registers and saves the asset like
   `create_user_struct` (transactional, nothing saved on failure, `dry_run` builds in a `/Temp`
   probe). `get_user_enum` returns `NumEnums() - 1` values (skipping `_MAX`): `name`
   (`GetNameStringByIndex`), `display_name` (`GetDisplayNameTextByIndex`), `value`
   (`GetValueByIndex`) and `hidden` (per-entry `Hidden` package metadata, false when absent).
 - `update_user_enum`: one transaction; fixed apply order `add`, `rename`, `remove`.
   - `add`: array of `{name, display_name?}` (same descriptors as create; plain name strings are
-    also accepted; token uniqueness and count limit validated). Existing full names/values are
-    copied unchanged and the new values are
-    appended with values continuing from the current count, so existing integer values and tokens
-    stay stable. Because `FEnumEditorUtils`' public add helper can only generate `NewEnumeratorN`
-    tokens, the update path calls `Enum->Modify()`, `SetEnums` with full names and sequential
-    values, `EnsureAllDisplayNamesExist`, then `SetEnumeratorDisplayName` for the appended entries
-    (which performs `PrepareForChange` and `BroadcastChanges` public refresh of dependent nodes and
-    Blueprints), mirroring the editor's change contract; `Enum->MarkPackageDirty()`.
+    also accepted; token uniqueness and count limit validated). Applying additions before removals
+    must not exceed 254 values, so a 254-value enum that adds and removes in one call refuses in
+    preflight (remove in a separate update first). Existing full names/values are copied unchanged
+    and new values append from the current count. To preserve old `_MAX` sentinels in reflected
+    objects, the update calls the engine's public `AddNewEnumeratorForUserDefinedEnum` for each
+    addition (its `BroadcastChanges` resolves old `_MAX` to the new `_MAX`), then replaces the
+    generated `NewEnumeratorN` tokens with the requested full names at the same sequential values
+    via `SetEnums`, calls `EnsureAllDisplayNamesExist`, and applies display names in an ordering
+    that avoids intermediate collisions (temporary unique display names break swap cycles);
+    `Enum->MarkPackageDirty()`.
   - `rename`: object map from current value key (`name` or `display_name`) to new display name.
     The stable short token and integer value are kept — this is the engine editor's rename
     operation (`SetEnumeratorDisplayName`), so Blueprint defaults and DataTable tokens keep
@@ -184,26 +187,32 @@ a failed compile -> `INVALID_OPERATION` / `COMPILE_FAILED`; removing an in-use e
     The set of meaning-changed values is the removed value plus every renumbered surviving value.
     Value usage is scanned for all of them (see below): if any usage exists and `force` is not
     `true`, the call refuses with `HAS_REFERENCES` and `details: {asset_path, removed_value,
-    renumbering, usage_count, referencers[]}` before mutating. With `force=true`, DataTable rows
+    `renumbering, usage_count, referencers[]}` before mutating. With `force=true`, DataTable rows
     whose reflected enum properties hold an old value are rewritten to the new value (surviving
-    value -> shifted new value; removed or already out-of-range values -> the new `_MAX` value,
-    including array/set/map/struct members), Blueprint CDO/reflected properties are remapped by the
-    engine's `BroadcastChanges`, any value that could not be written is reported in `warnings`,
-    and the removal operation carries the usage `referencers` and `renumbered` list.
+    value -> shifted new value; removed or already out-of-range values -> the new `_MAX` value;
+    array elements, nested struct fields and map values are rewritten in place). Changes inside
+    hashed containers (set elements and map keys) cannot be rewritten safely: any such change is
+    detected in a preflight pass and refused with `INVALID_OPERATION` naming the table/row/property
+    before any mutation. Blueprint CDO/reflected properties are remapped by the engine's
+    `BroadcastChanges`; warnings report any value that could not be written. Every changed
+    DataTable cell is recorded in a custom `FChange` snapshot (before/after) so one undo restores
+    both the enum and the row values; append also moves old `_MAX` row values to the new `_MAX`.
+    The removal operation carries the usage `referencers` and `renumbered` list.
     Datatable/DataAsset/Blueprint/UDS referencers are scanned via reflected properties as described
     below; `affected_assets` lists the hard referencers (direct plus one level through referencing
     user structs), including DataAsset instances of a Blueprint `UDataAsset` subclass that uses the
-    type. Removing every value in one call refuses with `INVALID_OPERATION`.
+    type. The scan seeds from the Asset Registry plus in-memory/loaded user structs and dirty
+    Blueprints that reference the target, so unsaved struct edits (for example `save=false`) are
+    not missed. Removing every value in one call refuses with `INVALID_OPERATION`.
 - `affected_assets` starts from `FCortexDataTypeReplacementOps::FindAffectedAssets` and follows
   hard referencers through assets whose kind is `struct` or `enum` (deduplicated by `asset_path`,
   sorted, visited set). Value usage (`referencers[]`) scans:
-  - Blueprint variables whose `FBPVariableDescription::VarType` references the enum (direct or as
-    container/map element/key/value): compiled Blueprints expose defaults on
-    `GeneratedClass->GetDefaultObject()` (variables' `DefaultValue` string is cleared after full
-    compile); the property value is read recursively (direct enum byte, array/set elements, map
-    keys/values, nested struct members) and compared by integer value. Uncompiled Blueprints use
-    non-empty `DefaultValue` strings resolved with `UEnum::GetIndexByNameString` (tokens/full
-    names only) and compared by `GetValueByIndex`.
+  - Compiled Blueprint defaults: every reflected property of the GeneratedClass/Skeleton CDO
+    (including inherited properties and nested struct members) is walked recursively (direct enum
+    byte, array/set elements, map keys/values) and compared by integer value, so an enum default
+    hidden inside a struct variable is still found. Uncompiled Blueprints use non-empty
+    `FBPVariableDescription::DefaultValue` token strings resolved with
+    `UEnum::GetIndexByNameString` (tokens/full names only) and compared by `GetValueByIndex`.
   - Blueprint graph pins whose pin type references the enum and whose `DefaultValue` token resolves
     (via `GetIndexByNameString`) to a matching value, plus `UK2Node_SwitchEnum` nodes for the enum
     whose output pin name matches a value token.
@@ -274,15 +283,27 @@ structs living in the transient package; mounted paths are resolved through
   `create_datatable` now accepts a UDS row struct (which the engine's table editor allows).
 - Nested `FScopedTransaction` calls from `FStructureEditorUtils`/`FEnumEditorUtils` merge into the
   outer operation transaction (`UTransBuffer` active-count nesting), giving one undo step per
-  update call; asset creation on disk is not undoable as deletion.
+  update call; asset creation on disk is not undoable as deletion. Because `UEnum::Serialize`
+  asserts (`check(NumValues == 0)`) when a standard transaction record reloads a non-empty enum,
+  enum updates clear `RF_Transactional` and store a custom `FChange` state snapshot (full names,
+  values, display-name map) so undo/redo works; DataTable remaps use a custom per-table cell
+  snapshot for the same single-step undo.
+- Probe structs/enums used by `dry_run` and default validation suppress editor transaction
+  recording while they are mutated and clear transactional flags, so a preview or rejected request
+  never clears the redo stack or adds undo entries.
 - Engine `CompileStruct`/`BroadcastChanges` mutate global state (reinstancing, Blueprint dirty
   flags). Tests follow the issue-122 fixture pattern (reset undo history before GC, unload/reload
   saved assets, delete files, `ScanFilesSynchronous`) and clean `/Game/Temp/Issue444_*` packages.
 - Enum removal renumbers following values because UDE persistence forces sequential values from
   zero; `renumbered` reports old/new values, dry_run previews them, in-use values of both the
   removed entry and renumbered survivors refuse unless forced, and forced removal remaps reflected
-  DataTable row values (removed/out-of-range -> new `_MAX`, renumbered -> shifted value) and
-  reports write failures in `warnings`.
+  DataTable row values (removed/out-of-range -> new `_MAX`, renumbered -> shifted value; set
+  elements/map keys that would change are refused before mutation) and reports write failures in
+  `warnings`. Appending maps existing `_MAX` values (rows and reflected CDOs) to the new `_MAX`.
+- Declared string/boolean parameters and nested descriptors require exact JSON types (`EJson::String`
+  / `EJson::Boolean`; numbers are not coerced). Case-only struct renames are refused in preflight
+  because the engine's uniqueness check would abort after partial operations; failed update
+  transactions are canceled.
 - Rename changes display names only; callers wanting token changes must create a new value and
   migrate.
 - Dependent Blueprint compile failures are reported in `dependents`/`stale_dependents` and do not

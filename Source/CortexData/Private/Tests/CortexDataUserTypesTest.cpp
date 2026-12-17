@@ -21,6 +21,7 @@
 #include "HAL/FileManager.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Kismet2/StructureEditorUtils.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -28,6 +29,8 @@
 #include "StructUtils/UserDefinedStruct.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#include "UObject/UnrealType.h"
+#include "UserDefinedStructure/UserDefinedStructEditorData.h"
 
 namespace CortexIssue444DataTest
 {
@@ -243,6 +246,28 @@ namespace CortexIssue444DataTest
 			return Blueprint;
 		}
 
+		UBlueprint* MakeBlueprintWithStructVariable(const FString& Name, UScriptStruct* Struct, FName VariableName)
+		{
+			UPackage* Package = CreatePackage(*PackagePath(Name));
+			UBlueprint* Blueprint = FKismetEditorUtilities::CreateBlueprint(
+				AActor::StaticClass(),
+				Package,
+				FName(*Name),
+				BPTYPE_Normal,
+				UBlueprint::StaticClass(),
+				UBlueprintGeneratedClass::StaticClass(),
+				NAME_None);
+			if (Blueprint != nullptr)
+			{
+				FEdGraphPinType Type;
+				Type.PinCategory = UEdGraphSchema_K2::PC_Struct;
+				Type.PinSubCategoryObject = Struct;
+				FBlueprintEditorUtils::AddMemberVariable(Blueprint, VariableName, Type, FString());
+				FKismetEditorUtilities::CompileBlueprint(Blueprint);
+			}
+			return Blueprint;
+		}
+
 		UBlueprint* MakeDataAssetBlueprintClass(const FString& Name, UScriptStruct* PayloadStruct)
 		{
 			UPackage* Package = CreatePackage(*PackagePath(Name));
@@ -396,6 +421,88 @@ namespace CortexIssue444DataTest
 			return OutGuid.IsEmpty() ? 0 : 1;
 		}
 		return 0;
+	}
+
+	inline UObject* LoadAsset444(const FString& ObjectPath)
+	{
+		const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
+		if (FindPackage(nullptr, *PackageName) == nullptr && !FPackageName::DoesPackageExist(PackageName))
+		{
+			return nullptr;
+		}
+		return LoadObject<UObject>(nullptr, *ObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+
+	inline bool ReadEnumRaw444(const FProperty* Property, const void* ValuePtr, int64& OutValue)
+	{
+		if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Property))
+		{
+			const FNumericProperty* Underlying = EnumProp->GetUnderlyingProperty();
+			if (Underlying != nullptr)
+			{
+				OutValue = Underlying->GetSignedIntPropertyValue(ValuePtr);
+				return true;
+			}
+		}
+		if (const FByteProperty* ByteProp = CastField<FByteProperty>(Property))
+		{
+			OutValue = static_cast<int64>(ByteProp->GetUnsignedIntPropertyValue(ValuePtr));
+			return true;
+		}
+		return false;
+	}
+
+	inline bool SetEnumRaw444(FProperty* Property, void* ValuePtr, int64 Value)
+	{
+		if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Property))
+		{
+			if (const FNumericProperty* Underlying = EnumProp->GetUnderlyingProperty())
+			{
+				Underlying->SetIntPropertyValue(ValuePtr, Value);
+				return true;
+			}
+		}
+		if (const FByteProperty* ByteProp = CastField<FByteProperty>(Property))
+		{
+			ByteProp->SetIntPropertyValue(ValuePtr, Value);
+			return true;
+		}
+		return false;
+	}
+
+	inline bool ReadTableRowEnum444(UDataTable* Table, const FName RowName, const FString& PropertyName, int64& OutValue)
+	{
+		if (Table == nullptr || Table->GetRowStruct() == nullptr)
+		{
+			return false;
+		}
+		uint8* Row = Table->GetRowMap().FindRef(RowName);
+		if (Row == nullptr)
+		{
+			return false;
+		}
+		const FProperty* Property = FindFProperty<FProperty>(Table->GetRowStruct(), FName(*PropertyName));
+		if (Property == nullptr)
+		{
+			return false;
+		}
+		return ReadEnumRaw444(Property, Property->ContainerPtrToValuePtr<void>(Row), OutValue);
+	}
+
+	inline int64 ReadBlueprintByteCdo444(UBlueprint* Blueprint, FName VariableName)
+	{
+		if (Blueprint == nullptr || Blueprint->GeneratedClass == nullptr)
+		{
+			return -1;
+		}
+		const FProperty* Property = FindFProperty<FProperty>(Blueprint->GeneratedClass, VariableName);
+		FByteProperty* ByteProp = const_cast<FByteProperty*>(CastField<FByteProperty>(Property));
+		if (ByteProp == nullptr)
+		{
+			return -1;
+		}
+		UObject* CDO = Blueprint->GeneratedClass->GetDefaultObject();
+		return static_cast<int64>(ByteProp->GetUnsignedIntPropertyValue(ByteProp->ContainerPtrToValuePtr<void>(CDO)));
 	}
 }
 
@@ -1441,5 +1548,694 @@ bool FCortexDataUserTypesUndoAndSaveTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Regression coverage for independent review findings: nested Blueprint CDO
+// defaults, unsaved struct references, enum forced-removal undo/redo + append,
+// probe transaction isolation, display-name ordering, enum limits, strict JSON
+// types, case-only rename atomicity, and unloaded row structs.
+// ---------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataUserTypesEnumNestedBlueprintDefaultInUseTest,
+	"Cortex.Data.UserTypes.EnumNestedBlueprintDefaultInUse",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataUserTypesEnumNestedBlueprintDefaultInUseTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexIssue444DataTest;
+
+	FFixture444 Fixture;
+	FCortexCommandRouter Router = FFixture444::MakeRouter();
+
+	const FString EnumPath = Fixture.ObjectPath(TEXT("UDE_Nested"));
+	TSharedPtr<FJsonObject> EnumParams = MakeShared<FJsonObject>();
+	EnumParams->SetStringField(TEXT("asset_path"), EnumPath);
+	EnumParams->SetArrayField(TEXT("values"), {
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Idle"))),
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Active"))),
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Done"))),
+	});
+	TestTrue(TEXT("enum created"), Router.Execute(TEXT("data.create_user_enum"), EnumParams).bSuccess);
+
+	const FString StructPath = Fixture.ObjectPath(TEXT("UDS_NestedRow"));
+	TestTrue(TEXT("struct created"), Router.Execute(
+		TEXT("data.create_user_struct"),
+		CreateStructParams444(StructPath, { MakeField444(TEXT("State"), EnumPath) })).bSuccess);
+	const FString StateProp = FieldPropertyName444(GetStructFields444(Router, StructPath), TEXT("State"));
+	UScriptStruct* RowStruct = Cast<UScriptStruct>(LoadAsset444(StructPath));
+	if (!TestNotNull(TEXT("row struct loads"), RowStruct))
+	{
+		return false;
+	}
+
+	UBlueprint* Blueprint = Fixture.MakeBlueprintWithStructVariable(TEXT("BP_NestedHolder"), RowStruct, TEXT("Payload"));
+	if (!TestNotNull(TEXT("Blueprint with struct variable"), Blueprint)
+		|| !TestNotNull(TEXT("Blueprint generated class"), Blueprint->GeneratedClass.Get()))
+	{
+		return false;
+	}
+	FStructProperty* PayloadProp = FindFProperty<FStructProperty>(Blueprint->GeneratedClass, FName(TEXT("Payload")));
+	if (!TestNotNull(TEXT("Payload struct property"), PayloadProp))
+	{
+		return false;
+	}
+	FProperty* StateChild = FindFProperty<FProperty>(PayloadProp->Struct, FName(*StateProp));
+	if (!TestNotNull(TEXT("nested State property"), StateChild))
+	{
+		return false;
+	}
+	UObject* CDO = Blueprint->GeneratedClass->GetDefaultObject();
+	void* PayloadPtr = PayloadProp->ContainerPtrToValuePtr<void>(CDO);
+	void* StatePtr = StateChild->ContainerPtrToValuePtr<void>(PayloadPtr);
+	TestTrue(TEXT("nested enum default set"), SetEnumRaw444(StateChild, StatePtr, 1));
+	Blueprint->MarkPackageDirty();
+	Fixture.SaveBlueprint444(Blueprint);
+	const FString BlueprintPath = Blueprint->GetPathName();
+
+	TSharedPtr<FJsonObject> RemoveParams = MakeShared<FJsonObject>();
+	RemoveParams->SetStringField(TEXT("asset_path"), EnumPath);
+	RemoveParams->SetArrayField(TEXT("remove"), StringArray444({ TEXT("Active") }));
+	const FCortexCommandResult Refused = Router.Execute(TEXT("data.update_user_enum"), RemoveParams);
+	TestFalse(TEXT("nested Blueprint CDO default blocks removal"), Refused.bSuccess);
+	TestEqual(TEXT("nested Blueprint refusal code"), Refused.ErrorCode, CortexErrorCodes::HasReferences);
+	if (Refused.ErrorDetails.IsValid())
+	{
+		TestTrue(TEXT("nested Blueprint listed as referencer"),
+			ContainsPath444(Objects444(Refused.ErrorDetails, TEXT("referencers")), BlueprintPath));
+	}
+	TestEqual(TEXT("enum unchanged after nested refusal"), GetEnumValues444(Router, EnumPath).Num(), 3);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataUserTypesEnumUnsavedStructReferenceInUseTest,
+	"Cortex.Data.UserTypes.EnumUnsavedStructReferenceInUse",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataUserTypesEnumUnsavedStructReferenceInUseTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexIssue444DataTest;
+
+	FFixture444 Fixture;
+	FCortexCommandRouter Router = FFixture444::MakeRouter();
+
+	const FString EnumPath = Fixture.ObjectPath(TEXT("UDE_Unsaved"));
+	TSharedPtr<FJsonObject> EnumParams = MakeShared<FJsonObject>();
+	EnumParams->SetStringField(TEXT("asset_path"), EnumPath);
+	EnumParams->SetArrayField(TEXT("values"), {
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("One"))),
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Two"))),
+	});
+	TestTrue(TEXT("enum created"), Router.Execute(TEXT("data.create_user_enum"), EnumParams).bSuccess);
+
+	const FString StructPath = Fixture.ObjectPath(TEXT("UDS_UnsavedRow"));
+	TestTrue(TEXT("struct created"), Router.Execute(
+		TEXT("data.create_user_struct"),
+		CreateStructParams444(StructPath, { MakeField444(TEXT("Flag"), TEXT("bool")) })).bSuccess);
+	const FString TablePath = Fixture.ObjectPath(TEXT("DT_UnsavedRows"));
+	TSharedPtr<FJsonObject> TableParams = MakeShared<FJsonObject>();
+	TableParams->SetStringField(TEXT("table_path"), TablePath);
+	TableParams->SetStringField(TEXT("row_struct"), StructPath);
+	TestTrue(TEXT("table created"), Router.Execute(TEXT("data.create_datatable"), TableParams).bSuccess);
+
+	TSharedPtr<FJsonObject> UpdateParams = MakeShared<FJsonObject>();
+	UpdateParams->SetStringField(TEXT("asset_path"), StructPath);
+	UpdateParams->SetBoolField(TEXT("save"), false);
+	UpdateParams->SetArrayField(TEXT("add"), FieldArray444({ MakeField444(TEXT("State"), EnumPath) }));
+	TestTrue(TEXT("struct updated without saving"), Router.Execute(TEXT("data.update_user_struct"), UpdateParams).bSuccess);
+
+	const TArray<TSharedPtr<FJsonObject>> Fields = GetStructFields444(Router, StructPath);
+	const FString FlagProp = FieldPropertyName444(Fields, TEXT("Flag"));
+	const FString StateProp = FieldPropertyName444(Fields, TEXT("State"));
+	if (FlagProp.IsEmpty() || StateProp.IsEmpty())
+	{
+		AddError(TEXT("new in-memory struct fields are missing"));
+		return false;
+	}
+
+	TSharedPtr<FJsonObject> RowData = MakeShared<FJsonObject>();
+	RowData->SetBoolField(FlagProp, true);
+	RowData->SetStringField(StateProp, TEXT("One"));
+	TSharedPtr<FJsonObject> AddRowParams = MakeShared<FJsonObject>();
+	AddRowParams->SetStringField(TEXT("table_path"), TablePath);
+	AddRowParams->SetStringField(TEXT("row_name"), TEXT("R1"));
+	AddRowParams->SetObjectField(TEXT("row_data"), RowData);
+	TestTrue(TEXT("row uses the unsaved enum field"), Router.Execute(TEXT("data.add_datatable_row"), AddRowParams).bSuccess);
+
+	TSharedPtr<FJsonObject> RemoveParams = MakeShared<FJsonObject>();
+	RemoveParams->SetStringField(TEXT("asset_path"), EnumPath);
+	RemoveParams->SetArrayField(TEXT("remove"), StringArray444({ TEXT("One") }));
+	const FCortexCommandResult Refused = Router.Execute(TEXT("data.update_user_enum"), RemoveParams);
+	TestFalse(TEXT("unsaved struct table usage blocks removal"), Refused.bSuccess);
+	TestEqual(TEXT("unsaved usage refusal code"), Refused.ErrorCode, CortexErrorCodes::HasReferences);
+	if (Refused.ErrorDetails.IsValid())
+	{
+		TestTrue(TEXT("unsaved table listed as referencer"),
+			ContainsPath444(Objects444(Refused.ErrorDetails, TEXT("referencers")), TablePath));
+	}
+	TestEqual(TEXT("enum unchanged after unsaved refusal"), GetEnumValues444(Router, EnumPath).Num(), 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataUserTypesEnumForcedRemovalUndoAndAppendTest,
+	"Cortex.Data.UserTypes.EnumForcedRemovalUndoAndAppend",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataUserTypesEnumForcedRemovalUndoAndAppendTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexIssue444DataTest;
+
+	if (GEditor == nullptr || !GEditor->CanTransact())
+	{
+		AddInfo(TEXT("Editor undo system not available - skipping"));
+		return true;
+	}
+
+	FFixture444 Fixture;
+	FCortexCommandRouter Router = FFixture444::MakeRouter();
+
+	const FString EnumPath = Fixture.ObjectPath(TEXT("UDE_UndoEnum"));
+	TSharedPtr<FJsonObject> EnumParams = MakeShared<FJsonObject>();
+	EnumParams->SetStringField(TEXT("asset_path"), EnumPath);
+	EnumParams->SetArrayField(TEXT("values"), {
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Idle"))),
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Active"))),
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Done"))),
+	});
+	TestTrue(TEXT("enum created"), Router.Execute(TEXT("data.create_user_enum"), EnumParams).bSuccess);
+	UUserDefinedEnum* EnumAsset = Cast<UUserDefinedEnum>(LoadAsset444(EnumPath));
+
+	const FString StructPath = Fixture.ObjectPath(TEXT("UDS_UndoRow"));
+	TestTrue(TEXT("struct created"), Router.Execute(
+		TEXT("data.create_user_struct"),
+		CreateStructParams444(StructPath, { MakeField444(TEXT("State"), EnumPath) })).bSuccess);
+	const FString StateProp = FieldPropertyName444(GetStructFields444(Router, StructPath), TEXT("State"));
+	const FString TablePath = Fixture.ObjectPath(TEXT("DT_UndoRows"));
+	TSharedPtr<FJsonObject> TableParams = MakeShared<FJsonObject>();
+	TableParams->SetStringField(TEXT("table_path"), TablePath);
+	TableParams->SetStringField(TEXT("row_struct"), StructPath);
+	TestTrue(TEXT("table created"), Router.Execute(TEXT("data.create_datatable"), TableParams).bSuccess);
+
+	auto AddRow = [&](const FString& RowName, const FString& State) -> bool
+	{
+		TSharedPtr<FJsonObject> RowData = MakeShared<FJsonObject>();
+		RowData->SetStringField(StateProp, State);
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("table_path"), TablePath);
+		Params->SetStringField(TEXT("row_name"), RowName);
+		Params->SetObjectField(TEXT("row_data"), RowData);
+		return Router.Execute(TEXT("data.add_datatable_row"), Params).bSuccess;
+	};
+	TestTrue(TEXT("row R1 added"), AddRow(TEXT("R1"), TEXT("Active")));
+	TestTrue(TEXT("row R2 added"), AddRow(TEXT("R2"), TEXT("Done")));
+
+	UBlueprint* Blueprint = EnumAsset != nullptr
+		? Fixture.MakeBlueprintWithEnumVariable(TEXT("BP_UndoEnumHolder"), EnumAsset, TEXT("Mode"), TEXT("Active"))
+		: nullptr;
+	if (!TestNotNull(TEXT("Blueprint with enum default"), Blueprint))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Blueprint default starts Active"), ReadBlueprintByteCdo444(Blueprint, FName(TEXT("Mode"))), static_cast<int64>(1));
+
+	auto AssertEnumValues = [&](const int32 ExpectedCount, const bool bExpectActive, const int64 ActiveValue) -> void
+	{
+		const TArray<TSharedPtr<FJsonObject>> Values = GetEnumValues444(Router, EnumPath);
+		TestEqual(TEXT("enum value count"), Values.Num(), ExpectedCount);
+		const TSharedPtr<FJsonObject> Active = FindNamed444(Values, TEXT("name"), TEXT("Active"));
+		if (bExpectActive)
+		{
+			if (TestNotNull(TEXT("Active value present"), Active.Get()))
+			{
+				double Value = -1.0;
+				TestTrue(TEXT("Active value number"), Active->TryGetNumberField(TEXT("value"), Value) && Value == static_cast<double>(ActiveValue));
+			}
+		}
+		else
+		{
+			TestNull(TEXT("Active value removed"), Active.Get());
+		}
+	};
+
+	GEditor->ResetTransaction(FText::FromString(TEXT("Cortex issue 444 enum undo baseline")));
+
+	TSharedPtr<FJsonObject> ForceParams = MakeShared<FJsonObject>();
+	ForceParams->SetStringField(TEXT("asset_path"), EnumPath);
+	ForceParams->SetArrayField(TEXT("remove"), StringArray444({ TEXT("Active") }));
+	ForceParams->SetBoolField(TEXT("force"), true);
+	const FCortexCommandResult Removed = Router.Execute(TEXT("data.update_user_enum"), ForceParams);
+	TestTrue(TEXT("forced removal succeeds"), Removed.bSuccess);
+	AssertEnumValues(2, false, -1);
+	UDataTable* Table = Cast<UDataTable>(LoadAsset444(TablePath));
+	int64 RawValue = -1;
+	TestTrue(TEXT("R1 raw value readable"), ReadTableRowEnum444(Table, FName(TEXT("R1")), StateProp, RawValue));
+	TestEqual(TEXT("R1 active remapped to _MAX (2)"), RawValue, static_cast<int64>(2));
+	TestTrue(TEXT("R2 raw value readable"), ReadTableRowEnum444(Table, FName(TEXT("R2")), StateProp, RawValue));
+	TestEqual(TEXT("R2 Done renumbered to 1"), RawValue, static_cast<int64>(1));
+	TestEqual(TEXT("Blueprint CDO remapped to _MAX (2)"), ReadBlueprintByteCdo444(Blueprint, FName(TEXT("Mode"))), static_cast<int64>(2));
+
+	TestTrue(TEXT("undo returns true"), GEditor->UndoTransaction());
+	AssertEnumValues(3, true, 1);
+	Table = Cast<UDataTable>(LoadAsset444(TablePath));
+	TestTrue(TEXT("R1 raw value readable after undo"), ReadTableRowEnum444(Table, FName(TEXT("R1")), StateProp, RawValue));
+	TestEqual(TEXT("undo restores R1 Active (1)"), RawValue, static_cast<int64>(1));
+	TestTrue(TEXT("R2 raw value readable after undo"), ReadTableRowEnum444(Table, FName(TEXT("R2")), StateProp, RawValue));
+	TestEqual(TEXT("undo restores R2 Done (2)"), RawValue, static_cast<int64>(2));
+
+	TestTrue(TEXT("redo returns true"), GEditor->RedoTransaction());
+	AssertEnumValues(2, false, -1);
+	Table = Cast<UDataTable>(LoadAsset444(TablePath));
+	TestTrue(TEXT("R1 raw value readable after redo"), ReadTableRowEnum444(Table, FName(TEXT("R1")), StateProp, RawValue));
+	TestEqual(TEXT("redo remaps R1 to _MAX (2)"), RawValue, static_cast<int64>(2));
+	TestTrue(TEXT("R2 raw value readable after redo"), ReadTableRowEnum444(Table, FName(TEXT("R2")), StateProp, RawValue));
+	TestEqual(TEXT("redo keeps R2 Done (1)"), RawValue, static_cast<int64>(1));
+
+	// Appending a new enumerator must move old _MAX sentinels in rows and reflected CDOs to the new
+	// _MAX (3), never silently turning them into the new token (value 2).
+	TSharedPtr<FJsonObject> AppendParams = MakeShared<FJsonObject>();
+	AppendParams->SetStringField(TEXT("asset_path"), EnumPath);
+	AppendParams->SetArrayField(TEXT("add"), { MakeShared<FJsonValueObject>(MakeValue444(TEXT("NewValue"))) });
+	const FCortexCommandResult Appended = Router.Execute(TEXT("data.update_user_enum"), AppendParams);
+	TestTrue(TEXT("append succeeds"), Appended.bSuccess);
+	const TArray<TSharedPtr<FJsonObject>> Values = GetEnumValues444(Router, EnumPath);
+	TestEqual(TEXT("enum has three values after append"), Values.Num(), 3);
+	if (const TSharedPtr<FJsonObject> NewValue = FindNamed444(Values, TEXT("name"), TEXT("NewValue")))
+	{
+		double Value = -1.0;
+		TestTrue(TEXT("NewValue has value 2"), NewValue->TryGetNumberField(TEXT("value"), Value) && Value == 2.0);
+	}
+	else
+	{
+		AddError(TEXT("NewValue missing after append"));
+	}
+	Table = Cast<UDataTable>(LoadAsset444(TablePath));
+	TestTrue(TEXT("R1 raw value readable after append"), ReadTableRowEnum444(Table, FName(TEXT("R1")), StateProp, RawValue));
+	TestEqual(TEXT("old _MAX row remapped to new _MAX (3)"), RawValue, static_cast<int64>(3));
+	TestTrue(TEXT("R2 raw value readable after append"), ReadTableRowEnum444(Table, FName(TEXT("R2")), StateProp, RawValue));
+	TestEqual(TEXT("Done stays value 1 after append"), RawValue, static_cast<int64>(1));
+	TestEqual(TEXT("old _MAX Blueprint CDO remapped to new _MAX (3)"),
+		ReadBlueprintByteCdo444(Blueprint, FName(TEXT("Mode"))), static_cast<int64>(3));
+
+	GEditor->ResetTransaction(FText::FromString(TEXT("Cortex issue 444 enum undo cleanup")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataUserTypesProbePreservesRedoTest,
+	"Cortex.Data.UserTypes.ProbePreservesRedo",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataUserTypesProbePreservesRedoTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexIssue444DataTest;
+
+	if (GEditor == nullptr || !GEditor->CanTransact() || GEditor->Trans == nullptr)
+	{
+		AddInfo(TEXT("Editor undo system not available - skipping"));
+		return true;
+	}
+
+	FFixture444 Fixture;
+	FCortexCommandRouter Router = FFixture444::MakeRouter();
+	const FString StructPath = Fixture.ObjectPath(TEXT("UDS_Redo"));
+	TestTrue(TEXT("struct created"), Router.Execute(
+		TEXT("data.create_user_struct"),
+		CreateStructParams444(StructPath, { MakeField444(TEXT("Alpha"), TEXT("int")) })).bSuccess);
+
+	GEditor->ResetTransaction(FText::FromString(TEXT("Cortex issue 444 redo baseline")));
+	TSharedPtr<FJsonObject> UpdateParams = MakeShared<FJsonObject>();
+	UpdateParams->SetStringField(TEXT("asset_path"), StructPath);
+	UpdateParams->SetArrayField(TEXT("add"), FieldArray444({ MakeField444(TEXT("Beta"), TEXT("int")) }));
+	TestTrue(TEXT("baseline update succeeds"), Router.Execute(TEXT("data.update_user_struct"), UpdateParams).bSuccess);
+	TestTrue(TEXT("baseline undo succeeds"), GEditor->UndoTransaction());
+	TestTrue(TEXT("redo available after undo"), GEditor->Trans->CanRedo());
+	const FString RedoTitle = GEditor->Trans->GetRedoContext().Title.ToString();
+	const int32 QueueLength = GEditor->Trans->GetQueueLength();
+	auto AssertRedoIntact = [&](const TCHAR* Context)
+	{
+		TestTrue(*FString::Printf(TEXT("%s: redo still available"), Context), GEditor->Trans->CanRedo());
+		TestEqual(*FString::Printf(TEXT("%s: redo title unchanged"), Context), GEditor->Trans->GetRedoContext().Title.ToString(), RedoTitle);
+		TestEqual(*FString::Printf(TEXT("%s: undo queue unchanged"), Context), GEditor->Trans->GetQueueLength(), QueueLength);
+	};
+
+	{
+		const FCortexCommandResult Preview = Router.Execute(
+			TEXT("data.create_user_struct"),
+			CreateStructParams444(Fixture.ObjectPath(TEXT("UDS_Preview")), { MakeField444(TEXT("Gamma"), TEXT("float")) }, true));
+		TestTrue(TEXT("struct dry-run preview succeeds"), Preview.bSuccess);
+		AssertRedoIntact(TEXT("successful struct dry-run"));
+	}
+	{
+		TSharedPtr<FJsonObject> BadParams = MakeShared<FJsonObject>();
+		BadParams->SetStringField(TEXT("asset_path"), StructPath);
+		BadParams->SetBoolField(TEXT("dry_run"), true);
+		BadParams->SetArrayField(TEXT("add"), FieldArray444({ MakeField444(TEXT("Broken"), TEXT("int"), TEXT("not_an_int")) }));
+		const FCortexCommandResult Rejected = Router.Execute(TEXT("data.update_user_struct"), BadParams);
+		TestFalse(TEXT("invalid default refused"), Rejected.bSuccess);
+		TestEqual(TEXT("invalid default code"), Rejected.ErrorCode, CortexErrorCodes::InvalidField);
+		AssertRedoIntact(TEXT("rejected struct dry-run"));
+	}
+	{
+		TSharedPtr<FJsonObject> EnumParams = MakeShared<FJsonObject>();
+		EnumParams->SetStringField(TEXT("asset_path"), Fixture.ObjectPath(TEXT("UDE_Preview")));
+		EnumParams->SetArrayField(TEXT("values"), { MakeShared<FJsonValueObject>(MakeValue444(TEXT("One"), TEXT("First"))) });
+		EnumParams->SetBoolField(TEXT("dry_run"), true);
+		const FCortexCommandResult Preview = Router.Execute(TEXT("data.create_user_enum"), EnumParams);
+		TestTrue(TEXT("enum dry-run preview succeeds"), Preview.bSuccess);
+		AssertRedoIntact(TEXT("successful enum dry-run"));
+	}
+
+	TestTrue(TEXT("redo succeeds after previews"), GEditor->RedoTransaction());
+	const TArray<TSharedPtr<FJsonObject>> Fields = GetStructFields444(Router, StructPath);
+	TestTrue(TEXT("redo restores Beta"), FindNamed444(Fields, TEXT("name"), TEXT("Beta")).IsValid());
+	GEditor->ResetTransaction(FText::FromString(TEXT("Cortex issue 444 redo cleanup")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataUserTypesEnumDisplayLimitsAndStrictParamsTest,
+	"Cortex.Data.UserTypes.EnumDisplayLimitsAndStrictParams",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataUserTypesEnumDisplayLimitsAndStrictParamsTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexIssue444DataTest;
+
+	FFixture444 Fixture;
+	FCortexCommandRouter Router = FFixture444::MakeRouter();
+
+	// Create with display names that collide with appended tokens' default displays.
+	{
+		const FString EnumPath = Fixture.ObjectPath(TEXT("UDE_Displays"));
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), EnumPath);
+		Params->SetArrayField(TEXT("values"), {
+			MakeShared<FJsonValueObject>(MakeValue444(TEXT("Active"), TEXT("Done"))),
+			MakeShared<FJsonValueObject>(MakeValue444(TEXT("Done"), TEXT("Finished"))),
+		});
+		const FCortexCommandResult Created = Router.Execute(TEXT("data.create_user_enum"), Params);
+		TestTrue(TEXT("create with swapped default display names succeeds"), Created.bSuccess);
+		if (!Created.bSuccess)
+		{
+			AddError(Created.ErrorMessage);
+		}
+		const TArray<TSharedPtr<FJsonObject>> Values = GetEnumValues444(Router, EnumPath);
+		const TSharedPtr<FJsonObject> Active = FindNamed444(Values, TEXT("name"), TEXT("Active"));
+		const TSharedPtr<FJsonObject> Done = FindNamed444(Values, TEXT("name"), TEXT("Done"));
+		if (TestNotNull(TEXT("Active present"), Active.Get()) && TestNotNull(TEXT("Done present"), Done.Get()))
+		{
+			TestEqual(TEXT("Active display Done"), Active->GetStringField(TEXT("display_name")), TEXT("Done"));
+			TestEqual(TEXT("Done display Finished"), Done->GetStringField(TEXT("display_name")), TEXT("Finished"));
+		}
+	}
+
+	// Update add with display names colliding with another appended token's default display.
+	{
+		const FString EnumPath = Fixture.ObjectPath(TEXT("UDE_DisplayUpdate"));
+		TSharedPtr<FJsonObject> CreateParams = MakeShared<FJsonObject>();
+		CreateParams->SetStringField(TEXT("asset_path"), EnumPath);
+		CreateParams->SetArrayField(TEXT("values"), { MakeShared<FJsonValueObject>(MakeValue444(TEXT("Idle"))) });
+		TestTrue(TEXT("update-test enum created"), Router.Execute(TEXT("data.create_user_enum"), CreateParams).bSuccess);
+		TSharedPtr<FJsonObject> UpdateParams = MakeShared<FJsonObject>();
+		UpdateParams->SetStringField(TEXT("asset_path"), EnumPath);
+		UpdateParams->SetArrayField(TEXT("add"), {
+			MakeShared<FJsonValueObject>(MakeValue444(TEXT("Active"), TEXT("Done"))),
+			MakeShared<FJsonValueObject>(MakeValue444(TEXT("Done"), TEXT("Finished"))),
+		});
+		const FCortexCommandResult Updated = Router.Execute(TEXT("data.update_user_enum"), UpdateParams);
+		TestTrue(TEXT("update with swapped default display names succeeds"), Updated.bSuccess);
+		if (!Updated.bSuccess)
+		{
+			AddError(Updated.ErrorMessage);
+		}
+		const TArray<TSharedPtr<FJsonObject>> Values = GetEnumValues444(Router, EnumPath);
+		TestEqual(TEXT("enum values after display update"), Values.Num(), 3);
+		if (const TSharedPtr<FJsonObject> Active = FindNamed444(Values, TEXT("name"), TEXT("Active")))
+		{
+			TestEqual(TEXT("updated Active display Done"), Active->GetStringField(TEXT("display_name")), TEXT("Done"));
+		}
+		if (const TSharedPtr<FJsonObject> Done = FindNamed444(Values, TEXT("name"), TEXT("Done")))
+		{
+			TestEqual(TEXT("updated Done display Finished"), Done->GetStringField(TEXT("display_name")), TEXT("Finished"));
+		}
+	}
+
+	// Enum capacity: adding before removals would momentarily exceed the 254-value limit.
+	{
+		const FString EnumPath = Fixture.ObjectPath(TEXT("UDE_Max254"));
+		TArray<TSharedPtr<FJsonValue>> Values;
+		for (int32 Index = 0; Index < 254; ++Index)
+		{
+			Values.Add(MakeShared<FJsonValueObject>(MakeValue444(FString::Printf(TEXT("V%d"), Index))));
+		}
+		TSharedPtr<FJsonObject> CreateParams = MakeShared<FJsonObject>();
+		CreateParams->SetStringField(TEXT("asset_path"), EnumPath);
+		CreateParams->SetArrayField(TEXT("values"), Values);
+		const FCortexCommandResult Created = Router.Execute(TEXT("data.create_user_enum"), CreateParams);
+		TestTrue(TEXT("254-value enum created"), Created.bSuccess);
+		if (Created.bSuccess)
+		{
+			TSharedPtr<FJsonObject> UpdateParams = MakeShared<FJsonObject>();
+			UpdateParams->SetStringField(TEXT("asset_path"), EnumPath);
+			UpdateParams->SetArrayField(TEXT("add"), { MakeShared<FJsonValueObject>(MakeValue444(TEXT("Extra"))) });
+			UpdateParams->SetArrayField(TEXT("remove"), StringArray444({ TEXT("V0") }));
+			const FCortexCommandResult Rejected = Router.Execute(TEXT("data.update_user_enum"), UpdateParams);
+			TestFalse(TEXT("intermediate 255-value update refused"), Rejected.bSuccess);
+			TestEqual(TEXT("intermediate limit error code"), Rejected.ErrorCode, CortexErrorCodes::InvalidField);
+			TestEqual(TEXT("254 values remain after refusal"), GetEnumValues444(Router, EnumPath).Num(), 254);
+		}
+	}
+
+	// Strict JSON types for declared booleans/strings and nested descriptors.
+	{
+		const FString StructPath = Fixture.ObjectPath(TEXT("UDS_Strict"));
+		TestTrue(TEXT("strict struct created"), Router.Execute(
+			TEXT("data.create_user_struct"),
+			CreateStructParams444(StructPath, { MakeField444(TEXT("Alpha"), TEXT("int")) })).bSuccess);
+
+		TSharedPtr<FJsonObject> NumericDryRun = MakeShared<FJsonObject>();
+		NumericDryRun->SetStringField(TEXT("asset_path"), StructPath);
+		NumericDryRun->SetNumberField(TEXT("dry_run"), 1);
+		NumericDryRun->SetArrayField(TEXT("add"), FieldArray444({ MakeField444(TEXT("Beta"), TEXT("int")) }));
+		const FCortexCommandResult RejectedBool = Router.Execute(TEXT("data.update_user_struct"), NumericDryRun);
+		TestFalse(TEXT("numeric dry_run refused"), RejectedBool.bSuccess);
+		TestEqual(TEXT("numeric dry_run error code"), RejectedBool.ErrorCode, CortexErrorCodes::InvalidField);
+		TestEqual(TEXT("struct unchanged after numeric dry_run"), GetStructFields444(Router, StructPath).Num(), 1);
+
+		TSharedPtr<FJsonObject> NumericPath = CreateStructParams444(Fixture.ObjectPath(TEXT("UDS_BadPath")), {});
+		NumericPath->SetNumberField(TEXT("asset_path"), 123);
+		TestEqual(TEXT("numeric asset_path refused"), Router.Execute(TEXT("data.create_user_struct"), NumericPath).ErrorCode, CortexErrorCodes::InvalidField);
+
+		TSharedPtr<FJsonObject> BadDefaultField = MakeShared<FJsonObject>();
+		BadDefaultField->SetStringField(TEXT("name"), TEXT("Value"));
+		BadDefaultField->SetStringField(TEXT("type"), TEXT("int"));
+		BadDefaultField->SetNumberField(TEXT("default"), 5);
+		TSharedPtr<FJsonObject> BadDefaultParams = CreateStructParams444(Fixture.ObjectPath(TEXT("UDS_BadDefault")), {});
+		BadDefaultParams->SetArrayField(TEXT("fields"), FieldArray444({ BadDefaultField }));
+		TestEqual(TEXT("numeric nested default refused"), Router.Execute(TEXT("data.create_user_struct"), BadDefaultParams).ErrorCode, CortexErrorCodes::InvalidField);
+
+		TSharedPtr<FJsonObject> BadDisplayValue = MakeShared<FJsonObject>();
+		BadDisplayValue->SetStringField(TEXT("name"), TEXT("One"));
+		BadDisplayValue->SetNumberField(TEXT("display_name"), 7);
+		TSharedPtr<FJsonObject> BadEnumParams = MakeShared<FJsonObject>();
+		BadEnumParams->SetStringField(TEXT("asset_path"), Fixture.ObjectPath(TEXT("UDE_BadValue")));
+		BadEnumParams->SetArrayField(TEXT("values"), { MakeShared<FJsonValueObject>(BadDisplayValue) });
+		TestEqual(TEXT("numeric nested display_name refused"), Router.Execute(TEXT("data.create_user_enum"), BadEnumParams).ErrorCode, CortexErrorCodes::InvalidField);
+
+		const FString EnumPath = Fixture.ObjectPath(TEXT("UDE_Strict"));
+		TSharedPtr<FJsonObject> EnumParams = MakeShared<FJsonObject>();
+		EnumParams->SetStringField(TEXT("asset_path"), EnumPath);
+		EnumParams->SetArrayField(TEXT("values"), {
+			MakeShared<FJsonValueObject>(MakeValue444(TEXT("One"))),
+			MakeShared<FJsonValueObject>(MakeValue444(TEXT("Two"))),
+		});
+		TestTrue(TEXT("strict enum created"), Router.Execute(TEXT("data.create_user_enum"), EnumParams).bSuccess);
+		TSharedPtr<FJsonObject> NumericForce = MakeShared<FJsonObject>();
+		NumericForce->SetStringField(TEXT("asset_path"), EnumPath);
+		NumericForce->SetArrayField(TEXT("remove"), StringArray444({ TEXT("One") }));
+		NumericForce->SetNumberField(TEXT("force"), 1);
+		const FCortexCommandResult RejectedForce = Router.Execute(TEXT("data.update_user_enum"), NumericForce);
+		TestFalse(TEXT("numeric force refused"), RejectedForce.bSuccess);
+		TestEqual(TEXT("numeric force error code"), RejectedForce.ErrorCode, CortexErrorCodes::InvalidField);
+		TestEqual(TEXT("enum unchanged after numeric force"), GetEnumValues444(Router, EnumPath).Num(), 2);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataUserTypesStructCaseOnlyRenameAtomicTest,
+	"Cortex.Data.UserTypes.StructCaseOnlyRenameAtomic",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataUserTypesStructCaseOnlyRenameAtomicTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexIssue444DataTest;
+
+	FFixture444 Fixture;
+	FCortexCommandRouter Router = FFixture444::MakeRouter();
+	const FString StructPath = Fixture.ObjectPath(TEXT("UDS_Case"));
+	TestTrue(TEXT("struct created"), Router.Execute(
+		TEXT("data.create_user_struct"),
+		CreateStructParams444(StructPath, {
+			MakeField444(TEXT("Alpha"), TEXT("int")),
+			MakeField444(TEXT("Beta"), TEXT("string")),
+		})).bSuccess);
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), StructPath);
+	Params->SetArrayField(TEXT("remove"), StringArray444({ TEXT("Beta") }));
+	TSharedPtr<FJsonObject> RenameMap = MakeShared<FJsonObject>();
+	RenameMap->SetStringField(TEXT("Alpha"), TEXT("alpha"));
+	Params->SetObjectField(TEXT("rename"), RenameMap);
+	const FCortexCommandResult Rejected = Router.Execute(TEXT("data.update_user_struct"), Params);
+	TestFalse(TEXT("case-only rename refused"), Rejected.bSuccess);
+	TestEqual(TEXT("case-only rename code"), Rejected.ErrorCode, CortexErrorCodes::InvalidField);
+	const TArray<TSharedPtr<FJsonObject>> Fields = GetStructFields444(Router, StructPath);
+	TestEqual(TEXT("both fields remain after refusal"), Fields.Num(), 2);
+	TestTrue(TEXT("Alpha remains"), FindNamed444(Fields, TEXT("name"), TEXT("Alpha")).IsValid());
+	TestTrue(TEXT("Beta was not removed"), FindNamed444(Fields, TEXT("name"), TEXT("Beta")).IsValid());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataUserTypesCreateTableFromUnloadedStructTest,
+	"Cortex.Data.UserTypes.CreateTableFromUnloadedStruct",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataUserTypesCreateTableFromUnloadedStructTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexIssue444DataTest;
+
+	FFixture444 Fixture;
+	FCortexCommandRouter Router = FFixture444::MakeRouter();
+	const FString StructPath = Fixture.ObjectPath(TEXT("UDS_Unloaded"));
+	TestTrue(TEXT("struct created"), Router.Execute(
+		TEXT("data.create_user_struct"),
+		CreateStructParams444(StructPath, { MakeField444(TEXT("Speed"), TEXT("float")) })).bSuccess);
+	if (!TestTrue(TEXT("struct package unloads"), FFixture444::UnloadPackages444({ StructPath })))
+	{
+		return false;
+	}
+	const FString PackageName = FPackageName::ObjectPathToPackageName(StructPath);
+	TestNull(TEXT("struct package gone from memory"), FindPackage(nullptr, *PackageName));
+
+	TSharedPtr<FJsonObject> TableParams = MakeShared<FJsonObject>();
+	TableParams->SetStringField(TEXT("table_path"), Fixture.ObjectPath(TEXT("DT_UnloadedStruct")));
+	TableParams->SetStringField(TEXT("row_struct"), StructPath);
+	const FCortexCommandResult Created = Router.Execute(TEXT("data.create_datatable"), TableParams);
+	TestTrue(TEXT("create_datatable resolves unloaded mounted struct"), Created.bSuccess);
+	if (!Created.bSuccess)
+	{
+		AddError(Created.ErrorMessage);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataUserTypesEnumHashedContainerKeyRefusalTest,
+	"Cortex.Data.UserTypes.EnumHashedContainerKeyRefusal",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataUserTypesEnumHashedContainerKeyRefusalTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexIssue444DataTest;
+
+	FFixture444 Fixture;
+	FCortexCommandRouter Router = FFixture444::MakeRouter();
+
+	const FString EnumPath = Fixture.ObjectPath(TEXT("UDE_Map"));
+	TSharedPtr<FJsonObject> EnumParams = MakeShared<FJsonObject>();
+	EnumParams->SetStringField(TEXT("asset_path"), EnumPath);
+	EnumParams->SetArrayField(TEXT("values"), {
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Idle"))),
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Active"))),
+		MakeShared<FJsonValueObject>(MakeValue444(TEXT("Done"))),
+	});
+	TestTrue(TEXT("enum created"), Router.Execute(TEXT("data.create_user_enum"), EnumParams).bSuccess);
+	UUserDefinedEnum* EnumAsset = Cast<UUserDefinedEnum>(LoadAsset444(EnumPath));
+
+	const FString StructPath = Fixture.ObjectPath(TEXT("UDS_MapRow"));
+	TestTrue(TEXT("struct created"), Router.Execute(
+		TEXT("data.create_user_struct"),
+		CreateStructParams444(StructPath, { MakeField444(TEXT("Marker"), TEXT("bool")) })).bSuccess);
+	UUserDefinedStruct* RowStruct = Cast<UUserDefinedStruct>(LoadAsset444(StructPath));
+	if (!TestNotNull(TEXT("row struct loads"), RowStruct) || !TestNotNull(TEXT("target enum loads"), EnumAsset))
+	{
+		return false;
+	}
+
+	FEdGraphPinType MapType;
+	MapType.PinCategory = UEdGraphSchema_K2::PC_Byte;
+	MapType.PinSubCategoryObject = EnumAsset;
+	MapType.ContainerType = EPinContainerType::Map;
+	MapType.PinValueType.TerminalCategory = UEdGraphSchema_K2::PC_Int;
+	if (!TestTrue(TEXT("map member added"), FStructureEditorUtils::AddVariable(RowStruct, MapType)))
+	{
+		return false;
+	}
+	const FGuid MapGuid = FStructureEditorUtils::GetVarDesc(RowStruct).Last().VarGuid;
+	TestTrue(TEXT("map member renamed"), FStructureEditorUtils::RenameVariable(RowStruct, MapGuid, TEXT("StateMap")));
+	TestFalse(TEXT("map struct compiled"), RowStruct->Status == UDSS_Error);
+	Fixture.SaveAsset444(RowStruct);
+
+	const FString MapProp = FieldPropertyName444(GetStructFields444(Router, StructPath), TEXT("StateMap"));
+	if (!TestFalse(TEXT("map property name resolved"), MapProp.IsEmpty()))
+	{
+		return false;
+	}
+
+	const FString TablePath = Fixture.ObjectPath(TEXT("DT_MapRows"));
+	TSharedPtr<FJsonObject> TableParams = MakeShared<FJsonObject>();
+	TableParams->SetStringField(TEXT("table_path"), TablePath);
+	TableParams->SetStringField(TEXT("row_struct"), StructPath);
+	TestTrue(TEXT("table created"), Router.Execute(TEXT("data.create_datatable"), TableParams).bSuccess);
+	UDataTable* Table = Cast<UDataTable>(LoadAsset444(TablePath));
+	if (!TestNotNull(TEXT("table loads"), Table) || Table->GetRowStruct() == nullptr)
+	{
+		return false;
+	}
+
+	// Add a row in memory (default-initialized, then populate the map with two enum keys).
+	TArray<uint8> RowBuffer;
+	RowBuffer.SetNumZeroed(Table->GetRowStruct()->GetStructureSize());
+	Table->GetRowStruct()->InitializeStruct(RowBuffer.GetData());
+	Table->AddRow(FName(TEXT("R1")), RowBuffer.GetData(), Table->GetRowStruct());
+	Table->GetRowStruct()->DestroyStruct(RowBuffer.GetData());
+	uint8* RowPtr = Table->GetRowMap().FindRef(FName(TEXT("R1")));
+	FMapProperty* MapProperty = FindFProperty<FMapProperty>(Table->GetRowStruct(), FName(*MapProp));
+	if (!TestNotNull(TEXT("row memory present"), RowPtr) || !TestNotNull(TEXT("map property found"), MapProperty))
+	{
+		return false;
+	}
+	FScriptMapHelper Helper(MapProperty, MapProperty->ContainerPtrToValuePtr<void>(RowPtr));
+	uint8 KeyActive[16] = { 1 };
+	uint8 KeyDone[16] = { 2 };
+	int32 MapValue = 7;
+	Helper.AddPair(KeyActive, &MapValue);
+	Helper.AddPair(KeyDone, &MapValue);
+	TestEqual(TEXT("map has two enum key entries"), Helper.Num(), 2);
+
+	// Removing both values maps both keys to the same _MAX; the command must refuse instead of
+	// corrupting hashed keys in place, and leave the enum and table untouched.
+	TSharedPtr<FJsonObject> RemoveParams = MakeShared<FJsonObject>();
+	RemoveParams->SetStringField(TEXT("asset_path"), EnumPath);
+	RemoveParams->SetArrayField(TEXT("remove"), StringArray444({ TEXT("Active"), TEXT("Done") }));
+	RemoveParams->SetBoolField(TEXT("force"), true);
+	const FCortexCommandResult Refused = Router.Execute(TEXT("data.update_user_enum"), RemoveParams);
+	TestFalse(TEXT("hashed map key remap refused"), Refused.bSuccess);
+	TestEqual(TEXT("hashed map key refusal code"), Refused.ErrorCode, CortexErrorCodes::InvalidOperation);
+	TestEqual(TEXT("enum unchanged after hashed key refusal"), GetEnumValues444(Router, EnumPath).Num(), 3);
+	TestEqual(TEXT("map entries unchanged after refusal"), Helper.Num(), 2);
 	return true;
 }

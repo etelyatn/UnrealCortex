@@ -19,7 +19,19 @@
   Implementation note: the Asset Registry dependency graph is refreshed synchronously after
   `create_datatable`, `create_data_asset` and user-type saves; `CollectAffectedAssets` also
   discovers DataAsset instances of Blueprint `UDataAsset` subclasses that use the type, and
-  set/map enum members are scanned/rewritten alongside struct/array members.
+  set/map enum members are scanned alongside struct/array members; set elements and map keys that
+  would change are refused before mutation.
+  Independent candidate review (Issue444Review, CHANGES_REQUIRED) found and the implementation
+  addressed: compiled Blueprint CDO scanning covers nested/inherited struct defaults; affected
+  asset/usage scans include loaded (including unsaved `save=false`) structs/blueprints; enum and
+  DataTable row undo use custom `FChange` snapshots (standard UEnum transaction serialization
+  asserts; DataTable redo was verified via one-step undo/redo); probe mutations suppress editor
+  transaction recording so redo history survives dry runs; enum display-name application uses
+  collision-safe ordering; append uses the engine add path and maps old `_MAX` to new `_MAX` for
+  rows and reflected CDOs; intermediate add count >254 refuses; unloaded mounted row structs
+  resolve through `CortexDataStructResolver`; case-only struct renames refuse in preflight and
+  failed updates cancel transactions; declared JSON strings/booleans require exact JSON types;
+  hashed set/map key remaps refuse in a preflight pass.
 
 ## Changes
 
