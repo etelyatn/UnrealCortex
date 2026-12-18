@@ -11,6 +11,14 @@ from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
 from pydantic import ConfigDict, WithJsonSchema, create_model
 
 from cortex_mcp.capabilities import CORE_DOMAINS
+from cortex_mcp.editor_capture import (
+    CAPTURE_COMMANDS as EDITOR_CAPTURE_COMMANDS,
+    CaptureOptionError,
+    InlineDeliveryError,
+    build_inline_capture_result,
+    inline_delivery_failure,
+    split_capture_params,
+)
 from cortex_mcp.capability_index import (
     INDEX_FORMATS,
     INDEX_PARAMS,
@@ -1141,6 +1149,44 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
             if (domain, command) == ("reflect", "class_detail") and route_params.get("detail") == "properties":
                 route_params = {**route_params, "detail": "full"}
                 project_class_detail = True
+
+            if domain == "editor" and command_key in EDITOR_CAPTURE_COMMANDS:
+                try:
+                    native_params, inline_options = split_capture_params(route_params)
+                except CaptureOptionError as exc:
+                    return format_response(
+                        canonical_failure("INVALID_FIELD", str(exc)),
+                        f"{domain}_cmd",
+                        qualified_command=qualified,
+                        request_params=caller_params,
+                    )
+                response = connection.send_command(qualified, native_params)
+                failure = _native_failure_payload(response)
+                if failure is not None:
+                    return format_response(
+                        failure,
+                        "ue_command_error",
+                        command=command,
+                        qualified_command=qualified,
+                        request_params=caller_params,
+                    )
+                data = _response_data(response)
+                if inline_options is None:
+                    return format_response(
+                        data,
+                        f"{domain}_cmd",
+                        qualified_command=qualified,
+                        request_params=caller_params,
+                    )
+                try:
+                    return build_inline_capture_result(data, inline_options)
+                except InlineDeliveryError as exc:
+                    return format_response(
+                        inline_delivery_failure(data, str(exc)),
+                        f"{domain}_cmd",
+                        qualified_command=qualified,
+                        request_params=caller_params,
+                    )
 
             dispatch_timeout = _dispatch_timeout(qualified, route_params)
             if dispatch_timeout is None:

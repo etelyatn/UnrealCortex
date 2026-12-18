@@ -81,6 +81,18 @@ TOOL_GUIDES: dict[str, str] = {
         job_status until status is 'imported' or 'failed'. Generation takes 30-180 seconds. On
         download_failed or import_failed, call retry_import."""
     ),
+    "editor_cmd": _guide(
+        """\
+        capture_screenshot and capture_editor_panel return the PNG inline by default: the reply
+        carries the JSON metadata text block first (path, width, height, source/includes_ui or
+        panel fields, plus inline_width, inline_height, inline_bytes, inline_mime_type and
+        inline_downscaled) followed by an MCP image content block (image/png). The full-resolution
+        file stays at path. Pass inline: false for the previous path-only JSON text (max_width and
+        max_bytes are refused with inline: false). max_width (default 1280, 16-16384) and
+        max_bytes (default 1048576, 256-33554432, raw PNG bytes) bound the inline copy and
+        downscale only the delivered image. Inline images are returned by editor_cmd only, not for
+        core.batch steps or internal QA screenshot calls."""
+    ),
     # --- composite specs ---
     "blueprint_compose": _guide(
         """\
