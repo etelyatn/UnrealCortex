@@ -81,6 +81,23 @@ TOOL_GUIDES: dict[str, str] = {
         job_status until status is 'imported' or 'failed'. Generation takes 30-180 seconds. On
         download_failed or import_failed, call retry_import."""
     ),
+    "automation_cmd": _guide(
+        """\
+        automation_cmd lists, runs, polls and cancels Unreal automation tests. list_tests accepts
+        prefix/contains plus a native limit/cursor page. run_tests requires filters (1-32 engine
+        expressions: StartsWith:Name, ^Prefix, Suffix$, bare substring, + alternatives, Group:Name)
+        and optional exclude; it is one-shot, returns job_id/status/test_count immediately, and
+        refuses while automation or PIE is already active. Poll get_run until status is succeeded,
+        failed, cancelled or timed_out; field='tests' pages per-test state/duration/errors/warnings
+        (each capped at 10 messages of 512 chars with *_total/*_truncated) and
+        field='dirty_packages' pages the post-run dirty package snapshot with preexisting flags.
+        cancel_run waits for worker teardown and returns compact partial counts; it requires the
+        direct TCP route. list_reports lists retained run summaries. Unknown/evicted ids return
+        JOB_NOT_FOUND; timeouts and cancellation are cooperative while the game thread is blocked.
+        The timeout clock starts before test selection; discovery is capped at 30 seconds. The
+        test listing is cached until a module load/unload (restart the editor if a new test is
+        missing). Active PIE is refused and KeepPIEOpen is left unchanged for engine cleanup."""
+    ),
     "editor_cmd": _guide(
         """\
         capture_screenshot and capture_editor_panel return the PNG inline by default: the reply

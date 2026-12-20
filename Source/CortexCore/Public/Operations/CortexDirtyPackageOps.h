@@ -12,7 +12,7 @@ struct FCortexDirtyPackageEntry
 	FString File;
 };
 
-class FCortexDirtyPackageOps
+class CORTEXCORE_API FCortexDirtyPackageOps
 {
 public:
 	/**

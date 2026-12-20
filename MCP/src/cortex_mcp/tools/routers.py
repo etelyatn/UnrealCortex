@@ -802,6 +802,24 @@ def _batch_contains_graph_text_apply(route_params: dict) -> bool:
     )
 
 
+def _batch_contains_automation_run(route_params: dict) -> bool:
+    """True when a core batch carries a one-shot automation.run_tests step."""
+    commands = route_params.get("commands")
+    if commands is None:
+        commands = route_params.get("steps")
+    if isinstance(commands, str):
+        try:
+            commands = json.loads(commands)
+        except (TypeError, ValueError):
+            return False
+    if not isinstance(commands, list):
+        return False
+    return any(
+        isinstance(step, dict) and step.get("command") == "automation.run_tests"
+        for step in commands
+    )
+
+
 def _batch_contains_replay_start(route_params: dict) -> bool:
     """True when a core batch carries a one-shot replay start step.
 
@@ -912,6 +930,17 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
             if (
                 domain == "core"
                 and command in {"batch", "batch_query"}
+                and _batch_contains_automation_run(route_params)
+            ):
+                return json.dumps(canonical_failure(
+                    "INVALID_OPERATION",
+                    "automation.run_tests is a one-shot operation and cannot run inside "
+                    "core_cmd(batch/batch_query); call automation_cmd directly so dispatch "
+                    "is never replayed.",
+                ))
+            if (
+                domain == "core"
+                and command in {"batch", "batch_query"}
                 and _batch_contains_graph_text_apply(route_params)
             ):
                 return json.dumps(canonical_failure(
@@ -958,6 +987,74 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                     return _capabilities(connection, route_params)
                 if command == "batch_query":
                     return _batch_query(connection, route_params)
+
+            if domain == "automation":
+                if command_key == "run_tests":
+                    try:
+                        response = connection.send_command_once(qualified, route_params)
+                    except UECommandNotDispatchedError as exc:
+                        return json.dumps(canonical_failure(
+                            "CONNECTION_ERROR",
+                            "automation.run_tests was not dispatched; it is safe to retry. " + str(exc),
+                        ))
+                    except UECommandError as exc:
+                        return _format_ue_command_error(
+                            exc,
+                            command=command,
+                            qualified_command=qualified,
+                            request_params=route_params,
+                        )
+                    except ConnectionError as exc:
+                        return json.dumps(canonical_failure(
+                            "UNKNOWN_OUTCOME",
+                            "automation.run_tests was dispatched but its reply was lost. Do not re-run "
+                            "without a job_id; recover with automation.get_run using your chosen job_id "
+                            "or list_reports. " + str(exc),
+                        ))
+                    failure = _native_failure_payload(response)
+                    if failure is not None:
+                        return format_response(
+                            failure,
+                            "ue_command_error",
+                            command=command,
+                            qualified_command=qualified,
+                            request_params=route_params,
+                        )
+                    return format_response(
+                        _response_data(response),
+                        f"{domain}_cmd",
+                        qualified_command=qualified,
+                        request_params=route_params,
+                    )
+                try:
+                    response = connection.send_command(qualified, route_params)
+                except UECommandError as exc:
+                    return _format_ue_command_error(
+                        exc,
+                        command=command,
+                        qualified_command=qualified,
+                        request_params=route_params,
+                    )
+                except ConnectionError as exc:
+                    return json.dumps(canonical_failure(CONNECTION_ERROR_CODE, str(exc)))
+                failure = _native_failure_payload(response)
+                if failure is not None:
+                    return format_response(
+                        failure,
+                        "ue_command_error",
+                        command=command,
+                        qualified_command=qualified,
+                        request_params=route_params,
+                    )
+                data = _response_data(response)
+                if command_key in {"list_tests", "get_run"}:
+                    return format_native_page(data, qualified, route_params)
+                return format_response(
+                    data,
+                    f"{domain}_cmd",
+                    qualified_command=qualified,
+                    request_params=route_params,
+                )
 
             if domain == "graph" and command == "apply_patch":
                 return dispatch_graph_apply_patch(

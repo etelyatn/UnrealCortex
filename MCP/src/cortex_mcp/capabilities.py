@@ -30,6 +30,7 @@ CORE_DOMAINS = (
     "metasound",
     "mvvm",
     "customizable_object",
+    "automation",
 )
 
 _OPTIONAL_DOMAINS = ("gen", "anim", "replay")
@@ -162,6 +163,11 @@ _ROUTER_SUMMARIES: dict[str, str] = {
     "customizable_object": (
         "Mutable objects: parameters, update, bake and guarded graph authoring; jobs return "
         "job_id polled with get_job."
+    ),
+    "automation": (
+        "Automation tests: list_tests filters pages; run_tests needs filters and returns a job "
+        "polled with get_run (tests or dirty_packages); cancel_run stops for partial counts; "
+        "list_reports lists retained runs."
     ),
     "anim": (
         "Animation inspection and guarded authoring; call only complete-family commands listed "
