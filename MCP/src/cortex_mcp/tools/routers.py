@@ -63,11 +63,14 @@ _CACHED_READ_TTL = 300
 # statetree.replace_node and anim.rebind_function compile (and on failure recompile) the tree or AnimBP they migrate,
 # which scales with the asset; statetree.get_runtime_state reads the running PIE world, so it gets the same window.
 # anim.sample_runtime_pose samples a PIE pose over game time and answers when done or when its own real-time
-# budget `timeout_seconds` (default 60 s) is spent. editor.capture_stats answers after its frames or its own
-# `timeout_seconds` deadline (default 30 s).
+# budget `timeout_seconds` (default 60 s) is spent. editor.capture_stats and the editor perf captures
+# (get_frame_timing, capture_gpu, csv_profile) answer after their frames/seconds or their own
+# `timeout_seconds` deadline (default 30 s); editor.trace_stop waits for the writer flush (default 15 s).
 _WAIT_READY_DEFAULT_SECONDS = 120.0
 _SAMPLE_RUNTIME_POSE_DEFAULT_SECONDS = 60.0
 _CAPTURE_STATS_DEFAULT_SECONDS = 30.0
+_PERF_CAPTURE_DEFAULT_SECONDS = 30.0
+_TRACE_STOP_DEFAULT_SECONDS = 15.0
 _WAIT_FOR_TRANSITIONS_DEFAULT_SECONDS = 5.0
 _NIAGARA_COMPILE_DEFAULT_SECONDS = 60.0
 _DEFERRED_TIMEOUT_MARGIN = 30.0
@@ -116,6 +119,16 @@ def _dispatch_timeout(qualified: str, params: dict) -> float | None:
     if qualified == "editor.capture_stats":
         return (
             _requested_seconds(params.get("timeout_seconds"), _CAPTURE_STATS_DEFAULT_SECONDS)
+            + _DEFERRED_TIMEOUT_MARGIN
+        )
+    if qualified in {"editor.get_frame_timing", "editor.capture_gpu", "editor.csv_profile"}:
+        return (
+            _requested_seconds(params.get("timeout_seconds"), _PERF_CAPTURE_DEFAULT_SECONDS)
+            + _DEFERRED_TIMEOUT_MARGIN
+        )
+    if qualified == "editor.trace_stop":
+        return (
+            _requested_seconds(params.get("timeout_seconds"), _TRACE_STOP_DEFAULT_SECONDS)
             + _DEFERRED_TIMEOUT_MARGIN
         )
     if qualified == "niagara.compile" and params.get("wait") is not False:

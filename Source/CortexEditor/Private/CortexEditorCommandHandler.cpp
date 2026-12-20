@@ -11,6 +11,7 @@
 #include "Operations/CortexEditorUtilityOps.h"
 #include "Operations/CortexEditorViewportOps.h"
 #include "Operations/CortexEditorStatsOps.h"
+#include "Operations/CortexEditorPerfOps.h"
 
 FCortexEditorCommandHandler::FCortexEditorCommandHandler()
 {
@@ -173,6 +174,30 @@ FCortexCommandResult FCortexEditorCommandHandler::Execute(
 	{
 		return FCortexEditorStatsOps::CaptureStats(Params, MoveTemp(DeferredCallback));
 	}
+	if (Command == TEXT("get_frame_timing"))
+	{
+		return FCortexEditorPerfOps::GetFrameTiming(Params, MoveTemp(DeferredCallback));
+	}
+	if (Command == TEXT("capture_gpu"))
+	{
+		return FCortexEditorPerfOps::CaptureGpu(Params, MoveTemp(DeferredCallback));
+	}
+	if (Command == TEXT("csv_profile"))
+	{
+		return FCortexEditorPerfOps::CsvProfile(Params, MoveTemp(DeferredCallback));
+	}
+	if (Command == TEXT("memory"))
+	{
+		return FCortexEditorPerfOps::Memory(Params);
+	}
+	if (Command == TEXT("trace_start"))
+	{
+		return FCortexEditorPerfOps::TraceStart(Params);
+	}
+	if (Command == TEXT("trace_stop"))
+	{
+		return FCortexEditorPerfOps::TraceStop(Params, MoveTemp(DeferredCallback));
+	}
 
 	return FCortexCommandRouter::Error(
 		CortexErrorCodes::UnknownCommand,
@@ -297,6 +322,34 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 			.Optional(TEXT("max_depth"), TEXT("number"), TEXT("Maximum tree depth per root, integer 1 to 64 (default 6); deeper nodes set truncated"))
 			.Optional(TEXT("min_ms"), TEXT("number"), TEXT("Drop nodes whose averaged inclusive time per frame is below this many milliseconds, 0 or more (default 0)"))
 			.Optional(TEXT("timeout_seconds"), TEXT("number"), TEXT("Capture deadline in seconds, 1 to 300 (default 30); also extends the transport wait. TIMEOUT when fewer than frames frames arrived by then")),
+		FCortexCommandInfo{ TEXT("get_frame_timing"), TEXT("Measure per-frame timing over N engine frames and answer once when done (deferred): frame_time_ms {avg, min, p50, p95, p99, max}, fps {avg, min}, game_thread_ms {avg, max}, render_thread_ms {avg, max}, gpu_ms {avg, max} (omitted when no GPU timing), worst_frames (top 5 {frame_index, ms}), frame_count, source and elapsed_seconds. Reports frame distribution and thread/GPU split; use capture_stats for per-function CPU scopes. source auto follows PIE when active; pie requires active PIE (PIE_NOT_ACTIVE otherwise) and answers PIE_TERMINATED if PIE ends; editor works without PIE. Only one frame timing capture runs at a time; reaching timeout_seconds answers TIMEOUT and releases it") }
+			.Optional(TEXT("frames"), TEXT("number"), TEXT("Engine frames to sample, integer 1 to 600 (default 60)"))
+			.Optional(TEXT("source"), TEXT("string"), TEXT("auto (default: pie while PIE runs, else editor), pie (requires active PIE; PIE_NOT_ACTIVE otherwise), or editor"))
+			.Optional(TEXT("timeout_seconds"), TEXT("number"), TEXT("Capture deadline in seconds, 1 to 300 (default 30); TIMEOUT releases the capture")),
+		FCortexCommandInfo{ TEXT("capture_gpu"), TEXT("Capture per-queue GPU pass timings from the engine GPU profiler stats over N frames and answer once when done (deferred). Reply: frame_count, queue_count, passes [{name, queue, duration_ms, max_ms}] (sorted by average duration desc; top_n for passes=top or all up to 500), truncated, and output_path when a JSON report was written. Queue Total records are excluded from passes; total-only capture or an RHI/platform without GPU pass stats answers NOT_AVAILABLE. One capture at a time; timeout_seconds answers TIMEOUT and releases the capture after unsubscribing") }
+			.Optional(TEXT("frames"), TEXT("number"), TEXT("Frames to average, integer 1 to 600 (default 30)"))
+			.Optional(TEXT("passes"), TEXT("string"), TEXT("top (default: top_n passes) or all (up to 500)"))
+			.Optional(TEXT("top_n"), TEXT("number"), TEXT("Number of passes for passes=top, integer 1 to 200 (default 20)"))
+			.Optional(TEXT("output_path"), TEXT("string"), TEXT("Optional JSON report path (project-relative or under Saved/Content/Config; .json forced)"))
+			.Optional(TEXT("timeout_seconds"), TEXT("number"), TEXT("Capture deadline in seconds, 1 to 300 (default 30); TIMEOUT releases the capture")),
+		FCortexCommandInfo{ TEXT("csv_profile"), TEXT("Capture the CSV profiler for a duration and answer once the file is written (deferred): output_path, row_count, column_count, columns (up to 64 series names), summary {column: {avg, max, p95}}, truncated and duration_seconds. The CSV footer header is authoritative (late columns included); the file holds every column while the inline columns/summary are capped at 64. categories optionally enables CSV categories for the capture and restores their previous state afterwards; unknown categories are INVALID_FIELD. Refuses when another CSV capture is active/finalizing or csv.CompressionMode=1 forces gzip; timeout_seconds calls EndCapture and stops the capture before replying TIMEOUT") }
+			.Optional(TEXT("seconds"), TEXT("number"), TEXT("Capture duration in seconds, 0.5 to 120 (default 2)"))
+			.Optional(TEXT("categories"), TEXT("array"), TEXT("Optional CSV category names to enable for this capture (restored afterwards)"))
+			.Optional(TEXT("output_path"), TEXT("string"), TEXT("Optional CSV path (project-relative or under Saved/Content/Config; .csv forced)"))
+			.Optional(TEXT("timeout_seconds"), TEXT("number"), TEXT("Overall deadline in seconds, 1 to 300 (default 30); timeout stops the capture and replies TIMEOUT")),
+		FCortexCommandInfo{ TEXT("memory"), TEXT("Return process memory totals and, for detail classes or assets, the top-N entries by exclusive UObject resource size plus a JSON report containing the full ranked entries. Reply: detail, total_used_mb, total_physical_mb, available_physical_mb, peak_used_mb, top_n, top_entries [{name, mb, count}], total_entries, report_path, truncated. detail summary returns totals with an empty top_entries. Synchronous snapshot") }
+			.Optional(TEXT("detail"), TEXT("string"), TEXT("classes (default: by UClass name), assets (by outermost package name), or summary (totals only)"))
+			.Optional(TEXT("top_n"), TEXT("number"), TEXT("Inline top entries, integer 1 to 100 (default 20)"))
+			.Optional(TEXT("output_path"), TEXT("string"), TEXT("Optional JSON report path (project-relative or under Saved/Content/Config; .json forced; default Saved/CortexPerf/memory_<timestamp>.json)"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("trace_start"), TEXT("Start an Unreal Insights trace to a .utrace file owned by Cortex (one at a time). Reply: trace_id, path (the engine's effective path), channels and started_at_seconds. Refuses NOT_AVAILABLE when trace support is compiled out/disabled, INVALID_OPERATION when any trace is already active/pending or the destination file exists, and never truncates or overwrites. Pass the returned trace_id to trace_stop; channels are restored to the previous active set when the trace stops") }
+			.Optional(TEXT("channels"), TEXT("array"), TEXT("Optional channel names/preset (1 to 32 tokens of [A-Za-z0-9_], e.g. default, cpu, gpu, frame, bookmark); omitted uses default"))
+			.Optional(TEXT("output_path"), TEXT("string"), TEXT("Optional trace path (project-relative or under Saved/Content/Config; .utrace forced; default Saved/CortexPerf/trace_<timestamp>.utrace)"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("trace_stop"), TEXT("Stop the Cortex-owned trace identified by trace_id and answer once the writer has flushed (deferred): trace_id, path, size_bytes and duration_seconds. Wrong ids are INVALID_FIELD and never stop the active trace; INVALID_OPERATION when no owned trace is active or the engine destination no longer matches. Retries a still-pending stop on the ticker and answers TIMEOUT if flushing exceeds timeout_seconds (the trace is already stopped)") }
+			.Required(TEXT("trace_id"), TEXT("string"), TEXT("trace_id returned by trace_start"))
+			.Optional(TEXT("timeout_seconds"), TEXT("number"), TEXT("Stop/flush deadline in seconds, 1 to 120 (default 15)"))
+			.StrictParams(),
 	};
 }
 

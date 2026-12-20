@@ -27,6 +27,7 @@ public class CortexEditor : ModuleRules
 			"EnhancedInput",
 			"ImageWrapper",
 			"RenderCore",
+			"RHI",
 			"PythonScriptPlugin",
 			"AssetRegistry",
 			"Kismet",

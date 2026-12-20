@@ -966,6 +966,48 @@ def test_capture_stats_receive_window_covers_its_capture_deadline(params, expect
     assert _dispatch_timeout("editor.capture_stats", params) == expected_timeout
 
 
+@pytest.mark.parametrize(
+    "qualified",
+    ["editor.get_frame_timing", "editor.capture_gpu", "editor.csv_profile"],
+)
+@pytest.mark.parametrize(
+    ("params", "expected_timeout"),
+    [
+        ({}, 60.0),
+        ({"timeout_seconds": 300}, 330.0),
+        ({"timeout_seconds": "300"}, 60.0),
+        ({"timeout_seconds": True}, 60.0),
+        ({"timeout_seconds": float("nan")}, 60.0),
+    ],
+)
+def test_perf_capture_receive_window_covers_its_deadline(qualified, params, expected_timeout):
+    from cortex_mcp.tools.routers import _dispatch_timeout
+
+    assert _dispatch_timeout(qualified, params) == expected_timeout
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_timeout"),
+    [
+        ({}, 45.0),
+        ({"timeout_seconds": 120}, 150.0),
+        ({"timeout_seconds": "120"}, 45.0),
+        ({"timeout_seconds": -1}, 45.0),
+    ],
+)
+def test_trace_stop_receive_window_covers_its_flush_deadline(params, expected_timeout):
+    from cortex_mcp.tools.routers import _dispatch_timeout
+
+    assert _dispatch_timeout("editor.trace_stop", params) == expected_timeout
+
+
+def test_synchronous_perf_commands_keep_the_default_window():
+    from cortex_mcp.tools.routers import _dispatch_timeout
+
+    assert _dispatch_timeout("editor.memory", {}) is None
+    assert _dispatch_timeout("editor.trace_start", {}) is None
+
+
 def test_blueprint_router_uses_cached_send_for_discovery_reads():
     connection = MagicMock()
     connection.send_command_cached.return_value = {
