@@ -612,6 +612,10 @@ FCortexCommandResult FCortexDataAssetOps::CreateDataAsset(const TSharedPtr<FJson
 			FString::Printf(TEXT("Failed to save DataAsset to disk: %s"), *AssetPath)
 		);
 	}
+	if (IAssetRegistry* Registry = IAssetRegistry::Get())
+	{
+		Registry->ScanFilesSynchronous({ PackageFilename }, true);
+	}
 
 	FCortexEditorUtils::NotifyAssetModified(NewAsset);
 

@@ -13,6 +13,7 @@
 #include "Operations/CortexDataJsonDiffOps.h"
 #include "Operations/CortexDataTypeReplacementOps.h"
 #include "Operations/CortexDataTypeVerificationOps.h"
+#include "Operations/CortexDataUserTypeOps.h"
 
 namespace
 {
@@ -216,6 +217,36 @@ FCortexCommandResult FCortexDataCommandHandler::Execute(
     if (Command == TEXT("apply_import_ops_json"))
     {
         return FCortexDataImportQueueOps::ApplyImportOpsJson(Params);
+    }
+
+    // User-defined struct and enum operations
+    if (Command == TEXT("list_user_types"))
+    {
+        return FCortexDataUserTypeOps::ListUserTypes(Params);
+    }
+    if (Command == TEXT("create_user_struct"))
+    {
+        return FCortexDataUserTypeOps::CreateUserStruct(Params);
+    }
+    if (Command == TEXT("get_user_struct"))
+    {
+        return FCortexDataUserTypeOps::GetUserStruct(Params);
+    }
+    if (Command == TEXT("update_user_struct"))
+    {
+        return FCortexDataUserTypeOps::UpdateUserStruct(Params);
+    }
+    if (Command == TEXT("create_user_enum"))
+    {
+        return FCortexDataUserTypeOps::CreateUserEnum(Params);
+    }
+    if (Command == TEXT("get_user_enum"))
+    {
+        return FCortexDataUserTypeOps::GetUserEnum(Params);
+    }
+    if (Command == TEXT("update_user_enum"))
+    {
+        return FCortexDataUserTypeOps::UpdateUserEnum(Params);
     }
 
     return FCortexCommandRouter::Error(
@@ -433,6 +464,46 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Required(TEXT("plan_path"), TEXT("string"), TEXT("Plan file written by plan_type_replacement"))
             .Required(TEXT("save"), TEXT("boolean"), TEXT("true resaves the affected assets after verifying them (explicit; requires clean packages); false verifies in memory only"))
             .Optional(TEXT("out_path"), TEXT("string"), TEXT("Write the full per-asset result to this file and keep the response bounded"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("list_user_types"), TEXT("List user-defined struct (UDS) and enum (UDE) assets from the Asset Registry. Loads each matched asset to report field_count (struct member count or enum value count excluding _MAX) and is_blueprint (usable as a Blueprint variable type). path_filter is an asset path prefix") }
+            .Optional(TEXT("kind"), TEXT("string"), TEXT("Filter by kind: struct or enum; any other value is refused"))
+            .Optional(TEXT("path_filter"), TEXT("string"), TEXT("Optional asset path prefix filter"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("create_user_struct"), TEXT("Create and save a user-defined struct (UDS) asset. fields entries: {name, type, default?, tooltip?}; name is a unique Blueprint-compatible identifier, type accepts bool/int/int64/float/double/string/text/name, struct or enum names/asset paths, Class* object refs, TSubclassOf<Class> class refs and TArray<T> (no nested containers). The engine default boolean member is kept when fields is omitted. dry_run validates everything in a transient package without creating or saving the asset") }
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("Target struct asset path (package or object path under a writable mount)"))
+            .Optional(TEXT("fields"), TEXT("array"), TEXT("Initial fields: array of {name, type, default?, tooltip?} objects"))
+            .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without creating the asset (default: false)"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("get_user_struct"), TEXT("Read a user-defined struct (UDS): fields with name (editor friendly name), property_name (GUID-suffixed FProperty name used by DataTable row JSON), type (canonical round-trippable type string), guid, default, tooltip and editable") }
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("User-defined struct asset path"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("update_user_struct"), TEXT("Edit a user-defined struct in one transaction: add fields, remove field names, rename {old: new}, change_type {field: type}. Names in remove/rename/change_type refer to fields before the call; final field names must stay unique and the struct cannot be emptied. Reports operations, affected hard referencers (DataTables/DataAssets/Blueprints/nested structs), recompiled dependent Blueprints and stale_dependents. dry_run previews; save defaults to true") }
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("User-defined struct asset path"))
+            .Optional(TEXT("add"), TEXT("array"), TEXT("Fields to add: array of {name, type, default?, tooltip?} objects"))
+            .Optional(TEXT("remove"), TEXT("array"), TEXT("Field names to remove"))
+            .Optional(TEXT("rename"), TEXT("object"), TEXT("Map of existing field name to new name"))
+            .Optional(TEXT("change_type"), TEXT("object"), TEXT("Map of field name (existing or added in this call) to new type string"))
+            .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without mutating (default: false)"))
+            .Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the edited asset package after applying (default: true)"))
+            .Optional(TEXT("out_path"), TEXT("string"), TEXT("Write the complete preview/apply result with all referencers to this file and keep the response bounded"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("create_user_enum"), TEXT("Create and save a user-defined enum (UDE) asset. values entries: {name, display_name?} with unique name tokens (stable Blueprint/DataTable identifiers) and display names; up to 254 values; values are stored 0..N-1 in order. dry_run validates in a transient package without creating or saving the asset") }
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("Target enum asset path (package or object path under a writable mount)"))
+            .Required(TEXT("values"), TEXT("array"), TEXT("Enum values: array of {name, display_name?} objects"))
+            .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without creating the asset (default: false)"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("get_user_enum"), TEXT("Read a user-defined enum (UDE): values with name (stable short token), display_name, value (integer) and hidden (per-entry Hidden metadata)") }
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("User-defined enum asset path"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("update_user_enum"), TEXT("Edit a user-defined enum in one transaction: add values, rename display names (stable token/value kept; map key is name or display_name), remove values (renumbers surviving values sequentially; reports renumbered old/new values; refuses HAS_REFERENCES unless force=true, then remaps DataTable row values and warns where not possible). Reports operations, affected_assets, recompiled dependents and stale_dependents. dry_run previews; save defaults to true") }
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("User-defined enum asset path"))
+            .Optional(TEXT("add"), TEXT("array"), TEXT("Values to append: array of {name, display_name?} objects (or plain name strings)"))
+            .Optional(TEXT("rename"), TEXT("object"), TEXT("Map of enum value key (name or display_name) to new display_name"))
+            .Optional(TEXT("remove"), TEXT("array"), TEXT("Enum value keys (name or display_name) to remove"))
+            .Optional(TEXT("force"), TEXT("boolean"), TEXT("Allow removing values that are in use or whose removal renumbers surviving values (default: false)"))
+            .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without mutating (default: false)"))
+            .Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the edited asset package after applying (default: true)"))
+            .Optional(TEXT("out_path"), TEXT("string"), TEXT("Write the complete preview/apply result with all referencers to this file and keep the response bounded"))
             .StrictParams(),
     };
     return Infos;

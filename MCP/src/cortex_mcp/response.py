@@ -238,6 +238,199 @@ def _bound_nested_tracks(data: dict, max_tracks: int) -> dict:
     return new_data
 
 
+_USER_TYPE_UPDATE_COMMANDS = frozenset({"data.update_user_enum", "data.update_user_struct"})
+_USER_TYPE_OPTIONAL_DETAIL_KEYS = (
+    "operations",
+    "affected_assets",
+    "dependents",
+    "stale_dependents",
+    "values",
+    "warnings",
+)
+_USER_TYPE_ERROR_DETAIL_KEYS = (
+    "referencers",
+    "renumbering",
+    "removed_values",
+    "operations",
+    "affected_assets",
+    "dependents",
+    "stale_dependents",
+    "values",
+    "warnings",
+)
+
+
+def _user_type_operation_ref_count(operation) -> int:
+    if not isinstance(operation, dict):
+        return 0
+    referencers = operation.get("referencers")
+    return len(referencers) if isinstance(referencers, list) else 0
+
+
+def _user_type_finalize(bounded: dict, omitted: list[str]) -> dict:
+    result = dict(bounded)
+    result["reader_complete"] = False
+    if omitted:
+        result["_outcome_detail_omitted"] = list(dict.fromkeys(omitted))
+    report_path = result.get("report_path")
+    if isinstance(report_path, str) and report_path:
+        result["_suggestion"] = f"The complete report was written to {report_path}."
+    else:
+        result.setdefault(
+            "_suggestion",
+            "Pass out_path (a .json path under Saved/) to write the complete report.",
+        )
+    return result
+
+
+def _user_type_error_finalize(bounded: dict, omitted: list[str]) -> dict:
+    result = dict(bounded)
+    result["reader_complete"] = False
+    if omitted:
+        result["_outcome_detail_omitted"] = list(dict.fromkeys(omitted))
+    return result
+
+
+def _bound_user_type_update_outcome(data: dict) -> str:
+    """Preserve a user-type update outcome under the MCP budget.
+
+    Applied user-type updates carry per-operation referencer detail that can exceed the
+    transport budget even when every top-level list is small. Refused updates can carry
+    oversized referencer/renumbering lists beside an actionable error code. Detail is reduced
+    by serialized size (nested referencers first, then optional top-level lists), while the
+    applied/saved outcome, error code, message and report_path stay authoritative.
+    """
+    text = compact_json(data)
+    if len(text) <= MAX_RESPONSE_CHARS:
+        return text
+
+    if data.get("_error"):
+        bounded = dict(data)
+        omitted: list[str] = []
+        for key in _USER_TYPE_ERROR_DETAIL_KEYS:
+            if len(compact_json(_user_type_error_finalize(bounded, omitted))) <= MAX_RESPONSE_CHARS:
+                break
+            value = bounded.get(key)
+            if isinstance(value, list):
+                bounded.setdefault(f"{key}_count", len(value))
+                bounded.pop(key, None)
+                omitted.append(key)
+        result = _user_type_error_finalize(bounded, omitted)
+        if len(compact_json(result)) > MAX_RESPONSE_CHARS:
+            result = {
+                key: value
+                for key, value in result.items()
+                if key in ("success", "_error", "_message", "reader_complete", "_outcome_detail_omitted")
+                or (not isinstance(value, (dict, list)) and len(str(value)) <= 1000)
+            }
+        if len(compact_json(result)) > MAX_RESPONSE_CHARS:
+            message = str(result.get("_message", ""))
+            base = dict(result)
+            base["_message"] = ""
+            if len(compact_json(base)) > MAX_RESPONSE_CHARS:
+                base = {
+                    key: value
+                    for key, value in base.items()
+                    if key in ("success", "_error", "reader_complete", "_outcome_detail_omitted")
+                    or (key.endswith("_count") and not isinstance(value, (dict, list)))
+                }
+            tail = message[-160:] if message else ""
+            lo, hi = 0, max(0, len(message) - len(tail))
+            best = tail
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                candidate = message[:mid] + (" ... " + tail) if mid > 0 else tail
+                trial = dict(base)
+                trial["_message"] = candidate
+                if len(compact_json(trial)) <= MAX_RESPONSE_CHARS:
+                    best = candidate
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            base["_message"] = best
+            if len(compact_json(base)) > MAX_RESPONSE_CHARS:
+                minimal = {
+                    key: base[key]
+                    for key in ("success", "_error", "_message", "reader_complete", "_outcome_detail_omitted")
+                    if key in base
+                }
+                minimal["_message"] = str(minimal.get("_message", ""))[:200]
+                base = minimal
+            result = base
+        return compact_json(result)
+
+    bounded = dict(data)
+    omitted: list[str] = []
+    operations = bounded.get("operations")
+    if isinstance(operations, list) and any(_user_type_operation_ref_count(op) > 0 for op in operations):
+        total_refs = sum(_user_type_operation_ref_count(op) for op in operations)
+
+        def with_ref_limit(limit: int) -> dict:
+            remaining = limit
+            new_operations = []
+            for operation in operations:
+                if not isinstance(operation, dict):
+                    new_operations.append(operation)
+                    continue
+                operation_copy = dict(operation)
+                referencers = operation_copy.get("referencers")
+                if isinstance(referencers, list):
+                    total = len(referencers)
+                    take = min(total, remaining)
+                    operation_copy["referencer_count"] = max(
+                        int(operation_copy.get("referencer_count", total) or total), total
+                    )
+                    operation_copy["referencers_returned"] = take
+                    operation_copy["referencers"] = referencers[:take]
+                    operation_copy["referencers_truncated"] = take < total or bool(
+                        operation_copy.get("referencers_truncated")
+                    )
+                    remaining -= take
+                new_operations.append(operation_copy)
+            trial = dict(bounded)
+            trial["operations"] = new_operations
+            if limit < total_refs:
+                trial["referencers_truncated"] = True
+                return _user_type_finalize(trial, ["operations.referencers"])
+            return trial
+
+        lo, hi, best, best_limit = 0, total_refs, None, None
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            trial = with_ref_limit(mid)
+            if len(compact_json(trial)) <= MAX_RESPONSE_CHARS:
+                best = trial
+                best_limit = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if best is not None:
+            bounded = best
+            if best_limit is not None and best_limit < total_refs:
+                omitted.append("operations.referencers")
+
+    if len(compact_json(_user_type_finalize(bounded, omitted))) > MAX_RESPONSE_CHARS:
+        for key in _USER_TYPE_OPTIONAL_DETAIL_KEYS:
+            if len(compact_json(_user_type_finalize(bounded, omitted))) <= MAX_RESPONSE_CHARS:
+                break
+            value = bounded.get(key)
+            if isinstance(value, list):
+                bounded[f"{key}_count"] = len(value)
+                bounded.pop(key, None)
+                omitted.append(key)
+
+    result = _user_type_finalize(bounded, omitted)
+    if len(compact_json(result)) > MAX_RESPONSE_CHARS:
+        essential = {
+            key: value
+            for key, value in data.items()
+            if not isinstance(value, (dict, list)) and len(str(value)) <= 1000
+        }
+        omitted = sorted(set(omitted) | set(_USER_TYPE_OPTIONAL_DETAIL_KEYS))
+        result = _user_type_finalize(essential, omitted)
+    return compact_json(result)
+
+
 def _bound_authoring_response(data: dict) -> str:
     """Bound an animation authoring result without losing its outcome.
 
@@ -773,6 +966,8 @@ def format_response(
         return _bound_replace_node_outcome(data)
     if command in ANIMATION_AUTHORING_COMMANDS:
         return _bound_authoring_response(data)
+    if qualified_command in _USER_TYPE_UPDATE_COMMANDS:
+        return _bound_user_type_update_outcome(data)
     if detail:
         return _format_detailed_read(data)
     text = compact_json(data)

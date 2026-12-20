@@ -60,7 +60,7 @@ def test_capabilities_fixture_reports_current_plugin_version():
     fixture = json.loads(
         (FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8")
     )
-    assert fixture["plugin_version"] == "0.4.110"
+    assert fixture["plugin_version"] == "0.4.112"
 
 
 def test_load_capabilities_cache_reads_saved_cortex_file(tmp_path):
@@ -579,7 +579,7 @@ def _capability_document() -> dict:
     full = json.loads((FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8"))
     return {
         "plugin_version": full["plugin_version"],
-        "domains": {name: full["domains"][name] for name in ("core", "data")},
+        "domains": {name: full["domains"][name] for name in ("core", "reflect")},
     }
 
 

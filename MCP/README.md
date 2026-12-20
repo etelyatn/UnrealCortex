@@ -88,6 +88,15 @@ Every public tool reports a failure as one object and sets `isError`:
 - Non-JSON text is never parsed for a code and stays an opaque text block.
 - Owners return this object at their source (routers, composites, standalone and Reflect tools): a locally refused request returns `INVALID_FIELD`/`INVALID_OPERATION`, a failed batch step passes the first native `error_code` through, and a lost connection returns `CONNECTION_ERROR`. Do not add a second failure shape or an alias for an old one.
 
+## Inline capture images
+
+`editor_cmd` accepts MCP-layer options on `capture_screenshot` and `capture_editor_panel`:
+
+- `inline` (boolean, default `true`): return the captured PNG as an MCP image content block alongside the metadata text. `inline: false` keeps the previous text-only JSON reply (`path`, `width`, `height`, ...) and refuses `max_width`/`max_bytes`.
+- `max_width` (integer, default `1280`, 16-16384 px) and `max_bytes` (integer, default `1048576`, 256-33554432 raw PNG bytes): bounds for the inline copy.
+
+Those options are validated in Python and stripped before the native command dispatch. On success the result is an explicit `CallToolResult` passed through by `ToolOutputRegistrar`: a compact JSON `TextContent` block first (native fields unchanged plus `inline_width`, `inline_height`, `inline_bytes`, `inline_mime_type`, `inline_downscaled`), then an `ImageContent` block (`type: "image"`, `mimeType: "image/png"`, base64 PNG). The full-resolution file stays at `path`; the captured PNG is always validated/decoded with Pillow, and only the delivered inline copy is resized/re-encoded when it exceeds either bound. `max_bytes`/`inline_bytes` count raw PNG bytes, so the base64 image block is at most roughly 4/3 of `max_bytes` on the wire. An explicit `CallToolResult` leaves `structuredContent` unset in `CORTEX_RESPONSE_MODE=structured`, and response-size telemetry counts the JSON metadata text block only. Missing, non-PNG, corrupt or unmeetable captures return `INLINE_DELIVERY_FAILED` (with native metadata in details) and no image block. Inline delivery applies only to direct `editor_cmd` calls, not to `core.batch` steps or internal QA screenshots.
+
 ## Testing
 
 ```bash

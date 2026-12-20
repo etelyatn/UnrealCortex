@@ -684,7 +684,7 @@ def _capability_document() -> dict:
     full = json.loads(CAPABILITIES_FIXTURE.read_text(encoding="utf-8"))
     return {
         "plugin_version": full["plugin_version"],
-        "domains": {name: full["domains"][name] for name in ("core", "data")},
+        "domains": {name: full["domains"][name] for name in ("core", "reflect")},
     }
 
 
