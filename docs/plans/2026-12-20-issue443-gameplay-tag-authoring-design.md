@@ -579,7 +579,7 @@ DataTable assets saved under a writable test root and deleted/marked garbage in 
 MCP/toolkit/parent sync: regenerate capability fixture + `_fallback_generated.py` (filter optional `anim`
 domain), update MCP fixture tests, add MCP tag-authoring response-boundary tests, regenerate toolkit
 `cortex-mcp-surface.json` from plugin commit, update toolkit data skill/resources and parent
-`docs/systems/cortex-data.md`, bump patch versions (plugin 0.4.113 / MCP 0.2.106, toolkit 0.12.74), run
+`docs/systems/cortex-data.md`, bump patch versions (plugin 0.4.114 / MCP 0.2.107 after main's 0.4.113 automation release, toolkit 0.12.74), run
 Clang gate, `Cortex.Data+`, MCP non-live pytest, toolkit pytest + surface check.
 
 ## Review findings folded (2026-12-20 plan review)

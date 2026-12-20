@@ -113,8 +113,8 @@
      `resources/data-patterns.md`, `resources/mcp-tool-reference.md`, `templates/domains/data.md` and
      `.cortex/domains/data.md`; regenerate `tests/fixtures/cortex-mcp-surface.json` with
      `sync-cortex-mcp-surface.py --plugin <Plugin> --ref <plugin commit> --frozen`.
-   - Version bumps in separate commits: plugin 0.4.112 → 0.4.113 (`UnrealCortex.uplugin` Version 133 → 134,
-     `VersionName`, `README.md` status line, `MCP/pyproject.toml` 0.2.105 → 0.2.106, `uv lock`); toolkit
+   - Version bumps in separate commits: plugin 0.4.113 (main automation release) → 0.4.114 (`UnrealCortex.uplugin` Version 134 → 135,
+     `VersionName`, `README.md` status line, `MCP/pyproject.toml` 0.2.106 → 0.2.107, `uv lock`); toolkit
      0.12.73 → 0.12.74 in `package.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
      (metadata + plugin entry), `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`.
    - Verification report `Plugins/UnrealCortex/docs/verification/2026-12-20-issue443.md`.
