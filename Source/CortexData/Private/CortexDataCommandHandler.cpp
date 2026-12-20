@@ -100,6 +100,30 @@ FCortexCommandResult FCortexDataCommandHandler::Execute(
     {
         return FCortexDataGameplayTagOps::RegisterGameplayTags(Params);
     }
+    if (Command == TEXT("list_gameplay_tag_sources"))
+    {
+        return FCortexDataGameplayTagOps::ListGameplayTagSources(Params);
+    }
+    if (Command == TEXT("get_gameplay_tag"))
+    {
+        return FCortexDataGameplayTagOps::GetGameplayTag(Params);
+    }
+    if (Command == TEXT("add_gameplay_tag"))
+    {
+        return FCortexDataGameplayTagOps::AddGameplayTag(Params);
+    }
+    if (Command == TEXT("rename_gameplay_tag"))
+    {
+        return FCortexDataGameplayTagOps::RenameGameplayTag(Params);
+    }
+    if (Command == TEXT("remove_gameplay_tag"))
+    {
+        return FCortexDataGameplayTagOps::RemoveGameplayTag(Params);
+    }
+    if (Command == TEXT("set_gameplay_tag_comment"))
+    {
+        return FCortexDataGameplayTagOps::SetGameplayTagComment(Params);
+    }
 
     // DataAsset operations
     if (Command == TEXT("list_data_assets"))
@@ -334,6 +358,36 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Optional(TEXT("ini_file"), TEXT("string"), TEXT("Target ini file (default: project DefaultGameplayTags.ini)")),
         FCortexCommandInfo{ TEXT("register_gameplay_tags"), TEXT("Batch register tags") }
             .Required(TEXT("tags"), TEXT("array"), TEXT("GameplayTags to register")),
+        FCortexCommandInfo{ TEXT("list_gameplay_tag_sources"), TEXT("List active ini, data_table and native GameplayTag sources with writability and counts") }
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("get_gameplay_tag"), TEXT("Read a GameplayTag node: comment, explicit/restricted flags, parents, direct children and source details") }
+            .Required(TEXT("tag"), TEXT("string"), TEXT("GameplayTag to inspect"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("add_gameplay_tag"), TEXT("Add a GameplayTag to a writable source (dry_run previews without writing)") }
+            .Required(TEXT("tag"), TEXT("string"), TEXT("GameplayTag to add"))
+            .Optional(TEXT("comment"), TEXT("string"), TEXT("Developer comment"))
+            .Optional(TEXT("source"), TEXT("string"), TEXT("Target tag source name (default: prefix-map source or Config/Tags/GameplayTags.ini)"))
+            .Optional(TEXT("restricted"), TEXT("boolean"), TEXT("Add to a restricted tag source (default: false)"))
+            .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without writing (default: false)"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("rename_gameplay_tag"), TEXT("Rename a GameplayTag in its writable source, reporting affected assets and adding redirects where supported") }
+            .Required(TEXT("from"), TEXT("string"), TEXT("Existing GameplayTag"))
+            .Required(TEXT("to"), TEXT("string"), TEXT("New GameplayTag"))
+            .Optional(TEXT("source"), TEXT("string"), TEXT("Source defining the tag"))
+            .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without writing (default: false)"))
+            .Optional(TEXT("force"), TEXT("boolean"), TEXT("Rename explicit child tags too, or rename without a redirect when the source cannot leave one (default: false)"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("remove_gameplay_tag"), TEXT("Remove a GameplayTag definition; refuses while referenced unless force=true") }
+            .Required(TEXT("tag"), TEXT("string"), TEXT("GameplayTag to remove"))
+            .Optional(TEXT("source"), TEXT("string"), TEXT("Source defining the tag"))
+            .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without writing (default: false)"))
+            .Optional(TEXT("force"), TEXT("boolean"), TEXT("Remove even while referenced or redirects would be cleaned (default: false)"))
+            .StrictParams(),
+        FCortexCommandInfo{ TEXT("set_gameplay_tag_comment"), TEXT("Set the developer comment on an explicit GameplayTag definition") }
+            .Required(TEXT("tag"), TEXT("string"), TEXT("GameplayTag to update"))
+            .Required(TEXT("comment"), TEXT("string"), TEXT("New developer comment"))
+            .Optional(TEXT("source"), TEXT("string"), TEXT("Source defining the tag"))
+            .StrictParams(),
         FCortexCommandInfo{ TEXT("list_data_assets"), TEXT("List DataAssets") }
             .Optional(TEXT("class_name"), TEXT("string"), TEXT("Optional class filter"))
             .Optional(TEXT("path_filter"), TEXT("string"), TEXT("Optional asset path prefix"))

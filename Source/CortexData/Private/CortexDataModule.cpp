@@ -2,6 +2,8 @@
 #include "CortexCoreModule.h"
 #include "ICortexCommandRegistry.h"
 #include "CortexDataCommandHandler.h"
+#include "Editor.h"
+#include "Operations/CortexGameplayTagOps.h"
 
 DEFINE_LOG_CATEGORY(LogCortexData);
 
@@ -20,11 +22,15 @@ void FCortexDataModule::StartupModule()
         MakeShared<FCortexDataCommandHandler>()
     );
 
+    TagUndoRedoHandle = FEditorDelegates::PostUndoRedo.AddStatic(&FCortexDataGameplayTagOps::HandleEditorPostUndoRedo);
+
     UE_LOG(LogCortexData, Log, TEXT("CortexData registered with CortexCore"));
 }
 
 void FCortexDataModule::ShutdownModule()
 {
+    FEditorDelegates::PostUndoRedo.Remove(TagUndoRedoHandle);
+    TagUndoRedoHandle.Reset();
     UE_LOG(LogCortexData, Log, TEXT("CortexData module shutting down"));
 }
 

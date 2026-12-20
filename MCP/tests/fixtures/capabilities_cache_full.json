@@ -957,6 +957,148 @@
           ]
         },
         {
+          "name": "list_gameplay_tag_sources",
+          "description": "List active ini, data_table and native GameplayTag sources with writability and counts"
+        },
+        {
+          "name": "get_gameplay_tag",
+          "description": "Read a GameplayTag node: comment, explicit/restricted flags, parents, direct children and source details",
+          "params": [
+            {
+              "name": "tag",
+              "type": "string",
+              "required": true,
+              "description": "GameplayTag to inspect"
+            }
+          ]
+        },
+        {
+          "name": "add_gameplay_tag",
+          "description": "Add a GameplayTag to a writable source (dry_run previews without writing)",
+          "params": [
+            {
+              "name": "tag",
+              "type": "string",
+              "required": true,
+              "description": "GameplayTag to add"
+            },
+            {
+              "name": "comment",
+              "type": "string",
+              "required": false,
+              "description": "Developer comment"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "required": false,
+              "description": "Target tag source name (default: prefix-map source or Config/Tags/GameplayTags.ini)"
+            },
+            {
+              "name": "restricted",
+              "type": "boolean",
+              "required": false,
+              "description": "Add to a restricted tag source (default: false)"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without writing (default: false)"
+            }
+          ]
+        },
+        {
+          "name": "rename_gameplay_tag",
+          "description": "Rename a GameplayTag in its writable source, reporting affected assets and adding redirects where supported",
+          "params": [
+            {
+              "name": "from",
+              "type": "string",
+              "required": true,
+              "description": "Existing GameplayTag"
+            },
+            {
+              "name": "to",
+              "type": "string",
+              "required": true,
+              "description": "New GameplayTag"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "required": false,
+              "description": "Source defining the tag"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without writing (default: false)"
+            },
+            {
+              "name": "force",
+              "type": "boolean",
+              "required": false,
+              "description": "Rename explicit child tags too, or rename without a redirect when the source cannot leave one (default: false)"
+            }
+          ]
+        },
+        {
+          "name": "remove_gameplay_tag",
+          "description": "Remove a GameplayTag definition; refuses while referenced unless force=true",
+          "params": [
+            {
+              "name": "tag",
+              "type": "string",
+              "required": true,
+              "description": "GameplayTag to remove"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "required": false,
+              "description": "Source defining the tag"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without writing (default: false)"
+            },
+            {
+              "name": "force",
+              "type": "boolean",
+              "required": false,
+              "description": "Remove even while referenced or redirects would be cleaned (default: false)"
+            }
+          ]
+        },
+        {
+          "name": "set_gameplay_tag_comment",
+          "description": "Set the developer comment on an explicit GameplayTag definition",
+          "params": [
+            {
+              "name": "tag",
+              "type": "string",
+              "required": true,
+              "description": "GameplayTag to update"
+            },
+            {
+              "name": "comment",
+              "type": "string",
+              "required": true,
+              "description": "New developer comment"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "required": false,
+              "description": "Source defining the tag"
+            }
+          ]
+        },
+        {
           "name": "list_data_assets",
           "description": "List DataAssets",
           "params": [

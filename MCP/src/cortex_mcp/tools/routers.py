@@ -34,6 +34,8 @@ from cortex_mcp.replay_boundary import _finalize, dispatch_replay_command
 from cortex_mcp.response import (
     ANIMATION_AUTHORING_COMMANDS,
     MAX_RESPONSE_CHARS,
+    TAG_AUTHORING_QUALIFIED_COMMANDS,
+    bound_tag_authoring_data,
     compact_json,
     format_native_page,
     format_response,
@@ -555,6 +557,40 @@ def _is_too_large_refusal(text: str) -> bool:
     return isinstance(payload, dict) and payload.get("_error") == "RESPONSE_TOO_LARGE"
 
 
+def _bound_batch_tag_authoring_results(data) -> None:
+    """Bound oversized GameplayTag authoring step success or failure data in a batch."""
+    results = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(results, list):
+        return
+    for entry in results:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("command") not in TAG_AUTHORING_QUALIFIED_COMMANDS:
+            continue
+        if entry.get("success") is False:
+            details = entry.get("details")
+            pseudo = {
+                "success": False,
+                "_error": entry.get("error_code", "UNKNOWN"),
+                "_message": entry.get("error_message", "Unknown error"),
+            }
+            if isinstance(details, dict):
+                pseudo.update({k: v for k, v in details.items() if k not in ("success", "_error", "_message")})
+            bounded = bound_tag_authoring_data(pseudo, max_chars=MAX_RESPONSE_CHARS - 2048)
+            entry["error_code"] = bounded.get("_error", pseudo["_error"])
+            entry["error_message"] = bounded.get("_message", pseudo["_message"])
+            if isinstance(details, dict):
+                entry["details"] = {
+                    k: v for k, v in bounded.items() if k not in ("success", "_error", "_message")
+                }
+            continue
+        step_data = entry.get("data")
+        if isinstance(step_data, dict):
+            entry["data"] = bound_tag_authoring_data(
+                step_data, max_chars=MAX_RESPONSE_CHARS - 2048,
+            )
+
+
 def _batch_query(connection, route_params: dict) -> str:
     """core.batch_query: one native execution, optionally served as cached pages.
 
@@ -620,19 +656,18 @@ def _batch_query(connection, route_params: dict) -> str:
 
     response = connection.send_command("batch", batch_params)
     data = _response_data(response)
+    _bound_batch_tag_authoring_results(data)
     array_key = CACHED_PAGE_ARRAYS[qualified]
     note = None
-    if limit is None:
-        text = format_response(data, "batch_query")
-        results = data.get(array_key)
-        if not _is_too_large_refusal(text) or not isinstance(results, list) or not results:
-            return text
-        # The batch has already executed, so its results are never discarded and the caller is never
-        # asked to run it again: the executed results are snapshotted and served from the cache.
-        limit = min(len(results), _MAX_LIMIT)
-        note = _EXECUTED_BATCH_NOTE
-
     results = data.get(array_key)
+    if limit is None:
+        # An oversized aggregate must page through the execute-once snapshot; generic formatting
+        # may truncate the array prefix (dropping later applied steps) instead of refusing.
+        if isinstance(results, list) and results and len(compact_json(data)) > MAX_RESPONSE_CHARS:
+            limit = min(len(results), _MAX_LIMIT)
+            note = _EXECUTED_BATCH_NOTE
+        else:
+            return format_response(data, "batch_query")
     if not isinstance(results, list):
         return format_response(data, "batch_query")
     template = {k: v for k, v in data.items() if k != array_key}
@@ -956,7 +991,7 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                     return _get_capabilities(connection, route_params)
                 if command == "capabilities":
                     return _capabilities(connection, route_params)
-                if command == "batch_query":
+                if command in {"batch_query", "batch"}:
                     return _batch_query(connection, route_params)
 
             if domain == "graph" and command == "apply_patch":
@@ -1209,6 +1244,8 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
             data = _response_data(response)
             if project_class_detail:
                 data = _project_class_detail_properties(data)
+            if domain == "core" and command in {"batch", "batch_query"}:
+                _bound_batch_tag_authoring_results(data)
             if pages and len(compact_json(data)) > MAX_RESPONSE_CHARS:
                 return _serve_cached_first_page(qualified, data, route_params)
             return format_response(
