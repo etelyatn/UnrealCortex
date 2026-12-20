@@ -23,6 +23,12 @@
   Minor: latent automation tests use callback polling, GPU decoder pure helper tested with synthetic
   Busy/Wait/Idle + Queue Total records, CSV parser pure helper tested with late-column footer.
 
+- **Candidate review:** independent reviewer (`PuzzledSkunk`) found 2 blockers (CSV queued-Start
+  timeout/failure/shutdown; duplicate `trace_stop` during an active stop clearing ownership) + 4 minors
+  (stats-disabled GPU guard, empty `categories`, GPU fallback name prefix, trace test parent dir and
+  missing forced-gzip/duplicate-stop/empty-category cases). Both blockers and all minors were fixed; test
+  and clang verification repeated on the corrected head.
+
 ## Changes
 
 | File | Change |

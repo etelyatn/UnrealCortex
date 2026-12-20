@@ -363,3 +363,26 @@ Deferred reply `{trace_id, path, size_bytes, duration_seconds}`.
   channels are restored to the pre-start active set on failure and after stop.
 - Python MCP per-command receive windows cover the native deadlines, with the existing 30 s transport
   margin; a native crash or editor freeze still ends at the client timeout.
+- Module shutdown while a CSV `BeginCapture` command is still queued (before the engine's next
+  `BeginFrame` consumes it) cannot cancel that queued command through any public `FCsvProfiler` API;
+  editor exit ends the process, and normal timeout/failure paths now keep ticking until the queued Start
+  applies and is immediately stopped (or until the engine reports the start failed) so timeout/call end
+  never leaves a queued Start behind.
+
+## Candidate review resolution
+
+Independent candidate review (`PuzzledSkunk`) checked the implementation against UE 5.8 source:
+
+- **Fixed — CSV queued Start on timeout/failure:** the 3-tick early failure path was removed; while the
+  engine queues the Start (or another CSV write/finalize precedes it), the capture keeps ticking with
+  `bTimedOut` set so a later Start is immediately stopped and the deferred reply becomes `TIMEOUT`; only
+  a processed start with no active capture (writer failure) completes without waiting.
+- **Fixed — duplicate `trace_stop` race:** `TraceStop` now rejects while a stop capture is active before
+  the destination/ownership check that clears `GOwnedTrace` and restores channels; all stop completion
+  paths clear ownership only when the `trace_id` still matches.
+- **Fixed — minors:** `capture_gpu` checks `FThreadStats::WillEverCollectData()` and returns
+  `NOT_AVAILABLE` when stats collection is disabled; empty `categories: []` is `INVALID_FIELD`; the GPU
+  fallback pass name strips `STAT_GPU*_<queue>_`; the trace existing-path fixture creates its parent
+  directory; tests cover forced-gzip refusal, duplicate stop refusal, empty categories, fallback naming.
+- **Documented limit:** module shutdown while a CSV Start is queued (engine has no cancel API); process
+  exit is the only real path and timeout/call-end paths wait for the queued Start as above.

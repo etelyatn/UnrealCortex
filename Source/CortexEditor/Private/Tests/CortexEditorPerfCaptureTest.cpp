@@ -12,6 +12,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
@@ -146,6 +147,20 @@ namespace
 #else
 		return true;
 #endif
+	}
+
+	int32 PerfGetCsvCompressionMode()
+	{
+		IConsoleVariable* CompressionMode = IConsoleManager::Get().FindConsoleVariable(TEXT("csv.CompressionMode"));
+		return CompressionMode != nullptr ? CompressionMode->GetInt() : -999;
+	}
+
+	void PerfSetCsvCompressionMode(const int32 Value)
+	{
+		if (IConsoleVariable* CompressionMode = IConsoleManager::Get().FindConsoleVariable(TEXT("csv.CompressionMode")))
+		{
+			CompressionMode->Set(Value, ECVF_SetByConsole);
+		}
 	}
 }
 
@@ -284,6 +299,11 @@ bool FCortexEditorPerfDeclarationsTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("memory traversal output_path refused"), Result.bSuccess);
 		TestEqual(TEXT("memory traversal output_path code"), Result.ErrorCode, CortexErrorCodes::InvalidFilePath);
 	}
+	{
+		TSharedPtr<FJsonObject> Params = MakePerfParams();
+		Params->SetArrayField(TEXT("categories"), TArray<TSharedPtr<FJsonValue>>());
+		ExpectInvalidField(TEXT("csv_profile categories empty"), TEXT("csv_profile"), Params);
+	}
 	ExpectInvalidField(TEXT("trace_start channels string"), TEXT("trace_start"), WithString(TEXT("channels"), TEXT("cpu")));
 	{
 		TSharedPtr<FJsonObject> Params = MakePerfParams();
@@ -355,8 +375,7 @@ bool FCortexEditorPerfPureHelpersTest::RunTest(const FString& Parameters)
 		FCortexGpuPassRecord Fallback;
 		TestTrue(TEXT("fallback name decodes"), FCortexEditorPerfOps::DecodeGpuStatRecord(
 			FName(TEXT("STAT_GPU0_Graphics0_ShadowDepths"), 0), Group, FString(), Fallback));
-		TestTrue(TEXT("fallback name non-empty"), !Fallback.Name.IsEmpty());
-		TestTrue(TEXT("fallback name names the pass"), Fallback.Name.Contains(TEXT("ShadowDepths")));
+		TestEqual(TEXT("fallback strips STAT_ and queue prefix"), Fallback.Name, FString(TEXT("ShadowDepths")));
 
 		TestFalse(TEXT("empty group is not a GPU record"), FCortexEditorPerfOps::DecodeGpuStatRecord(
 			FName(TEXT("STAT_NonGpu"), 0), FName(), TEXT("NotGpu"), Fallback));
@@ -747,6 +766,23 @@ bool FCortexEditorPerfCsvProfileTest::RunTest(const FString& Parameters)
 	const FString RelativePath = PerfTestRelativePath(FString::Printf(TEXT("csv_%s.csv"), *PerfTestSuffix()));
 	const FString TargetPath = PerfTestFullPath(RelativePath);
 
+	// Forced gzip configuration is refused before anything starts.
+	{
+		const int32 OldMode = PerfGetCsvCompressionMode();
+		if (OldMode != -999)
+		{
+			PerfSetCsvCompressionMode(1);
+			int32 ForcedCallbacks = 0;
+			const FCortexCommandResult Forced = Handler->Execute(
+				TEXT("csv_profile"), MakePerfParams(), [&ForcedCallbacks](FCortexCommandResult) { ++ForcedCallbacks; });
+			PerfSetCsvCompressionMode(OldMode);
+			TestFalse(TEXT("forced gzip csv_profile refused"), Forced.bSuccess);
+			TestEqual(TEXT("forced gzip csv_profile code"), Forced.ErrorCode, CortexErrorCodes::InvalidOperation);
+			TestEqual(TEXT("forced gzip csv_profile invokes no callback"), ForcedCallbacks, 0);
+			TestFalse(TEXT("forced gzip csv_profile starts nothing"), FCortexEditorPerfOps::IsCsvCaptureActive());
+		}
+	}
+
 	TSharedPtr<FJsonObject> Params = MakePerfParams();
 	Params->SetNumberField(TEXT("seconds"), 0.5);
 	Params->SetNumberField(TEXT("timeout_seconds"), 15);
@@ -1042,7 +1078,8 @@ bool FCortexEditorPerfTraceTest::RunTest(const FString& Parameters)
 	const FString SecondPath = PerfTestFullPath(PerfTestRelativePath(FString::Printf(TEXT("trace_second_%s.utrace"), *Suffix)));
 
 	// Existing destination refused; no truncate latch.
-	if (FFileHelper::SaveStringToFile(TEXT("existing"), *ExistingPath))
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(ExistingPath), true);
+	if (TestTrue(TEXT("existing trace fixture written"), FFileHelper::SaveStringToFile(TEXT("existing"), *ExistingPath)))
 	{
 		TSharedPtr<FJsonObject> Params = MakePerfParams();
 		Params->SetStringField(TEXT("output_path"), ExistingPath);
@@ -1110,6 +1147,20 @@ bool FCortexEditorPerfTraceTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult StopStarted = StartPerfCommand(*Handler, TEXT("trace_stop"), StopParams, Probe);
 	TestTrue(TEXT("trace_stop deferred"), StopStarted.bIsDeferred);
 	TestTrue(TEXT("trace_stop transport outlives deadline"), StopStarted.DeferredTimeoutSeconds >= 20.0);
+
+	// A duplicate stop while the first stop is still active is refused without disturbing ownership.
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Handler, StopParams]()
+	{
+		if (FCortexEditorPerfOps::IsTraceActive())
+		{
+			int32 DuplicateCallbacks = 0;
+			const FCortexCommandResult Duplicate = Handler->Execute(
+				TEXT("trace_stop"), StopParams, [&DuplicateCallbacks](FCortexCommandResult) { ++DuplicateCallbacks; });
+			TestEqual(TEXT("duplicate trace_stop refused"), Duplicate.ErrorCode, CortexErrorCodes::InvalidOperation);
+			TestEqual(TEXT("duplicate trace_stop invokes no callback"), DuplicateCallbacks, 0);
+		}
+		return true;
+	}));
 
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Probe, EffectivePath, TraceId, ChannelsBefore, FirstPath]()
 	{

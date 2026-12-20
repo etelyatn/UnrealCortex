@@ -324,6 +324,16 @@ bool FCortexEditorPerfOps::DecodeGpuStatRecord(
 		return false;
 	}
 
+	FString Queue = GroupString;
+	if (Queue.StartsWith(TEXT("STATGROUP_"), ESearchCase::CaseSensitive))
+	{
+		Queue.RightChopInline(10);
+	}
+	if (Queue.IsEmpty())
+	{
+		return false;
+	}
+
 	FName BaseName = ShortName;
 	BaseName.SetNumber(0);
 	FString Name = Description;
@@ -335,17 +345,12 @@ bool FCortexEditorPerfOps::DecodeGpuStatRecord(
 		{
 			Fallback.RightChopInline(5);
 		}
+		const FString QueuePrefix = Queue + TEXT("_");
+		if (Fallback.StartsWith(QueuePrefix, ESearchCase::CaseSensitive))
+		{
+			Fallback.RightChopInline(QueuePrefix.Len());
+		}
 		Name = MoveTemp(Fallback);
-	}
-
-	FString Queue = GroupString;
-	if (Queue.StartsWith(TEXT("STATGROUP_"), ESearchCase::CaseSensitive))
-	{
-		Queue.RightChopInline(10);
-	}
-	if (Queue.IsEmpty())
-	{
-		return false;
 	}
 
 	OutRecord.Name = MoveTemp(Name);
@@ -907,45 +912,102 @@ namespace CortexEditorPerfPrivate
 
 		if (!bEngineStarted)
 		{
+			const FString CurrentPath = Profiler->GetOutputFilename();
 			if (Profiler->IsCapturing())
 			{
-				const FString CurrentPath = Profiler->GetOutputFilename();
-				if (!FCortexSafeFileContract::AreSameCanonicalFile(CurrentPath, ExpectedPath))
+				if (FCortexSafeFileContract::AreSameCanonicalFile(CurrentPath, ExpectedPath))
 				{
-					RestoreCategories();
-					Complete(MakeInvalidOperation(FString::Printf(
-						TEXT("CSV profiler is capturing a different file: %s"), *CurrentPath)));
-					return false;
+					bEngineStarted = true;
 				}
-				bEngineStarted = true;
+				else
+				{
+					// Another capture owns the profiler. Our queued Start (if any) is dropped when the
+					// engine processes it while that capture is active; give it a few frames before failing.
+					++StartQueuedTicks;
+					if (Now >= DeadlineSeconds)
+					{
+						bTimedOut = true;
+					}
+					if (StartQueuedTicks >= 3 && !Profiler->IsWritingFile() && !Profiler->IsEndCapturePending())
+					{
+						RestoreCategories();
+						Complete(MakeInvalidOperation(FString::Printf(
+							TEXT("CSV profiler is capturing a different file: %s"), *CurrentPath)));
+						return false;
+					}
+					return true;
+				}
 			}
-			else
+			else if (Profiler->IsWritingFile() || Profiler->IsEndCapturePending())
 			{
-				++StartQueuedTicks;
+				// Another CSV write/finalize state is in progress and keeps the profiler from consuming our
+				// queued Start. Wait for it to clear so the Start applies (and is then stopped if timed out)
+				// instead of leaving a queued Start that would begin an uncancelled capture later.
 				if (Now >= DeadlineSeconds)
 				{
 					bTimedOut = true;
 				}
-				if (StartQueuedTicks >= 3)
+				return true;
+			}
+			else if (!CurrentPath.IsEmpty() && FCortexSafeFileContract::AreSameCanonicalFile(CurrentPath, ExpectedPath))
+			{
+				// BeginCapture was consumed for our path and the engine did not end up capturing (the file
+				// writer failed, or the capture ended externally); no capture is left running.
+				RestoreCategories();
+				if (bTimedOut || Now >= DeadlineSeconds)
 				{
-					RestoreCategories();
-					if (bTimedOut)
+					FCortexCommandResult Timeout = FCortexCommandRouter::Error(
+						CortexErrorCodes::Timeout,
+						FString::Printf(
+							TEXT("CSV profile did not start within %.1f seconds."),
+							TimeoutSeconds));
+					Timeout.AddContext(TEXT("output_path"), ExpectedPath);
+					Complete(MoveTemp(Timeout));
+				}
+				else
+				{
+					Complete(FCortexCommandRouter::Error(
+						CortexErrorCodes::SaveFailed,
+						TEXT("CSV profiler did not start the capture (the engine may have failed to create the output file; see LogCsvProfiler)")));
+				}
+				return false;
+			}
+			else
+			{
+				// Either no Start has been processed yet (OutputFilename empty) or another capture's
+				// OutputFilename has not been cleared yet. Keep ownership until our Start applies or fails;
+				// never return while a queued Start could later begin an uncancelled capture.
+				if (!CurrentPath.IsEmpty())
+				{
+					++StartQueuedTicks;
+					if (StartQueuedTicks >= 3)
 					{
-						FCortexCommandResult Timeout = FCortexCommandRouter::Error(
-							CortexErrorCodes::Timeout,
-							FString::Printf(
-								TEXT("CSV profile did not start within %.1f seconds."),
-								TimeoutSeconds));
-						Timeout.AddContext(TEXT("output_path"), ExpectedPath);
-						Complete(MoveTemp(Timeout));
+						RestoreCategories();
+						if (Now >= DeadlineSeconds)
+						{
+							bTimedOut = true;
+						}
+						if (bTimedOut)
+						{
+							FCortexCommandResult Timeout = FCortexCommandRouter::Error(
+								CortexErrorCodes::Timeout,
+								FString::Printf(
+									TEXT("CSV profile did not start within %.1f seconds."),
+									TimeoutSeconds));
+							Timeout.AddContext(TEXT("output_path"), ExpectedPath);
+							Complete(MoveTemp(Timeout));
+						}
+						else
+						{
+							Complete(MakeInvalidOperation(FString::Printf(
+								TEXT("CSV profiler processed a different output path: %s"), *CurrentPath)));
+						}
+						return false;
 					}
-					else
-					{
-						Complete(FCortexCommandRouter::Error(
-							CortexErrorCodes::SaveFailed,
-							TEXT("CSV profiler did not start the capture (the engine may have failed to create the output file; see LogCsvProfiler)")));
-					}
-					return false;
+				}
+				if (Now >= DeadlineSeconds)
+				{
+					bTimedOut = true;
 				}
 				return true;
 			}
@@ -1199,6 +1261,7 @@ namespace CortexEditorPerfPrivate
 		bool Tick();
 		bool TickInternal();
 		void RestoreChannels();
+		void ClearOwnedTraceIfMatches();
 		void Complete(FCortexCommandResult Result);
 		void AbortForShutdown();
 	};
@@ -1240,6 +1303,14 @@ namespace CortexEditorPerfPrivate
 		RestoreTraceChannels(PreviousChannels);
 	}
 
+	void FTraceStopCapture::ClearOwnedTraceIfMatches()
+	{
+		if (GOwnedTrace.IsValid() && GOwnedTrace->TraceId == TraceId)
+		{
+			GOwnedTrace.Reset();
+		}
+	}
+
 	bool FTraceStopCapture::TickInternal()
 	{
 		if (bCompleted)
@@ -1255,7 +1326,7 @@ namespace CortexEditorPerfPrivate
 			if (!bConnected || CurrentDest != Path)
 			{
 				RestoreChannels();
-				GOwnedTrace.Reset();
+				ClearOwnedTraceIfMatches();
 				Complete(MakeInvalidOperation(TEXT("The Cortex-owned trace is no longer active or was replaced")));
 				return false;
 			}
@@ -1270,7 +1341,7 @@ namespace CortexEditorPerfPrivate
 				// Last attempt; the start may still have been pending.
 				FTraceAuxiliary::Stop();
 				RestoreChannels();
-				GOwnedTrace.Reset();
+				ClearOwnedTraceIfMatches();
 				FCortexCommandResult Timeout = FCortexCommandRouter::Error(
 					CortexErrorCodes::Timeout,
 					TEXT("Trace stop was not confirmed before the deadline; the engine still reports the trace as pending/active"));
@@ -1291,7 +1362,7 @@ namespace CortexEditorPerfPrivate
 				if (Now >= DeadlineSeconds)
 				{
 					RestoreChannels();
-					GOwnedTrace.Reset();
+					ClearOwnedTraceIfMatches();
 					FCortexCommandResult Timeout = FCortexCommandRouter::Error(
 						CortexErrorCodes::Timeout,
 						TEXT("Trace did not close before the deadline"));
@@ -1322,7 +1393,7 @@ namespace CortexEditorPerfPrivate
 					Data->SetStringField(TEXT("path"), Path);
 					Data->SetNumberField(TEXT("size_bytes"), static_cast<double>(SizeBytes));
 					Data->SetNumberField(TEXT("duration_seconds"), Round4(FMath::Max(StopSeconds - StartSeconds, 0.0001)));
-					GOwnedTrace.Reset();
+					ClearOwnedTraceIfMatches();
 					Complete(FCortexCommandRouter::Success(Data));
 					return false;
 				}
@@ -1331,7 +1402,7 @@ namespace CortexEditorPerfPrivate
 			if (Now >= DeadlineSeconds)
 			{
 				RestoreChannels();
-				GOwnedTrace.Reset();
+				ClearOwnedTraceIfMatches();
 				FCortexCommandResult Timeout = FCortexCommandRouter::Error(
 					CortexErrorCodes::Timeout,
 					SizeBytes > 0
@@ -1391,7 +1462,7 @@ namespace CortexEditorPerfPrivate
 			}
 		}
 		RestoreChannels();
-		GOwnedTrace.Reset();
+		ClearOwnedTraceIfMatches();
 		if (TickerHandle.IsValid())
 		{
 			FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
@@ -1953,6 +2024,10 @@ FCortexCommandResult FCortexEditorPerfOps::CaptureGpu(
 	}
 
 #if STATS
+	if (!FThreadStats::WillEverCollectData())
+	{
+		return MakeNotAvailable(TEXT("Stats collection is disabled for this editor process, so GPU pass capture is unavailable"));
+	}
 	if (GActiveGpuCapture.IsValid())
 	{
 		return MakeInvalidOperation(TEXT("A GPU capture is already running; wait for it to finish before starting another"));
@@ -2014,9 +2089,9 @@ FCortexCommandResult FCortexEditorPerfOps::CsvProfile(
 				return MakeInvalidField(TEXT("categories must be an array of strings"));
 			}
 			const TArray<TSharedPtr<FJsonValue>>& Entries = (*CategoriesValue)->AsArray();
-			if (Entries.Num() > 64)
+			if (Entries.Num() == 0 || Entries.Num() > 64)
 			{
-				return MakeInvalidField(TEXT("categories accepts at most 64 entries"));
+				return MakeInvalidField(TEXT("categories must contain between 1 and 64 non-empty names"));
 			}
 			for (const TSharedPtr<FJsonValue>& Entry : Entries)
 			{
@@ -2464,16 +2539,16 @@ FCortexCommandResult FCortexEditorPerfOps::TraceStop(
 	{
 		return MakeInvalidField(TEXT("trace_id does not match the active Cortex-owned trace"));
 	}
+	if (GActiveTraceStop.IsValid())
+	{
+		return MakeInvalidOperation(TEXT("A trace stop is already in progress"));
+	}
 	if (!FTraceAuxiliary::IsConnected() || FTraceAuxiliary::GetTraceDestinationString() != GOwnedTrace->Path)
 	{
 		const FString PreviousChannels = GOwnedTrace->PreviousChannels;
 		GOwnedTrace.Reset();
 		RestoreTraceChannels(PreviousChannels);
 		return MakeInvalidOperation(TEXT("The Cortex-owned trace is no longer active or was replaced"));
-	}
-	if (GActiveTraceStop.IsValid())
-	{
-		return MakeInvalidOperation(TEXT("A trace stop is already in progress"));
 	}
 
 	const TSharedRef<FTraceStopCapture> Capture = MakeShared<FTraceStopCapture>();
