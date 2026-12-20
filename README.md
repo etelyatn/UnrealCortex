@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Unreal%20Engine-5.8%2B-blue?style=flat-square&logo=unrealengine" alt="UE 5.8+">
   <img src="https://img.shields.io/badge/Type-Editor%20Only-green?style=flat-square" alt="Editor Only">
-  <img src="https://img.shields.io/badge/Modules-20-lightgrey?style=flat-square" alt="20 Modules">
+  <img src="https://img.shields.io/badge/Modules-21-lightgrey?style=flat-square" alt="21 Modules">
   <img src="https://img.shields.io/badge/Python-3.10%2B-yellow?style=flat-square&logo=python" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT">
 </p>
@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.113 Beta — All 20 modules shipped and tested.
+> **Status:** v0.4.113 Beta — All 21 modules shipped and tested.
 
 ---
 
@@ -633,6 +633,7 @@ void FMyDomainModule::StartupModule()
 | **CortexMetaSound** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `MetasoundEngine` · `MetasoundFrontend` · `MetasoundEditor` |
 | **CortexMVVM** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `BlueprintGraph` · `Kismet` · `KismetCompiler` · `UMG` · `UMGEditor` · `FieldNotification` · `ModelViewViewModel` · `ModelViewViewModelBlueprint` · `ModelViewViewModelEditor` · `Slate` · `SlateCore` |
 | **CortexCustomizableObject** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `AssetTools` · `DerivedDataCache` · `UnrealEd` · `MutableRuntime` · `MutableTools` · `CustomizableObject` · `CustomizableObjectEditor` |
+| **CortexAutomation** | CortexCore | `CoreUObject` · `Engine` · `Json` · `AssetRegistry` · `UnrealEd` · `AutomationController` · `AutomationTest` |
 | **CortexFrontend** | CortexCore · CortexGen | `Slate` · `SlateCore` · `GraphEditor` · `BlueprintGraph` · `Kismet` · `ImageWrapper` · `EditorScriptingUtilities` · `DesktopPlatform` |
 | **CortexReplay** | CortexCore · CortexEditor | `Slate` · `SlateCore` · `InputCore` · `UnrealEd` · `LevelEditor` · `ToolMenus` · `Json` |
 
@@ -640,7 +641,7 @@ Domain modules depend only on CortexCore (and shared infrastructure: CortexGraph
 
 ### Cook and Packaging Safety
 
-All 20 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
+All 21 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
 
 ### Generic Serialization
 
