@@ -156,6 +156,11 @@
       "Name": "CortexCustomizableObject",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "CortexAutomation",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
     }
   ]
 }

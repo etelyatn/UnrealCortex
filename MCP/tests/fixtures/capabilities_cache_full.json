@@ -13431,6 +13431,119 @@
           ]
         }
       ]
+    },
+    "automation": {
+      "name": "Cortex Automation",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "list_tests",
+          "description": "List discoverable automation tests with prefix/contains filtering and a native limit/cursor page. Read-only.",
+          "params": [
+            {
+              "name": "prefix",
+              "type": "string",
+              "required": false,
+              "description": "Case-insensitive full_name prefix filter"
+            },
+            {
+              "name": "contains",
+              "type": "string",
+              "required": false,
+              "description": "Case-insensitive full_name substring filter"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Page size 1..200; default 50"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": false,
+              "description": "Opaque next_cursor returned by a previous page"
+            }
+          ]
+        },
+        {
+          "name": "run_tests",
+          "description": "Validate filters, start the engine automation controller for the matched tests, and return a job_id immediately. Filters are required; one-shot (not batchable).",
+          "params": [
+            {
+              "name": "filters",
+              "type": "array",
+              "required": true,
+              "description": "Engine filter expressions (+, StartsWith:, ^, $, Group:); 1..32 non-empty strings"
+            },
+            {
+              "name": "exclude",
+              "type": "array",
+              "required": false,
+              "description": "Engine filter expressions removing tests after filters match"
+            },
+            {
+              "name": "timeout_seconds",
+              "type": "number",
+              "required": false,
+              "description": "Whole-job timeout in seconds > 0 and <= 3600; default 300"
+            },
+            {
+              "name": "job_id",
+              "type": "string",
+              "required": false,
+              "description": "Caller-chosen job id [A-Za-z0-9._-], 1..128 chars; duplicates return JOB_ALREADY_EXISTS"
+            }
+          ]
+        },
+        {
+          "name": "get_run",
+          "description": "Read an automation job: compact status/counts plus a page of tests or dirty_packages. Unknown jobs return JOB_NOT_FOUND.",
+          "params": [
+            {
+              "name": "job_id",
+              "type": "string",
+              "required": true,
+              "description": "Job id returned by run_tests"
+            },
+            {
+              "name": "field",
+              "type": "string",
+              "required": false,
+              "description": "tests (default) or dirty_packages"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Page size 1..200; default 50"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": false,
+              "description": "Opaque next_cursor for the same field"
+            }
+          ]
+        },
+        {
+          "name": "cancel_run",
+          "description": "Stop the active automation run, wait for worker teardown, and report partial counts. Terminal jobs return their summary. Direct TCP route only.",
+          "params": [
+            {
+              "name": "job_id",
+              "type": "string",
+              "required": true,
+              "description": "Job id to cancel"
+            }
+          ]
+        },
+        {
+          "name": "list_reports",
+          "description": "List retained automation run summaries in this editor session, newest first. Read-only.",
+          "params": []
+        }
+      ]
     }
   }
 }
