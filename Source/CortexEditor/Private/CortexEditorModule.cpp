@@ -4,6 +4,7 @@
 #include "Operations/CortexEditorBlueprintDebuggerOps.h"
 #include "Operations/CortexEditorCursorOps.h"
 #include "Operations/CortexEditorStatsOps.h"
+#include "Operations/CortexEditorPerfOps.h"
 
 DEFINE_LOG_CATEGORY(LogCortexEditor);
 
@@ -46,6 +47,7 @@ void FCortexEditorModule::ShutdownModule()
 		CoreModule->ClearBlueprintPauseLocationProvider();
 	}
 	FCortexEditorStatsOps::Shutdown();
+	FCortexEditorPerfOps::Shutdown();
 	FCortexEditorCursorOps::Shutdown();
 }
 
