@@ -431,6 +431,132 @@ def _bound_user_type_update_outcome(data: dict) -> str:
     return compact_json(result)
 
 
+TAG_AUTHORING_COMMANDS = frozenset({
+    "add_gameplay_tag",
+    "rename_gameplay_tag",
+    "remove_gameplay_tag",
+    "set_gameplay_tag_comment",
+})
+TAG_AUTHORING_QUALIFIED_COMMANDS = frozenset(f"data.{name}" for name in TAG_AUTHORING_COMMANDS)
+# Outcome fields that identify what changed and whether it applied; never dropped by the fallback.
+_TAG_AUTHORING_PRESERVE_KEYS = frozenset({
+    "success", "_error", "_message", "_command",
+    "tag", "from", "to", "source", "kind", "path", "restricted",
+    "dry_run", "created", "renamed", "removed", "would_create", "would_rename", "would_remove",
+    "changed", "renamed_count", "reference_count", "references_truncated", "references_complete",
+    "references_rewritten", "redirect_added", "child_count", "child_tags_truncated",
+    "implicit_after_removal", "native_ownership_uncertain", "rollback_incomplete", "rollback_error",
+})
+_TAG_AUTHORING_IDENTITY_KEYS = frozenset({
+    "success", "_error", "_message", "_command",
+    "tag", "from", "to", "source", "kind", "restricted",
+    "dry_run", "created", "renamed", "removed", "would_create", "would_rename", "would_remove",
+    "changed", "renamed_count", "reference_count", "references_truncated", "references_complete",
+    "references_rewritten", "redirect_added", "child_count", "child_tags_truncated",
+    "implicit_after_removal", "native_ownership_uncertain", "rollback_incomplete",
+})
+
+
+def bound_tag_authoring_data(data: dict, *, max_chars: int = MAX_RESPONSE_CHARS) -> dict:
+    """Bound a GameplayTag authoring result without replacing an applied outcome.
+
+    The native writer already caps embedded arrays, but a rename/remove with large reference,
+    redirect or descendant lists, or a long comment, can still exceed the transport budget.
+    Applied outcomes and actionable error fields are preserved; oversized details are omitted
+    explicitly with their original lengths so a caller never retries a mutation that already
+    happened. ``max_chars`` lets batch wrapping reserve room for its step envelope.
+    """
+    if not isinstance(data, dict) or len(compact_json(data)) <= max_chars:
+        return data
+
+    bounded = dict(data)
+    omitted: list[str] = []
+    counts: dict[str, int] = {}
+
+    def _envelope() -> dict:
+        result = dict(bounded)
+        if omitted:
+            result["_outcome_detail_omitted"] = list(omitted)
+            if counts:
+                result["_outcome_detail_counts"] = dict(counts)
+            if "success" not in result and "_error" not in result:
+                result["success"] = True
+        return result
+
+    def _fits() -> bool:
+        return len(compact_json(_envelope())) <= max_chars
+
+    arrays = [key for key, value in bounded.items() if isinstance(value, list) and value]
+    arrays.sort(key=lambda key: len(compact_json(bounded[key])), reverse=True)
+    for key in arrays:
+        if _fits():
+            break
+        counts[key] = len(bounded[key])
+        del bounded[key]
+        omitted.append(key)
+
+    if not _fits():
+        others = [
+            key for key in bounded
+            if key not in _TAG_AUTHORING_PRESERVE_KEYS and key not in ("_outcome_detail_omitted", "_outcome_detail_counts")
+        ]
+        others.sort(key=lambda key: len(compact_json(bounded[key])), reverse=True)
+        for key in others:
+            if _fits():
+                break
+            value = bounded.pop(key)
+            if isinstance(value, (list, dict)):
+                counts[key] = len(value)
+            omitted.append(key)
+
+    if _fits():
+        return _envelope()
+
+    # Last resort: keep success/error identity and scalar outcome flags, truncating the message.
+    result = {
+        key: value
+        for key, value in bounded.items()
+        if key in _TAG_AUTHORING_IDENTITY_KEYS or isinstance(value, bool)
+    }
+    if omitted:
+        result["_outcome_detail_omitted"] = list(omitted)
+        if counts:
+            result["_outcome_detail_counts"] = dict(counts)
+    result["_outcome_detail_truncated"] = True
+    if "success" not in result and "_error" not in result:
+        result["success"] = True
+    if len(compact_json(result)) > max_chars:
+        # Drop long identity strings (e.g. an unusually long path) before touching error text.
+        result = {
+            key: value
+            for key, value in result.items()
+            if isinstance(value, bool) or key in (
+                "success", "_error", "_outcome_detail_omitted",
+                "_outcome_detail_counts", "_outcome_detail_truncated",
+            )
+        }
+    message = bounded.get("_message")
+    if isinstance(message, str):
+        result["_message"] = message
+        result["_message_truncated"] = True
+        if len(compact_json(result)) > max_chars:
+            low, high = 0, len(message)
+            while low < high:
+                mid = (low + high + 1) // 2
+                trial = dict(result)
+                trial["_message"] = message[:mid]
+                if len(compact_json(trial)) <= max_chars:
+                    low = mid
+                else:
+                    high = mid - 1
+            result["_message"] = message[:low]
+    return result
+
+
+def _bound_tag_authoring_response(data: dict) -> str:
+    return compact_json(bound_tag_authoring_data(data))
+
+
 def _bound_authoring_response(data: dict) -> str:
     """Bound an animation authoring result without losing its outcome.
 
@@ -968,6 +1094,8 @@ def format_response(
         return _bound_authoring_response(data)
     if qualified_command in _USER_TYPE_UPDATE_COMMANDS:
         return _bound_user_type_update_outcome(data)
+    if command in TAG_AUTHORING_COMMANDS or qualified_command in TAG_AUTHORING_QUALIFIED_COMMANDS:
+        return _bound_tag_authoring_response(data)
     if detail:
         return _format_detailed_read(data)
     text = compact_json(data)

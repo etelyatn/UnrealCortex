@@ -18,6 +18,11 @@ namespace CortexErrorCodes
 	static const FString InvalidStructType = TEXT("INVALID_STRUCT_TYPE");
 	static const FString InvalidTag = TEXT("INVALID_TAG");
 	static const FString InvalidGameplayTag = TEXT("INVALID_GAMEPLAY_TAG");
+	static const FString TagExists = TEXT("TAG_EXISTS");
+	static const FString TagNotFound = TEXT("TAG_NOT_FOUND");
+	static const FString TagSourceNotFound = TEXT("TAG_SOURCE_NOT_FOUND");
+	static const FString TagSourceReadOnly = TEXT("TAG_SOURCE_READ_ONLY");
+	static const FString AmbiguousTagSource = TEXT("AMBIGUOUS_TAG_SOURCE");
 	static const FString InvalidFilePath = TEXT("INVALID_FILE_PATH");
 	static const FString FileNotFound = TEXT("FILE_NOT_FOUND");
 	static const FString MalformedJson = TEXT("MALFORMED_JSON");

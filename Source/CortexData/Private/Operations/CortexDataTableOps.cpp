@@ -58,6 +58,7 @@ namespace
 #include "Internationalization/StringTable.h"
 #include "Internationalization/StringTableCore.h"
 #include "AssetRegistry/IAssetRegistry.h"
+#include "GameplayTagsManager.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/AssetData.h"
 #include "Engine/DataAsset.h"
@@ -1705,14 +1706,40 @@ FCortexCommandResult FCortexDataTableOps::ResolveTags(const TSharedPtr<FJsonObje
 		);
 	}
 
-	// Parse requested tags into a set
-	TSet<FString> RequestedTags;
+	// Parse requested tags into canonical resolved names (dictionary-aware, redirect-aware).
+	UGameplayTagsManager& TagManager = UGameplayTagsManager::Get();
+	auto ResolveCanonicalTag = [&TagManager](const FGameplayTag& InTag) -> FString
+	{
+		if (!InTag.IsValid() || InTag.GetTagName().IsNone())
+		{
+			return FString();
+		}
+		const FGameplayTag Resolved = TagManager.RequestGameplayTag(InTag.GetTagName(), false);
+		return Resolved.IsValid() && !Resolved.GetTagName().IsNone() ? Resolved.ToString() : FString();
+	};
+	auto ResolveCanonicalString = [&TagManager](const FString& TagString) -> FString
+	{
+		if (TagString.IsEmpty() || TagString.Len() >= NAME_SIZE || TagString.Equals(TEXT("None"), ESearchCase::IgnoreCase))
+		{
+			return FString();
+		}
+		const FGameplayTag Resolved = TagManager.RequestGameplayTag(FName(*TagString), false);
+		return Resolved.IsValid() && !Resolved.GetTagName().IsNone() ? Resolved.ToString() : FString();
+	};
+
+	TArray<FString> RequestedRaw;
+	TSet<FString> RequestedCanonical;
 	for (const TSharedPtr<FJsonValue>& TagValue : *TagsArray)
 	{
 		FString TagString;
 		if (TagValue.IsValid() && TagValue->TryGetString(TagString))
 		{
-			RequestedTags.Add(TagString);
+			RequestedRaw.AddUnique(TagString);
+			const FString Canonical = ResolveCanonicalString(TagString);
+			if (!Canonical.IsEmpty())
+			{
+				RequestedCanonical.Add(Canonical);
+			}
 		}
 	}
 
@@ -1750,9 +1777,10 @@ FCortexCommandResult FCortexDataTableOps::ResolveTags(const TSharedPtr<FJsonObje
 		if (bIsGameplayTag)
 		{
 			const FGameplayTag* Tag = static_cast<const FGameplayTag*>(FieldPtr);
-			if (Tag->IsValid() && RequestedTags.Contains(Tag->ToString()))
+			const FString Canonical = ResolveCanonicalTag(*Tag);
+			if (!Canonical.IsEmpty() && RequestedCanonical.Contains(Canonical))
 			{
-				MatchedTags.Add(Tag->ToString());
+				MatchedTags.AddUnique(Canonical);
 			}
 		}
 		else if (bIsGameplayTagContainer)
@@ -1760,9 +1788,10 @@ FCortexCommandResult FCortexDataTableOps::ResolveTags(const TSharedPtr<FJsonObje
 			const FGameplayTagContainer* Container = static_cast<const FGameplayTagContainer*>(FieldPtr);
 			for (const FGameplayTag& Tag : *Container)
 			{
-				if (Tag.IsValid() && RequestedTags.Contains(Tag.ToString()))
+				const FString Canonical = ResolveCanonicalTag(Tag);
+				if (!Canonical.IsEmpty() && RequestedCanonical.Contains(Canonical))
 				{
-					MatchedTags.Add(Tag.ToString());
+					MatchedTags.AddUnique(Canonical);
 				}
 			}
 		}
@@ -1791,13 +1820,14 @@ FCortexCommandResult FCortexDataTableOps::ResolveTags(const TSharedPtr<FJsonObje
 		ResolvedArray.Add(MakeShared<FJsonValueObject>(EntryJson));
 	}
 
-	// Compute unresolved tags
+	// Compute unresolved tags against canonical resolutions; report the caller's original strings.
 	TArray<TSharedPtr<FJsonValue>> UnresolvedArray;
-	for (const FString& Tag : RequestedTags)
+	for (const FString& RawTag : RequestedRaw)
 	{
-		if (!ResolvedTags.Contains(Tag))
+		const FString Canonical = ResolveCanonicalString(RawTag);
+		if (Canonical.IsEmpty() || !ResolvedTags.Contains(Canonical))
 		{
-			UnresolvedArray.Add(MakeShared<FJsonValueString>(Tag));
+			UnresolvedArray.Add(MakeShared<FJsonValueString>(RawTag));
 		}
 	}
 
