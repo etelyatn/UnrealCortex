@@ -23,6 +23,7 @@
 #include "MuCO/DescriptorHash.h"
 #include "MuCO/ICustomizableObjectEditorModule.h"
 #include "Operations/CortexCOAsset.h"
+#include "Operations/CortexCOEngineCompat.h"
 #include "Operations/CortexCOJobs.h"
 #include "Operations/CortexCOPropertyPath.h"
 #include "UObject/UnrealType.h"
@@ -174,7 +175,7 @@ namespace CortexCO
 			{
 			case EMutableParameterType::Bool:
 				return TEXT("bool");
-			case EMutableParameterType::Int:
+			case EnumParameterType:
 				return TEXT("enum");
 			case EMutableParameterType::Float:
 				return TEXT("float");
@@ -313,7 +314,7 @@ namespace CortexCO
 			case EMutableParameterType::Bool:
 				OutValue = MakeShared<FJsonValueBoolean>(Instance->GetBoolParameterSelectedOption(Name));
 				return true;
-			case EMutableParameterType::Int:
+			case EnumParameterType:
 				OutValue = MakeShared<FJsonValueString>(Instance->GetEnumParameterSelectedOption(Name));
 				return true;
 			case EMutableParameterType::Float:
@@ -358,7 +359,7 @@ namespace CortexCO
 			case EMutableParameterType::Bool:
 				OutValue = MakeShared<FJsonValueBoolean>(Descriptor.GetBoolParameterSelectedOption(Name));
 				return true;
-			case EMutableParameterType::Int:
+			case EnumParameterType:
 				OutValue = MakeShared<FJsonValueString>(Descriptor.GetIntParameterSelectedOption(Name));
 				return true;
 			case EMutableParameterType::Float:
@@ -403,7 +404,7 @@ namespace CortexCO
 			{
 			case EMutableParameterType::Bool:
 				return MakeShared<FJsonValueBoolean>(Object->GetBoolParameterDefaultValue(Name));
-			case EMutableParameterType::Int:
+			case EnumParameterType:
 			{
 				const int32 DefaultIndex = Object->GetEnumParameterDefaultValue(Name);
 				const int32 ParamIndex = Object->GetPrivate() != nullptr ? Object->GetPrivate()->FindParameter(Name) : INDEX_NONE;
@@ -539,7 +540,7 @@ namespace CortexCO
 				Result.bValid = true;
 				return Result;
 			}
-			case EMutableParameterType::Int:
+			case EnumParameterType:
 			{
 				if (JsonValue->Type != EJson::String || !JsonValue->TryGetString(Result.StringValue))
 				{
@@ -662,7 +663,7 @@ namespace CortexCO
 			case EMutableParameterType::Bool:
 				Instance->SetBoolParameterSelectedOption(Name, Validation.BoolValue);
 				break;
-			case EMutableParameterType::Int:
+			case EnumParameterType:
 				Instance->SetEnumParameterSelectedOption(Name, Validation.StringValue);
 				break;
 			case EMutableParameterType::Float:
@@ -842,8 +843,9 @@ namespace CortexCO
 					{
 						const EMutableParameterType Type = Object->GetParameterTypeByName(Name);
 						TSharedPtr<FJsonValue> Effective;
-						if (ReadParameterJsonFromDescriptor(
-							InstancePrivate->CommittedDescriptor, Object, Name, Type, Effective) && Effective.IsValid())
+						const FCustomizableObjectInstanceDescriptor* Committed = GetCommittedDescriptor(*InstancePrivate);
+						if (Committed != nullptr && ReadParameterJsonFromDescriptor(
+							*Committed, Object, Name, Type, Effective) && Effective.IsValid())
 						{
 							(*AppliedObj)->SetField(TEXT("effective_value"), Effective);
 						}
@@ -1093,7 +1095,8 @@ namespace CortexCO
 				if (bHasCommitted)
 				{
 					TSharedPtr<FJsonValue> Effective;
-					if (ReadParameterJsonFromDescriptor(Instance->GetPrivate()->CommittedDescriptor, Object, Name, Type, Effective)
+					const FCustomizableObjectInstanceDescriptor* Committed = GetCommittedDescriptor(*Instance->GetPrivate());
+					if (Committed != nullptr && ReadParameterJsonFromDescriptor(*Committed, Object, Name, Type, Effective)
 						&& Effective.IsValid())
 					{
 						Param->SetField(TEXT("effective_value"), Effective);
@@ -1104,7 +1107,7 @@ namespace CortexCO
 				{
 					Param->SetField(TEXT("default"), Default);
 				}
-				if (Type == EMutableParameterType::Int)
+				if (Type == EnumParameterType)
 				{
 					TArray<FString> Options;
 					GetEnumOptions(Object, Name, Options);
@@ -1132,10 +1135,11 @@ namespace CortexCO
 				}
 				const bool bMultidimensional = Object->IsParameterMultidimensional(Name);
 				Param->SetBoolField(TEXT("multidimensional"), bMultidimensional);
-				if (bMultidimensional && (Type == EMutableParameterType::Int || Type == EMutableParameterType::Float))
+#if UE_VERSION_OLDER_THAN(5, 9, 0) // 5.9 no longer supports parameter ranges
+				if (bMultidimensional && (Type == EnumParameterType || Type == EMutableParameterType::Float))
 				{
 					TArray<TSharedPtr<FJsonValue>> RangeValues;
-					if (Type == EMutableParameterType::Int)
+					if (Type == EnumParameterType)
 					{
 						const int32 Range = Instance->GetIntValueRange(Name);
 						for (int32 RangeIndex = 0; RangeIndex < Range; ++RangeIndex)
@@ -1153,6 +1157,7 @@ namespace CortexCO
 					}
 					Param->SetArrayField(TEXT("range_values"), RangeValues);
 				}
+#endif
 				ParameterValues.Add(MakeShared<FJsonValueObject>(Param));
 			}
 		}
@@ -1274,7 +1279,7 @@ namespace CortexCO
 			case EMutableParameterType::Bool:
 				bMatches = Instance->GetBoolParameterSelectedOption(Name) == Validation.BoolValue;
 				break;
-			case EMutableParameterType::Int:
+			case EnumParameterType:
 				bMatches = Instance->GetEnumParameterSelectedOption(Name) == Validation.StringValue;
 				break;
 			case EMutableParameterType::Float:
