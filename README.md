@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.114 Beta — All 21 modules shipped and tested.
+> **Status:** v0.4.115 Beta — All 21 modules shipped and tested.
 
 ---
 
@@ -634,6 +634,7 @@ void FMyDomainModule::StartupModule()
 | **CortexMVVM** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `UnrealEd` · `BlueprintGraph` · `Kismet` · `KismetCompiler` · `UMG` · `UMGEditor` · `FieldNotification` · `ModelViewViewModel` · `ModelViewViewModelBlueprint` · `ModelViewViewModelEditor` · `Slate` · `SlateCore` |
 | **CortexCustomizableObject** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `AssetTools` · `DerivedDataCache` · `UnrealEd` · `MutableRuntime` · `MutableTools` · `CustomizableObject` · `CustomizableObjectEditor` |
 | **CortexAutomation** | CortexCore | `CoreUObject` · `Engine` · `Json` · `AssetRegistry` · `UnrealEd` · `AutomationController` · `AutomationTest` |
+| **CortexNavigation** | CortexCore · CortexEditor | `CoreUObject` · `Engine` · `Json` · `UnrealEd` · `NavigationSystem` |
 | **CortexFrontend** | CortexCore · CortexGen | `Slate` · `SlateCore` · `GraphEditor` · `BlueprintGraph` · `Kismet` · `ImageWrapper` · `EditorScriptingUtilities` · `DesktopPlatform` |
 | **CortexReplay** | CortexCore · CortexEditor | `Slate` · `SlateCore` · `InputCore` · `UnrealEd` · `LevelEditor` · `ToolMenus` · `Json` |
 
