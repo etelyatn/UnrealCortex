@@ -75,6 +75,21 @@ TOOL_GUIDES: dict[str, str] = {
         set_parameter refuses invalid options and the next update_instance reports recorded
         rejections and invalid supplied values in ignored."""
     ),
+    "nav_cmd": _guide(
+        """\
+        nav_cmd queries navigation without building or changing anything. Points are [x, y, z]
+        arrays; world is auto (PIE when active, else editor), editor or pie; agent is a name from
+        get_info supported_agents. Call get_info first: bounds null on a nav data entry means no
+        navmesh is generated yet, tile_count and bounds_volumes show whether a volume covers the
+        area, and is_building/needs_rebuild report a stale navmesh. Negative answers are normal
+        replies with a reason: no_nav_data, no_navmesh_at_point (failed_point names start or end),
+        partial_path (reachable false, partial true, points of the partial path),
+        search_limit_reached, path_not_found, sampling_failed. find_path returns up to 512 path
+        points (path_truncated) and the exact path_length; test_reachable adds radius to accept
+        a partial path ending within radius of the goal (reason within_radius). random_point
+        samples reachable points by default and any navigable point with navigable_radius true.
+        Invalid arguments (bad vector, unknown agent or query_filter) are errors."""
+    ),
     "gen_cmd": _guide(
         """\
         AI asset generation. Submit with start_mesh/start_image/start_texturing, then poll with
