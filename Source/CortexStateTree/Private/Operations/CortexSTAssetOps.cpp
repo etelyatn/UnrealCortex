@@ -248,6 +248,22 @@ FCortexCommandResult FCortexSTAssetOps::ListAssets(const TSharedPtr<FJsonObject>
 	return FCortexCommandRouter::Success(Data);
 }
 
+bool FCortexSTAssetOps::ResolveCreatableSchema(
+	const FString& SchemaClassPath,
+	const UStateTreeSchema*& OutSchema,
+	FCortexCommandResult& OutError)
+{
+	UClass* SchemaClass = ResolveSchemaClass(SchemaClassPath);
+	const FCortexCommandResult Validation = ValidateSchemaClassForCreation(SchemaClass, SchemaClassPath);
+	if (!Validation.bSuccess)
+	{
+		OutError = Validation;
+		return false;
+	}
+	OutSchema = SchemaClass->GetDefaultObject<UStateTreeSchema>();
+	return true;
+}
+
 FCortexCommandResult FCortexSTAssetOps::CreateAsset(const TSharedPtr<FJsonObject>& Params)
 {
 	FString AssetPath;
@@ -285,6 +301,15 @@ FCortexCommandResult FCortexSTAssetOps::CreateAsset(const TSharedPtr<FJsonObject
 	if (!SchemaValidation.bSuccess)
 	{
 		return SchemaValidation;
+	}
+
+	if (CortexST::GetOptionalBool(Params, TEXT("dry_run"), false))
+	{
+		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+		Data->SetStringField(TEXT("asset_path"), CortexST::NormalizeAssetPath(AssetPath));
+		Data->SetStringField(TEXT("schema_class"), SchemaClass->GetPathName());
+		Data->SetBoolField(TEXT("dry_run"), true);
+		return FCortexCommandRouter::Success(Data);
 	}
 
 	FString RootName;

@@ -7,12 +7,9 @@ from typing import Optional
 from tools.statetree.composites import register_statetree_composite_tools
 
 _STATETREE_COMPOSE_DESCRIPTION = (
-    "COMPOSITE tool — create or update a StateTree asset with sequential mutation steps. "
-    "mode='create' requires schema_class; mode='update' requires expected_fingerprint (refreshed "
-    "after each step); validate/compile/save gate trailing steps. operations and/or "
-    "states/transitions/removals synthesize add_state/add_transition/remove_state/"
-    "remove_transition calls. Create failures attempt delete_asset cleanup. "
-    'Specs: core_cmd capabilities {domain:"statetree"}.'
+    "COMPOSITE: create (schema_class) or update (expected_fingerprint) a StateTree: states, "
+    "transitions, nodes, bindings, removals; preflighted, aliases name new ids; validate/compile/"
+    'save gates. Specs: core_cmd capabilities {domain:"statetree"}.'
 )
 
 
@@ -46,6 +43,10 @@ def register_statetree_compose_tools(mcp, connection) -> None:
         transitions: Optional[list[dict]] = None,
         removals: Optional[dict | list[dict]] = None,
         expected_fingerprint: Optional[dict] = None,
+        nodes: Optional[list[dict]] = None,
+        bindings: Optional[list[dict]] = None,
+        node_removals: Optional[list[dict]] = None,
+        dry_run: bool = False,
     ) -> str:
         return captured["create_statetree_tree"](
             asset_path=asset_path,
@@ -60,4 +61,8 @@ def register_statetree_compose_tools(mcp, connection) -> None:
             transitions=transitions,
             removals=removals,
             expected_fingerprint=expected_fingerprint,
+            nodes=nodes,
+            bindings=bindings,
+            node_removals=node_removals,
+            dry_run=dry_run,
         )

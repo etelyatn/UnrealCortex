@@ -101,6 +101,10 @@ FCortexCommandResult FCortexStateTreeCommandHandler::Execute(
 	{
 		return FCortexSTBindingEditOps::RemoveBinding(Params);
 	}
+	if (Command == TEXT("describe_node_class"))
+	{
+		return FCortexSTNodeEditOps::DescribeNodeClass(Params);
+	}
 	if (Command == TEXT("add_node"))
 	{
 		return FCortexSTNodeEditOps::AddNode(Params);
@@ -141,6 +145,7 @@ TArray<FCortexCommandInfo> FCortexStateTreeCommandHandler::GetSupportedCommands(
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Destination asset path"))
 			.Required(TEXT("schema_class"), TEXT("string"), TEXT("StateTree schema class path or name"))
 			.Optional(TEXT("root_name"), TEXT("string"), TEXT("Root state display name"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Check path, existence and schema without creating"))
 			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist package after creation")),
 		FCortexCommandInfo{ TEXT("duplicate_asset"), TEXT("Duplicate a StateTree asset") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Source asset path"))
@@ -265,6 +270,11 @@ TArray<FCortexCommandInfo> FCortexStateTreeCommandHandler::GetSupportedCommands(
 			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after applying; a failure restores the old values (default false)"))
 			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist the package after a successful apply/compile (default false)"))
 			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard")),
+		FCortexCommandInfo{ TEXT("describe_node_class"), TEXT("Check a node class against a slot and schema by add_node's rules and list its property names (read-only, UE 5.8+)") }
+			.Required(TEXT("slot"), TEXT("string"), TEXT("task, single_task, enter_condition, consideration, transition_condition, global_task or evaluator"))
+			.Optional(TEXT("class"), TEXT("string"), TEXT("Node struct or class, as for add_node; omit to check only the schema slot"))
+			.Optional(TEXT("schema_class"), TEXT("string"), TEXT("Schema of an asset to be created; exactly one of schema_class or asset_path"))
+			.Optional(TEXT("asset_path"), TEXT("string"), TEXT("Existing asset whose schema applies")),
 		FCortexCommandInfo{ TEXT("add_node"), TEXT("Add a task, condition, consideration, evaluator or global task node; returns the new node_id (UE 5.8+)") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))
 			.Required(TEXT("slot"), TEXT("string"), TEXT("task, single_task, enter_condition, consideration, transition_condition, global_task or evaluator"))

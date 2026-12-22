@@ -586,7 +586,6 @@ bool FCortexStateTreeBindingRemoveTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult Again = Tree.Unbind(Id);
 	TestTrue(TEXT("removing an absent id is a no-op"),
 		Again.bSuccess && !Again.Data->GetBoolField(TEXT("applied")) && !Again.Data->GetBoolField(TEXT("removed")));
-
 	BindOk(*this, TEXT("bind again"), Tree.Bind(BindTarget(Second, TEXT("Count")), BindNodeSource(First, TEXT("ResultOut"))));
 	const TSharedPtr<FJsonObject> Outdated = CortexST::MakeFingerprint(Tree.Context.StateTree);
 	BindOk(*this, TEXT("second bind"), Tree.Bind(BindTarget(Second, TEXT("bFlag")), BindNodeSource(First, TEXT("bFlag"))));
@@ -595,6 +594,19 @@ bool FCortexStateTreeBindingRemoveTest::RunTest(const FString& Parameters)
 	Stale->SetStringField(TEXT("binding_id"), Id);
 	BindRefused(*this, TEXT("stale remove"), Tree.Handler.Execute(TEXT("remove_binding"), Stale), CortexErrorCodes::StalePrecondition);
 	TestEqual(TEXT("the stale call removes nothing"), Tree.BindingCount(), 2);
+
+	// save:true still persists the package on a no-op removal, so a no-op last step of a sequence does not leave earlier
+	// edits unsaved. Last: delete_asset removes the saved file again, and with it the tree this test works on.
+	TestTrue(TEXT("remove before the no-op"), Tree.Unbind(Id).bSuccess);
+	TSharedPtr<FJsonObject> SaveAgain = Tree.Params();
+	SaveAgain->SetStringField(TEXT("binding_id"), Id);
+	SaveAgain->SetBoolField(TEXT("save"), true);
+	const FCortexCommandResult Saved = Tree.Handler.Execute(TEXT("remove_binding"), SaveAgain);
+	TestTrue(FString::Printf(TEXT("a no-op removal honours save (%s)"), *Saved.ErrorMessage),
+		Saved.bSuccess && Saved.Data->GetBoolField(TEXT("saved")) && !Saved.Data->GetBoolField(TEXT("applied")));
+	TSharedPtr<FJsonObject> Delete = Tree.Params();
+	Delete->SetBoolField(TEXT("force"), true);
+	TestTrue(TEXT("the saved asset is deleted"), Tree.Handler.Execute(TEXT("delete_asset"), Delete).bSuccess);
 #endif
 	return true;
 }

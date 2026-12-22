@@ -281,11 +281,13 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 **Binding authoring:** `statetree.add_binding` and `remove_binding` bind node properties to another node's output, state or tree parameters and schema context values, and wire delegate dispatchers to listeners and `OnDelegate` transitions. Both sides are validated before anything is written; `get_node_bindings` reports the `binding_id` that `remove_binding` takes (UE 5.8+).
 
-**Validation and compile:** Run mutating StateTree validation fixups and explicit compile with structured diagnostics. `statetree_compose` creates or updates multi-state structures with fingerprint threading and cleanup on create failure.
+**Validation and compile:** Run mutating StateTree validation fixups and explicit compile with structured diagnostics.
+
+**Composite:** `statetree_compose` builds or updates a tree in one call: states, transitions, nodes, property bindings and removals, with caller aliases for new nodes and transitions. The whole plan is checked before the first write (`dry_run` stops there; `statetree.describe_node_class` supplies the class and schema rules). A failed step deletes a newly created asset; in update mode the reply lists the committed steps.
 
 **Node migration:** `statetree.get_node_bindings` reports every stored property binding per node (source and target, with resolved paths and property GUIDs); `statetree.replace_node` swaps a Blueprint task, condition, evaluator or consideration for a native one in place, keeping the editor node ID so every binding survives, and refuses rather than drops a binding (UE 5.8+, `NOT_AVAILABLE` below). `statetree.get_runtime_state` reports the running components of the PIE world.
 
-**Current boundary:** Creating or editing property bindings, parameter bags, transition depth and node operations inside `statetree_compose` are not exposed. A node replacement swaps data and bindings, never logic.
+**Current boundary:** Editing parameter bags, output and property-function bindings and transition depth is not exposed. `statetree_compose` does not roll back committed steps in update mode. A node replacement swaps data and bindings, never logic.
 
 **Example tasks:** *"Create ST_Guard with Patrol and Chase states and a SawTarget transition"* · *"Add BP_PatrolTask to Root/Patrol and set its radius"* · *"Add a distance condition to the Patrol → Chase transition"* · *"Review all StateTrees for dangling transitions and invalid tags"* · *"Compile ST_BossBehavior and summarize diagnostics"*
 

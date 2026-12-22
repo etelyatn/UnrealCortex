@@ -13,6 +13,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Misc/PackageName.h"
+#include "Operations/CortexSTAssetOps.h"
 #include "Operations/CortexSTBindingOps.h"
 #include "Operations/CortexSTEditApply.h"
 #include "Operations/CortexSTTransitionOps.h"
@@ -479,6 +480,188 @@ int32 NodeEditCountNodes(const FCortexSTAssetContext& Context)
 	CortexST::CollectEditorNodes(Context, Nodes);
 	return Nodes.Num();
 }
+
+/**
+ * The node add_node creates for a class (its struct, and the wrapped Blueprint-base class), without instance data.
+ * Refuses a class the slot, the compiler or the schema does not take.
+ */
+bool NodeEditMakeNode(
+	const UStateTreeSchema& Schema,
+	const ECortexSTNodeSlot Slot,
+	const FString& ClassText,
+	FStateTreeEditorNode& OutNode,
+	const UClass*& OutInstanceClass,
+	FCortexCommandResult& OutError)
+{
+	// The node type: a native node struct, or a Blueprint-base class behind the engine's wrapper struct.
+	const UScriptStruct* BaseStruct = CortexST::GetSlotBaseStruct(Slot);
+	const UClass* BaseClass = CortexST::GetSlotBaseClass(Slot);
+	const UScriptStruct* NodeStruct = CortexST::FindNodeStruct(ClassText);
+	if (NodeStruct != nullptr)
+	{
+		bool bConcrete = NodeStruct->IsChildOf(BaseStruct) && NodeStruct != BaseStruct && !CortexST::IsBlueprintWrapperStruct(NodeStruct);
+		if (bConcrete)
+		{
+			// The compiler rejects a node without instance data ("Malformed node"), which is what the abstract-like base structs have.
+			FInstancedStruct Defaults;
+			Defaults.InitializeAs(NodeStruct);
+			bConcrete = Defaults.Get<FStateTreeNodeBase>().GetInstanceDataType() != nullptr;
+		}
+		if (!bConcrete)
+		{
+			OutError = NodeEditInvalid(FString::Printf(TEXT("class '%s' is not a concrete %s node struct"), *ClassText, *BaseStruct->GetName()));
+			return false;
+		}
+		if (!Schema.IsStructAllowed(NodeStruct))
+		{
+			OutError = NodeEditError(CortexErrorCodes::InvalidOperation,
+				FString::Printf(TEXT("The schema %s does not allow %s"), *Schema.GetClass()->GetName(), *ClassText));
+			return false;
+		}
+	}
+	else
+	{
+		OutInstanceClass = CortexST::FindNodeClass(ClassText);
+		if (OutInstanceClass == nullptr)
+		{
+			OutError = NodeEditInvalid(FString::Printf(TEXT("class '%s' is neither a node struct nor a class"), *ClassText));
+			return false;
+		}
+		// Transient covers Blueprint skeleton classes, whose reference would not be saved.
+		if (!OutInstanceClass->IsChildOf(BaseClass) || OutInstanceClass == BaseClass || OutInstanceClass->HasAnyFlags(RF_Transient)
+			|| OutInstanceClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
+		{
+			OutError = NodeEditInvalid(FString::Printf(TEXT("class '%s' is not a concrete %s"), *ClassText, *BaseClass->GetName()));
+			return false;
+		}
+		if (!Schema.IsClassAllowed(OutInstanceClass))
+		{
+			OutError = NodeEditError(CortexErrorCodes::InvalidOperation,
+				FString::Printf(TEXT("The schema %s does not allow %s"), *Schema.GetClass()->GetName(), *ClassText));
+			return false;
+		}
+		switch (Slot)
+		{
+		case ECortexSTNodeSlot::Evaluator:
+			NodeStruct = FStateTreeBlueprintEvaluatorWrapper::StaticStruct();
+			break;
+		case ECortexSTNodeSlot::EnterCondition:
+		case ECortexSTNodeSlot::TransitionCondition:
+			NodeStruct = FStateTreeBlueprintConditionWrapper::StaticStruct();
+			break;
+		case ECortexSTNodeSlot::Consideration:
+			NodeStruct = FStateTreeBlueprintConsiderationWrapper::StaticStruct();
+			break;
+		default:
+			NodeStruct = FStateTreeBlueprintTaskWrapper::StaticStruct();
+			break;
+		}
+	}
+
+	OutNode.Node.InitializeAs(NodeStruct);
+	if (OutInstanceClass != nullptr && !CortexST::SetWrapperClass(OutNode, OutInstanceClass))
+	{
+		OutError = NodeEditInvalid(FString::Printf(TEXT("class '%s' does not fit the slot's Blueprint wrapper"), *ClassText));
+		return false;
+	}
+	return true;
+}
+}
+
+FCortexCommandResult FCortexSTNodeEditOps::DescribeNodeClass(const TSharedPtr<FJsonObject>& Params)
+{
+	if (!CortexSTCompat::bNodeBindingsAvailable)
+	{
+		return NodeEditError(CortexErrorCodes::NotAvailable, TEXT("StateTree node and binding authoring needs Unreal Engine 5.8 or newer"));
+	}
+	if (!Params.IsValid())
+	{
+		return NodeEditInvalid(TEXT("Missing parameters"));
+	}
+
+	FCortexCommandResult Error;
+	TOptional<ECortexSTNodeSlot> Slot;
+	FString ClassText;
+	FString SchemaClassPath;
+	FString AssetPath;
+	if (!NodeEditReadSlot(Params, TEXT("slot"), Slot, Error)
+		|| !CortexSTEdit::ReadString(Params, TEXT("class"), ClassText, Error)
+		|| !CortexSTEdit::ReadString(Params, TEXT("schema_class"), SchemaClassPath, Error)
+		|| !CortexSTEdit::ReadString(Params, TEXT("asset_path"), AssetPath, Error))
+	{
+		return Error;
+	}
+	if (!Slot.IsSet())
+	{
+		return NodeEditInvalid(TEXT("slot is required"));
+	}
+	if (SchemaClassPath.IsEmpty() == AssetPath.IsEmpty())
+	{
+		return NodeEditInvalid(TEXT("Give exactly one of schema_class or asset_path"));
+	}
+
+	const UStateTreeSchema* Schema = nullptr;
+	if (!SchemaClassPath.IsEmpty())
+	{
+		if (!FCortexSTAssetOps::ResolveCreatableSchema(SchemaClassPath, Schema, Error))
+		{
+			return Error;
+		}
+	}
+	else
+	{
+		FCortexSTAssetContext Context;
+		if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+		{
+			return Error;
+		}
+		Schema = Context.EditorData->Schema;
+		if (Schema == nullptr)
+		{
+			return NodeEditError(CortexErrorCodes::InvalidOperation, TEXT("StateTree has no schema"));
+		}
+	}
+
+	if (!NodeEditCheckSchemaSlot(*Schema, Slot.GetValue(), Error))
+	{
+		return Error;
+	}
+	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+	Data->SetStringField(TEXT("slot"), CortexST::LexNodeSlot(Slot.GetValue()));
+	if (ClassText.IsEmpty())
+	{
+		// Slot only: what a move to another slot needs, where the node type does not change.
+		return FCortexCommandRouter::Success(Data);
+	}
+
+	FStateTreeEditorNode Node;
+	const UClass* InstanceClass = nullptr;
+	if (!NodeEditMakeNode(*Schema, Slot.GetValue(), ClassText, Node, InstanceClass, Error))
+	{
+		return Error;
+	}
+
+	// Names a binding path or a property patch can start with.
+	const auto PropertyNames = [](const UStruct* Struct)
+	{
+		TArray<TSharedPtr<FJsonValue>> Names;
+		if (Struct != nullptr)
+		{
+			for (TFieldIterator<FProperty> It(Struct); It; ++It)
+			{
+				Names.Add(MakeShared<FJsonValueString>(It->GetName()));
+			}
+		}
+		return Names;
+	};
+
+	Data->SetStringField(TEXT("class"), ClassText);
+	Data->SetObjectField(TEXT("node_type"), NodeEditTypeJson(Node));
+	Data->SetArrayField(TEXT("instance_properties"), PropertyNames(InstanceClass != nullptr
+		? static_cast<const UStruct*>(InstanceClass)
+		: Node.Node.Get<FStateTreeNodeBase>().GetInstanceDataType()));
+	Data->SetArrayField(TEXT("node_properties"), PropertyNames(Node.Node.GetScriptStruct()));
+	return FCortexCommandRouter::Success(Data);
 }
 
 FCortexCommandResult FCortexSTNodeEditOps::AddNode(const TSharedPtr<FJsonObject>& Params)
@@ -543,72 +726,11 @@ FCortexCommandResult FCortexSTNodeEditOps::AddNode(const TSharedPtr<FJsonObject>
 		return NodeEditInvalid(FString::Printf(TEXT("index %d is out of range (0..%d)"), InsertIndex, Container.Num()));
 	}
 
-	// The node type: a native node struct, or a Blueprint-base class behind the engine's wrapper struct.
-	const UScriptStruct* BaseStruct = CortexST::GetSlotBaseStruct(Slot.GetValue());
-	const UClass* BaseClass = CortexST::GetSlotBaseClass(Slot.GetValue());
-	const UScriptStruct* NodeStruct = CortexST::FindNodeStruct(ClassText);
-	const UClass* InstanceClass = nullptr;
-	if (NodeStruct != nullptr)
-	{
-		bool bConcrete = NodeStruct->IsChildOf(BaseStruct) && NodeStruct != BaseStruct && !CortexST::IsBlueprintWrapperStruct(NodeStruct);
-		if (bConcrete)
-		{
-			// The compiler rejects a node without instance data ("Malformed node"), which is what the abstract-like base structs have.
-			FInstancedStruct Defaults;
-			Defaults.InitializeAs(NodeStruct);
-			bConcrete = Defaults.Get<FStateTreeNodeBase>().GetInstanceDataType() != nullptr;
-		}
-		if (!bConcrete)
-		{
-			return NodeEditInvalid(FString::Printf(TEXT("class '%s' is not a concrete %s node struct"), *ClassText, *BaseStruct->GetName()));
-		}
-		if (!Schema->IsStructAllowed(NodeStruct))
-		{
-			return NodeEditError(CortexErrorCodes::InvalidOperation,
-				FString::Printf(TEXT("The schema %s does not allow %s"), *Schema->GetClass()->GetName(), *ClassText));
-		}
-	}
-	else
-	{
-		InstanceClass = CortexST::FindNodeClass(ClassText);
-		if (InstanceClass == nullptr)
-		{
-			return NodeEditInvalid(FString::Printf(TEXT("class '%s' is neither a node struct nor a class"), *ClassText));
-		}
-		// Transient covers Blueprint skeleton classes, whose reference would not be saved.
-		if (!InstanceClass->IsChildOf(BaseClass) || InstanceClass == BaseClass || InstanceClass->HasAnyFlags(RF_Transient)
-			|| InstanceClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
-		{
-			return NodeEditInvalid(FString::Printf(TEXT("class '%s' is not a concrete %s"), *ClassText, *BaseClass->GetName()));
-		}
-		if (!Schema->IsClassAllowed(InstanceClass))
-		{
-			return NodeEditError(CortexErrorCodes::InvalidOperation,
-				FString::Printf(TEXT("The schema %s does not allow %s"), *Schema->GetClass()->GetName(), *ClassText));
-		}
-		switch (Slot.GetValue())
-		{
-		case ECortexSTNodeSlot::Evaluator:
-			NodeStruct = FStateTreeBlueprintEvaluatorWrapper::StaticStruct();
-			break;
-		case ECortexSTNodeSlot::EnterCondition:
-		case ECortexSTNodeSlot::TransitionCondition:
-			NodeStruct = FStateTreeBlueprintConditionWrapper::StaticStruct();
-			break;
-		case ECortexSTNodeSlot::Consideration:
-			NodeStruct = FStateTreeBlueprintConsiderationWrapper::StaticStruct();
-			break;
-		default:
-			NodeStruct = FStateTreeBlueprintTaskWrapper::StaticStruct();
-			break;
-		}
-	}
-
 	FStateTreeEditorNode NewNode;
-	NewNode.Node.InitializeAs(NodeStruct);
-	if (InstanceClass != nullptr && !CortexST::SetWrapperClass(NewNode, InstanceClass))
+	const UClass* InstanceClass = nullptr;
+	if (!NodeEditMakeNode(*Schema, Slot.GetValue(), ClassText, NewNode, InstanceClass, Error))
 	{
-		return NodeEditInvalid(FString::Printf(TEXT("class '%s' does not fit the slot's Blueprint wrapper"), *ClassText));
+		return Error;
 	}
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();

@@ -213,6 +213,39 @@ bool FCortexStateTreeCreateRejectsInvalidSchemaClassesTest::RunTest(const FStrin
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStateTreeCreateDryRunTest,
+	"Cortex.StateTree.Asset.Create.DryRun",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexStateTreeCreateDryRunTest::RunTest(const FString& Parameters)
+{
+	FCortexStateTreeCommandHandler Handler;
+	const FString AssetPath = CortexStateTreeTest::MakeAssetPath(TEXT("ST_CreateDryRun"));
+	const auto Create = [&Handler, &AssetPath](const FString& Schema, const bool bDryRun)
+	{
+		TSharedPtr<FJsonObject> Params = CortexStateTreeTest::Params();
+		Params->SetStringField(TEXT("asset_path"), AssetPath);
+		Params->SetStringField(TEXT("schema_class"), Schema);
+		Params->SetBoolField(TEXT("dry_run"), bDryRun);
+		return Handler.Execute(TEXT("create_asset"), Params);
+	};
+	const FString Schema = CortexStateTreeTest::GetTestSchemaClassPath();
+
+	TestTrue(TEXT("a creatable asset passes the dry run"), Create(Schema, true).bSuccess);
+	TestNull(TEXT("the dry run creates no package"), FindPackage(nullptr, *FPackageName::ObjectPathToPackageName(AssetPath)));
+	TestEqual(TEXT("the dry run refuses an abstract schema"),
+		Create(TEXT("/Script/CortexStateTree.CortexStateTreeAbstractSchema"), true).ErrorCode,
+		CortexErrorCodes::StateTreeSchemaInvalid);
+	TestTrue(TEXT("the same call creates the asset"), Create(Schema, false).bSuccess);
+	TestEqual(TEXT("the dry run refuses an existing asset"), Create(Schema, true).ErrorCode,
+		CortexErrorCodes::StateTreeAlreadyExists);
+
+	CortexStateTreeTest::DeleteIfLoaded(AssetPath);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexStateTreeCreateAcceptsGameplayComponentSchemaTest,
 	"Cortex.StateTree.Asset.Create.AcceptsGameplayComponentSchema",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
