@@ -208,6 +208,8 @@ NATIVE_LIMIT_COMMANDS = frozenset({
     ("customizable_object", "get_instance"),
     ("customizable_object", "get_graph"),
     ("customizable_object", "get_job"),
+    ("customizable_object", "list_node_types"),
+    ("customizable_object", "list_parameters"),
     # Read-only and dry-run validate_assets pages are native-owned; real fix has its own one-shot
     # branch before this set (see make_router).
     ("core", "validate_assets"),

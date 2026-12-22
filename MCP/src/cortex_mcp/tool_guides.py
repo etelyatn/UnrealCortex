@@ -68,12 +68,17 @@ TOOL_GUIDES: dict[str, str] = {
     ),
     "customizable_object_cmd": _guide(
         """\
-        Read graphs with get_graph and pass its fingerprint object as expected_fingerprint to
-        add_node, link and set_node_props (dry_run validates; save defaults false). compile,
-        update_instance and bake return a job_id polled with get_job; pass field to page diagnostics,
-        saved_packages, applied, ignored or components. bake requires save:true unless dry_run:true.
-        set_parameter refuses invalid options and the next update_instance reports recorded
-        rejections and invalid supplied values in ignored."""
+        From an empty project: create_object, list_node_types (editor-menu node types, including
+        configured variants), add_node by node_type, link, compile, then create_instance. Read graphs
+        with get_graph and pass its fingerprint object as expected_fingerprint to add_node, link,
+        set_node_props, remove_node and move_node (dry_run validates; save defaults false).
+        compile (optional options), update_instance and bake (optional options) return a job_id
+        polled with get_job; pass field to page diagnostics, saved_packages, applied, ignored or
+        components, and read the applied options from the job result. bake requires save:true unless
+        dry_run:true. list_parameters reads a compiled object's parameters; set_parameter writes
+        bool, enum, float, color, assets, transform, projector and instanced_struct values and refuses invalid
+        options; set_instance_state picks a compiled state. The next update_instance reports
+        recorded rejections and invalid supplied values in ignored."""
     ),
     "nav_cmd": _guide(
         """\

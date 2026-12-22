@@ -24,6 +24,13 @@ CUSTOMIZABLE_OBJECT_COMMANDS = {
     "set_node_props",
     "compile",
     "get_job",
+    "create_object",
+    "create_instance",
+    "list_node_types",
+    "remove_node",
+    "move_node",
+    "list_parameters",
+    "set_instance_state",
 }
 
 
@@ -43,16 +50,34 @@ def test_customizable_object_is_a_core_domain() -> None:
     assert "customizable_object" in get_registered_domains(None)
 
 
-def test_customizable_object_fallback_exposes_all_eleven_commands() -> None:
+def test_customizable_object_fallback_exposes_all_eighteen_commands() -> None:
     assert {command["name"] for command in FALLBACK_COMMANDS["customizable_object"]} == CUSTOMIZABLE_OBJECT_COMMANDS
 
 
 def test_customizable_object_mutators_require_a_fingerprint() -> None:
-    for name in ("add_node", "link", "set_node_props"):
+    for name in ("add_node", "link", "set_node_props", "remove_node", "move_node"):
         params = _params(name)
         assert params["expected_fingerprint"]["required"] is True
         assert params["dry_run"]["required"] is False
         assert params["save"]["required"] is False
+
+
+def test_customizable_object_add_node_takes_class_or_node_type() -> None:
+    params = _params("add_node")
+    assert params["class"]["required"] is False
+    assert params["node_type"]["required"] is False
+
+
+def test_customizable_object_creators_and_state_command_contract() -> None:
+    assert _params("create_object")["asset_path"]["required"] is True
+    assert _params("create_object")["root_object_name"]["required"] is False
+    create_instance = _params("create_instance")
+    assert create_instance["asset_path"]["required"] is True
+    assert create_instance["customizable_object"]["required"] is True
+    assert _params("set_instance_state")["instance"]["required"] is True
+    assert _params("set_instance_state")["state"]["required"] is True
+    assert _params("compile")["options"]["required"] is False
+    assert _params("bake")["options"]["required"] is False
 
 
 def test_customizable_object_bake_save_is_optional_with_literal_rule() -> None:
@@ -75,8 +100,10 @@ def test_customizable_object_bake_save_is_optional_with_literal_rule() -> None:
 
 
 def test_customizable_object_native_pagination_commands() -> None:
-    for name in ("list_instances", "get_instance", "get_graph", "get_job"):
+    for name in ("list_instances", "get_instance", "get_graph", "get_job", "list_node_types", "list_parameters"):
         assert ("customizable_object", name) in NATIVE_LIMIT_COMMANDS
+    assert {"limit", "offset", "search", "recommended_only"} <= set(_params("list_node_types"))
+    assert {"limit", "offset", "parameter"} <= set(_params("list_parameters"))
     assert {"limit", "offset"} <= set(_params("list_instances"))
     assert {"limit", "offset", "parameter", "option_offset", "option_limit"} <= set(_params("get_instance"))
     assert {"limit", "offset", "node", "pin_offset", "pin_limit", "link_offset", "link_limit"} <= set(_params("get_graph"))
@@ -146,5 +173,7 @@ def test_customizable_object_router_summary_and_guide_cover_core_contract() -> N
     for command in (
         "get_graph", "add_node", "link", "set_node_props", "compile",
         "update_instance", "bake", "set_parameter", "get_job",
+        "create_object", "create_instance", "list_node_types", "remove_node", "move_node",
+        "list_parameters", "set_instance_state",
     ):
         assert command in guide

@@ -384,12 +384,12 @@ namespace CortexCO
 				{
 					continue;
 				}
-				TMap<FGuid, FName>& Names = PinNamesByNode.FindOrAdd(Node);
+				TMap<FGuid, FPinNaming>& Names = PinNamesByNode.FindOrAdd(Node);
 				for (UEdGraphPin* Pin : Node->Pins)
 				{
 					if (Pin != nullptr)
 					{
-						Names.Add(Pin->PinId, Pin->PinName);
+						Names.Add(Pin->PinId, FPinNaming{ Pin->PinName, Pin->PinType.PinCategory, Pin->PinType.PinSubCategory });
 					}
 				}
 			}
@@ -400,8 +400,10 @@ namespace CortexCO
 	{
 		// UEdGraphPin transaction serialization compares PinName to PinType.PinCategory
 		// with an FName (case-insensitive) equality, so a pin named "Object" for category
-		// "object" reloads as lowercase. Restore the pre-call casing after undo.
-		for (TPair<TWeakObjectPtr<UObject>, TMap<FGuid, FName>>& Entry : PinNamesByNode)
+		// "object" reloads as lowercase, and a category can come back with another casing
+		// ("enum" as "Enum"), which changes the graph fingerprint. Restore the pre-call
+		// casing of the name and the type after undo.
+		for (TPair<TWeakObjectPtr<UObject>, TMap<FGuid, FPinNaming>>& Entry : PinNamesByNode)
 		{
 			UEdGraphNode* Node = Cast<UEdGraphNode>(Entry.Key.Get());
 			if (Node == nullptr)
@@ -414,9 +416,11 @@ namespace CortexCO
 				{
 					continue;
 				}
-				if (const FName* SavedName = Entry.Value.Find(Pin->PinId))
+				if (const FPinNaming* Saved = Entry.Value.Find(Pin->PinId))
 				{
-					Pin->PinName = *SavedName;
+					Pin->PinName = Saved->Name;
+					Pin->PinType.PinCategory = Saved->Category;
+					Pin->PinType.PinSubCategory = Saved->SubCategory;
 				}
 			}
 		}

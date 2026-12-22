@@ -49,7 +49,7 @@ bool FCortexCOSurfaceTest::RunTest(const FString& Parameters)
 	(void)Parameters;
 	const FCortexCustomizableObjectCommandHandler Handler;
 	const TArray<FCortexCommandInfo> Commands = Handler.GetSupportedCommands();
-	TestEqual(TEXT("the customizable_object domain exposes eleven commands"), Commands.Num(), 11);
+	TestEqual(TEXT("the customizable_object domain exposes eighteen commands"), Commands.Num(), 18);
 
 	const FCortexCommandInfo* ListInstances = CortexCOFindCommand(Commands, TEXT("list_instances"));
 	if (TestNotNull(TEXT("list_instances is declared"), ListInstances))
@@ -96,6 +96,7 @@ bool FCortexCOSurfaceTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("bake base_name is optional"), CortexCOHasParam(*Bake, TEXT("base_name"), false));
 		TestTrue(TEXT("bake export_all_resources is optional"), CortexCOHasParam(*Bake, TEXT("export_all_resources"), false));
 		TestTrue(TEXT("bake dry_run is optional"), CortexCOHasParam(*Bake, TEXT("dry_run"), false));
+		TestTrue(TEXT("bake options is optional"), CortexCOHasParam(*Bake, TEXT("options"), false));
 		TestTrue(TEXT("bake description requires literal save true"), Bake->Description.Contains(TEXT("literally true")));
 	}
 
@@ -114,7 +115,8 @@ bool FCortexCOSurfaceTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("add_node is declared"), AddNode))
 	{
 		TestTrue(TEXT("add_node asset_path is required"), CortexCOHasParam(*AddNode, TEXT("asset_path"), true));
-		TestTrue(TEXT("add_node class is required"), CortexCOHasParam(*AddNode, TEXT("class"), true));
+		TestTrue(TEXT("add_node class is optional (exactly one of class/node_type)"), CortexCOHasParam(*AddNode, TEXT("class"), false));
+		TestTrue(TEXT("add_node node_type is optional"), CortexCOHasParam(*AddNode, TEXT("node_type"), false));
 		TestTrue(TEXT("add_node expected_fingerprint is required"), CortexCOHasParam(*AddNode, TEXT("expected_fingerprint"), true));
 		TestTrue(TEXT("add_node group is optional"), CortexCOHasParam(*AddNode, TEXT("group"), false));
 		TestTrue(TEXT("add_node dry_run is optional"), CortexCOHasParam(*AddNode, TEXT("dry_run"), false));
@@ -145,6 +147,69 @@ bool FCortexCOSurfaceTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("compile is declared"), Compile))
 	{
 		TestTrue(TEXT("compile asset_path is required"), CortexCOHasParam(*Compile, TEXT("asset_path"), true));
+		TestTrue(TEXT("compile options is optional"), CortexCOHasParam(*Compile, TEXT("options"), false));
+	}
+
+	const FCortexCommandInfo* CreateObject = CortexCOFindCommand(Commands, TEXT("create_object"));
+	if (TestNotNull(TEXT("create_object is declared"), CreateObject))
+	{
+		TestTrue(TEXT("create_object asset_path is required"), CortexCOHasParam(*CreateObject, TEXT("asset_path"), true));
+		TestTrue(TEXT("create_object root_object_name is optional"), CortexCOHasParam(*CreateObject, TEXT("root_object_name"), false));
+		TestTrue(TEXT("create_object save is optional"), CortexCOHasParam(*CreateObject, TEXT("save"), false));
+	}
+
+	const FCortexCommandInfo* CreateInstance = CortexCOFindCommand(Commands, TEXT("create_instance"));
+	if (TestNotNull(TEXT("create_instance is declared"), CreateInstance))
+	{
+		TestTrue(TEXT("create_instance asset_path is required"), CortexCOHasParam(*CreateInstance, TEXT("asset_path"), true));
+		TestTrue(TEXT("create_instance customizable_object is required"), CortexCOHasParam(*CreateInstance, TEXT("customizable_object"), true));
+		TestTrue(TEXT("create_instance save is optional"), CortexCOHasParam(*CreateInstance, TEXT("save"), false));
+	}
+
+	const FCortexCommandInfo* ListNodeTypes = CortexCOFindCommand(Commands, TEXT("list_node_types"));
+	if (TestNotNull(TEXT("list_node_types is declared"), ListNodeTypes))
+	{
+		TestTrue(TEXT("list_node_types asset_path is required"), CortexCOHasParam(*ListNodeTypes, TEXT("asset_path"), true));
+		TestTrue(TEXT("list_node_types recommended_only is optional"), CortexCOHasParam(*ListNodeTypes, TEXT("recommended_only"), false));
+		TestTrue(TEXT("list_node_types search is optional"), CortexCOHasParam(*ListNodeTypes, TEXT("search"), false));
+		TestTrue(TEXT("list_node_types limit is optional"), CortexCOHasParam(*ListNodeTypes, TEXT("limit"), false));
+		TestTrue(TEXT("list_node_types offset is optional"), CortexCOHasParam(*ListNodeTypes, TEXT("offset"), false));
+	}
+
+	const FCortexCommandInfo* RemoveNode = CortexCOFindCommand(Commands, TEXT("remove_node"));
+	if (TestNotNull(TEXT("remove_node is declared"), RemoveNode))
+	{
+		TestTrue(TEXT("remove_node asset_path is required"), CortexCOHasParam(*RemoveNode, TEXT("asset_path"), true));
+		TestTrue(TEXT("remove_node node is required"), CortexCOHasParam(*RemoveNode, TEXT("node"), true));
+		TestTrue(TEXT("remove_node expected_fingerprint is required"), CortexCOHasParam(*RemoveNode, TEXT("expected_fingerprint"), true));
+		TestTrue(TEXT("remove_node dry_run is optional"), CortexCOHasParam(*RemoveNode, TEXT("dry_run"), false));
+		TestTrue(TEXT("remove_node save is optional"), CortexCOHasParam(*RemoveNode, TEXT("save"), false));
+	}
+
+	const FCortexCommandInfo* MoveNode = CortexCOFindCommand(Commands, TEXT("move_node"));
+	if (TestNotNull(TEXT("move_node is declared"), MoveNode))
+	{
+		TestTrue(TEXT("move_node asset_path is required"), CortexCOHasParam(*MoveNode, TEXT("asset_path"), true));
+		TestTrue(TEXT("move_node node is required"), CortexCOHasParam(*MoveNode, TEXT("node"), true));
+		TestTrue(TEXT("move_node expected_fingerprint is required"), CortexCOHasParam(*MoveNode, TEXT("expected_fingerprint"), true));
+		TestTrue(TEXT("move_node position is optional"), CortexCOHasParam(*MoveNode, TEXT("position"), false));
+		TestTrue(TEXT("move_node parent is optional"), CortexCOHasParam(*MoveNode, TEXT("parent"), false));
+	}
+
+	const FCortexCommandInfo* ListParameters = CortexCOFindCommand(Commands, TEXT("list_parameters"));
+	if (TestNotNull(TEXT("list_parameters is declared"), ListParameters))
+	{
+		TestTrue(TEXT("list_parameters asset_path is required"), CortexCOHasParam(*ListParameters, TEXT("asset_path"), true));
+		TestTrue(TEXT("list_parameters limit is optional"), CortexCOHasParam(*ListParameters, TEXT("limit"), false));
+		TestTrue(TEXT("list_parameters parameter is optional"), CortexCOHasParam(*ListParameters, TEXT("parameter"), false));
+	}
+
+	const FCortexCommandInfo* SetInstanceState = CortexCOFindCommand(Commands, TEXT("set_instance_state"));
+	if (TestNotNull(TEXT("set_instance_state is declared"), SetInstanceState))
+	{
+		TestTrue(TEXT("set_instance_state instance is required"), CortexCOHasParam(*SetInstanceState, TEXT("instance"), true));
+		TestTrue(TEXT("set_instance_state state is required"), CortexCOHasParam(*SetInstanceState, TEXT("state"), true));
+		TestTrue(TEXT("set_instance_state save is optional"), CortexCOHasParam(*SetInstanceState, TEXT("save"), false));
 	}
 
 	const FCortexCommandInfo* GetJob = CortexCOFindCommand(Commands, TEXT("get_job"));
