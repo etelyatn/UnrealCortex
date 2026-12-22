@@ -11990,7 +11990,7 @@
         },
         {
           "name": "add_track",
-          "description": "Add or return the idempotent track for a binding or master track. track_type is transform, float, bool, event, audio or camera_cut. Mutating; pass the current fingerprint.",
+          "description": "Add or return the idempotent track for a binding or master track. track_type is transform, float, bool, event, audio or camera_cut. A spawnable binding reserves track index 0 for the engine's spawn track, so user tracks start at 1; use the returned track_index. Mutating; pass the current fingerprint.",
           "params": [
             {
               "name": "asset_path",
@@ -12032,7 +12032,7 @@
         },
         {
           "name": "add_section",
-          "description": "Add a half-open [start, end) section to a track. start/end are in the required time_unit. Mutating; pass the current fingerprint.",
+          "description": "Add a half-open [start, end) section to a transform, float, bool, event, audio or camera_cut track; spawn and other tracks are refused. A spawnable binding's track 0 is its spawn track, so pass the track_index returned by add_track. start/end are in the required time_unit. Mutating; pass the current fingerprint.",
           "params": [
             {
               "name": "asset_path",
@@ -12050,7 +12050,7 @@
               "name": "track",
               "type": "number",
               "required": true,
-              "description": "Zero-based track index within the binding or master list"
+              "description": "Zero-based track index within the binding or master list, as returned by add_track"
             },
             {
               "name": "start",
@@ -12098,7 +12098,7 @@
         },
         {
           "name": "set_keys",
-          "description": "Replace the touched channels' keys on a float, bool or transform section. Mutating; pass the current fingerprint.",
+          "description": "Replace the touched channels' keys on a float, bool or transform section; spawn, event, audio and camera_cut tracks are refused. A spawnable binding's track 0 is its spawn track, so pass the track_index returned by add_track. Mutating; pass the current fingerprint.",
           "params": [
             {
               "name": "asset_path",
@@ -12116,7 +12116,7 @@
               "name": "track",
               "type": "number",
               "required": true,
-              "description": "Zero-based track index"
+              "description": "Zero-based track index, as returned by add_track"
             },
             {
               "name": "section",
@@ -12152,7 +12152,7 @@
         },
         {
           "name": "add_event_key",
-          "description": "Add an event key that calls an existing zero-parameter UFUNCTION on the bound object through a generated director endpoint. Mutating; requires an existing event section.",
+          "description": "Add an event key that calls an existing zero-parameter UFUNCTION on the bound object through a generated director endpoint. Only event tracks are accepted; pass the track_index returned by add_track. Mutating; requires an existing event section.",
           "params": [
             {
               "name": "asset_path",
@@ -12170,7 +12170,7 @@
               "name": "track",
               "type": "number",
               "required": true,
-              "description": "Zero-based track index"
+              "description": "Zero-based track index, as returned by add_track"
             },
             {
               "name": "section",
