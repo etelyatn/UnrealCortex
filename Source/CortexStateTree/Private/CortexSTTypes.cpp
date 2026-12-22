@@ -1,4 +1,5 @@
 #include "CortexSTTypes.h"
+#include "Operations/CortexSTTransitionPatch.h"
 
 #include "CortexAssetFingerprint.h"
 #include "CortexAssetMutationGuard.h"
@@ -649,6 +650,7 @@ TSharedPtr<FJsonObject> SerializeState(const FCortexSTStateRef& StateRef, const 
 			TransitionObject->SetStringField(TEXT("priority"), LexToStringTransitionPriority(Transition.Priority));
 			TransitionObject->SetBoolField(TEXT("enabled"), Transition.bTransitionEnabled);
 			TransitionObject->SetStringField(TEXT("event_tag"), CortexSTCompat::GetTransitionEventTag(Transition).ToString());
+			CortexSTTransition::AppendReadback(EditorData, Transition, *TransitionObject);
 			if (bIncludeNodes)
 			{
 				TArray<TSharedPtr<FJsonValue>> ConditionValues;

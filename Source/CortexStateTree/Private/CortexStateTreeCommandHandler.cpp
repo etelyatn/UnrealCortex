@@ -225,15 +225,22 @@ TArray<FCortexCommandInfo> FCortexStateTreeCommandHandler::GetSupportedCommands(
 			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after mutation"))
 			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist package after mutation"))
 			.OptionalExpectedFingerprint(),
-		FCortexCommandInfo{ TEXT("add_transition"), TEXT("Add a simple StateTree transition") }
+		FCortexCommandInfo{ TEXT("add_transition"), TEXT("Add a StateTree transition: trigger, target link, required event, delay, delegate listener, reactivation, payloads") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))
 			.Optional(TEXT("source_state_id"), TEXT("string"), TEXT("Source state GUID"))
 			.Optional(TEXT("source_state_path"), TEXT("string"), TEXT("Source state path"))
 			.Optional(TEXT("target_state_id"), TEXT("string"), TEXT("Target state GUID"))
 			.Optional(TEXT("target_state_path"), TEXT("string"), TEXT("Target state path"))
-			.Optional(TEXT("trigger"), TEXT("string"), TEXT("Transition trigger enum name"))
+			.Optional(TEXT("target"), TEXT("object"), TEXT("{kind: goto|succeeded|failed|parent|next_state|next_selectable_state|none, state_id?|state_path?}; instead of target_state_id/path"))
+			.Optional(TEXT("trigger"), TEXT("string"), TEXT("Transition trigger enum name (default OnStateCompleted)"))
 			.Optional(TEXT("event_tag"), TEXT("string"), TEXT("Optional Gameplay Tag for event transitions"))
+			.Optional(TEXT("required_event"), TEXT("object"), TEXT("{payload_struct?, consume_on_select?}; trigger OnEvent only"))
+			.Optional(TEXT("delegate"), TEXT("object"), TEXT("{kind: node, node_id, property_path|completion, struct_part?}; required for trigger OnDelegate (UE 5.8+)"))
+			.Optional(TEXT("delay"), TEXT("object"), TEXT("{enabled? (default true), duration?, random_variance?} seconds 0..25; not on completion triggers"))
+			.Optional(TEXT("reactivate_target_state"), TEXT("string"), TEXT("Default, ForceChanged or ForceSustained (UE 5.8+)"))
+			.Optional(TEXT("payloads"), TEXT("array"), TEXT("[{struct, data?}] of FStateTreeTransitionPayloadBase structs (UE 5.9+)"))
 			.Optional(TEXT("priority"), TEXT("string"), TEXT("Transition priority"))
+			.Optional(TEXT("enabled"), TEXT("boolean"), TEXT("Transition enabled (default true)"))
 			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after mutation"))
 			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist package after mutation"))
 			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard for transition mutation")),
@@ -248,7 +255,7 @@ TArray<FCortexCommandInfo> FCortexStateTreeCommandHandler::GetSupportedCommands(
 		FCortexCommandInfo{ TEXT("set_transition_properties"), TEXT("Set transition fields") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))
 			.Required(TEXT("transition_id"), TEXT("string"), TEXT("Transition GUID or index token"))
-			.Required(TEXT("properties"), TEXT("object"), TEXT("Transition property values"))
+			.Required(TEXT("properties"), TEXT("object"), TEXT("Any of trigger, event_tag, priority, enabled, target, target_state_id, target_state_path, required_event, delay, delegate, reactivate_target_state, payloads (shapes as in add_transition)"))
 			.Optional(TEXT("state_id"), TEXT("string"), TEXT("Owning state GUID"))
 			.Optional(TEXT("state_path"), TEXT("string"), TEXT("Owning state path"))
 			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after mutation"))

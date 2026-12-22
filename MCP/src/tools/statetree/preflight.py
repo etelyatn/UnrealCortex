@@ -59,6 +59,8 @@ class Step:
     alias: str | None = None
     # A `bindings` shorthand, turned into params once its references can be told apart.
     binding: dict[str, Any] | None = None
+    # Its properties["enabled"] is the stored value of the transition, known only once the tree is read.
+    restore_enabled: bool = False
 
 
 @dataclass(eq=False)
@@ -212,7 +214,110 @@ def synthesize_steps(
     for index, binding in enumerate(_items(bindings, "bindings")):
         _refuse_unknown_keys(binding, _BINDING_KEYS, f"bindings[{index}]")
         steps.append(Step("add_binding", {}, binding=binding))
+    _defer_listeners(steps)
     return steps
+
+
+def _is_on_delegate(trigger: Any) -> bool:
+    """A trigger value the editor parses as OnDelegate."""
+    return str(trigger).rpartition("::")[2].replace(" ", "").lower() == "ondelegate"
+
+
+def _transition_fields(step: Step) -> dict[str, Any] | None:
+    """The transition params a step writes."""
+    if step.command == "add_transition":
+        return step.params
+    if step.command == "set_transition_properties":
+        properties = step.params.get("properties")
+        return properties if isinstance(properties, dict) else None
+    return None
+
+
+def needs_nodes(step: Step) -> bool:
+    """Whether preflight has to know the existing nodes to check this step."""
+    return step.command in NODE_COMMANDS or "delegate" in (_transition_fields(step) or {})
+
+
+def _binding_kind(value: Any) -> str:
+    if not isinstance(value, str) or value.lower() not in _BINDING_KINDS:
+        raise ValueError(f"Invalid binding kind '{value}': expected one of {', '.join(sorted(_BINDING_KINDS))}")
+    return value.lower()
+
+
+def _binding_source(spec: dict[str, Any]) -> dict[str, Any]:
+    """The add_binding source of a `bindings` shorthand."""
+    kind = _binding_kind(spec.get("kind") or "node")
+    source: dict[str, Any] = {"kind": kind}
+    from_ref = spec.get("from_ref")
+    if from_ref is not None:
+        if kind == "tree_parameter":
+            raise ValueError("a tree_parameter source takes no from_ref")
+        if kind == "state_parameter":
+            source["state_id" if _guid(str(from_ref)) else "state_path"] = from_ref
+        else:
+            source["node_id" if kind == "node" else "context_name"] = from_ref
+    for key, name in (("from_path", "property_path"), ("completion", "completion"), ("from_struct_part", "struct_part")):
+        if spec.get(key):
+            source[name] = spec[key]
+    return source
+
+
+def _listener_source(step: Step, transition: str) -> dict[str, Any] | None:
+    """The source of a binding step that wires the listener of `transition`."""
+    if step.command != "add_binding":
+        return None
+    if step.binding is not None:
+        spec = step.binding
+        wired = str(spec.get("to_ref", "")).lower() == transition.lower() and spec.get("to_path") == "DelegateListener"
+        return _binding_source(spec) if wired and not spec.get("to_struct_part") else None
+    target, source = step.params.get("target"), step.params.get("source")
+    if not isinstance(target, dict) or not isinstance(source, dict):
+        return None
+    wired = (str(target.get("transition_id", "")).lower() == transition.lower()
+             and target.get("property_path") == "DelegateListener")
+    return source if wired else None
+
+
+def _defer_listeners(steps: list[Step]) -> None:
+    """Transitions are written before nodes exist: an OnDelegate step without `delegate` that a later binding wires runs
+    as a disabled OnTick one (which accepts every other field, and stays inert if a later step fails), and the binding
+    step becomes the switch to OnDelegate."""
+    for index, step in enumerate(steps):
+        fields = _transition_fields(step)
+        if fields is None or "delegate" in fields or not _is_on_delegate(fields.get("trigger")):
+            continue
+        transition = step.alias if step.command == "add_transition" else _text(step.params, "transition_id")
+        if transition is None:
+            continue
+        for later in range(index + 1, len(steps)):
+            source = _listener_source(steps[later], transition)
+            if source is None:
+                continue
+            placeholder = {**fields, "trigger": "OnTick", "enabled": False}
+            if step.command == "add_transition":
+                enabled = fields.get("enabled", True)
+                step.params = placeholder
+            else:
+                enabled = _planned_enabled(steps[:index + 1], transition)
+                step.params = {**step.params, "properties": placeholder}
+            # The binding operation's own save / compile / expected_fingerprint stay with the step that replaces it.
+            own = {key: value for key, value in steps[later].params.items() if key not in ("target", "source")}
+            steps[later] = Step("set_transition_properties", {
+                **own,
+                "transition_id": transition,
+                "properties": {"trigger": "OnDelegate", "delegate": source, "enabled": enabled},
+            }, restore_enabled=enabled is None)
+            break
+
+
+def _planned_enabled(steps: list[Step], transition: str) -> Any:
+    """The enabled value the steps write to an existing or aliased transition; None when they write none."""
+    for step in reversed(steps):
+        owner = step.alias if step.command == "add_transition" else step.params.get("transition_id")
+        fields = _transition_fields(step)
+        if fields is not None and owner == transition and "enabled" in fields:
+            return fields["enabled"]
+    return None
 
 
 class PlannedTree:
@@ -221,6 +326,10 @@ class PlannedTree:
     def __init__(self, steps: list[Step]):
         self.states: list[_State] = []
         self.transitions: dict[str, _State] = {}
+        # Transitions that have a delegate listener at this point of the plan.
+        self.listeners: set[str] = set()
+        # Whether each transition read from the tree is enabled.
+        self.enabled: dict[str, bool] = {}
         self.nodes: dict[str, _Node] = {}
         self.checks = ClassCheck()
         self.declared: dict[str, str] = {}
@@ -274,6 +383,9 @@ class PlannedTree:
             for transition in entry.get("transitions") or []:
                 key = str(transition.get("id", "")).lower()
                 self.transitions[key] = state
+                self.enabled[key] = transition.get("enabled", True)
+                if transition.get("delegate"):
+                    self.listeners.add(key)
                 for node in transition.get("conditions") or []:
                     self._seed_node(node, key)
         for node in (dump.get("evaluators") or []) + (dump.get("global_tasks") or []):
@@ -420,9 +532,42 @@ class PlannedTree:
 
     def _add_transition(self, step: Step) -> None:
         source = self._state(step.params, "source_state_id", "source_state_path", default_root=True)
-        if self._state(step.params, "target_state_id", "target_state_path") is None:
+        if not self._target(step.params):
             raise ValueError("add_transition needs a target state (target_state_id or target_state_path)")
-        self.transitions[step.alias or self._generate_key()] = source
+        key = step.alias or self._generate_key()
+        self._listener(step.params, key)
+        self.transitions[key] = source
+
+    def _target(self, params: dict[str, Any]) -> bool:
+        """Check the target a step writes; False when it writes none, or a goto without a state."""
+        target = params.get("target")
+        if target is None:
+            return self._state(params, "target_state_id", "target_state_path") is not None
+        if not isinstance(target, dict):
+            raise ValueError("target must be an object with a kind")
+        if str(target.get("kind", "")).replace("_", "").lower() in ("goto", "gotostate"):
+            return self._state(target, "state_id", "state_path") is not None
+        if "state_id" in target or "state_path" in target:
+            raise ValueError("Only a goto target takes a state")
+        return True
+
+    def _listener(self, fields: dict[str, Any], key: str) -> None:
+        """An OnDelegate step needs a listener, given here or already planned."""
+        if "delegate" not in fields:
+            if _is_on_delegate(fields.get("trigger")) and key not in self.listeners:
+                raise ValueError(
+                    "An OnDelegate transition needs a listener: give delegate, or a bindings[] entry "
+                    "targeting its DelegateListener")
+            return
+        source = fields["delegate"]
+        if not isinstance(source, dict) or _binding_kind(source.get("kind")) != "node":
+            raise ValueError("delegate takes a node source: {kind: 'node', node_id, property_path | completion}")
+        node = self._node(source.get("node_id"), "delegate node_id")
+        path = _text(source, "property_path")
+        if (path is None) == (not source.get("completion")):
+            raise ValueError("A node source needs exactly one of a property path (from_path) or a completion")
+        self._check_path(node, "delegate", path, source.get("struct_part"))
+        self.listeners.add(key)
 
     def _remove_transition(self, step: Step) -> None:
         self._state(step.params, "state_id", "state_path")
@@ -430,10 +575,15 @@ class PlannedTree:
 
     def _set_transition_properties(self, step: Step) -> None:
         self._state(step.params, "state_id", "state_path")
-        self._transition(step.params.get("transition_id"), "transition_id")
+        key = self._transition(step.params.get("transition_id"), "transition_id")
         properties = step.params.get("properties")
         if isinstance(properties, dict):
+            if step.restore_enabled:
+                properties["enabled"] = self.enabled.get(key, True)
+            if "target" in properties and not self._target(properties):
+                raise ValueError("A goto target needs a state (state_id or state_path)")
             self._state(properties, "target_state_id", "target_state_path")
+            self._listener(properties, key)
 
     # --- nodes -------------------------------------------------------------------------------
 
@@ -558,12 +708,6 @@ class PlannedTree:
             part = struct_part if struct_part in ("instance", "node_struct") else None
             self.checks.paths.append(((node.slot, node.class_path), where, path, part))
 
-    @staticmethod
-    def _binding_kind(value: Any) -> str:
-        if not isinstance(value, str) or value.lower() not in _BINDING_KINDS:
-            raise ValueError(f"Invalid binding kind '{value}': expected one of {', '.join(sorted(_BINDING_KINDS))}")
-        return value.lower()
-
     def _binding_params(self, spec: dict[str, Any]) -> dict[str, Any]:
         """The add_binding params of a `bindings` shorthand."""
         to_ref = spec.get("to_ref")
@@ -574,20 +718,7 @@ class PlannedTree:
         if spec.get("to_struct_part"):
             target["struct_part"] = spec["to_struct_part"]
 
-        kind = self._binding_kind(spec.get("kind") or "node")
-        source: dict[str, Any] = {"kind": kind}
-        from_ref = spec.get("from_ref")
-        if from_ref is not None:
-            if kind == "tree_parameter":
-                raise ValueError("a tree_parameter source takes no from_ref")
-            if kind == "state_parameter":
-                source["state_id" if _guid(str(from_ref)) else "state_path"] = from_ref
-            else:
-                source["node_id" if kind == "node" else "context_name"] = from_ref
-        for key, name in (("from_path", "property_path"), ("completion", "completion"), ("from_struct_part", "struct_part")):
-            if spec.get(key):
-                source[name] = spec[key]
-        return {"target": target, "source": source}
+        return {"target": target, "source": _binding_source(spec)}
 
     def _add_binding(self, step: Step) -> None:
         if step.binding is not None:
@@ -606,9 +737,11 @@ class PlannedTree:
             key = self._node(target["node_id"], "target node_id (to_ref)")
             self._check_path(key, "binding target", path, target.get("struct_part"))
         else:
-            self._transition(target["transition_id"], "target transition_id (to_ref)")
+            key = self._transition(target["transition_id"], "target transition_id (to_ref)")
+            if path == "DelegateListener":
+                self.listeners.add(key)
 
-        kind = self._binding_kind(source.get("kind"))
+        kind = _binding_kind(source.get("kind"))
         source_path = _text(source, "property_path")
         if kind == "node":
             key = self._node(source.get("node_id"), "source node_id (from_ref)")

@@ -9,12 +9,12 @@ from typing import Any
 from cortex_mcp.tcp_client import UECommandError, UECommandNotDispatchedError, UEConnection
 from cortex_mcp.tool_output import CONNECTION_ERROR_CODE, canonical_failure, static_dry_run_payload
 
-from .preflight import NODE_COMMANDS, PlannedTree, Step, check_property_names, synthesize_steps
+from .preflight import PlannedTree, Step, check_property_names, needs_nodes, synthesize_steps
 
 logger = logging.getLogger(__name__)
 
 _VALID_MODES = {"create", "update"}
-# Params (also inside add_binding's target/source) that may name an alias.
+# Params (also inside add_binding's target/source and a transition's delegate) that may name an alias.
 _REFERENCE_KEYS = ("node_id", "transition_id", "new_transition_id")
 
 
@@ -125,7 +125,7 @@ def _resolve_references(params: dict[str, Any], ids: dict[str, str]) -> dict[str
     for key in _REFERENCE_KEYS:
         if isinstance(resolved.get(key), str):
             resolved[key] = ids.get(resolved[key], resolved[key])
-    for key in ("target", "source"):
+    for key in ("target", "source", "delegate"):
         if isinstance(resolved.get(key), dict):
             resolved[key] = _resolve_references(resolved[key], ids)
     return resolved
@@ -156,7 +156,7 @@ def _plan(
             {
                 "asset_path": asset_path,
                 "include_transitions": True,
-                "include_nodes": any(step.command in NODE_COMMANDS for step in steps),
+                "include_nodes": any(needs_nodes(step) for step in steps),
             },
             write=False,
         )
@@ -323,6 +323,8 @@ def register_statetree_composite_tools(mcp, connection: UEConnection) -> None:
 
             for index, step in enumerate(steps):
                 params = _resolve_references(step.params, ids)
+                if step.command == "set_transition_properties" and isinstance(params.get("properties"), dict):
+                    params["properties"] = _resolve_references(params["properties"], ids)
                 params["asset_path"] = asset_path
                 if current_fingerprint is not None and "expected_fingerprint" not in params:
                     params["expected_fingerprint"] = current_fingerprint

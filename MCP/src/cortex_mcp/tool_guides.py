@@ -452,6 +452,8 @@ TOOL_GUIDES: dict[str, str] = {
         validate, compile. transitions[], nodes[] and add_node/add_transition operations accept
         alias; later steps use it wherever a node_id or transition_id goes, and the reply maps
         aliases to ids.
+        An OnDelegate transition takes its listener from delegate (a node source, existing node)
+        or from a bindings[] entry targeting its DelegateListener.
 
         Preflight runs before any write: selectors, references, slots, owners, node classes and
         schema slot rules (statetree.describe_node_class), and the first property name of paths on

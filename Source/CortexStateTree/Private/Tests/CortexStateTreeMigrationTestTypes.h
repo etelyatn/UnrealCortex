@@ -6,6 +6,7 @@
 #include "StateTreeConditionBase.h"
 #include "StateTreeDelegate.h"
 #include "StateTreeEvaluatorBase.h"
+#include "StateTreeExecutionContext.h"
 #include "StateTreeExecutionTypes.h"
 #include "StateTreeTaskBase.h"
 #include "StructUtils/InstancedStructContainer.h"
@@ -546,6 +547,32 @@ struct FCortexSTTestDelegateTask : public FStateTreeTaskCommonBase
 	FStateTreeDelegateDispatcher NodeFired;
 
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+};
+
+USTRUCT()
+struct FCortexSTTestBroadcastTaskInstanceData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FStateTreeDelegateDispatcher Fired;
+};
+
+/** Stays running and broadcasts its dispatcher on every tick. */
+USTRUCT(meta = (Hidden))
+struct FCortexSTTestBroadcastTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+
+	using FInstanceDataType = FCortexSTTestBroadcastTaskInstanceData;
+
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const override
+	{
+		Context.BroadcastDelegate(Context.GetInstanceData<FInstanceDataType>(*this).Fired);
+		return EStateTreeRunStatus::Running;
+	}
 };
 
 namespace CortexSTTest

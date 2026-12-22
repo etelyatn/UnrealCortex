@@ -11192,7 +11192,7 @@
         },
         {
           "name": "add_transition",
-          "description": "Add a simple StateTree transition",
+          "description": "Add a StateTree transition: trigger, target link, required event, delay, delegate listener, reactivation, payloads",
           "params": [
             {
               "name": "asset_path",
@@ -11225,10 +11225,16 @@
               "description": "Target state path"
             },
             {
+              "name": "target",
+              "type": "object",
+              "required": false,
+              "description": "{kind: goto|succeeded|failed|parent|next_state|next_selectable_state|none, state_id?|state_path?}; instead of target_state_id/path"
+            },
+            {
               "name": "trigger",
               "type": "string",
               "required": false,
-              "description": "Transition trigger enum name"
+              "description": "Transition trigger enum name (default OnStateCompleted)"
             },
             {
               "name": "event_tag",
@@ -11237,10 +11243,46 @@
               "description": "Optional Gameplay Tag for event transitions"
             },
             {
+              "name": "required_event",
+              "type": "object",
+              "required": false,
+              "description": "{payload_struct?, consume_on_select?}; trigger OnEvent only"
+            },
+            {
+              "name": "delegate",
+              "type": "object",
+              "required": false,
+              "description": "{kind: node, node_id, property_path|completion, struct_part?}; required for trigger OnDelegate (UE 5.8+)"
+            },
+            {
+              "name": "delay",
+              "type": "object",
+              "required": false,
+              "description": "{enabled? (default true), duration?, random_variance?} seconds 0..25; not on completion triggers"
+            },
+            {
+              "name": "reactivate_target_state",
+              "type": "string",
+              "required": false,
+              "description": "Default, ForceChanged or ForceSustained (UE 5.8+)"
+            },
+            {
+              "name": "payloads",
+              "type": "array",
+              "required": false,
+              "description": "[{struct, data?}] of FStateTreeTransitionPayloadBase structs (UE 5.9+)"
+            },
+            {
               "name": "priority",
               "type": "string",
               "required": false,
               "description": "Transition priority"
+            },
+            {
+              "name": "enabled",
+              "type": "boolean",
+              "required": false,
+              "description": "Transition enabled (default true)"
             },
             {
               "name": "compile",
@@ -11330,7 +11372,7 @@
               "name": "properties",
               "type": "object",
               "required": true,
-              "description": "Transition property values"
+              "description": "Any of trigger, event_tag, priority, enabled, target, target_state_id, target_state_path, required_event, delay, delegate, reactivate_target_state, payloads (shapes as in add_transition)"
             },
             {
               "name": "state_id",
