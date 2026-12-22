@@ -618,6 +618,10 @@ bool FCortexSequencerParticleTrackTest::RunTest(const FString& Parameters)
 #endif
 		}
 	}
+	else
+	{
+		AddInfo(TEXT("skipped: Niagara is not loaded, the particle track is not checked against a Niagara component"));
+	}
 
 	const int32 Track = Fixture.AddTrack(TEXT("particle"), Emitter);
 	Fixture.Ok(TEXT("add_section"), Fixture.Section(Track, 0, 48, Emitter));
