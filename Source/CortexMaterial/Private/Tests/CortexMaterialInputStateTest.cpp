@@ -3,6 +3,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
+#include "Misc/EngineVersionComparison.h"
 #include "UObject/UnrealType.h"
 #include "UObject/Package.h"
 #include "HAL/IConsoleManager.h"
@@ -376,6 +377,10 @@ bool FCortexInputDiagnosticsNegativeTest::RunTest(const FString& Parameters)
 	// caller's baseline value, and the guard restores the original value and priority on every exit path.
 	FInputStateFixture Fixture;
 	Fixture.Material->bEnableNewHLSLGenerator = true;
+#if !UE_VERSION_OLDER_THAN(5, 9, 0)
+	// 5.9 reads the material's flag only when the per-material override is set.
+	Fixture.Material->bEnableNewHLSLGeneratorOverridden = true;
+#endif
 	auto& Input = Fixture.Material->GetEditorOnlyData()->OpacityMask;
 	Input.Expression = Fixture.Scalar;
 	Input.UseConstant = true;

@@ -10,6 +10,7 @@
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/Package.h"
+#include "UObject/UnrealType.h"
 #include "UObject/UObjectHash.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -97,6 +98,27 @@ namespace CortexEngineCompat
 #else
 		::ForEachObjectWithPackage(Outer, Operation, bIncludeNestedObjects ? EGetObjectsFlags::IncludeNestedObjects : EGetObjectsFlags::None);
 #endif
+	}
+
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+	using FArrayIndexKey = FString;
+#else
+	using FArrayIndexKey = FPropertyChangeEventContainerKey;
+#endif
+
+	/**
+	 * Per-object element indices, keyed by array property name, for FPropertyChangedEvent::SetArrayIndexPerObject. UE 5.9
+	 * replaced the FString-keyed overload. The event only views the array: keep it alive while the event is used.
+	 */
+	inline TArray<TMap<FArrayIndexKey, int32>> MakeArrayIndicesPerObject(const TMap<FString, int32>& Indices)
+	{
+		TArray<TMap<FArrayIndexKey, int32>> PerObject;
+		TMap<FArrayIndexKey, int32>& Object = PerObject.AddDefaulted_GetRef();
+		for (const TPair<FString, int32>& Pair : Indices)
+		{
+			Object.Add(FArrayIndexKey(Pair.Key), Pair.Value);
+		}
+		return PerObject;
 	}
 
 	/** Invoke every binding of a multicast script delegate. UE 5.8 renamed ProcessMulticastDelegate to ProcessDelegate. */

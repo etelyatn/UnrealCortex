@@ -3,6 +3,7 @@
 #include "CortexCommandRouter.h"
 #include "CortexEditorUtils.h"
 #include "CortexCustomizableObjectErrorCodes.h"
+#include "Containers/Ticker.h"
 #include "FileHelpers.h"
 #include "Misc/App.h"
 #include "Misc/PackageName.h"
@@ -96,7 +97,7 @@ namespace CortexCO
 		void FinalizeBakeUpdate(
 			const TSharedPtr<FCortexCOJob>& Job,
 			const TSharedPtr<FCortexCOJobRegistry>& Registry,
-			const FUpdateContext& UpdateContext)
+			const EUpdateResult UpdateResult)
 		{
 			if (!Job.IsValid() || Job->bTerminal)
 			{
@@ -113,14 +114,14 @@ namespace CortexCO
 			}
 
 			const UCustomizableInstancePrivate* Private = Clone->GetPrivate();
-			const bool bUpdateSuccess = UpdateContext.UpdateResult == EUpdateResult::Success
-				|| UpdateContext.UpdateResult == EUpdateResult::Warning;
+			const bool bUpdateSuccess = UpdateResult == EUpdateResult::Success
+				|| UpdateResult == EUpdateResult::Warning;
 			const bool bMeshSuccess = Private != nullptr && Private->SkeletalMeshStatus == ESkeletalMeshStatus::Success;
 			if (!bUpdateSuccess || !bMeshSuccess)
 			{
 				TSharedPtr<FJsonObject> Scalars = MakeShared<FJsonObject>();
 				Scalars->SetBoolField(TEXT("bake_succeeded"), false);
-				Scalars->SetStringField(TEXT("update_result"), UpdateResultToStringForBake(UpdateContext.UpdateResult));
+				Scalars->SetStringField(TEXT("update_result"), UpdateResultToStringForBake(UpdateResult));
 				Scalars->SetNumberField(TEXT("saved_packages_total"), 0);
 				Scalars->SetBoolField(TEXT("saved_packages_truncated"), false);
 				Scalars->SetNumberField(TEXT("error_count"), Job->BakeCompileErrorCount);
@@ -194,7 +195,7 @@ namespace CortexCO
 			Job->bBakeSucceeded = bBakeOk;
 			TSharedPtr<FJsonObject> Scalars = MakeShared<FJsonObject>();
 			Scalars->SetBoolField(TEXT("bake_succeeded"), bBakeOk);
-			Scalars->SetStringField(TEXT("update_result"), UpdateResultToStringForBake(UpdateContext.UpdateResult));
+			Scalars->SetStringField(TEXT("update_result"), UpdateResultToStringForBake(UpdateResult));
 			Scalars->SetNumberField(TEXT("saved_packages_total"), Sorted.Num());
 			Scalars->SetBoolField(TEXT("saved_packages_truncated"), false);
 			Scalars->SetNumberField(TEXT("error_count"), Job->BakeCompileErrorCount);
@@ -296,12 +297,19 @@ namespace CortexCO
 			Context->UpdateNativeCallback.AddLambda(
 				[WeakJob, WeakRegistry](const FUpdateContext& UpdateContext)
 				{
-					TSharedPtr<FCortexCOJob> JobPtr = WeakJob.Pin();
-					TSharedPtr<FCortexCOJobRegistry> RegistryPtr = WeakRegistry.Pin();
-					if (JobPtr.IsValid())
-					{
-						FinalizeBakeUpdate(JobPtr, RegistryPtr, UpdateContext);
-					}
+					// This runs inside a task of Mutable's game-thread pipe, and saving the baked packages flushes streaming,
+					// which pumps that pipe again: fatal from UE 5.9. Bake on the next tick instead.
+					FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+						[WeakJob, WeakRegistry, UpdateResult = UpdateContext.UpdateResult](float)
+						{
+							TSharedPtr<FCortexCOJob> JobPtr = WeakJob.Pin();
+							TSharedPtr<FCortexCOJobRegistry> RegistryPtr = WeakRegistry.Pin();
+							if (JobPtr.IsValid())
+							{
+								FinalizeBakeUpdate(JobPtr, RegistryPtr, UpdateResult);
+							}
+							return false;
+						}));
 				});
 			Job->UpdateContext = Context;
 

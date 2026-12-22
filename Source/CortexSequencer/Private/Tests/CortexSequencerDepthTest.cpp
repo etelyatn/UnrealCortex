@@ -35,6 +35,7 @@
 #include "LevelSequence.h"
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "MovieScene.h"
@@ -325,6 +326,17 @@ bool FCortexSequencerMarkedFramesTest::RunTest(const FString& Parameters)
 		Run(Fixture.Handler, TEXT("add_marked_frame"), WithFingerprint(Mark(40, nullptr), Stale));
 	TestEqual(TEXT("stale fingerprint"), StaleResult.ErrorCode, FString(TEXT("STALE_PRECONDITION")));
 
+#if !UE_VERSION_OLDER_THAN(5, 9, 0)
+	// Stretching a mark's range moves only its end, which must still change the fingerprint.
+	const TSharedPtr<FJsonObject> BeforeStretch = FingerprintOf(Fixture.Model());
+	UMovieScene* Scene = Fixture.LoadSequence()->GetMovieScene();
+	const FFrameNumber MarkStart = Scene->GetMarkedFrames()[0].GetStartFrame();
+	Scene->SetMarkedFrame(0, MarkStart, MarkStart + 500);
+	const FCortexCommandResult Stretched =
+		Run(Fixture.Handler, TEXT("add_marked_frame"), WithFingerprint(Mark(40, nullptr), BeforeStretch));
+	TestEqual(TEXT("fingerprint covers the range end"), Stretched.ErrorCode, FString(TEXT("STALE_PRECONDITION")));
+#endif
+
 	TSharedPtr<FJsonObject> Remove = Fixture.Args();
 	Remove->SetStringField(TEXT("label"), TEXT("Start"));
 	Fixture.Ok(TEXT("remove_marked_frame"), Remove);
@@ -587,6 +599,29 @@ bool FCortexSequencerParticleTrackTest::RunTest(const FString& Parameters)
 	Fixture.Refused(TEXT("binding name collision"), TEXT("add_binding"), Collision, TEXT("NAME_COLLISION"));
 	TestEqual(TEXT("refused binding is not left behind"),
 		Fixture.Model()->GetArrayField(TEXT("bindings")).Num(), BindingCount);
+
+	// 5.9's particle track drives Cascade only; before 5.9 it drives any FX component.
+	if (UClass* NiagaraActorClass = FindObject<UClass>(nullptr, TEXT("/Script/Niagara.NiagaraActor")))
+	{
+		FScopedEditorActor Niagara(NiagaraActorClass);
+		if (TestNotNull(TEXT("Niagara actor"), Niagara.Actor))
+		{
+			const FString Component = Fixture.Bind(
+				TEXT("actor"), Niagara.Actor->GetPathName(), Niagara.Actor->GetRootComponent()->GetName());
+			TSharedPtr<FJsonObject> OnNiagara = Fixture.Args();
+			OnNiagara->SetStringField(TEXT("binding"), Component);
+			OnNiagara->SetStringField(TEXT("track_type"), TEXT("particle"));
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+			Fixture.Ok(TEXT("add_track"), OnNiagara);
+#else
+			Fixture.Refused(TEXT("particle track on a Niagara component"), TEXT("add_track"), OnNiagara, TEXT("TYPE_MISMATCH"));
+#endif
+		}
+	}
+	else
+	{
+		AddInfo(TEXT("skipped: Niagara is not loaded, the particle track is not checked against a Niagara component"));
+	}
 
 	const int32 Track = Fixture.AddTrack(TEXT("particle"), Emitter);
 	Fixture.Ok(TEXT("add_section"), Fixture.Section(Track, 0, 48, Emitter));

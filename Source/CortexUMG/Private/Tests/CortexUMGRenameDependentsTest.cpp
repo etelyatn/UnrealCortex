@@ -4,6 +4,7 @@
 
 #include "Curves/CurveFloat.h"
 #include "CortexEngineCompat.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Engine/TimelineTemplate.h"
 #include "CortexAssetFingerprint.h"
 #include "CortexAssetMutationGuard.h"
@@ -1120,7 +1121,9 @@ bool FCortexUMGRenameWidgetAwayFromBindWidgetTest::RunTest(const FString& Parame
 {
 	(void)Parameters;
 	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+#if UE_VERSION_OLDER_THAN(5, 9, 0) // 5.9 logs this compiler message at Verbose.
 	AddExpectedMessagePlain(TEXT("A required widget binding"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+#endif
 	FRenameFixtureScope Scope;
 	TStrongObjectPtr<UWidgetBlueprint> Required(NewFixtureWidgetBlueprint(UCortexUMGRenameBindWidgetBase::StaticClass(),
 		Scope.Add(Suffix, TEXT("Required"))));

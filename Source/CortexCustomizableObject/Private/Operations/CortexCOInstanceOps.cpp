@@ -1288,7 +1288,8 @@ namespace CortexCO
 		Data->SetBoolField(TEXT("compiling"), bCompiling);
 
 		TSharedPtr<FJsonObject> State = MakeShared<FJsonObject>();
-		State->SetStringField(TEXT("current"), Instance->GetCurrentState());
+		// An uncompiled object has no states, and 5.9 warns when asked for the default one.
+		State->SetStringField(TEXT("current"), bCompiled ? Instance->GetCurrentState() : FString());
 		TArray<TSharedPtr<FJsonValue>> StateValues;
 		for (const FString& StateName : AvailableStates)
 		{

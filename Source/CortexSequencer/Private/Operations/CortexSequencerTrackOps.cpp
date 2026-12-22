@@ -20,8 +20,12 @@
 #include "Misc/EngineVersionComparison.h"
 #include "MovieScene.h"
 #include "Operations/CortexSequencerMutation.h"
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 #include "Particles/Emitter.h"
 #include "Particles/ParticleSystemComponent.h"
+#else
+#include "FXCommon.h"
+#endif
 #include "Sections/MovieSceneAudioSection.h"
 #include "Sections/MovieSceneComponentMaterialParameterSection.h"
 #include "Sections/MovieSceneParticleSection.h"
@@ -36,6 +40,20 @@ namespace
 FCortexCommandResult SequencerTrackOpsError(const FString& Code, const FString& Message)
 {
 	return FCortexCommandRouter::Error(Code, Message);
+}
+
+/** Whether the engine's particle track drives objects of this class. */
+bool IsParticleTrackClass(const UClass* Class)
+{
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+	return Class->IsChildOf<AEmitter>() || Class->IsChildOf<UFXSystemComponent>();
+#else
+	// 5.9 drives only Cascade, which lives in the Cascade plugin: both lookups are null while it is disabled.
+	const UClass* Emitter = FCascadeTypeLookup::GetEmitterClass();
+	const UClass* Component = FCascadeTypeLookup::GetParticleSystemComponentClass();
+	return (Emitter != nullptr && Class->IsChildOf(Emitter))
+		|| (Component != nullptr && Class->IsChildOf(Component));
+#endif
 }
 
 bool SequencerTryReadOptionalNumber(
@@ -218,9 +236,9 @@ bool FCortexSequencerTrackOps::CheckBindingTrack(
 	if (Type == ECortexSequencerTrackType::Particle)
 	{
 		return BoundClass != nullptr
-			&& (BoundClass->IsChildOf<AEmitter>() || BoundClass->IsChildOf<UFXSystemComponent>())
+			&& IsParticleTrackClass(BoundClass)
 			? true
-			: Refuse(TEXT("an Emitter or a particle/FX component"));
+			: Refuse(TEXT("an Emitter or a particle system component"));
 	}
 
 	UObject* Object = FCortexSequencerMutation::ResolveBoundObject(Asset.Sequence, BindingId);

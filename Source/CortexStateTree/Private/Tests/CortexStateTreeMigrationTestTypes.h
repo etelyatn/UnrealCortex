@@ -570,7 +570,11 @@ struct FCortexSTTestBroadcastTask : public FStateTreeTaskCommonBase
 
 	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const override
 	{
-		Context.BroadcastDelegate(Context.GetInstanceData<FInstanceDataType>(*this).Fired);
+		// Only a dispatcher with a listener is valid after compile; 5.9 warns on broadcasting any other.
+		if (const FStateTreeDelegateDispatcher& Fired = Context.GetInstanceData<FInstanceDataType>(*this).Fired; Fired.IsValid())
+		{
+			Context.BroadcastDelegate(Fired);
+		}
 		return EStateTreeRunStatus::Running;
 	}
 };

@@ -42,7 +42,7 @@ TSharedPtr<FJsonObject> MarkedFrameData(const FCortexSequencerResolvedAsset& Ass
 	Data->SetStringField(TEXT("asset_path"), Asset.AssetPath);
 	Data->SetStringField(TEXT("label"), Frame.Label);
 	FCortexSequencerTime::WriteFrame(
-		Data, TEXT("time"), TOptional<FFrameNumber>(Frame.FrameNumber),
+		Data, TEXT("time"), TOptional<FFrameNumber>(GetMarkStartFrame(Frame)),
 		Asset.MovieScene->GetDisplayRate(), Asset.MovieScene->GetTickResolution());
 	Data->SetNumberField(TEXT("marked_frame_count"), Asset.MovieScene->GetMarkedFrames().Num());
 	return Data;
@@ -67,7 +67,7 @@ FCortexCommandResult FCortexSequencerMarkedFrameOps::Add(const TSharedPtr<FJsonO
 	}
 	for (const FMovieSceneMarkedFrame& Existing : Asset.MovieScene->GetMarkedFrames())
 	{
-		if (Existing.FrameNumber == Tick)
+		if (GetMarkStartFrame(Existing) == Tick)
 		{
 			return FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidValue,
@@ -126,7 +126,7 @@ FCortexCommandResult FCortexSequencerMarkedFrameOps::Remove(const TSharedPtr<FJs
 	const TArray<FMovieSceneMarkedFrame>& Frames = Asset.MovieScene->GetMarkedFrames();
 	for (int32 Index = 0; Index < Frames.Num(); ++Index)
 	{
-		if (bByLabel ? Frames[Index].Label == Label : Frames[Index].FrameNumber == Tick)
+		if (bByLabel ? Frames[Index].Label == Label : GetMarkStartFrame(Frames[Index]) == Tick)
 		{
 			if (Found != INDEX_NONE)
 			{

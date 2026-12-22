@@ -4,12 +4,24 @@
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Misc/EngineVersionComparison.h"
+#include "MovieSceneMarkedFrame.h"
 #include "MovieSceneTimeHelpers.h"
 
 class ULevelSequence;
 class UMovieScene;
 class UMovieSceneSection;
 class UMovieSceneTrack;
+
+/** First frame of a mark. UE 5.9 turned marks into ranges and no longer drives them from FrameNumber. */
+inline FFrameNumber GetMarkStartFrame(const FMovieSceneMarkedFrame& Mark)
+{
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+	return Mark.FrameNumber;
+#else
+	return Mark.GetStartFrame();
+#endif
+}
 
 namespace CortexSequencerErrorCodes
 {

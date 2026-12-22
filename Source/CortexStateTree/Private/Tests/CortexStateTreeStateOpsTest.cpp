@@ -587,6 +587,7 @@ bool FCortexStateTreeRemoveStateCleansDetachedSubtreeOwnershipTest::RunTest(cons
 
 	TestFalse(TEXT("removed subtree root is no longer outer-owned by remaining root"), bFoundDetachedParent);
 	TestFalse(TEXT("removed subtree child is no longer outer-owned by remaining root"), bFoundDetachedChild);
+	TestTrue(TEXT("removed subtree root leaves the asset"), ParentState->GetOuter() == GetTransientPackage());
 
 	CortexStateTreeTest::DeleteIfLoaded(AssetPath);
 	return true;
