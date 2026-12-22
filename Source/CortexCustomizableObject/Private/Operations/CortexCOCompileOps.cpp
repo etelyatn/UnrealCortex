@@ -107,6 +107,10 @@ namespace CortexCO
 			Data->SetStringField(TEXT("object"), OriginalObject != nullptr ? OriginalObject->GetPathName() : FString());
 			Data->SetStringField(TEXT("root_object"), Root != nullptr ? Root->GetPathName() : FString());
 			Data->SetBoolField(TEXT("reused"), bReused);
+			if (Job->Options.IsValid())
+			{
+				Data->SetObjectField(TEXT("compile_options"), Job->Options);
+			}
 			if (Job->bTerminal)
 			{
 				const TSharedPtr<FJsonObject>* Result = nullptr;
@@ -122,7 +126,7 @@ namespace CortexCO
 	bool EnqueueCompileForJob(
 		UCustomizableObject* Root,
 		const TSharedPtr<FCortexCOJob>& Job,
-		bool bHighQualityTextureCompression,
+		const FCompileOverrides& Overrides,
 		FString& OutErrorCode,
 		FString& OutError)
 	{
@@ -143,10 +147,8 @@ namespace CortexCO
 
 		TSharedRef<FCompilationRequest> Request = MakeShared<FCompilationRequest>(*Root);
 		Request->Options = GetCompilationOptions(*Root);
-		if (bHighQualityTextureCompression)
-		{
-			Request->Options.TextureCompression = ECustomizableObjectTextureCompression::HighQuality;
-		}
+		ApplyCompileOverrides(Request->Options, Overrides);
+		Job->Options = CompileOptionsToJson(Request->Options);
 		Request->bAsync = true;
 		Request->bSkipIfCompiled = false;
 		Request->bSkipIfNotOutOfDate = false;
@@ -179,6 +181,13 @@ namespace CortexCO
 			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("asset_path is required"));
 		}
 
+		FCompileOverrides Overrides;
+		FCortexCommandResult OptionsError;
+		if (!ParseCompileOptions(Params, Overrides, OptionsError))
+		{
+			return OptionsError;
+		}
+
 		UCustomizableObject* Object = nullptr;
 		FString ErrorCode;
 		FString Error;
@@ -200,8 +209,27 @@ namespace CortexCO
 			return FCortexCommandRouter::Error(CortexCustomizableObjectErrorCodes::ParentGraphInvalid, Error, Details);
 		}
 
+		FCompilationOptions EffectiveOptions = GetCompilationOptions(*Root);
+		ApplyCompileOverrides(EffectiveOptions, Overrides);
+		const TSharedPtr<FJsonObject> EffectiveOptionsJson = CompileOptionsToJson(EffectiveOptions);
+
 		if (TSharedPtr<FCortexCOJob> ExistingCompile = Registry.FindActiveCompileForRoot(Root))
 		{
+			// Explicit options must match the running compile; without options any running compile is reused.
+			if (!Overrides.IsEmpty() && !CompileOptionsJsonEqual(ExistingCompile->Options, EffectiveOptionsJson))
+			{
+				TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+				Details->SetStringField(TEXT("job_id"), ExistingCompile->IdString);
+				Details->SetStringField(TEXT("job_kind"), ExistingCompile->KindToString());
+				if (ExistingCompile->Options.IsValid())
+				{
+					Details->SetObjectField(TEXT("compile_options"), ExistingCompile->Options);
+				}
+				return FCortexCommandRouter::Error(
+					CortexCustomizableObjectErrorCodes::JobInProgress,
+					TEXT("A compile with different options is already active for this CustomizableObject root"),
+					Details);
+			}
 			TSharedPtr<FJsonObject> Data = MakeCompileResponse(Object, Root, ExistingCompile, true);
 			return FCortexCommandRouter::Success(Data);
 		}
@@ -228,6 +256,7 @@ namespace CortexCO
 		TSharedPtr<FCortexCOJob> Job = Registry.CreateJob(ECortexCOJobKind::Compile, Object->GetPathName());
 		Job->RootObjectPath = Root->GetPathName();
 		Job->RootObject.Reset(Root);
+		Job->Options = EffectiveOptionsJson;
 		Registry.RegisterJob(Job);
 		Job->Status = TEXT("running");
 
@@ -264,7 +293,7 @@ namespace CortexCO
 			return FCortexCommandRouter::Success(MakeCompileResponse(Object, Root, Job, false));
 		}
 
-		if (!EnqueueCompileForJob(Root, Job, false, ErrorCode, Error))
+		if (!EnqueueCompileForJob(Root, Job, Overrides, ErrorCode, Error))
 		{
 			Registry.MarkTerminal(Job, false, Error);
 			return FCortexCommandRouter::Error(ErrorCode, Error);

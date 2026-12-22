@@ -161,8 +161,8 @@ _ROUTER_SUMMARIES: dict[str, str] = {
         "refuses with CONVERSION_REQUIRED."
     ),
     "customizable_object": (
-        "Mutable objects: parameters, update, bake and guarded graph authoring; jobs return "
-        "job_id polled with get_job."
+        "Mutable objects: create, parameters, update, bake and guarded graph authoring with "
+        "node discovery; jobs return job_id polled with get_job."
     ),
     "automation": (
         "Automation tests: list_tests filters pages; run_tests needs filters and returns a job "

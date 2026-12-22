@@ -24,7 +24,9 @@
 #include "MuCO/ICustomizableObjectEditorModule.h"
 #include "Operations/CortexCOAsset.h"
 #include "Operations/CortexCOJobs.h"
+#include "Operations/CortexCOParameterJson.h"
 #include "Operations/CortexCOPropertyPath.h"
+#include "Operations/CortexCOStructCodec.h"
 #include "UObject/UnrealType.h"
 
 namespace CortexCO
@@ -117,6 +119,9 @@ namespace CortexCO
 			FString StringValue;
 			FLinearColor ColorValue = FLinearColor::White;
 			UObject* AssetValue = nullptr;
+			FTransform TransformValue = FTransform::Identity;
+			FCustomizableObjectProjector ProjectorValue;
+			FInstancedStruct StructValue;
 		};
 
 		bool InstanceReadOptionalBool(
@@ -338,7 +343,10 @@ namespace CortexCO
 				OutValue = MakeObjectPathJson(Instance->GetMaterialParameterSelectedOption(Name));
 				return true;
 			case EMutableParameterType::InstancedStruct:
-				return false;
+			{
+				const FInstancedStruct Value = Instance->GetExternalTypeParameterSelectedOption(Name);
+				return InstancedStructToJson(Value, OutValue);
+			}
 			default:
 				(void)Object;
 				return false;
@@ -386,7 +394,7 @@ namespace CortexCO
 				OutValue = MakeObjectPathJson(Descriptor.GetMaterialParameterSelectedOption(Name, -1));
 				return true;
 			case EMutableParameterType::InstancedStruct:
-				return false;
+				return InstancedStructToJson(Descriptor.GetExternalTypeParameterSelectedOption(Name, -1), OutValue);
 			default:
 				(void)Object;
 				return false;
@@ -426,6 +434,11 @@ namespace CortexCO
 				return MakeObjectPathJson(Object->GetSkeletalMeshParameterDefaultValue(Name));
 			case EMutableParameterType::Material:
 				return MakeObjectPathJson(Object->GetMaterialParameterDefaultValue(Name));
+			case EMutableParameterType::InstancedStruct:
+			{
+				TSharedPtr<FJsonValue> Json;
+				return InstancedStructToJson(Object->GetExternalTypeParameterDefaultValue(Name), Json) ? Json : nullptr;
+			}
 			default:
 				return nullptr;
 			}
@@ -489,30 +502,23 @@ namespace CortexCO
 				return Result;
 			}
 
-			if (Type == EMutableParameterType::Transform || Type == EMutableParameterType::Projector
-				|| Type == EMutableParameterType::InstancedStruct)
+			if (!bForWrite
+				&& (Type == EMutableParameterType::Transform || Type == EMutableParameterType::Projector
+					|| Type == EMutableParameterType::InstancedStruct))
 			{
-				if (!bForWrite)
-				{
-					const bool bReadable = Instance != nullptr
-						&& [&]()
-						{
-							TSharedPtr<FJsonValue> Temp;
-							return ReadParameterJsonFromInstance(Instance, Object, Name, Type, Temp);
-						}();
-					Result.bValid = bReadable || Type == EMutableParameterType::InstancedStruct;
-					if (!Result.bValid)
+				const bool bReadable = Instance != nullptr
+					&& [&]()
 					{
-						Result.ErrorCode = CortexErrorCodes::InvalidValue;
-						Result.Reason = TEXT("type_mismatch");
-						Result.Message = TEXT("Stored parameter value could not be read");
-					}
-					return Result;
+						TSharedPtr<FJsonValue> Temp;
+						return ReadParameterJsonFromInstance(Instance, Object, Name, Type, Temp);
+					}();
+				Result.bValid = bReadable || Type == EMutableParameterType::InstancedStruct;
+				if (!Result.bValid)
+				{
+					Result.ErrorCode = CortexErrorCodes::InvalidValue;
+					Result.Reason = TEXT("type_mismatch");
+					Result.Message = TEXT("Stored parameter value could not be read");
 				}
-				Result.ErrorCode = CortexErrorCodes::UnsupportedOperation;
-				Result.Reason = TEXT("unsupported_type");
-				Result.Message = FString::Printf(TEXT("Parameter type '%s' cannot be written by Cortex"), *Result.TypeString);
-				Result.Expected = Result.TypeString;
 				return Result;
 			}
 
@@ -609,6 +615,66 @@ namespace CortexCO
 				Result.bValid = true;
 				return Result;
 			}
+			case EMutableParameterType::Transform:
+			{
+				Result.Expected = TEXT("object {location:[x,y,z], rotation:[pitch,yaw,roll], scale:[x,y,z]}");
+				if (!TryParseTransformJson(JsonValue, Result.TransformValue))
+				{
+					Result.ErrorCode = CortexErrorCodes::InvalidValue;
+					Result.Reason = TEXT("type_mismatch");
+					Result.Message = TEXT("Transform value must be an object with location, rotation and scale, each an array of three finite numbers");
+					return Result;
+				}
+				Result.bValid = true;
+				return Result;
+			}
+			case EMutableParameterType::Projector:
+			{
+				Result.Expected = TEXT("object {position, direction, up, scale: [x,y,z], angle: number, type?: string}");
+				bool bTypeMismatch = false;
+				const ECustomizableObjectProjectorType StoredType = Instance != nullptr
+					? Instance->GetProjectorParameterSelectedOption(Name).ProjectionType
+					: ECustomizableObjectProjectorType::Planar;
+				if (!TryParseProjectorJson(JsonValue, StoredType, Result.ProjectorValue, bTypeMismatch))
+				{
+					Result.ErrorCode = CortexErrorCodes::InvalidValue;
+					Result.Reason = TEXT("type_mismatch");
+					Result.Message = TEXT("Projector value must be an object with position, direction, up and scale (arrays of three finite numbers), a finite angle and an optional known type");
+					return Result;
+				}
+				if (bTypeMismatch)
+				{
+					Result.ErrorCode = CortexErrorCodes::InvalidValue;
+					Result.Reason = TEXT("type_immutable");
+					Result.Message = TEXT("The projection type of a compiled projector parameter cannot be changed; edit the Projector Parameter node and recompile");
+					return Result;
+				}
+				Result.bValid = true;
+				return Result;
+			}
+			case EMutableParameterType::InstancedStruct:
+			{
+				// The struct type is fixed by the parameter's default; omitted fields keep the stored values.
+				const FInstancedStruct Default = Object->GetExternalTypeParameterDefaultValue(Name);
+				FInstancedStruct Seed = Instance != nullptr ? Instance->GetExternalTypeParameterSelectedOption(Name) : FInstancedStruct();
+				if (!Seed.IsValid() || Seed.GetScriptStruct() != Default.GetScriptStruct())
+				{
+					Seed = Default;
+				}
+				Result.Expected = Default.GetScriptStruct() != nullptr
+					? FString::Printf(TEXT("JSON object of %s fields"), *Default.GetScriptStruct()->GetPathName())
+					: FString(TEXT("JSON object"));
+				FString ParseReason;
+				if (!ParseInstancedStructJson(Seed, JsonValue, Result.StructValue, ParseReason))
+				{
+					Result.ErrorCode = CortexErrorCodes::InvalidValue;
+					Result.Reason = TEXT("type_mismatch");
+					Result.Message = ParseReason;
+					return Result;
+				}
+				Result.bValid = true;
+				return Result;
+			}
 			case EMutableParameterType::Texture:
 			case EMutableParameterType::SkeletalMesh:
 			case EMutableParameterType::Material:
@@ -670,6 +736,15 @@ namespace CortexCO
 				break;
 			case EMutableParameterType::Color:
 				Instance->SetColorParameterSelectedOption(Name, Validation.ColorValue);
+				break;
+			case EMutableParameterType::Transform:
+				Instance->SetTransformParameterSelectedOption(Name, Validation.TransformValue);
+				break;
+			case EMutableParameterType::Projector:
+				Instance->SetProjectorParameterSelectedOption(Name, Validation.ProjectorValue);
+				break;
+			case EMutableParameterType::InstancedStruct:
+				Instance->SetExternalTypeParameterSelectedOption(Name, Validation.StructValue);
 				break;
 			case EMutableParameterType::Texture:
 				Instance->SetTextureParameterSelectedOption(Name, Cast<UTexture>(Validation.AssetValue));
@@ -877,6 +952,115 @@ namespace CortexCO
 			}
 		}
 
+		/** Object-level descriptor of one compiled parameter: name, type, default, enum options, allowed class, multidimensional. */
+		TSharedPtr<FJsonObject> BuildObjectLevelParameterRow(
+			UCustomizableObject* Object,
+			const FString& Name,
+			EMutableParameterType Type,
+			int32 OptionOffset,
+			int32 OptionLimit)
+		{
+			TSharedPtr<FJsonObject> Param = MakeShared<FJsonObject>();
+			Param->SetStringField(TEXT("name"), Name);
+			Param->SetStringField(TEXT("type"), ParameterTypeToString(Type));
+			const TSharedPtr<FJsonValue> Default = MakeDefaultValueJson(Object, Name, Type);
+			if (Default.IsValid())
+			{
+				Param->SetField(TEXT("default"), Default);
+			}
+			if (Type == EMutableParameterType::Int)
+			{
+				TArray<FString> Options;
+				GetEnumOptions(Object, Name, Options);
+				const int32 OptionsTotal = Options.Num();
+				const int32 ClampedOptionOffset = FMath::Clamp(OptionOffset, 0, OptionsTotal);
+				const int32 OptionCount = FMath::Min(OptionLimit, OptionsTotal - ClampedOptionOffset);
+				TArray<TSharedPtr<FJsonValue>> OptionValues;
+				for (int32 Index = 0; Index < OptionCount; ++Index)
+				{
+					OptionValues.Add(MakeShared<FJsonValueString>(Options[ClampedOptionOffset + Index]));
+				}
+				Param->SetArrayField(TEXT("options"), OptionValues);
+				Param->SetNumberField(TEXT("options_total"), OptionsTotal);
+				const bool bOptTruncated = ClampedOptionOffset + OptionCount < OptionsTotal;
+				Param->SetBoolField(TEXT("options_truncated"), bOptTruncated);
+				if (bOptTruncated)
+				{
+					Param->SetNumberField(TEXT("options_next_offset"), ClampedOptionOffset + OptionCount);
+				}
+			}
+			if (UClass* AssetClass = ParameterAssetClass(Type))
+			{
+				Param->SetStringField(TEXT("allowed_class"), AssetClass->GetPathName());
+			}
+			if (Type == EMutableParameterType::InstancedStruct)
+			{
+				if (const UScriptStruct* Struct = Object->GetExternalTypeParameterDefaultValue(Name).GetScriptStruct())
+				{
+					Param->SetStringField(TEXT("struct"), Struct->GetPathName());
+				}
+			}
+			Param->SetBoolField(TEXT("multidimensional"), Object->IsParameterMultidimensional(Name));
+			return Param;
+		}
+
+		/**
+		 * Pick the parameter indices of one page, or the single selected parameter. Fails with PARAMETER_NOT_FOUND
+		 * (listing available names) for an unknown selection.
+		 */
+		bool SelectParameterIndices(
+			UCustomizableObject* Object,
+			bool bSelected,
+			const FString& SelectedName,
+			int32 Offset,
+			int32 Limit,
+			TArray<int32>& OutIndices,
+			int32& OutTotal,
+			int32& OutUsedOffset,
+			int32& OutUsedLimit,
+			FCortexCommandResult& OutError)
+		{
+			const int32 TotalParameters = Object->GetParameterCount();
+			if (bSelected)
+			{
+				int32 FoundIndex = INDEX_NONE;
+				for (int32 Index = 0; Index < TotalParameters; ++Index)
+				{
+					if (Object->GetParameterName(Index) == SelectedName)
+					{
+						FoundIndex = Index;
+						break;
+					}
+				}
+				if (FoundIndex == INDEX_NONE)
+				{
+					TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+					TArray<TSharedPtr<FJsonValue>> Values;
+					for (int32 Index = 0; Index < TotalParameters; ++Index)
+					{
+						Values.Add(MakeShared<FJsonValueString>(Object->GetParameterName(Index)));
+					}
+					Details->SetArrayField(TEXT("available"), Values);
+					OutError = FCortexCommandRouter::Error(CortexErrorCodes::ParameterNotFound, TEXT("Parameter was not found"), Details);
+					return false;
+				}
+				OutIndices.Add(FoundIndex);
+				OutTotal = 1;
+				OutUsedOffset = 0;
+				OutUsedLimit = 1;
+				return true;
+			}
+			OutTotal = TotalParameters;
+			OutUsedOffset = FMath::Clamp(Offset, 0, OutTotal);
+			OutUsedLimit = Limit;
+			const int32 Count = FMath::Min(Limit, OutTotal - OutUsedOffset);
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				OutIndices.Add(OutUsedOffset + Index);
+			}
+			return true;
+		}
+
 		// Returns true when the instance has a valid committed descriptor hash.
 		bool HasCommittedDescriptor(UCustomizableObjectInstance* Instance)
 		{
@@ -1027,59 +1211,19 @@ namespace CortexCO
 
 		if (bCompiled)
 		{
-			const int32 TotalParameters = Object->GetParameterCount();
 			TArray<int32> Indices;
-			if (bSelectedParameter)
+			FCortexCommandResult SelectionError;
+			if (!SelectParameterIndices(
+				Object, bSelectedParameter, SelectedParameter, Offset, Limit, Indices, ParameterTotal, UsedOffset, UsedLimit, SelectionError))
 			{
-				int32 FoundIndex = INDEX_NONE;
-				for (int32 Index = 0; Index < TotalParameters; ++Index)
-				{
-					if (Object->GetParameterName(Index) == SelectedParameter)
-					{
-						FoundIndex = Index;
-						break;
-					}
-				}
-				if (FoundIndex == INDEX_NONE)
-				{
-					TArray<FString> Names;
-					for (int32 Index = 0; Index < TotalParameters; ++Index)
-					{
-						Names.Add(Object->GetParameterName(Index));
-					}
-					TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-					TArray<TSharedPtr<FJsonValue>> Values;
-					for (const FString& Name : Names)
-					{
-						Values.Add(MakeShared<FJsonValueString>(Name));
-					}
-					Details->SetArrayField(TEXT("available"), Values);
-					return FCortexCommandRouter::Error(CortexErrorCodes::ParameterNotFound, TEXT("Parameter was not found"), Details);
-				}
-				Indices.Add(FoundIndex);
-				ParameterTotal = 1;
-				UsedOffset = 0;
-				UsedLimit = 1;
-			}
-			else
-			{
-				ParameterTotal = TotalParameters;
-				UsedOffset = FMath::Clamp(Offset, 0, ParameterTotal);
-				UsedLimit = Limit;
-				const int32 Count = FMath::Min(Limit, ParameterTotal - UsedOffset);
-				for (int32 Index = 0; Index < Count; ++Index)
-				{
-					Indices.Add(UsedOffset + Index);
-				}
+				return SelectionError;
 			}
 
 			for (int32 ParamIndex : Indices)
 			{
 				const FString Name = Object->GetParameterName(ParamIndex);
 				const EMutableParameterType Type = Object->GetParameterTypeByName(Name);
-				TSharedPtr<FJsonObject> Param = MakeShared<FJsonObject>();
-				Param->SetStringField(TEXT("name"), Name);
-				Param->SetStringField(TEXT("type"), ParameterTypeToString(Type));
+				TSharedPtr<FJsonObject> Param = BuildObjectLevelParameterRow(Object, Name, Type, OptionOffset, OptionLimit);
 
 				TSharedPtr<FJsonValue> Value;
 				if (ReadParameterJsonFromInstance(Instance, Object, Name, Type, Value) && Value.IsValid())
@@ -1099,39 +1243,7 @@ namespace CortexCO
 						Param->SetField(TEXT("effective_value"), Effective);
 					}
 				}
-				const TSharedPtr<FJsonValue> Default = MakeDefaultValueJson(Object, Name, Type);
-				if (Default.IsValid())
-				{
-					Param->SetField(TEXT("default"), Default);
-				}
-				if (Type == EMutableParameterType::Int)
-				{
-					TArray<FString> Options;
-					GetEnumOptions(Object, Name, Options);
-					const int32 OptionsTotal = Options.Num();
-					const int32 ClampedOptionOffset = FMath::Clamp(OptionOffset, 0, OptionsTotal);
-					const int32 OptionCount = FMath::Min(OptionLimit, OptionsTotal - ClampedOptionOffset);
-					TArray<TSharedPtr<FJsonValue>> OptionValues;
-					for (int32 Index = 0; Index < OptionCount; ++Index)
-					{
-						OptionValues.Add(MakeShared<FJsonValueString>(Options[ClampedOptionOffset + Index]));
-					}
-					Param->SetArrayField(TEXT("options"), OptionValues);
-					Param->SetNumberField(TEXT("options_total"), OptionsTotal);
-					const bool bOptTruncated = ClampedOptionOffset + OptionCount < OptionsTotal;
-					Param->SetBoolField(TEXT("options_truncated"), bOptTruncated);
-					if (bOptTruncated)
-					{
-						Param->SetNumberField(TEXT("options_next_offset"), ClampedOptionOffset + OptionCount);
-					}
-				}
-				UClass* AssetClass = ParameterAssetClass(Type);
-				if (AssetClass != nullptr)
-				{
-					Param->SetStringField(TEXT("allowed_class"), AssetClass->GetPathName());
-				}
 				const bool bMultidimensional = Object->IsParameterMultidimensional(Name);
-				Param->SetBoolField(TEXT("multidimensional"), bMultidimensional);
 				if (bMultidimensional && (Type == EMutableParameterType::Int || Type == EMutableParameterType::Float))
 				{
 					TArray<TSharedPtr<FJsonValue>> RangeValues;
@@ -1287,6 +1399,23 @@ namespace CortexCO
 				bMatches = Color.Equals(Validation.ColorValue, 1e-4f);
 				break;
 			}
+			case EMutableParameterType::Transform:
+				bMatches = Instance->GetTransformParameterSelectedOption(Name).Equals(Validation.TransformValue, 1e-4f);
+				break;
+			case EMutableParameterType::Projector:
+			{
+				const FCustomizableObjectProjector Stored = Instance->GetProjectorParameterSelectedOption(Name);
+				bMatches = Stored.Position.Equals(Validation.ProjectorValue.Position, 1e-4f)
+					&& Stored.Direction.Equals(Validation.ProjectorValue.Direction, 1e-4f)
+					&& Stored.Up.Equals(Validation.ProjectorValue.Up, 1e-4f)
+					&& Stored.Scale.Equals(Validation.ProjectorValue.Scale, 1e-4f)
+					&& FMath::IsNearlyEqual(Stored.Angle, Validation.ProjectorValue.Angle, 1e-4f)
+					&& Stored.ProjectionType == Validation.ProjectorValue.ProjectionType;
+				break;
+			}
+			case EMutableParameterType::InstancedStruct:
+				bMatches = InstancedStructEquals(Instance->GetExternalTypeParameterSelectedOption(Name), Validation.StructValue);
+				break;
 			case EMutableParameterType::Texture:
 				bMatches = Instance->GetTextureParameterSelectedOption(Name) == Cast<UTexture>(Validation.AssetValue);
 				break;
@@ -1620,6 +1749,177 @@ namespace CortexCO
 			{
 				Data->SetObjectField(TEXT("result"), *Result);
 			}
+		}
+		return FCortexCommandRouter::Success(Data);
+	}
+
+	FCortexCommandResult ListParameters(const TSharedPtr<FJsonObject>& Params)
+	{
+		FString AssetPath;
+		if (!Params.IsValid() || !Params->TryGetStringField(TEXT("asset_path"), AssetPath) || AssetPath.IsEmpty())
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("asset_path is required"));
+		}
+		int32 Limit = 100;
+		int32 Offset = 0;
+		int32 OptionOffset = 0;
+		int32 OptionLimit = 200;
+		FString FieldError;
+		if (!InstanceReadOptionalInt(Params, TEXT("limit"), 100, 1, 200, Limit, FieldError)
+			|| !InstanceReadOptionalInt(Params, TEXT("offset"), 0, 0, MAX_int32, Offset, FieldError)
+			|| !InstanceReadOptionalInt(Params, TEXT("option_offset"), 0, 0, MAX_int32, OptionOffset, FieldError)
+			|| !InstanceReadOptionalInt(Params, TEXT("option_limit"), 200, 1, 200, OptionLimit, FieldError))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, FieldError);
+		}
+		FString SelectedParameter;
+		const bool bSelectedParameter = Params->TryGetStringField(TEXT("parameter"), SelectedParameter) && !SelectedParameter.IsEmpty();
+
+		UCustomizableObject* Object = nullptr;
+		FString ErrorCode;
+		FString Error;
+		if (!LoadCustomizableObject(AssetPath, Object, ErrorCode, Error))
+		{
+			return FCortexCommandRouter::Error(ErrorCode, Error);
+		}
+		if (!Object->IsCompiled())
+		{
+			return FCortexCommandRouter::Error(
+				CortexCustomizableObjectErrorCodes::ObjectNotCompiled,
+				TEXT("CustomizableObject is not compiled; run compile and get_job first"));
+		}
+
+		TArray<int32> Indices;
+		int32 Total = 0;
+		int32 UsedOffset = Offset;
+		int32 UsedLimit = Limit;
+		FCortexCommandResult SelectionError;
+		if (!SelectParameterIndices(Object, bSelectedParameter, SelectedParameter, Offset, Limit, Indices, Total, UsedOffset, UsedLimit, SelectionError))
+		{
+			return SelectionError;
+		}
+
+		TArray<TSharedPtr<FJsonValue>> Rows;
+		for (const int32 ParamIndex : Indices)
+		{
+			const FString Name = Object->GetParameterName(ParamIndex);
+			Rows.Add(MakeShared<FJsonValueObject>(BuildObjectLevelParameterRow(
+				Object, Name, Object->GetParameterTypeByName(Name), OptionOffset, OptionLimit)));
+		}
+
+		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+		Data->SetStringField(TEXT("asset_path"), AssetPath);
+		Data->SetStringField(TEXT("object"), Object->GetPathName());
+		Data->SetNumberField(TEXT("parameter_count"), Total);
+		Data->SetArrayField(TEXT("parameters"), Rows);
+		Data->SetNumberField(TEXT("offset"), UsedOffset);
+		Data->SetNumberField(TEXT("limit"), UsedLimit);
+		Data->SetNumberField(TEXT("returned_count"), Rows.Num());
+		const bool bHasMore = UsedOffset + Rows.Num() < Total;
+		Data->SetBoolField(TEXT("has_more"), bHasMore);
+		if (bHasMore)
+		{
+			Data->SetNumberField(TEXT("next_offset"), UsedOffset + Rows.Num());
+		}
+		else
+		{
+			Data->SetField(TEXT("next_offset"), MakeShared<FJsonValueNull>());
+		}
+		return FCortexCommandRouter::Success(Data);
+	}
+
+	FCortexCommandResult SetInstanceState(const TSharedPtr<FJsonObject>& Params)
+	{
+		FString InstancePath;
+		FString State;
+		if (!Params.IsValid()
+			|| !Params->TryGetStringField(TEXT("instance"), InstancePath) || InstancePath.IsEmpty()
+			|| !Params->TryGetStringField(TEXT("state"), State) || State.IsEmpty())
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("instance and a non-empty state are required"));
+		}
+		bool bSave = false;
+		FString Error;
+		if (!InstanceReadOptionalBool(Params, TEXT("save"), false, bSave, Error))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, Error);
+		}
+
+		UCustomizableObjectInstance* Instance = nullptr;
+		FString ErrorCode;
+		if (!LoadInstance(InstancePath, Instance, ErrorCode, Error))
+		{
+			return FCortexCommandRouter::Error(ErrorCode, Error);
+		}
+		UCustomizableObject* Object = Instance->GetCustomizableObject();
+		if (Object == nullptr)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Instance has no CustomizableObject assigned"));
+		}
+		if (!Object->IsCompiled())
+		{
+			return FCortexCommandRouter::Error(
+				CortexCustomizableObjectErrorCodes::ObjectNotCompiled,
+				TEXT("CustomizableObject is not compiled; run compile and get_job first"));
+		}
+
+		TArray<TSharedPtr<FJsonValue>> Allowed;
+		bool bKnown = false;
+		const int32 StateCount = Object->GetStateCount();
+		for (int32 StateIndex = 0; StateIndex < StateCount; ++StateIndex)
+		{
+			const FString StateName = Object->GetStateName(StateIndex);
+			Allowed.Add(MakeShared<FJsonValueString>(StateName));
+			bKnown |= StateName == State;
+		}
+		if (!bKnown)
+		{
+			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+			Details->SetArrayField(TEXT("allowed"), Allowed);
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidValue,
+				FString::Printf(TEXT("'%s' is not a state of this CustomizableObject"), *State),
+				Details);
+		}
+
+		const FString Previous = Instance->GetCurrentState();
+		FCortexCOTransaction Transaction(TEXT("Cortex: Set CustomizableObject Instance State"), { Instance });
+		Instance->Modify();
+		Instance->SetCurrentState(State);
+		if (Instance->GetCurrentState() != State)
+		{
+			const bool bRolledBack = Transaction.Rollback();
+			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+			Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+			return FCortexCommandRouter::Error(CortexErrorCodes::ReadbackMismatch, TEXT("The instance state did not read back"), Details);
+		}
+
+		if (bSave)
+		{
+			FString SaveError;
+			if (!SaveAssetPackage(Instance, SaveError))
+			{
+				const bool bRolledBack = Transaction.Rollback();
+				TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+				Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+				return FCortexCommandRouter::Error(CortexErrorCodes::SaveFailed, SaveError, Details);
+			}
+		}
+
+		NotifyModified(Instance);
+		Transaction.Commit();
+
+		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+		Data->SetStringField(TEXT("instance"), InstancePath);
+		Data->SetStringField(TEXT("previous"), Previous);
+		Data->SetStringField(TEXT("state"), Instance->GetCurrentState());
+		Data->SetArrayField(TEXT("available"), Allowed);
+		Data->SetBoolField(TEXT("needs_update"), true);
+		if (bSave)
+		{
+			TArray<TSharedPtr<FJsonValue>> Saved;
+			Saved.Add(MakeShared<FJsonValueString>(Instance->GetOutermost()->GetName()));
+			Data->SetArrayField(TEXT("saved_packages"), Saved);
 		}
 		return FCortexCommandRouter::Success(Data);
 	}

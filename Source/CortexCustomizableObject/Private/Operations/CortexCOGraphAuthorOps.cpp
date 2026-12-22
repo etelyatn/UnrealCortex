@@ -1,5 +1,7 @@
 #include "Operations/CortexCOGraphAuthorOps.h"
 
+#include "AssetRegistry/AssetData.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "CortexCommandRouter.h"
 #include "CortexEngineCompat.h"
 #include "CortexSerializer.h"
@@ -15,12 +17,15 @@
 #include "Operations/CortexCOAddress.h"
 #include "Operations/CortexCOAsset.h"
 #include "Operations/CortexCOGraphReadOps.h"
+#include "Operations/CortexCONodeTypeOps.h"
 #include "Operations/CortexCOPropertyPath.h"
+#include "Modules/ModuleManager.h"
 #include "ScopedTransaction.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectHash.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
 namespace CortexCO
@@ -95,12 +100,6 @@ namespace CortexCO
 			return MakeErrorWithDetails(Code, Message, Details);
 		}
 
-		bool IsAbstractOrDeprecatedClass(const UClass* Class)
-		{
-			return Class == nullptr
-				|| Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists);
-		}
-
 		bool ResolveNodeClass(
 			UEdGraph* Graph,
 			const FString& ClassToken,
@@ -115,12 +114,7 @@ namespace CortexCO
 			TArray<FString> CandidateNames;
 			for (UClass* Class : Derived)
 			{
-				if (IsAbstractOrDeprecatedClass(Class))
-				{
-					continue;
-				}
-				const UCustomizableObjectNode* CDO = Cast<UCustomizableObjectNode>(Class->GetDefaultObject());
-				if (CDO == nullptr || CDO->IsDeprecated() || !CDO->IsCompatibleWithGraph(Graph))
+				if (!IsInstantiableNodeClass(Class, Graph))
 				{
 					continue;
 				}
@@ -173,30 +167,85 @@ namespace CortexCO
 				OutReason = TEXT("Could not construct a node template");
 				return nullptr;
 			}
+			ConstructNodeTemplate(Template, bOutRequiresConfiguration, OutReason);
+			return Template;
+		}
 
-			Template->SetFlags(RF_Transactional);
-			Template->BeginConstruct();
-			Template->PostBackwardsCompatibleFixup();
-			Template->ReconstructNode();
-
-			if (Template->Pins.Num() == 0)
+		/** Template for a menu entry of list_node_types: a transient copy of the editor's configured template. */
+		UEdGraphNode* CreateMenuTemplate(
+			UEdGraph* Graph,
+			const FString& NodeType,
+			UClass*& OutClass,
+			bool& bOutRequiresConfiguration,
+			FString& OutReason,
+			FCortexCommandResult& OutError)
+		{
+			bOutRequiresConfiguration = false;
+			OutClass = nullptr;
+			TArray<FMenuNodeType> Menu;
+			FString ErrorCode;
+			FString Error;
+			if (!EnumerateMenuNodeTypes(Graph, Menu, ErrorCode, Error))
 			{
-				bOutRequiresConfiguration = true;
-				OutReason = FString::Printf(TEXT("Node class '%s' produced no pins from a fresh template"), *NodeClass->GetName());
-				return Template;
+				OutError = FCortexCommandRouter::Error(ErrorCode, Error);
+				return nullptr;
 			}
-			for (const UEdGraphPin* Pin : Template->Pins)
+			const FMenuNodeType* Match = Menu.FindByPredicate([&NodeType](const FMenuNodeType& Entry)
 			{
-				if (Pin == nullptr || Pin->PinType.PinCategory.IsNone())
+				return Entry.NodeType == NodeType;
+			});
+			if (Match == nullptr)
+			{
+				TArray<FString> Candidates;
+				for (const FMenuNodeType& Entry : Menu)
 				{
-					bOutRequiresConfiguration = true;
-					OutReason = FString::Printf(
-						TEXT("Node class '%s' requires template configuration before it can create valid pins"),
-						*NodeClass->GetName());
-					return Template;
+					if (Entry.NodeType.Contains(NodeType, ESearchCase::IgnoreCase))
+					{
+						Candidates.Add(Entry.NodeType);
+					}
+				}
+				OutError = MakeCandidatesError(
+					CortexErrorCodes::ClassNotFound,
+					FString::Printf(TEXT("node_type '%s' is not offered for this graph; use list_node_types"), *NodeType),
+					Candidates);
+				return nullptr;
+			}
+			OutClass = Match->Template->GetClass();
+			UCustomizableObjectNode* Copy = DuplicateObject<UCustomizableObjectNode>(Match->Template, GetTransientPackage());
+			if (Copy == nullptr)
+			{
+				OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Could not copy the node template"));
+				return nullptr;
+			}
+			ConstructNodeTemplate(Copy, bOutRequiresConfiguration, OutReason);
+			return Copy;
+		}
+
+		/** Menu ids that configure the given class, offered as hints when the plain class needs configuration. */
+		TSharedPtr<FJsonObject> MakeConfiguredTypeHints(UEdGraph* Graph, const UClass* NodeClass)
+		{
+			TArray<FMenuNodeType> Menu;
+			FString ErrorCode;
+			FString Error;
+			if (!EnumerateMenuNodeTypes(Graph, Menu, ErrorCode, Error))
+			{
+				return nullptr;
+			}
+			TArray<TSharedPtr<FJsonValue>> Hints;
+			for (const FMenuNodeType& Entry : Menu)
+			{
+				if (Entry.Template->GetClass() == NodeClass)
+				{
+					Hints.Add(MakeShared<FJsonValueString>(Entry.NodeType));
 				}
 			}
-			return Template;
+			if (Hints.Num() == 0)
+			{
+				return nullptr;
+			}
+			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+			Details->SetArrayField(TEXT("node_types"), Hints);
+			return Details;
 		}
 
 		UEdGraphNode* CreateNodeInGraph(
@@ -517,11 +566,24 @@ namespace CortexCO
 	{
 		FString AssetPath;
 		FString ClassToken;
-		if (!Params.IsValid()
-			|| !Params->TryGetStringField(TEXT("asset_path"), AssetPath) || AssetPath.IsEmpty()
-			|| !Params->TryGetStringField(TEXT("class"), ClassToken) || ClassToken.IsEmpty())
+		FString NodeTypeToken;
+		if (!Params.IsValid() || !Params->TryGetStringField(TEXT("asset_path"), AssetPath) || AssetPath.IsEmpty())
 		{
-			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("asset_path and class are required"));
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("asset_path is required"));
+		}
+		const bool bHasClass = Params->HasField(TEXT("class"));
+		const bool bHasNodeType = Params->HasField(TEXT("node_type"));
+		if (bHasClass == bHasNodeType)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("exactly one of class or node_type is required"));
+		}
+		if (bHasClass && (!Params->TryGetStringField(TEXT("class"), ClassToken) || ClassToken.IsEmpty()))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("class must be a non-empty string"));
+		}
+		if (bHasNodeType && (!Params->TryGetStringField(TEXT("node_type"), NodeTypeToken) || NodeTypeToken.IsEmpty()))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("node_type must be a non-empty string"));
 		}
 
 		UCustomizableObject* Object = nullptr;
@@ -615,25 +677,38 @@ namespace CortexCO
 		}
 
 		UClass* NodeClass = nullptr;
-		FCortexCommandResult ClassError;
-		if (!ResolveNodeClass(Graph, ClassToken, NodeClass, ClassError))
-		{
-			return ClassError;
-		}
-
 		bool bRequiresConfiguration = false;
 		FString TemplateReason;
-		UEdGraphNode* Template = CreateTransientTemplate(NodeClass, bRequiresConfiguration, TemplateReason);
-		if (Template == nullptr)
+		UEdGraphNode* Template = nullptr;
+		if (bHasNodeType)
 		{
-			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TemplateReason);
+			FCortexCommandResult TypeError;
+			Template = CreateMenuTemplate(Graph, NodeTypeToken, NodeClass, bRequiresConfiguration, TemplateReason, TypeError);
+			if (Template == nullptr)
+			{
+				return TypeError;
+			}
+		}
+		else
+		{
+			FCortexCommandResult ClassError;
+			if (!ResolveNodeClass(Graph, ClassToken, NodeClass, ClassError))
+			{
+				return ClassError;
+			}
+			Template = CreateTransientTemplate(NodeClass, bRequiresConfiguration, TemplateReason);
+			if (Template == nullptr)
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TemplateReason);
+			}
 		}
 		if (bRequiresConfiguration)
 		{
 			Template->MarkAsGarbage();
 			return FCortexCommandRouter::Error(
 				CortexCustomizableObjectErrorCodes::ClassRequiresConfiguration,
-				TemplateReason);
+				TemplateReason,
+				bHasNodeType ? nullptr : MakeConfiguredTypeHints(Graph, NodeClass));
 		}
 
 		if (const FBoolProperty* IsBaseProperty = FindFProperty<FBoolProperty>(NodeClass, TEXT("bIsBase")))
@@ -1740,6 +1815,602 @@ namespace CortexCO
 		}
 		Data->SetNumberField(TEXT("changed"), StagedProps.Num() + StagedPinNames.Num() + (bGroupNameChange ? 1 : 0));
 		Data->SetBoolField(TEXT("dry_run"), false);
+		if (bSave)
+		{
+			TArray<TSharedPtr<FJsonValue>> Saved;
+			Saved.Add(MakeShared<FJsonValueString>(Object->GetOutermost()->GetName()));
+			Data->SetArrayField(TEXT("saved_packages"), Saved);
+		}
+		Data->SetObjectField(TEXT("fingerprint"), BuildGraphFingerprint(Object));
+		return FCortexCommandRouter::Success(Data);
+	}
+
+	namespace
+	{
+		TArray<TSharedPtr<FJsonValue>> LinksToJson(const TArray<FPreexistingPinLink>& Links)
+		{
+			TArray<TSharedPtr<FJsonValue>> Values;
+			for (const FPreexistingPinLink& Link : Links)
+			{
+				TSharedPtr<FJsonObject> LinkObj = MakeShared<FJsonObject>();
+				LinkObj->SetStringField(TEXT("from"), Link.FromAddress);
+				LinkObj->SetStringField(TEXT("to"), Link.ToAddress);
+				Values.Add(MakeShared<FJsonValueObject>(LinkObj));
+			}
+			return Values;
+		}
+
+		/** Node classes other CustomizableObjects can refer to by node guid. */
+		bool IsCrossAssetReferenceTarget(const UEdGraphNode* Node)
+		{
+			const FString ClassName = GetNodeClassShortName(Node);
+			return ClassName == TEXT("CustomizableObjectNodeObjectGroup") || ClassName == TEXT("CustomizableObjectNodeExposePin");
+		}
+
+		bool ReadGuidProperty(const UObject* Object, const TCHAR* Name, FGuid& OutGuid)
+		{
+			const FStructProperty* Property = FindFProperty<FStructProperty>(Object->GetClass(), Name);
+			if (Property == nullptr || Property->Struct != TBaseStructure<FGuid>::Get())
+			{
+				return false;
+			}
+			OutGuid = *Property->ContainerPtrToValuePtr<FGuid>(Object);
+			return true;
+		}
+
+		/** Does Node point at Target and the given guid through its (Object property, Guid property) pair? */
+		bool PointsAt(const UEdGraphNode* Node, const TCHAR* ObjectProperty, const TCHAR* GuidProperty, const UObject* Target, const FGuid& Guid)
+		{
+			const FObjectProperty* Reference = FindFProperty<FObjectProperty>(Node->GetClass(), ObjectProperty);
+			FGuid Stored;
+			return Reference != nullptr
+				&& Reference->GetObjectPropertyValue_InContainer(Node) == Target
+				&& ReadGuidProperty(Node, GuidProperty, Stored)
+				&& Stored == Guid;
+		}
+
+		/** Other CustomizableObjects (loaded or registered referencers) that refer to the node by guid. */
+		TArray<FString> FindCrossAssetReferencers(UCustomizableObject* Object, const FGuid& NodeGuid)
+		{
+			TSet<UCustomizableObject*> Candidates;
+			for (TObjectIterator<UCustomizableObject> It; It; ++It)
+			{
+				if (*It != Object && IsValid(*It))
+				{
+					Candidates.Add(*It);
+				}
+			}
+			FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+			TArray<FName> ReferencerPackages;
+			AssetRegistryModule.Get().GetReferencers(
+				Object->GetOutermost()->GetFName(), ReferencerPackages, UE::AssetRegistry::EDependencyCategory::Package);
+			for (const FName& PackageName : ReferencerPackages)
+			{
+				TArray<FAssetData> Assets;
+				AssetRegistryModule.Get().GetAssetsByPackageName(PackageName, Assets);
+				for (const FAssetData& Asset : Assets)
+				{
+					if (Asset.GetClass() == UCustomizableObject::StaticClass())
+					{
+						if (UCustomizableObject* Loaded = Cast<UCustomizableObject>(Asset.GetAsset()); Loaded != nullptr && Loaded != Object)
+						{
+							Candidates.Add(Loaded);
+						}
+					}
+				}
+			}
+
+			TArray<FString> Referencers;
+			for (UCustomizableObject* Candidate : Candidates)
+			{
+				const UEdGraph* CandidateGraph = GetSourceGraph(Candidate);
+				if (CandidateGraph == nullptr)
+				{
+					continue;
+				}
+				for (const UEdGraphNode* Node : CandidateGraph->Nodes)
+				{
+					if (Node != nullptr
+						&& (PointsAt(Node, TEXT("ParentObject"), TEXT("ParentObjectGroupId"), Object, NodeGuid)
+							|| PointsAt(Node, TEXT("ExternalObject"), TEXT("ExternalObjectNodeId"), Object, NodeGuid)))
+					{
+						Referencers.AddUnique(Candidate->GetPathName());
+						break;
+					}
+				}
+			}
+			Referencers.Sort();
+			return Referencers;
+		}
+
+		bool GraphHasLinksTo(const UEdGraph* Graph, const UEdGraphNode* Target)
+		{
+			for (const UEdGraphNode* Node : Graph->Nodes)
+			{
+				if (Node == nullptr || Node == Target)
+				{
+					continue;
+				}
+				for (const UEdGraphPin* Pin : Node->Pins)
+				{
+					if (Pin == nullptr)
+					{
+						continue;
+					}
+					for (const UEdGraphPin* Linked : Pin->LinkedTo)
+					{
+						if (Linked != nullptr && Linked->GetOwningNodeUnchecked() == Target)
+						{
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		}
+
+		bool ReadPositionParam(
+			const TSharedPtr<FJsonObject>& Params,
+			FVector2D& OutPosition,
+			FString& OutError)
+		{
+			const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+			if (!Params->TryGetArrayField(TEXT("position"), Values) || Values == nullptr || Values->Num() != 2
+				|| !(*Values)[0].IsValid() || !(*Values)[1].IsValid()
+				|| (*Values)[0]->Type != EJson::Number || (*Values)[1]->Type != EJson::Number)
+			{
+				OutError = TEXT("position must be [x, y] numbers");
+				return false;
+			}
+			OutPosition = FVector2D((*Values)[0]->AsNumber(), (*Values)[1]->AsNumber());
+			return true;
+		}
+	}
+
+	FCortexCommandResult RemoveNode(const TSharedPtr<FJsonObject>& Params)
+	{
+		FString AssetPath;
+		FString NodeName;
+		if (!Params.IsValid()
+			|| !Params->TryGetStringField(TEXT("asset_path"), AssetPath) || AssetPath.IsEmpty()
+			|| !Params->TryGetStringField(TEXT("node"), NodeName) || NodeName.IsEmpty())
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("asset_path and node are required"));
+		}
+
+		UCustomizableObject* Object = nullptr;
+		FString ErrorCode;
+		FString Error;
+		if (!LoadCustomizableObject(AssetPath, Object, ErrorCode, Error))
+		{
+			return FCortexCommandRouter::Error(ErrorCode, Error);
+		}
+		UEdGraph* Graph = GetSourceGraph(Object);
+		if (Graph == nullptr)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::GraphNotFound, TEXT("CustomizableObject has no graph"));
+		}
+
+		TSharedPtr<FJsonObject> CurrentFingerprint;
+		TSharedPtr<FJsonObject> FingerprintDetails;
+		if (!VerifyGraphFingerprint(Object, Params, CurrentFingerprint, ErrorCode, Error, FingerprintDetails))
+		{
+			return FCortexCommandRouter::Error(ErrorCode, Error, FingerprintDetails);
+		}
+
+		bool bDryRun = false;
+		bool bSave = false;
+		if (!ReadOptionalBool(Params, TEXT("dry_run"), false, bDryRun, Error)
+			|| !ReadOptionalBool(Params, TEXT("save"), false, bSave, Error))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, Error);
+		}
+
+		TArray<FString> Candidates;
+		UEdGraphNode* Node = FindNodeByName(Graph, NodeName, ErrorCode, Error, &Candidates);
+		if (Node == nullptr)
+		{
+			return MakeCandidatesError(ErrorCode, Error, Candidates);
+		}
+		if (!Node->CanUserDeleteNode())
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::InvalidOperation,
+				FString::Printf(TEXT("Node '%s' cannot be removed (the base Object node is permanent)"), *NodeName));
+		}
+		const UEdGraphSchema* Schema = Graph->GetSchema();
+		if (Schema == nullptr)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Graph has no schema"));
+		}
+
+		if (IsCrossAssetReferenceTarget(Node))
+		{
+			const TArray<FString> Referencers = FindCrossAssetReferencers(Object, Node->NodeGuid);
+			if (Referencers.Num() > 0)
+			{
+				TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+				TArray<TSharedPtr<FJsonValue>> Values;
+				for (const FString& Referencer : Referencers)
+				{
+					Values.Add(MakeShared<FJsonValueString>(Referencer));
+				}
+				Details->SetArrayField(TEXT("referenced_by"), Values);
+				return FCortexCommandRouter::Error(
+					CortexCustomizableObjectErrorCodes::CrossAssetEdit,
+					FString::Printf(TEXT("Node '%s' is referenced by other CustomizableObjects and cannot be removed here"), *NodeName),
+					Details);
+			}
+		}
+
+		// Everything the removal will break, recorded before anything is touched.
+		TArray<FPreexistingPinLink> Links;
+		for (UEdGraphPin* Pin : Node->Pins)
+		{
+			CollectLinksOnPin(Pin, Pin != nullptr && Pin->Direction == EGPD_Input, Links);
+		}
+		TArray<UEdGraphNode*> Importers;
+		if (GetNodeClassShortName(Node) == TEXT("CustomizableObjectNodeExposePin"))
+		{
+			for (UEdGraphNode* Other : Graph->Nodes)
+			{
+				if (Other != nullptr && Other != Node && PointsAt(Other, TEXT("ExternalObject"), TEXT("ExternalObjectNodeId"), Object, Node->NodeGuid))
+				{
+					Importers.Add(Other);
+				}
+			}
+		}
+
+		const FString RemovedName = Node->GetName();
+		TSharedPtr<FJsonObject> Removed = MakeShared<FJsonObject>();
+		Removed->SetStringField(TEXT("node"), RemovedName);
+		Removed->SetStringField(TEXT("class"), GetNodeClassShortName(Node));
+		Removed->SetArrayField(TEXT("links"), LinksToJson(Links));
+		TArray<TSharedPtr<FJsonValue>> ClearedImports;
+		for (const UEdGraphNode* Importer : Importers)
+		{
+			ClearedImports.Add(MakeShared<FJsonValueString>(Importer->GetName()));
+		}
+		Removed->SetArrayField(TEXT("cleared_imports"), ClearedImports);
+
+		if (bDryRun)
+		{
+			TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+			Data->SetBoolField(TEXT("dry_run"), true);
+			Data->SetNumberField(TEXT("changed"), 0);
+			Data->SetObjectField(TEXT("removed"), Removed);
+			Data->SetObjectField(TEXT("fingerprint"), CurrentFingerprint);
+			return FCortexCommandRouter::Success(Data);
+		}
+
+		FCortexCOTransaction Transaction(TEXT("Cortex: Remove CustomizableObject Node"), { Object });
+		Graph->Modify();
+		Node->Modify();
+		for (UEdGraphNode* Importer : Importers)
+		{
+			Importer->Modify();
+			if (FStructProperty* GuidProperty = FindFProperty<FStructProperty>(Importer->GetClass(), TEXT("ExternalObjectNodeId")))
+			{
+				*GuidProperty->ContainerPtrToValuePtr<FGuid>(Importer) = FGuid();
+			}
+		}
+		Schema->BreakNodeLinks(*Node);
+		Node->DestroyNode();
+
+		const bool bGone = !Graph->Nodes.Contains(Node);
+		const bool bClean = bGone && !GraphHasLinksTo(Graph, Node);
+		if (!bClean)
+		{
+			const bool bRolledBack = Transaction.Rollback();
+			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+			Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::ReadbackMismatch, TEXT("The node or a link to it survived the removal"), Details);
+		}
+
+#if WITH_DEV_AUTOMATION_TESTS
+		if (GFaultPoint == ECortexCOFaultPoint::AfterRemoveNode)
+		{
+			const bool bRolledBack = Transaction.Rollback();
+			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+			Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+			return FCortexCommandRouter::Error(CortexErrorCodes::ReadbackMismatch, TEXT("Injected remove_node fault after mutation"), Details);
+		}
+#endif
+
+		if (bSave)
+		{
+			FString SaveError;
+			if (!SaveAssetPackage(Object, SaveError))
+			{
+				const bool bRolledBack = Transaction.Rollback();
+				TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+				Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+				return FCortexCommandRouter::Error(CortexErrorCodes::SaveFailed, SaveError, Details);
+			}
+		}
+
+		Graph->NotifyGraphChanged();
+		NotifyModified(Object);
+		Transaction.Commit();
+
+		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+		Data->SetBoolField(TEXT("dry_run"), false);
+		Data->SetNumberField(TEXT("changed"), 1);
+		Data->SetObjectField(TEXT("removed"), Removed);
+		if (bSave)
+		{
+			TArray<TSharedPtr<FJsonValue>> Saved;
+			Saved.Add(MakeShared<FJsonValueString>(Object->GetOutermost()->GetName()));
+			Data->SetArrayField(TEXT("saved_packages"), Saved);
+		}
+		Data->SetObjectField(TEXT("fingerprint"), BuildGraphFingerprint(Object));
+		return FCortexCommandRouter::Success(Data);
+	}
+
+	FCortexCommandResult MoveNode(const TSharedPtr<FJsonObject>& Params)
+	{
+		FString AssetPath;
+		FString NodeName;
+		if (!Params.IsValid()
+			|| !Params->TryGetStringField(TEXT("asset_path"), AssetPath) || AssetPath.IsEmpty()
+			|| !Params->TryGetStringField(TEXT("node"), NodeName) || NodeName.IsEmpty())
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("asset_path and node are required"));
+		}
+
+		FString Error;
+		const bool bHasPosition = Params->HasField(TEXT("position"));
+		const bool bHasParent = Params->HasField(TEXT("parent"));
+		if (!bHasPosition && !bHasParent)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("at least one of position or parent is required"));
+		}
+		FVector2D NewPosition = FVector2D::ZeroVector;
+		if (bHasPosition && !ReadPositionParam(Params, NewPosition, Error))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, Error);
+		}
+		FString ParentName;
+		if (bHasParent && (!Params->TryGetStringField(TEXT("parent"), ParentName) || ParentName.IsEmpty()))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("parent must be the name of an Object Group node"));
+		}
+		bool bDryRun = false;
+		bool bSave = false;
+		if (!ReadOptionalBool(Params, TEXT("dry_run"), false, bDryRun, Error)
+			|| !ReadOptionalBool(Params, TEXT("save"), false, bSave, Error))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, Error);
+		}
+
+		UCustomizableObject* Object = nullptr;
+		FString ErrorCode;
+		if (!LoadCustomizableObject(AssetPath, Object, ErrorCode, Error))
+		{
+			return FCortexCommandRouter::Error(ErrorCode, Error);
+		}
+		UEdGraph* Graph = GetSourceGraph(Object);
+		if (Graph == nullptr)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::GraphNotFound, TEXT("CustomizableObject has no graph"));
+		}
+
+		TSharedPtr<FJsonObject> CurrentFingerprint;
+		TSharedPtr<FJsonObject> FingerprintDetails;
+		if (!VerifyGraphFingerprint(Object, Params, CurrentFingerprint, ErrorCode, Error, FingerprintDetails))
+		{
+			return FCortexCommandRouter::Error(ErrorCode, Error, FingerprintDetails);
+		}
+
+		TArray<FString> Candidates;
+		UEdGraphNode* Node = FindNodeByName(Graph, NodeName, ErrorCode, Error, &Candidates);
+		if (Node == nullptr)
+		{
+			return MakeCandidatesError(ErrorCode, Error, Candidates);
+		}
+
+		UEdGraphNode* ParentNode = nullptr;
+		UEdGraphPin* ObjectOutput = nullptr;
+		UEdGraphPin* ParentObjects = nullptr;
+		TArray<FPreexistingPinLink> ToUnlink;
+		bool bAlreadyParented = false;
+		if (bHasParent)
+		{
+			TArray<FString> ParentCandidates;
+			ParentNode = FindNodeByName(Graph, ParentName, ErrorCode, Error, &ParentCandidates);
+			if (ParentNode == nullptr)
+			{
+				return MakeCandidatesError(ErrorCode, Error, ParentCandidates);
+			}
+			if (!IsObjectGroupNode(ParentNode))
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("parent must name an Object Group node; '%s' is not one"), *ParentName));
+			}
+			if (ParentNode == Node)
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("A node cannot be its own parent"));
+			}
+			if (!Node->CanUserDeleteNode())
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("The base Object node cannot be re-parented"));
+			}
+
+			int32 OutputCount = 0;
+			for (UEdGraphPin* Pin : Node->Pins)
+			{
+				if (Pin != nullptr && Pin->Direction == EGPD_Output && !Pin->bHidden && !Pin->bOrphanedPin
+					&& Pin->PinType.PinCategory == UEdGraphSchema_CustomizableObject::PC_Object)
+				{
+					ObjectOutput = Pin;
+					++OutputCount;
+				}
+			}
+			if (OutputCount != 1)
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidOperation,
+					TEXT("The node must have exactly one visible Object output pin to be moved into a group"));
+			}
+			ParentObjects = FindRawPinByName(ParentNode, TEXT("Objects"));
+			if (ParentObjects == nullptr)
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Object Group has no Objects pin"));
+			}
+
+			// Cycle: the parent must not already sit below the node.
+			TSet<const UEdGraphNode*> Visited;
+			TArray<const UEdGraphNode*> Stack;
+			Stack.Add(ParentNode);
+			while (Stack.Num() > 0)
+			{
+				const UEdGraphNode* Current = Stack.Pop(EAllowShrinking::No);
+				if (Visited.Contains(Current))
+				{
+					continue;
+				}
+				Visited.Add(Current);
+				if (Current == Node)
+				{
+					return FCortexCommandRouter::Error(
+						CortexErrorCodes::InvalidOperation,
+						FString::Printf(TEXT("Moving '%s' into '%s' would create a cycle"), *NodeName, *ParentName));
+				}
+				for (const UEdGraphPin* Pin : Current->Pins)
+				{
+					if (Pin == nullptr || Pin->Direction != EGPD_Output || Pin->PinType.PinCategory != UEdGraphSchema_CustomizableObject::PC_Object)
+					{
+						continue;
+					}
+					for (const UEdGraphPin* Linked : Pin->LinkedTo)
+					{
+						if (Linked != nullptr && Linked->GetOwningNodeUnchecked() != nullptr)
+						{
+							Stack.Add(Linked->GetOwningNodeUnchecked());
+						}
+					}
+				}
+			}
+
+			bAlreadyParented = ObjectOutput->LinkedTo.Contains(ParentObjects);
+			TArray<FPreexistingPinLink> OutputLinks;
+			CollectLinksOnPin(ObjectOutput, false, OutputLinks);
+			for (const FPreexistingPinLink& Link : OutputLinks)
+			{
+				if (Link.ToPin != ParentObjects)
+				{
+					ToUnlink.Add(Link);
+				}
+			}
+			if (!bAlreadyParented)
+			{
+				const UEdGraphSchema* Schema = Graph->GetSchema();
+				const FPinConnectionResponse Response = Schema != nullptr
+					? Schema->CanCreateConnection(ObjectOutput, ParentObjects)
+					: FPinConnectionResponse(CONNECT_RESPONSE_DISALLOW, TEXT("Graph has no schema"));
+				if (Response.Response == CONNECT_RESPONSE_DISALLOW)
+				{
+					return FCortexCommandRouter::Error(CortexErrorCodes::InvalidConnection, Response.Message.ToString());
+				}
+			}
+		}
+
+		const bool bPositionChange = bHasPosition
+			&& (Node->NodePosX != FMath::RoundToInt(NewPosition.X) || Node->NodePosY != FMath::RoundToInt(NewPosition.Y));
+		const bool bParentChange = bHasParent && (!bAlreadyParented || ToUnlink.Num() > 0);
+
+		TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+		Data->SetStringField(TEXT("node"), Node->GetName());
+		Data->SetArrayField(TEXT("unlinked"), LinksToJson(ToUnlink));
+		if (bHasParent)
+		{
+			Data->SetStringField(TEXT("parent"), ParentNode->GetName());
+		}
+		if (bDryRun || (!bPositionChange && !bParentChange))
+		{
+			Data->SetBoolField(TEXT("dry_run"), bDryRun);
+			Data->SetNumberField(TEXT("changed"), 0);
+			Data->SetObjectField(TEXT("fingerprint"), CurrentFingerprint);
+			return FCortexCommandRouter::Success(Data);
+		}
+
+		FCortexCOTransaction Transaction(TEXT("Cortex: Move CustomizableObject Node"), { Object });
+		FPinRemapCapture RemapCapture(Graph);
+		Graph->Modify();
+		Node->Modify();
+		if (bPositionChange)
+		{
+			Node->NodePosX = FMath::RoundToInt(NewPosition.X);
+			Node->NodePosY = FMath::RoundToInt(NewPosition.Y);
+		}
+
+		bool bRelinked = true;
+		if (bParentChange)
+		{
+			const UEdGraphSchema* Schema = Graph->GetSchema();
+			ParentNode->Modify();
+			for (const FPreexistingPinLink& Link : ToUnlink)
+			{
+				if (Link.ToPin != nullptr && Link.ToPin->GetOwningNodeUnchecked() != nullptr)
+				{
+					Link.ToPin->GetOwningNode()->Modify();
+				}
+				Schema->BreakSinglePinLink(Link.FromPin, Link.ToPin);
+			}
+			if (!bAlreadyParented)
+			{
+				bRelinked = Schema->TryCreateConnection(ObjectOutput, ParentObjects);
+			}
+			UEdGraphPin* MappedOutput = RemapCapture.Map(ObjectOutput);
+			UEdGraphPin* MappedParent = RemapCapture.Map(ParentObjects);
+			bRelinked = bRelinked && IsPinInNode(MappedOutput) && IsPinInNode(MappedParent)
+				&& MappedOutput->LinkedTo.Contains(MappedParent) && MappedOutput->LinkedTo.Num() == 1;
+		}
+
+		const bool bPositionOk = !bPositionChange
+			|| (Node->NodePosX == FMath::RoundToInt(NewPosition.X) && Node->NodePosY == FMath::RoundToInt(NewPosition.Y));
+		if (!bRelinked || !bPositionOk)
+		{
+			const bool bRolledBack = Transaction.Rollback();
+			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+			Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+			return FCortexCommandRouter::Error(CortexErrorCodes::ReadbackMismatch, TEXT("The move did not read back"), Details);
+		}
+
+#if WITH_DEV_AUTOMATION_TESTS
+		if (GFaultPoint == ECortexCOFaultPoint::AfterMoveNode)
+		{
+			const bool bRolledBack = Transaction.Rollback();
+			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+			Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+			return FCortexCommandRouter::Error(CortexErrorCodes::ReadbackMismatch, TEXT("Injected move_node fault after mutation"), Details);
+		}
+#endif
+
+		if (bSave)
+		{
+			FString SaveError;
+			if (!SaveAssetPackage(Object, SaveError))
+			{
+				const bool bRolledBack = Transaction.Rollback();
+				TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+				Details->SetStringField(TEXT("rollback_status"), bRolledBack ? TEXT("restored") : TEXT("failed"));
+				return FCortexCommandRouter::Error(CortexErrorCodes::SaveFailed, SaveError, Details);
+			}
+		}
+
+		Graph->NotifyGraphChanged();
+		NotifyModified(Object);
+		Transaction.Commit();
+
+		Data->SetBoolField(TEXT("dry_run"), false);
+		Data->SetNumberField(TEXT("changed"), (bPositionChange ? 1 : 0) + (bParentChange ? 1 : 0));
+		TArray<TSharedPtr<FJsonValue>> Position;
+		Position.Add(MakeShared<FJsonValueNumber>(Node->NodePosX));
+		Position.Add(MakeShared<FJsonValueNumber>(Node->NodePosY));
+		Data->SetArrayField(TEXT("position"), Position);
 		if (bSave)
 		{
 			TArray<TSharedPtr<FJsonValue>> Saved;

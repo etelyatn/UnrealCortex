@@ -8,6 +8,7 @@
 
 class UCustomizableObject;
 class UCustomizableObjectInstance;
+struct FBakingConfiguration;
 struct FCompilationRequest;
 class FUpdateContextPrivate;
 
@@ -61,9 +62,14 @@ namespace CortexCO
 		FString BakeOutputPath;
 		FString BakeBaseName;
 		bool bBakeExportAll = false;
+		/** The configuration handed to the engine bake, set at job creation. */
+		TSharedPtr<FBakingConfiguration> BakeConfig;
 		int32 SavedPackagesTotal = 0;
 		int32 BakeCompileErrorCount = 0;
 		int32 BakeCompileWarningCount = 0;
+
+		/** Applied compile options (compile jobs) or bake output options (bake jobs), reported in the job result. */
+		TSharedPtr<FJsonObject> Options;
 
 		// Scalar result fields and paged arrays.
 		TSharedPtr<FJsonObject> ResultScalars;

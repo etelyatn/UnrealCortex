@@ -132,8 +132,55 @@ bool FCortexCOBakeWritesPackagesTest::RunTest(const FString& Parameters)
 					TestFalse(TEXT("dry_run returns no job_id"), Dry.Data->HasField(TEXT("job_id")));
 				}
 
-				const FCortexCommandResult Start = CortexCOTest::Run(*Handler, TEXT("bake"),
-					CortexCOBakeParams(InstancePath, OutputPath, true, TEXT("BakedCharacter")));
+				// Bake options: validated up front and reported as the effective configuration.
+				TSharedPtr<FJsonObject> Prefixes = CortexCOTest::MakeJson();
+				Prefixes->SetStringField(TEXT("skeletal_mesh"), TEXT("SKX_"));
+				TSharedPtr<FJsonObject> Options = CortexCOTest::MakeJson();
+				Options->SetBoolField(TEXT("replace_restricted_characters"), true);
+				Options->SetObjectField(TEXT("prefixes"), Prefixes);
+				TSharedPtr<FJsonObject> DryOptions = CortexCOBakeParams(InstancePath, OutputPath, false, FString(), true);
+				DryOptions->SetObjectField(TEXT("options"), Options);
+				const FCortexCommandResult DryWithOptions = CortexCOTest::Run(*Handler, TEXT("bake"), DryOptions);
+				if (TestTrue(TEXT("dry_run with options succeeds"), DryWithOptions.bSuccess))
+				{
+					const TSharedPtr<FJsonObject>* Reported = nullptr;
+					if (TestTrue(TEXT("dry_run reports bake_options"),
+						DryWithOptions.Data->TryGetObjectField(TEXT("bake_options"), Reported) && Reported != nullptr))
+					{
+						TestTrue(TEXT("replace_restricted_characters is reported"), (*Reported)->GetBoolField(TEXT("replace_restricted_characters")));
+						TestFalse(TEXT("unset generate_constant_material_instances reports the default"),
+							(*Reported)->GetBoolField(TEXT("generate_constant_material_instances")));
+						const TSharedPtr<FJsonObject>* ReportedPrefixes = nullptr;
+						if (TestTrue(TEXT("prefixes are reported"),
+							(*Reported)->TryGetObjectField(TEXT("prefixes"), ReportedPrefixes) && ReportedPrefixes != nullptr))
+						{
+							TestEqual(TEXT("custom prefix is reported"), (*ReportedPrefixes)->GetStringField(TEXT("skeletal_mesh")), FString(TEXT("SKX_")));
+							TestEqual(TEXT("untouched prefix keeps the engine default"), (*ReportedPrefixes)->GetStringField(TEXT("skeleton")), FString(TEXT("SKEL_")));
+						}
+					}
+				}
+				for (const TCHAR* BadPrefix : { TEXT(""), TEXT("../x"), TEXT("A B"), TEXT("SK/") })
+				{
+					TSharedPtr<FJsonObject> BadPrefixes = CortexCOTest::MakeJson();
+					BadPrefixes->SetStringField(TEXT("texture"), BadPrefix);
+					TSharedPtr<FJsonObject> BadOptions = CortexCOTest::MakeJson();
+					BadOptions->SetObjectField(TEXT("prefixes"), BadPrefixes);
+					TSharedPtr<FJsonObject> BadDry = CortexCOBakeParams(InstancePath, OutputPath, false, FString(), true);
+					BadDry->SetObjectField(TEXT("options"), BadOptions);
+					const FCortexCommandResult BadResult = CortexCOTest::Run(*Handler, TEXT("bake"), BadDry);
+					TestFalse(*FString::Printf(TEXT("prefix '%s' is refused"), BadPrefix), BadResult.bSuccess);
+					TestEqual(TEXT("bad prefix is INVALID_VALUE"), BadResult.ErrorCode, CortexErrorCodes::InvalidValue);
+				}
+				TSharedPtr<FJsonObject> UnknownOptions = CortexCOTest::MakeJson();
+				UnknownOptions->SetBoolField(TEXT("export_static_mesh"), true);
+				TSharedPtr<FJsonObject> UnknownDry = CortexCOBakeParams(InstancePath, OutputPath, false, FString(), true);
+				UnknownDry->SetObjectField(TEXT("options"), UnknownOptions);
+				const FCortexCommandResult UnknownResult = CortexCOTest::Run(*Handler, TEXT("bake"), UnknownDry);
+				TestEqual(TEXT("unknown bake option is INVALID_FIELD"), UnknownResult.ErrorCode, CortexErrorCodes::InvalidField);
+
+				TSharedPtr<FJsonObject> StartParams = CortexCOBakeParams(InstancePath, OutputPath, true, TEXT("BakedCharacter"));
+				StartParams->SetObjectField(TEXT("options"), Options);
+				const FCortexCommandResult Start = CortexCOTest::Run(*Handler, TEXT("bake"), StartParams);
 				FString BakeJobId;
 				if (!TestTrue(TEXT("bake starts"), Start.bSuccess))
 				{
@@ -160,11 +207,26 @@ bool FCortexCOBakeWritesPackagesTest::RunTest(const FString& Parameters)
 						{
 							TestTrue(TEXT("bake_succeeded is true"), (*Result)->GetBoolField(TEXT("bake_succeeded")));
 							TestTrue(TEXT("saved_packages_total is positive"), (*Result)->GetIntegerField(TEXT("saved_packages_total")) > 0);
+							const TSharedPtr<FJsonObject>* JobOptions = nullptr;
+							if (TestTrue(TEXT("job result reports bake_options"),
+								(*Result)->TryGetObjectField(TEXT("bake_options"), JobOptions) && JobOptions != nullptr))
+							{
+								const TSharedPtr<FJsonObject>* JobPrefixes = nullptr;
+								(*JobOptions)->TryGetObjectField(TEXT("prefixes"), JobPrefixes);
+								TestEqual(TEXT("job reports the applied skeletal mesh prefix"),
+									JobPrefixes != nullptr ? (*JobPrefixes)->GetStringField(TEXT("skeletal_mesh")) : FString(), FString(TEXT("SKX_")));
+							}
 						}
 						const TSharedPtr<FJsonObject> Page = CortexCOTest::GetJobField(*this, *Handler, BakeJobId, TEXT("saved_packages"));
 						const TArray<TSharedPtr<FJsonValue>>* Items = CortexCOTest::ArrayField(Page, TEXT("items"));
 						if (TestTrue(TEXT("saved_packages items are non-empty"), Items != nullptr && Items->Num() > 0))
 						{
+							bool bFoundCustomPrefix = false;
+							for (const TSharedPtr<FJsonValue>& Value : *Items)
+							{
+								bFoundCustomPrefix |= Value->AsObject()->GetStringField(TEXT("asset_path")).Contains(TEXT("/SKX_"));
+							}
+							TestTrue(TEXT("the baked skeletal mesh uses the requested prefix"), bFoundCustomPrefix);
 							for (const TSharedPtr<FJsonValue>& Value : *Items)
 							{
 								const TSharedPtr<FJsonObject> Entry = Value->AsObject();

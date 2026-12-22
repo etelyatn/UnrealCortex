@@ -5,10 +5,12 @@
 #include "Dom/JsonObject.h"
 #include "Operations/CortexCOBakeOps.h"
 #include "Operations/CortexCOCompileOps.h"
+#include "Operations/CortexCOCreateOps.h"
 #include "Operations/CortexCOGraphAuthorOps.h"
 #include "Operations/CortexCOGraphReadOps.h"
 #include "Operations/CortexCOInstanceOps.h"
 #include "Operations/CortexCOJobs.h"
+#include "Operations/CortexCONodeTypeOps.h"
 
 FCortexCustomizableObjectCommandHandler::FCortexCustomizableObjectCommandHandler()
 	: JobRegistry(MakeShared<CortexCO::FCortexCOJobRegistry>())
@@ -46,6 +48,34 @@ FCortexCommandResult FCortexCustomizableObjectCommandHandler::Execute(
 	if (Command == TEXT("set_parameter"))
 	{
 		return CortexCO::SetParameter(Params);
+	}
+	if (Command == TEXT("list_parameters"))
+	{
+		return CortexCO::ListParameters(Params);
+	}
+	if (Command == TEXT("set_instance_state"))
+	{
+		return CortexCO::SetInstanceState(Params);
+	}
+	if (Command == TEXT("create_object"))
+	{
+		return CortexCO::CreateObject(Params);
+	}
+	if (Command == TEXT("create_instance"))
+	{
+		return CortexCO::CreateInstance(Params);
+	}
+	if (Command == TEXT("list_node_types"))
+	{
+		return CortexCO::ListNodeTypes(Params);
+	}
+	if (Command == TEXT("remove_node"))
+	{
+		return CortexCO::RemoveNode(Params);
+	}
+	if (Command == TEXT("move_node"))
+	{
+		return CortexCO::MoveNode(Params);
 	}
 	if (Command == TEXT("update_instance"))
 	{
@@ -172,7 +202,7 @@ TArray<FCortexCommandInfo> FCortexCustomizableObjectCommandHandler::GetSupported
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("set_parameter"),
-			TEXT("Validate and write one instance parameter with readback. Invalid options are refused with INVALID_OPTION (and the rejected attempt is reported by the next update_instance). Mutating; save defaults to false.")
+			TEXT("Validate and write one instance parameter with readback (bool, enum, float, color, texture, skeletal mesh, material, transform {location,rotation,scale}, projector {position,direction,up,scale,angle,type?}). Invalid options are refused with INVALID_OPTION (and the rejected attempt is reported by the next update_instance); multidimensional and instanced_struct parameters are refused with UNSUPPORTED_OPERATION. Mutating; save defaults to false.")
 		}
 			.Required(TEXT("instance"), TEXT("string"), TEXT("CustomizableObjectInstance asset path"))
 			.Required(TEXT("name"), TEXT("string"), TEXT("Parameter name"))
@@ -195,10 +225,11 @@ TArray<FCortexCommandInfo> FCortexCustomizableObjectCommandHandler::GetSupported
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("bake"),
-			TEXT("Bake an instance to real assets asynchronously and return a job_id. save must be literally true unless dry_run is true; packages written are reported by get_job.")
+			TEXT("Bake an instance to real assets asynchronously and return a job_id. save must be literally true unless dry_run is true; packages written are reported by get_job. Skeletal-mesh output only (UE 5.8 has no static-mesh bake).")
 		}
 			.Required(TEXT("instance"), TEXT("string"), TEXT("CustomizableObjectInstance asset path"))
 			.Required(TEXT("output_path"), TEXT("string"), TEXT("Writable long package folder, e.g. /Game/Baked/Character"))
+			.Optional(TEXT("options"), TEXT("object"), TEXT("{generate_constant_material_instances?, replace_restricted_characters?, prefixes?: {skeletal_mesh, skeleton, physics_asset, texture, material, material_instance, material_dynamic_instance, material_constant_instance}} each prefix [A-Za-z0-9_]+; effective values are reported as bake_options"))
 			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Must be literally true to bake; absent/false returns SAVE_REQUIRED. dry_run does not require it"))
 			.Optional(TEXT("base_name"), TEXT("string"), TEXT("Asset base name; default the instance asset name"))
 			.Optional(TEXT("export_all_resources"), TEXT("boolean"), TEXT("Export all resources rather than only used ones; default false"))
@@ -227,10 +258,11 @@ TArray<FCortexCommandInfo> FCortexCustomizableObjectCommandHandler::GetSupported
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("add_node"),
-			TEXT("Add one self-initializing node by class to a graph, optionally wiring its Object output into an Object Group; guarded by expected_fingerprint. dry_run validates without mutating; save defaults to false.")
+			TEXT("Add one node to a graph by node_type (a configured editor-menu entry from list_node_types) or by class (self-initializing classes only), optionally wiring its Object output into an Object Group; guarded by expected_fingerprint. Exactly one of class/node_type. dry_run validates without mutating; save defaults to false.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("CustomizableObject asset path"))
-			.Required(TEXT("class"), TEXT("string"), TEXT("Short class name or /Script/Module.Class of a non-abstract CustomizableObject node"))
+			.Optional(TEXT("class"), TEXT("string"), TEXT("Short class name or /Script/Module.Class of a non-abstract CustomizableObject node that needs no configuration"))
+			.Optional(TEXT("node_type"), TEXT("string"), TEXT("Menu id returned by list_node_types; instantiates the engine's configured template"))
 			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Fingerprint object from get_graph"))
 			.Optional(TEXT("group"), TEXT("string"), TEXT("NodeName of an Object Group node to link the new node into"))
 			.Optional(TEXT("position"), TEXT("array"), TEXT("Optional [x, y] graph position"))
@@ -272,9 +304,98 @@ TArray<FCortexCommandInfo> FCortexCustomizableObjectCommandHandler::GetSupported
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("compile"),
-			TEXT("Enqueue an asynchronous compile of a CustomizableObject (or its owning root) and return a job_id immediately; poll get_job for status and diagnostics. Mutating (compiled data).")
+			TEXT("Enqueue an asynchronous compile of a CustomizableObject (or its owning root) and return a job_id immediately; poll get_job for status and diagnostics. Optional options override the object's compilation settings; the applied values are reported as compile_options. Mutating (compiled data).")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("CustomizableObject asset path"))
+			.Optional(TEXT("options"), TEXT("object"), TEXT("{optimization_level 0..2, texture_compression none|fast|high_quality, embedded_data_bytes_limit, min_disk_mips 0..16, gather_references (also writes ReferencedObjects on the asset)}"))
+			.StrictParams()
+	);
+
+	Commands.Add(
+		FCortexCommandInfo{
+			TEXT("create_object"),
+			TEXT("Create a CustomizableObject with its factory graph (base Object node). Refuses existing or non-writable targets. Not undoable; save defaults to false.")
+		}
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("New asset long package path, e.g. /Game/Characters/CO_Hero"))
+			.Optional(TEXT("root_object_name"), TEXT("string"), TEXT("Name of the base Object node (the root object's exposed name)"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the new package; default false"))
+			.StrictParams()
+	);
+
+	Commands.Add(
+		FCortexCommandInfo{
+			TEXT("create_instance"),
+			TEXT("Create a CustomizableObjectInstance owned by an existing CustomizableObject; parameters resolve once the object is compiled. Not undoable; save defaults to false and requires the owning object to be saved.")
+		}
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("New asset long package path, e.g. /Game/Characters/CO_Hero_Inst"))
+			.Required(TEXT("customizable_object"), TEXT("string"), TEXT("Owning CustomizableObject asset path"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the new package; default false"))
+			.StrictParams()
+	);
+
+	Commands.Add(
+		FCortexCommandInfo{
+			TEXT("list_node_types"),
+			TEXT("List the node types the editor menu offers for a graph, including configured variants (for example one Switch per pin type), with a native limit/offset page. Use node_type with add_node. recommended_only:false also lists concrete classes that have no menu entry. Read-only.")
+		}
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("CustomizableObject asset path"))
+			.Optional(TEXT("recommended_only"), TEXT("boolean"), TEXT("Only editor-menu entries; default true"))
+			.Optional(TEXT("search"), TEXT("string"), TEXT("Case-insensitive substring of class, title, category or node_type"))
+			.Optional(TEXT("limit"), TEXT("number"), TEXT("Page size 1..200; default 50"))
+			.Optional(TEXT("offset"), TEXT("number"), TEXT("Page offset; default 0"))
+			.StrictParams()
+	);
+
+	Commands.Add(
+		FCortexCommandInfo{
+			TEXT("remove_node"),
+			TEXT("Remove one node and every link to it using the editor's delete sequence; guarded by expected_fingerprint and undoable. Refuses the base Object node and nodes other CustomizableObjects reference (CROSS_ASSET_EDIT). dry_run reports what would be removed; save defaults to false.")
+		}
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("CustomizableObject asset path"))
+			.Required(TEXT("node"), TEXT("string"), TEXT("NodeName from get_graph"))
+			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Fingerprint object from get_graph"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate without mutating; default false"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the Customizable Object package; default false"))
+			.StrictParams()
+	);
+
+	Commands.Add(
+		FCortexCommandInfo{
+			TEXT("move_node"),
+			TEXT("Set a node's graph position and/or re-link its Object output into an Object Group (parent); every other link on that output is broken and reported in unlinked. Refuses the base Object node and cycles. Guarded by expected_fingerprint; dry_run validates; save defaults to false.")
+		}
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("CustomizableObject asset path"))
+			.Required(TEXT("node"), TEXT("string"), TEXT("NodeName from get_graph"))
+			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Fingerprint object from get_graph"))
+			.Optional(TEXT("position"), TEXT("array"), TEXT("New [x, y] graph position"))
+			.Optional(TEXT("parent"), TEXT("string"), TEXT("NodeName of an Object Group whose Objects pin receives the node's Object output"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate without mutating; default false"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the Customizable Object package; default false"))
+			.StrictParams()
+	);
+
+	Commands.Add(
+		FCortexCommandInfo{
+			TEXT("list_parameters"),
+			TEXT("List the compiled parameters of a CustomizableObject: name, type, default, enum options, allowed asset class, multidimensional. OBJECT_NOT_COMPILED until compiled. Read-only.")
+		}
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("CustomizableObject asset path"))
+			.Optional(TEXT("limit"), TEXT("number"), TEXT("Parameter page size 1..200; default 100"))
+			.Optional(TEXT("offset"), TEXT("number"), TEXT("Parameter page offset; default 0"))
+			.Optional(TEXT("parameter"), TEXT("string"), TEXT("Select one parameter by name"))
+			.Optional(TEXT("option_offset"), TEXT("number"), TEXT("Enum option page offset; default 0"))
+			.Optional(TEXT("option_limit"), TEXT("number"), TEXT("Enum option page size 1..200; default 200"))
+			.StrictParams()
+	);
+
+	Commands.Add(
+		FCortexCommandInfo{
+			TEXT("set_instance_state"),
+			TEXT("Set the CustomizableObject state an instance will be generated into; the state must exist in the compiled object (INVALID_VALUE lists allowed). Undoable; run update_instance afterwards. save defaults to false.")
+		}
+			.Required(TEXT("instance"), TEXT("string"), TEXT("CustomizableObjectInstance asset path"))
+			.Required(TEXT("state"), TEXT("string"), TEXT("State name"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the instance package after the write; default false"))
 			.StrictParams()
 	);
 

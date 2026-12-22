@@ -20,6 +20,7 @@
 #include "MuT/UnrealPixelFormatOverride.h"
 #include "Operations/CortexCOAsset.h"
 #include "Operations/CortexCOJobs.h"
+#include "Operations/CortexCOOptions.h"
 
 namespace CortexCO
 {
@@ -132,10 +133,7 @@ namespace CortexCO
 				return;
 			}
 
-			FBakingConfiguration Config;
-			Config.OutputPath = Job->BakeOutputPath;
-			Config.OutputFilesBaseName = Job->BakeBaseName;
-			Config.bExportAllResourcesOnBake = Job->bBakeExportAll;
+			FBakingConfiguration Config = Job->BakeConfig.IsValid() ? *Job->BakeConfig : FBakingConfiguration();
 
 			TMap<UPackage*, const FResourceBakingData> SavedPackages;
 			bool bBakeOk = BakeCustomizableObjectInstance(*Clone, Config, true, SavedPackages);
@@ -351,6 +349,13 @@ namespace CortexCO
 			}
 		}
 
+		FBakingConfiguration BakeConfig;
+		FCortexCommandResult OptionsError;
+		if (!ParseBakeOptions(Params, BakeConfig, OptionsError))
+		{
+			return OptionsError;
+		}
+
 		if (!bDryRun && !bSave)
 		{
 			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
@@ -466,6 +471,11 @@ namespace CortexCO
 				TEXT("The CustomizableObject is compiling"));
 		}
 
+		BakeConfig.OutputPath = OutputPath;
+		BakeConfig.OutputFilesBaseName = BaseName;
+		BakeConfig.bExportAllResourcesOnBake = bExportAll;
+		const TSharedPtr<FJsonObject> BakeOptionsJson = BakeOptionsToJson(BakeConfig);
+
 		if (bDryRun)
 		{
 			TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
@@ -473,6 +483,7 @@ namespace CortexCO
 			Data->SetStringField(TEXT("instance"), InstancePath);
 			Data->SetStringField(TEXT("output_path"), OutputPath);
 			Data->SetStringField(TEXT("base_name"), BaseName);
+			Data->SetObjectField(TEXT("bake_options"), BakeOptionsJson);
 			return FCortexCommandRouter::Success(Data);
 		}
 
@@ -498,6 +509,8 @@ namespace CortexCO
 		Job->BakeOutputPath = OutputPath;
 		Job->BakeBaseName = BaseName;
 		Job->bBakeExportAll = bExportAll;
+		Job->BakeConfig = MakeShared<FBakingConfiguration>(BakeConfig);
+		Job->Options = BakeOptionsJson;
 		Registry.RegisterJob(Job);
 		Job->Status = TEXT("running");
 
@@ -525,6 +538,7 @@ namespace CortexCO
 			Data->SetStringField(TEXT("instance"), InstancePath);
 			Data->SetStringField(TEXT("output_path"), OutputPath);
 			Data->SetStringField(TEXT("base_name"), BaseName);
+			Data->SetObjectField(TEXT("bake_options"), BakeOptionsJson);
 			TSharedPtr<FJsonObject> Summary = BuildJobSummary(*Job);
 			const TSharedPtr<FJsonObject>* Result = nullptr;
 			if (Summary.IsValid() && Summary->TryGetObjectField(TEXT("result"), Result) && Result != nullptr)
@@ -563,6 +577,7 @@ namespace CortexCO
 		Data->SetStringField(TEXT("instance"), InstancePath);
 		Data->SetStringField(TEXT("output_path"), OutputPath);
 		Data->SetStringField(TEXT("base_name"), BaseName);
+		Data->SetObjectField(TEXT("bake_options"), BakeOptionsJson);
 		if (Job->bTerminal)
 		{
 			TSharedPtr<FJsonObject> Summary = BuildJobSummary(*Job);

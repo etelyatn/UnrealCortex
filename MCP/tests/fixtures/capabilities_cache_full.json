@@ -13226,7 +13226,7 @@
         },
         {
           "name": "set_parameter",
-          "description": "Validate and write one instance parameter with readback. Invalid options are refused with INVALID_OPTION (and the rejected attempt is reported by the next update_instance). Mutating; save defaults to false.",
+          "description": "Validate and write one instance parameter with readback (bool, enum, float, color, texture, skeletal mesh, material, transform {location,rotation,scale}, projector {position,direction,up,scale,angle,type?}). Invalid options are refused with INVALID_OPTION (and the rejected attempt is reported by the next update_instance); multidimensional and instanced_struct parameters are refused with UNSUPPORTED_OPERATION. Mutating; save defaults to false.",
           "params": [
             {
               "name": "instance",
@@ -13280,7 +13280,7 @@
         },
         {
           "name": "bake",
-          "description": "Bake an instance to real assets asynchronously and return a job_id. save must be literally true unless dry_run is true; packages written are reported by get_job.",
+          "description": "Bake an instance to real assets asynchronously and return a job_id. save must be literally true unless dry_run is true; packages written are reported by get_job. Skeletal-mesh output only (UE 5.8 has no static-mesh bake).",
           "params": [
             {
               "name": "instance",
@@ -13293,6 +13293,12 @@
               "type": "string",
               "required": true,
               "description": "Writable long package folder, e.g. /Game/Baked/Character"
+            },
+            {
+              "name": "options",
+              "type": "object",
+              "required": false,
+              "description": "{generate_constant_material_instances?, replace_restricted_characters?, prefixes?: {skeletal_mesh, skeleton, physics_asset, texture, material, material_instance, material_dynamic_instance, material_constant_instance}} each prefix [A-Za-z0-9_]+; effective values are reported as bake_options"
             },
             {
               "name": "save",
@@ -13388,7 +13394,7 @@
         },
         {
           "name": "add_node",
-          "description": "Add one self-initializing node by class to a graph, optionally wiring its Object output into an Object Group; guarded by expected_fingerprint. dry_run validates without mutating; save defaults to false.",
+          "description": "Add one node to a graph by node_type (a configured editor-menu entry from list_node_types) or by class (self-initializing classes only), optionally wiring its Object output into an Object Group; guarded by expected_fingerprint. Exactly one of class/node_type. dry_run validates without mutating; save defaults to false.",
           "params": [
             {
               "name": "asset_path",
@@ -13399,8 +13405,14 @@
             {
               "name": "class",
               "type": "string",
-              "required": true,
-              "description": "Short class name or /Script/Module.Class of a non-abstract CustomizableObject node"
+              "required": false,
+              "description": "Short class name or /Script/Module.Class of a non-abstract CustomizableObject node that needs no configuration"
+            },
+            {
+              "name": "node_type",
+              "type": "string",
+              "required": false,
+              "description": "Menu id returned by list_node_types; instantiates the engine's configured template"
             },
             {
               "name": "expected_fingerprint",
@@ -13532,13 +13544,253 @@
         },
         {
           "name": "compile",
-          "description": "Enqueue an asynchronous compile of a CustomizableObject (or its owning root) and return a job_id immediately; poll get_job for status and diagnostics. Mutating (compiled data).",
+          "description": "Enqueue an asynchronous compile of a CustomizableObject (or its owning root) and return a job_id immediately; poll get_job for status and diagnostics. Optional options override the object's compilation settings; the applied values are reported as compile_options. Mutating (compiled data).",
           "params": [
             {
               "name": "asset_path",
               "type": "string",
               "required": true,
               "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "options",
+              "type": "object",
+              "required": false,
+              "description": "{optimization_level 0..2, texture_compression none|fast|high_quality, embedded_data_bytes_limit, min_disk_mips 0..16, gather_references (also writes ReferencedObjects on the asset)}"
+            }
+          ]
+        },
+        {
+          "name": "create_object",
+          "description": "Create a CustomizableObject with its factory graph (base Object node). Refuses existing or non-writable targets. Not undoable; save defaults to false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "New asset long package path, e.g. /Game/Characters/CO_Hero"
+            },
+            {
+              "name": "root_object_name",
+              "type": "string",
+              "required": false,
+              "description": "Name of the base Object node (the root object's exposed name)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the new package; default false"
+            }
+          ]
+        },
+        {
+          "name": "create_instance",
+          "description": "Create a CustomizableObjectInstance owned by an existing CustomizableObject; parameters resolve once the object is compiled. Not undoable; save defaults to false and requires the owning object to be saved.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "New asset long package path, e.g. /Game/Characters/CO_Hero_Inst"
+            },
+            {
+              "name": "customizable_object",
+              "type": "string",
+              "required": true,
+              "description": "Owning CustomizableObject asset path"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the new package; default false"
+            }
+          ]
+        },
+        {
+          "name": "list_node_types",
+          "description": "List the node types the editor menu offers for a graph, including configured variants (for example one Switch per pin type), with a native limit/offset page. Use node_type with add_node. recommended_only:false also lists concrete classes that have no menu entry. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "recommended_only",
+              "type": "boolean",
+              "required": false,
+              "description": "Only editor-menu entries; default true"
+            },
+            {
+              "name": "search",
+              "type": "string",
+              "required": false,
+              "description": "Case-insensitive substring of class, title, category or node_type"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Page size 1..200; default 50"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "required": false,
+              "description": "Page offset; default 0"
+            }
+          ]
+        },
+        {
+          "name": "remove_node",
+          "description": "Remove one node and every link to it using the editor's delete sequence; guarded by expected_fingerprint and undoable. Refuses the base Object node and nodes other CustomizableObjects reference (CROSS_ASSET_EDIT). dry_run reports what would be removed; save defaults to false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": true,
+              "description": "NodeName from get_graph"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from get_graph"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the Customizable Object package; default false"
+            }
+          ]
+        },
+        {
+          "name": "move_node",
+          "description": "Set a node's graph position and/or re-link its Object output into an Object Group (parent); every other link on that output is broken and reported in unlinked. Refuses the base Object node and cycles. Guarded by expected_fingerprint; dry_run validates; save defaults to false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": true,
+              "description": "NodeName from get_graph"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from get_graph"
+            },
+            {
+              "name": "position",
+              "type": "array",
+              "required": false,
+              "description": "New [x, y] graph position"
+            },
+            {
+              "name": "parent",
+              "type": "string",
+              "required": false,
+              "description": "NodeName of an Object Group whose Objects pin receives the node's Object output"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the Customizable Object package; default false"
+            }
+          ]
+        },
+        {
+          "name": "list_parameters",
+          "description": "List the compiled parameters of a CustomizableObject: name, type, default, enum options, allowed asset class, multidimensional. OBJECT_NOT_COMPILED until compiled. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Parameter page size 1..200; default 100"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "required": false,
+              "description": "Parameter page offset; default 0"
+            },
+            {
+              "name": "parameter",
+              "type": "string",
+              "required": false,
+              "description": "Select one parameter by name"
+            },
+            {
+              "name": "option_offset",
+              "type": "number",
+              "required": false,
+              "description": "Enum option page offset; default 0"
+            },
+            {
+              "name": "option_limit",
+              "type": "number",
+              "required": false,
+              "description": "Enum option page size 1..200; default 200"
+            }
+          ]
+        },
+        {
+          "name": "set_instance_state",
+          "description": "Set the CustomizableObject state an instance will be generated into; the state must exist in the compiled object (INVALID_VALUE lists allowed). Undoable; run update_instance afterwards. save defaults to false.",
+          "params": [
+            {
+              "name": "instance",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObjectInstance asset path"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "description": "State name"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the instance package after the write; default false"
             }
           ]
         },
