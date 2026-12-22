@@ -21,9 +21,10 @@
 #include "MovieScene.h"
 #include "Operations/CortexSequencerMutation.h"
 #if UE_VERSION_OLDER_THAN(5, 9, 0)
+#include "Particles/Emitter.h"
 #include "Particles/ParticleSystemComponent.h"
 #else
-#include "FXSystemComponent.h"
+#include "FXCommon.h"
 #endif
 #include "Sections/MovieSceneAudioSection.h"
 #include "Sections/MovieSceneComponentMaterialParameterSection.h"
@@ -41,15 +42,18 @@ FCortexCommandResult SequencerTrackOpsError(const FString& Code, const FString& 
 	return FCortexCommandRouter::Error(Code, Message);
 }
 
-/** AEmitter, resolved by path: UE 5.9 moved it into the Cascade plugin, which this module does not depend on. */
-bool IsEmitterClass(const UClass* Class)
+/** Whether the engine's particle track drives objects of this class. */
+bool IsParticleTrackClass(const UClass* Class)
 {
 #if UE_VERSION_OLDER_THAN(5, 9, 0)
-	const UClass* Emitter = FindObject<UClass>(nullptr, TEXT("/Script/Engine.Emitter"));
+	return Class->IsChildOf<AEmitter>() || Class->IsChildOf<UFXSystemComponent>();
 #else
-	const UClass* Emitter = FindObject<UClass>(nullptr, TEXT("/Script/CascadeRuntime.Emitter"));
+	// 5.9 drives only Cascade, which lives in the Cascade plugin: both lookups are null while it is disabled.
+	const UClass* Emitter = FCascadeTypeLookup::GetEmitterClass();
+	const UClass* Component = FCascadeTypeLookup::GetParticleSystemComponentClass();
+	return (Emitter != nullptr && Class->IsChildOf(Emitter))
+		|| (Component != nullptr && Class->IsChildOf(Component));
 #endif
-	return Emitter != nullptr && Class->IsChildOf(Emitter);
 }
 
 bool SequencerTryReadOptionalNumber(
@@ -232,9 +236,9 @@ bool FCortexSequencerTrackOps::CheckBindingTrack(
 	if (Type == ECortexSequencerTrackType::Particle)
 	{
 		return BoundClass != nullptr
-			&& (IsEmitterClass(BoundClass) || BoundClass->IsChildOf<UFXSystemComponent>())
+			&& IsParticleTrackClass(BoundClass)
 			? true
-			: Refuse(TEXT("an Emitter or a particle/FX component"));
+			: Refuse(TEXT("an Emitter or a particle system component"));
 	}
 
 	UObject* Object = FCortexSequencerMutation::ResolveBoundObject(Asset.Sequence, BindingId);

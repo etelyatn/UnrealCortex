@@ -313,7 +313,16 @@ bool FCortexStateTreeMultiRootStateMutationsTest::RunTest(const FString& Paramet
 	{
 		CheckString(*this, Add.Data, TEXT("state_path"), TEXT("Second/Added"));
 	}
-	TestEqual(TEXT("add attaches the new child to later root"), Fixture.LaterRoot->Children.Num(), 2);
+	if (TestEqual(TEXT("add attaches the new child to later root"), Fixture.LaterRoot->Children.Num(), 2))
+	{
+		const UStateTreeState* Added = Fixture.LaterRoot->Children[1];
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+		TestEqual(TEXT("added child outer"), Added->GetOuter(), static_cast<UObject*>(Fixture.LaterRoot));
+#else
+		TestEqual(TEXT("added child outer"), Added->GetOuter(),
+			static_cast<UObject*>(Fixture.LaterRoot->GetTypedOuter<UStateTreeEditorData>()));
+#endif
+	}
 
 	TSharedPtr<FJsonObject> RemoveParams = Fixture.MutationParams();
 	RemoveParams->SetStringField(TEXT("state_path"), TEXT("Second/Added"));
