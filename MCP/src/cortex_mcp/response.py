@@ -58,6 +58,7 @@ _MATERIAL_CONNECTIONS_SELECTOR = (
     "Omit include_input_state, or read the root state separately through material.get_material."
 )
 _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
+    "ai.get_tree": "Pass include_properties=false, or node=<node_id> to read one subtree.",
     "data.get_data_asset": (
         "Select the needed members with 'fields' instead of reading the whole DataAsset."
     ),

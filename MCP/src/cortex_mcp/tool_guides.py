@@ -80,6 +80,22 @@ TOOL_GUIDES: dict[str, str] = {
         options; set_instance_state picks a compiled state. The next update_instance reports
         recorded rejections and invalid supplied values in ignored."""
     ),
+    "ai_cmd": _guide(
+        """\
+        ai_cmd covers Behavior Trees, Blackboards and EQS. get_tree returns node ids, decorators,
+        services, key references and a fingerprint; narrow large trees with include_properties=false
+        or node=<id>. get_blackboard lists own and inherited keys. Every write needs
+        expected_fingerprint from a read or from a dry_run preview, and returns the next one; save
+        defaults to false. parent/new_parent take a node id or "root" (one composite; also
+        set_node_properties {BlackboardAsset}). Children run left to right in index order;
+        SimpleParallel index 0 is the main task, 1 the background branch. class accepts a name
+        (BTTask_MoveTo), /Script/ path or Blueprint path. A key selector property takes the key
+        name; a value-or-key property takes a literal or {"Key": name}. remove_key and a breaking
+        update_key refuse with HAS_REFERENCES unless force; names held by Blueprint graphs or C++
+        are not detected. save is refused while a tree has broken key references. Trees with no
+        editor graph are readable but must be saved in the editor before node writes. EQS is
+        read-only: get_query lists generator, tests, disabled_tests and contexts."""
+    ),
     "nav_cmd": _guide(
         """\
         nav_cmd queries navigation without building or changing anything. Points are [x, y, z]

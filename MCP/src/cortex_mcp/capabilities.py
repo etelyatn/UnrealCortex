@@ -32,6 +32,7 @@ CORE_DOMAINS = (
     "customizable_object",
     "automation",
     "nav",
+    "ai",
 )
 
 _OPTIONAL_DOMAINS = ("gen", "anim", "replay")
@@ -174,6 +175,10 @@ _ROUTER_SUMMARIES: dict[str, str] = {
         "Read-only navmesh queries in editor or PIE (world auto|editor|pie): get_info lists nav "
         "data, bounds, agents; project_point, find_path, random_point, test_reachable answer "
         "valid/reachable false plus a reason, not an error."
+    ),
+    "ai": (
+        "Behavior Trees, Blackboard keys, EQS readback: inspect, author, validate; writes need "
+        "expected_fingerprint, save defaults to false."
     ),
     "anim": (
         "Animation inspection and guarded authoring; call only complete-family commands listed "

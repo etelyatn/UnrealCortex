@@ -163,6 +163,11 @@
       "LoadingPhase": "PostEngineInit"
     },
     {
+      "Name": "CortexAI",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
       "Name": "CortexNavigation",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit"
