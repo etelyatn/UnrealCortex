@@ -125,7 +125,7 @@ async def test_default_surface_fits_budget(monkeypatch, case):
     capabilities = None if case == "no_cache" else _worst_capabilities()
     tools = await _serialized_tools(_registered(monkeypatch, capabilities))
     total = _surface_size(tools)
-    assert len(tools) == (36 if case == "no_cache" else 40)
+    assert len(tools) == (37 if case == "no_cache" else 41)
     assert total <= SURFACE_BUDGET_CHARS, f"{case}: {total} > {SURFACE_BUDGET_CHARS}"
 
 

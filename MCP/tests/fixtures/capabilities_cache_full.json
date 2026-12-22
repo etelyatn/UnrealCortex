@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.114",
+  "plugin_version": "0.4.115",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -13684,6 +13684,192 @@
           "name": "list_reports",
           "description": "List retained automation run summaries in this editor session, newest first. Read-only.",
           "params": []
+        }
+      ]
+    },
+    "nav": {
+      "name": "Cortex Navigation",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "get_info",
+          "description": "Report the navigation system: build state, supported agents, nav data with bounds and populated tile count, and nav bounds volumes with their bounds. Read-only; never builds.",
+          "params": [
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "project_point",
+          "description": "Project a location onto the navmesh. valid=false with reason no_nav_data or no_navmesh_at_point instead of an error. Read-only.",
+          "params": [
+            {
+              "name": "point",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] world location"
+            },
+            {
+              "name": "extent",
+              "type": "array",
+              "required": false,
+              "description": "[x, y, z] search extent, each > 0; default is the agent's default query extent"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "find_path",
+          "description": "Synchronous navmesh path between two locations (both projected first). reachable is true only for a complete path; partial paths return their points with partial=true. Read-only.",
+          "params": [
+            {
+              "name": "start",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] start location"
+            },
+            {
+              "name": "end",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] goal location"
+            },
+            {
+              "name": "extent",
+              "type": "array",
+              "required": false,
+              "description": "[x, y, z] projection extent for start/end, each > 0"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "random_point",
+          "description": "Random navigable point within a horizontal radius of an origin (reachable from the origin unless navigable_radius=true). Not seeded. Read-only.",
+          "params": [
+            {
+              "name": "origin",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] center location"
+            },
+            {
+              "name": "radius",
+              "type": "number",
+              "required": true,
+              "description": "Horizontal radius > 0"
+            },
+            {
+              "name": "navigable_radius",
+              "type": "boolean",
+              "required": false,
+              "description": "true: any navigable point in the radius; false (default): a point reachable from the origin"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "test_reachable",
+          "description": "Reachability and path length between two locations. radius accepts a partial path whose end is within radius of the goal. Read-only.",
+          "params": [
+            {
+              "name": "from",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] start location"
+            },
+            {
+              "name": "to",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] goal location"
+            },
+            {
+              "name": "radius",
+              "type": "number",
+              "required": false,
+              "description": "Acceptance radius >= 0 for partial paths; default 0"
+            },
+            {
+              "name": "extent",
+              "type": "array",
+              "required": false,
+              "description": "[x, y, z] projection extent for from/to, each > 0"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
         }
       ]
     }
