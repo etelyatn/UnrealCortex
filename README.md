@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.116 Beta — All 23 modules shipped and tested.
+> **Status:** v0.4.117 Beta — All 23 modules shipped and tested.
 
 ---
 
@@ -267,7 +267,7 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 </details>
 
 <details>
-<summary><strong>AI State Machines — CortexStateTree</strong> &nbsp;·&nbsp; StateTree assets, state hierarchy, transitions, validation, compile</summary>
+<summary><strong>AI State Machines — CortexStateTree</strong> &nbsp;·&nbsp; StateTree assets, state hierarchy, nodes, transitions, validation, compile</summary>
 
 <br>
 
@@ -277,13 +277,15 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 **Authoring:** Add, remove, rename, move, and configure states. Add and update simple transitions with trigger, priority, target, and Gameplay Tag validation.
 
+**Node authoring:** `statetree.add_node`, `move_node` and `remove_node` create, reorder, reparent and delete tasks, enter conditions, transition conditions, considerations, evaluators and global tasks, from native node structs or Blueprint classes. Each call is one undo step; schema restrictions are enforced; `compile:true` rolls back on failure; a removal reports every binding it deletes and a move that would break a binding is refused (UE 5.8+).
+
 **Validation and compile:** Run mutating StateTree validation fixups and explicit compile with structured diagnostics. `statetree_compose` creates or updates multi-state structures with fingerprint threading and cleanup on create failure.
 
 **Node migration:** `statetree.get_node_bindings` reports every stored property binding per node (source and target, with resolved paths and property GUIDs); `statetree.replace_node` swaps a Blueprint task, condition, evaluator or consideration for a native one in place, keeping the editor node ID so every binding survives, and refuses rather than drops a binding (UE 5.8+, `NOT_AVAILABLE` below). `statetree.get_runtime_state` reports the running components of the PIE world.
 
-**Current boundary:** Structure-level authoring plus Blueprint-to-native node replacement. Arbitrary task, condition, evaluator, parameter bag, and property binding authoring are intentionally not exposed; a replacement swaps data and bindings, never logic.
+**Current boundary:** Creating or editing property bindings, parameter bags, transition depth and node operations inside `statetree_compose` are not exposed. A node replacement swaps data and bindings, never logic.
 
-**Example tasks:** *"Create ST_Guard with Patrol and Chase states and a SawTarget transition"* · *"Review all StateTrees for dangling transitions and invalid tags"* · *"Compile ST_BossBehavior and summarize diagnostics"*
+**Example tasks:** *"Create ST_Guard with Patrol and Chase states and a SawTarget transition"* · *"Add BP_PatrolTask to Root/Patrol and set its radius"* · *"Add a distance condition to the Patrol → Chase transition"* · *"Review all StateTrees for dangling transitions and invalid tags"* · *"Compile ST_BossBehavior and summarize diagnostics"*
 
 </details>
 

@@ -889,6 +889,25 @@ FCortexCommandResult FCortexSTTransitionOps::AddTransition(const TSharedPtr<FJso
 	return FinalizeTransitionMutation(Context, Params, TransitionRef);
 }
 
+bool FCortexSTTransitionOps::FindTransition(
+	const FCortexSTAssetContext& Context,
+	const TSharedPtr<FJsonObject>& Params,
+	FStateTreeTransition*& OutTransition,
+	FCortexSTStateRef& OutSourceState,
+	FString& OutTransitionId,
+	FCortexCommandResult& OutError)
+{
+	FCortexSTTransitionRef Ref;
+	if (!ResolveTransition(Context, Params, Ref, OutError))
+	{
+		return false;
+	}
+	OutTransition = Ref.Transition;
+	OutSourceState = Ref.SourceStateRef;
+	OutTransitionId = Ref.Id;
+	return true;
+}
+
 FCortexCommandResult FCortexSTTransitionOps::RemoveTransition(const TSharedPtr<FJsonObject>& Params)
 {
 	FString AssetPath;

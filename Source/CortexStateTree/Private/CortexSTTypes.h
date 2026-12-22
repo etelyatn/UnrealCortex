@@ -8,6 +8,7 @@ class UStateTree;
 class UStateTreeEditorData;
 class UStateTreeState;
 class FJsonObject;
+struct FStateTreeEditorNode;
 
 struct FCortexSTAssetContext
 {
@@ -51,4 +52,6 @@ void CollectStates(UStateTreeState* Root, TArray<FCortexSTStateRef>& OutStates);
 void CollectAllStates(const FCortexSTAssetContext& Context, TArray<FCortexSTStateRef>& OutStates, bool bIncludeSelectorFields = true);
 bool ResolveState(const FCortexSTAssetContext& Context, const TSharedPtr<FJsonObject>& Params, FCortexSTStateRef& OutState, FCortexCommandResult& OutError);
 TSharedPtr<FJsonObject> SerializeState(const FCortexSTStateRef& StateRef, bool bIncludeTransitions, bool bIncludeNodes);
+/** The lightweight node rows (id, kind, name, struct) dump_tree include_nodes reports. */
+TArray<TSharedPtr<FJsonValue>> SerializeNodes(const TArray<FStateTreeEditorNode>& Nodes, const TCHAR* Kind);
 }

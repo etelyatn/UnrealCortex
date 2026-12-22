@@ -585,6 +585,13 @@ bool ResolveState(
 	return false;
 }
 
+TArray<TSharedPtr<FJsonValue>> SerializeNodes(const TArray<FStateTreeEditorNode>& Nodes, const TCHAR* Kind)
+{
+	TArray<TSharedPtr<FJsonValue>> Values;
+	AppendNodeArray(Nodes, Kind, Values);
+	return Values;
+}
+
 TSharedPtr<FJsonObject> SerializeState(const FCortexSTStateRef& StateRef, const bool bIncludeTransitions, const bool bIncludeNodes)
 {
 	TSharedPtr<FJsonObject> StateObject = MakeShared<FJsonObject>();
@@ -642,6 +649,12 @@ TSharedPtr<FJsonObject> SerializeState(const FCortexSTStateRef& StateRef, const 
 			TransitionObject->SetStringField(TEXT("priority"), LexToStringTransitionPriority(Transition.Priority));
 			TransitionObject->SetBoolField(TEXT("enabled"), Transition.bTransitionEnabled);
 			TransitionObject->SetStringField(TEXT("event_tag"), CortexSTCompat::GetTransitionEventTag(Transition).ToString());
+			if (bIncludeNodes)
+			{
+				TArray<TSharedPtr<FJsonValue>> ConditionValues;
+				AppendNodeArray(Transition.Conditions, TEXT("TransitionCondition"), ConditionValues);
+				TransitionObject->SetArrayField(TEXT("conditions"), ConditionValues);
+			}
 			TransitionValues.Add(MakeShared<FJsonValueObject>(TransitionObject));
 		}
 
