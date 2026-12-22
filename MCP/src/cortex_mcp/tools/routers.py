@@ -184,6 +184,8 @@ _CACHED_READ_COMMANDS = CACHED_READ_COMMANDS
 # unchanged and never reinterpreted as a Python pagination request. No Python cursor is ever added
 # to a native page, and an oversized native page refuses instead of being shortened.
 NATIVE_LIMIT_COMMANDS = frozenset({
+    ("ai", "list_queries"),
+    ("ai", "list_trees"),
     ("data", "query_datatable"),
     ("data", "search_datatable_content"),
     ("data", "search_assets"),

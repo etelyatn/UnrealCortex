@@ -25,7 +25,17 @@ struct FKeyRefWalk
 	{
 		for (TFieldIterator<FProperty> It(Struct); It; ++It)
 		{
-			Value(*It, It->ContainerPtrToValuePtr<void>(Container), Prefix + It->GetName());
+			Property(*It, Container, Prefix + It->GetName());
+		}
+	}
+
+	/** Every element of a property, including fixed-size arrays. */
+	void Property(const FProperty* Member, const void* Container, const FString& Path)
+	{
+		for (int32 Index = 0; Index < Member->ArrayDim; ++Index)
+		{
+			Value(Member, Member->ContainerPtrToValuePtr<void>(Container, Index),
+				Member->ArrayDim > 1 ? FString::Printf(TEXT("%s[%d]"), *Path, Index) : Path);
 		}
 	}
 
@@ -40,7 +50,7 @@ struct FKeyRefWalk
 		if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property))
 		{
 			const UScriptStruct* Struct = StructProperty->Struct;
-			if (Struct == FBlackboardKeySelector::StaticStruct())
+			if (Struct->IsChildOf(FBlackboardKeySelector::StaticStruct()))
 			{
 				Add(static_cast<const FBlackboardKeySelector*>(Data)->SelectedKeyName, Data, Path, true);
 			}
@@ -122,7 +132,7 @@ void CortexAI::CollectKeyRefs(const UObject* Node, TArray<FCortexAIKeyRef>& Out)
 	for (TFieldIterator<FProperty> It(Node->GetClass()); It; ++It)
 	{
 		Walk.RootProperty = It->GetFName();
-		Walk.Value(*It, It->ContainerPtrToValuePtr<void>(Node), It->GetName());
+		Walk.Property(*It, Node, It->GetName());
 	}
 }
 

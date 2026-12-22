@@ -8,6 +8,7 @@
 #include "EnvironmentQuery/Contexts/EnvQueryContext_Querier.h"
 #include "EnvironmentQuery/EnvQuery.h"
 #include "EnvironmentQuery/EnvQueryOption.h"
+#include "EnvironmentQuery/Generators/EnvQueryGenerator_Composite.h"
 #include "EnvironmentQuery/Generators/EnvQueryGenerator_SimpleGrid.h"
 #include "EnvironmentQuery/Tests/EnvQueryTest_Distance.h"
 #include "EnvironmentQuery/Tests/EnvQueryTest_Trace.h"
@@ -89,10 +90,27 @@ bool FCortexAIQueryReadbackTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("disabled test reported"), Disabled.Num() == 1 && String(Disabled[0], TEXT("class")) == TEXT("EnvQueryTest_Trace"));
 	}
 
+	// A composite generator holds its generators as subobjects; their contexts are the query's contexts.
+	UEnvQuery* Nested = Fixture.NewAsset<UEnvQuery>(TEXT("EQS_Nested"));
+	UEnvQueryOption* NestedOption = NewObject<UEnvQueryOption>(Nested);
+	UEnvQueryGenerator_Composite* Composite = NewObject<UEnvQueryGenerator_Composite>(Nested);
+	const FArrayProperty* Generators = FindFProperty<FArrayProperty>(UEnvQueryGenerator_Composite::StaticClass(), TEXT("Generators"));
+	FScriptArrayHelper Helper(Generators, Generators->ContainerPtrToValuePtr<void>(Composite));
+	Helper.AddValue();
+	CastFieldChecked<FObjectProperty>(Generators->Inner)->SetObjectPropertyValue(
+		Helper.GetRawPtr(0), NewObject<UEnvQueryGenerator_SimpleGrid>(Composite));
+	NestedOption->Generator = Composite;
+	Nested->GetOptionsMutable().Add(NestedOption);
+	const FCortexCommandResult NestedRead = Fixture.Run(TEXT("get_query"), AssetParams(Nested->GetPathName()));
+	const TArray<TSharedPtr<FJsonValue>>* NestedContexts = nullptr;
+	TestTrue(TEXT("nested generator context reported"), NestedRead.Data.IsValid()
+		&& NestedRead.Data->TryGetArrayField(TEXT("contexts"), NestedContexts)
+		&& NestedContexts->ContainsByPredicate([&Querier](const TSharedPtr<FJsonValue>& Value) { return Value->AsString() == Querier; }));
+
 	TSharedPtr<FJsonObject> ListParams = Params();
 	ListParams->SetStringField(TEXT("path_filter"), Fixture.Root);
 	const TArray<TSharedPtr<FJsonObject>> Queries = Objects(Fixture.Run(TEXT("list_queries"), ListParams).Data, TEXT("queries"));
-	TestTrue(TEXT("listed"), Queries.Num() == 1 && String(Queries[0], TEXT("asset_path")) == Query->GetPathName());
+	TestTrue(TEXT("listed"), Queries.Num() == 2 && String(Queries[1], TEXT("asset_path")) == Query->GetPathName());
 
 	TestEqual(TEXT("unknown asset"),
 		Fixture.Run(TEXT("get_query"), AssetParams(TEXT("/Game/Temp/CortexAITest_Missing/EQS_None"))).ErrorCode,

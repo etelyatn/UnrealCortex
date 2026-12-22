@@ -31,9 +31,9 @@ struct FValidation
 		List.Add(MakeShared<FJsonValueObject>(Entry));
 	}
 
-	void CheckAbortMode(const FCortexAINode& Decorator, const FString& NodeId, const UBTCompositeNode* Parent)
+	void CheckAbortMode(const UBTNode* Node, const FString& NodeId, const UBTCompositeNode* Parent)
 	{
-		const UBTDecorator* Instance = Cast<UBTDecorator>(Decorator.Instance);
+		const UBTDecorator* Instance = Cast<UBTDecorator>(Node);
 		// Root-level decorators keep their mode: it applies where the tree runs as a subtree.
 		if (Instance && Parent && CortexAI::ClampAbortMode(Instance->GetFlowAbortMode(), Parent) != Instance->GetFlowAbortMode())
 		{
@@ -59,18 +59,25 @@ struct FValidation
 
 		for (const FCortexAINode& Decorator : Node.Decorators)
 		{
-			if (Decorator.Kind == ECortexAINodeKind::CompositeDecorator)
+			const bool bComposite = Decorator.Kind == ECortexAINodeKind::CompositeDecorator;
+			if (bComposite)
 			{
 				for (const FCortexAINode& Inner : Decorator.Decorators)
 				{
-					CheckAbortMode(Inner, Decorator.Id, Parent);
 					Check(Inner, Parent);
 				}
 			}
 			else
 			{
-				CheckAbortMode(Decorator, Decorator.Id, Parent);
 				Check(Decorator, Parent);
+			}
+			// The engine clamps neither injected decorators nor unlinked inner ones.
+			if (!Decorator.bInjected)
+			{
+				for (const UBTNode* Clamped : bComposite ? Decorator.Linked : TArray<UBTNode*>{ Decorator.Instance })
+				{
+					CheckAbortMode(Clamped, Decorator.Id, Parent);
+				}
 			}
 		}
 		for (const FCortexAINode& Service : Node.Services)

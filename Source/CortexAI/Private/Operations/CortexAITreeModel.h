@@ -31,6 +31,8 @@ struct FCortexAINode
 	FString Id;
 	/** For a composite decorator these are its inner decorators. */
 	TArray<FCortexAINode> Decorators;
+	/** Composite decorator only: the inner instances its logic graph links, which is what gets compiled. */
+	TArray<UBTNode*> Linked;
 	TArray<FCortexAINode> Services;
 	/** Execution order. */
 	TArray<FCortexAINode> Children;
@@ -57,6 +59,10 @@ namespace CortexAI
 {
 	const TCHAR* KindName(ECortexAINodeKind Kind);
 	FString NodeId(const UBehaviorTreeGraphNode* Node);
+	/** Instances held by a decorator or service graph node; a composite decorator holds several. */
+	TArray<UBTNode*> SubNodeInstances(const UBehaviorTreeGraphNode* Node);
+	/** Only those the engine compiles and clamps: a composite decorator skips unlinked ones. */
+	TArray<UBTNode*> CompiledSubNodeInstances(const UBehaviorTreeGraphNode* Node);
 	FCortexAITreeView BuildTreeView(UBehaviorTree* Tree);
 	/** Every node of the view, including unconnected ones; inner decorators of composite decorators included. */
 	void ForEachNode(const FCortexAITreeView& View, TFunctionRef<void(const FCortexAINode&)> Visit);

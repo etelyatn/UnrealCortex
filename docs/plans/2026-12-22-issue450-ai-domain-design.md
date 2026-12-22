@@ -84,13 +84,22 @@ regenerates `RootNode`. Writes edit the graph and call `UpdateAsset`; they never
 - `RunBehavior` tasks use the SubtreeTask graph node; `UpdateInjectedNodes` runs before `UpdateAsset`.
 - Property writes apply values, call `InitializeFromAsset`, then send `PostEditChangeProperty` for
   each changed property (selectors report `SelectedKeyName`/`SelectedKeyType`), so derived state such
-  as `UBTDecorator_Blackboard::OperationType` follows.
+  as `UBTDecorator_Blackboard::OperationType` follows. Object and class properties go first (stock
+  `SetKeyValue` tasks reset their key when the value type changes), then selectors, then the rest.
+  The scratch copy gets the same notifications, and a requested key the node replaces is refused.
+- Composite decorators: the view lists every inner decorator node (including ones with a missing
+  class) but compares only the logic-linked ones with the runtime tree. Abort-mode resets, removed
+  keys and undo cover the inner instances.
+- Every node instance a write changes is flagged transactional first; trees built by code or script
+  hold instances without the flag and would not undo.
+- Blackboard writes and blackboard rebinding refresh open Behavior Tree / Blackboard editors, whose
+  key rows reference `Keys` entries directly.
 - Flow abort modes are checked against the destination composite (`CanAbortSelf`,
   `CanAbortLowerPriority`): an explicitly requested disallowed mode is refused; on add/move the modes
   the engine will reset are recorded for undo and returned.
 - `save` on a tree is refused when it has broken or incompatible key references, because
-  `UBTNode::PreSave` silently rewrites them. A forced blackboard change states that saving an affected
-  tree in the editor resets them.
+  `UBTNode::PreSave` silently rewrites them; this includes class-default keys of a node being added.
+  A forced blackboard change states that saving an affected tree in the editor resets them.
 - `kind` must match the class family; abstract, deprecated and skeleton classes are refused. Classes
   resolve by name (`BTTask_Wait`), `/Script/` path or Blueprint asset path.
 - A composite cannot move under its own subtree. Removing a node removes its subtree and returns the
@@ -112,6 +121,8 @@ subtree nodes are skipped; the subtree asset is its own consumer.
 - `update_key` refuses the same way when the new type would not pass a referencing selector's
   `AllowedTypes` (or `IsCompatibleType` for value-or-key structs), and when it changes the test
   operation or enum under a `UBTDecorator_Blackboard`, whose stored operator would be reinterpreted.
+- A retype also refuses when a non-basic `UBTDecorator_Blackboard` operator would read a different
+  operand field (Int to Float), or `UBTDecorator_CompareBBEntries` would compare unlike keys.
 - After a key mutation: `UpdateIfHasSynchronizedKeys`, then `PostEditChangeProperty` for `Keys`. The
   module propagates `OnBlackboardDataChanged` to derived blackboards so undo does not leave loaded
   children with stale key ids.

@@ -241,17 +241,55 @@ UClass* GraphNodeClass(const UClass* InstanceClass, ECortexAINodeKind Kind)
 	}
 }
 
+TMap<FString, FName> KeysOf(const UBTNode* Node, FName RootProperty)
+{
+	TArray<FCortexAIKeyRef> Refs;
+	CortexAI::CollectKeyRefs(Node, Refs);
+	TMap<FString, FName> Keys;
+	for (const FCortexAIKeyRef& Ref : Refs)
+	{
+		if (Ref.RootProperty == RootProperty && !Ref.Key.IsNone())
+		{
+			Keys.Add(Ref.Property, Ref.Key);
+		}
+	}
+	return Keys;
+}
+
+TSet<FString> BrokenProperties(const UBTNode* Node, const UBlackboardData* Blackboard)
+{
+	TArray<FCortexAIKeyRef> Refs;
+	CortexAI::CollectKeyRefs(Node, Refs);
+	TSet<FString> Broken;
+	for (const FCortexAIKeyRef& Ref : Refs)
+	{
+		if (!CortexAI::DescribeBrokenRef(Ref, Blackboard).IsEmpty())
+		{
+			Broken.Add(Ref.Property);
+		}
+	}
+	return Broken;
+}
+
 /**
- * Assigns JSON values to editable node properties and checks the resulting key references.
- * Key selectors go first: decorators derive other state from the selected key's type.
- * With a tree, the values are followed by the change notifications the details panel would send.
+ * Assigns JSON values to editable node properties, sends the change notifications the details panel would
+ * send and checks the resulting key references. Run on a scratch copy first: a refusal must not reach the asset.
+ *
+ * Order matters. Object and class properties come first because nodes reset their keys when the value type
+ * changes, then key selectors because decorators derive other state from the selected key's type.
  */
 bool ApplyProperties(
-	UBTNode* Node, const FJsonObject& Properties, const UBlackboardData* Blackboard, UBehaviorTree* NotifyTree,
-	FCortexCommandResult& OutError)
+	UBTNode* Node, const FJsonObject& Properties, UBehaviorTree& Tree, FCortexCommandResult& OutError)
 {
-	TArray<TPair<FProperty*, TSharedPtr<FJsonValue>>> Selectors;
-	TArray<TPair<FProperty*, TSharedPtr<FJsonValue>>> Others;
+	const UScriptStruct* SelectorStruct = FBlackboardKeySelector::StaticStruct();
+	static const UScriptStruct* ValueOrKey = FindObjectChecked<UScriptStruct>(nullptr, TEXT("/Script/AIModule.ValueOrBlackboardKeyBase"));
+	auto IsSelector = [SelectorStruct](const FProperty* Property)
+	{
+		const FStructProperty* Struct = CastField<FStructProperty>(Property);
+		return Struct && Struct->Struct->IsChildOf(SelectorStruct);
+	};
+
+	TArray<TPair<FProperty*, TSharedPtr<FJsonValue>>> Values;
 	for (const auto& Pair : Properties.Values)
 	{
 		const FString Name = CortexEngineCompat::JsonKeyToString(Pair.Key);
@@ -263,19 +301,39 @@ bool ApplyProperties(
 				FString::Printf(TEXT("%s has no editable property '%s'"), *Node->GetClass()->GetName(), *Name));
 			return false;
 		}
-		const FStructProperty* Struct = CastField<FStructProperty>(Property);
-		(Struct && Struct->Struct == FBlackboardKeySelector::StaticStruct() ? Selectors : Others).Emplace(Property, Pair.Value);
+		Values.Emplace(Property, Pair.Value);
 	}
-
-	static const UScriptStruct* ValueOrKey = FindObjectChecked<UScriptStruct>(nullptr, TEXT("/Script/AIModule.ValueOrBlackboardKeyBase"));
-	auto Assign = [&](FProperty* Property, const TSharedPtr<FJsonValue>& Value)
+	auto Rank = [&IsSelector](const FProperty* Property)
 	{
+		return Property->IsA<FObjectPropertyBase>() ? 0 : IsSelector(Property) ? 1 : 2;
+	};
+	Values.StableSort([&Rank](const TPair<FProperty*, TSharedPtr<FJsonValue>>& A, const TPair<FProperty*, TSharedPtr<FJsonValue>>& B)
+	{
+		return Rank(A.Key) < Rank(B.Key);
+	});
+
+	Node->InitializeFromAsset(Tree);
+	const UBlackboardData* Blackboard = Tree.BlackboardAsset;
+	const TSet<FString> BrokenBefore = BrokenProperties(Node, Blackboard);
+
+	auto Notify = [Node](FProperty* Member, FProperty* Changed)
+	{
+		Node->PreEditChange(Member);
+		FPropertyChangedEvent Event(Changed);
+		Event.MemberProperty = Member;
+		Node->PostEditChangeProperty(Event);
+	};
+
+	TMap<FName, TMap<FString, FName>> Requested;
+	for (const TPair<FProperty*, TSharedPtr<FJsonValue>>& Pair : Values)
+	{
+		FProperty* Property = Pair.Key;
+		const TSharedPtr<FJsonValue>& Value = Pair.Value;
 		void* Data = Property->ContainerPtrToValuePtr<void>(Node);
 		const FStructProperty* Struct = CastField<FStructProperty>(Property);
 		TArray<FString> Warnings;
 		bool bAssigned = true;
-		if (Struct && Struct->Struct == FBlackboardKeySelector::StaticStruct()
-			&& (Value->Type == EJson::String || Value->IsNull()))
+		if (IsSelector(Property) && (Value->Type == EJson::String || Value->IsNull()))
 		{
 			FBlackboardKeySelector* Selector = static_cast<FBlackboardKeySelector*>(Data);
 			Selector->SelectedKeyName = Value->IsNull() || Value->AsString().IsEmpty() ? NAME_None : FName(*Value->AsString());
@@ -298,55 +356,57 @@ bool ApplyProperties(
 				FString::Printf(TEXT("Cannot set '%s': %s"), *Property->GetName(), *FString::Join(Warnings, TEXT("; "))));
 			return false;
 		}
-
-		TArray<FCortexAIKeyRef> Refs;
-		CortexAI::CollectKeyRefs(Node, Refs);
-		for (const FCortexAIKeyRef& Ref : Refs)
+		Requested.Add(Property->GetFName(), KeysOf(Node, Property->GetFName()));
+		if (IsSelector(Property))
 		{
-			const FString Broken = Ref.RootProperty == Property->GetFName() ? CortexAI::DescribeBrokenRef(Ref, Blackboard) : FString();
+			// Refused before InitializeFromAsset would try to resolve it.
+			TArray<FCortexAIKeyRef> Assigned;
+			CortexAI::CollectKeyRefs(Node, Assigned);
+			for (const FCortexAIKeyRef& Ref : Assigned)
+			{
+				const FString Broken = Ref.RootProperty == Property->GetFName() ? CortexAI::DescribeBrokenRef(Ref, Blackboard) : FString();
+				if (!Broken.IsEmpty())
+				{
+					OutError = CortexAI::Fail(CortexErrorCodes::InvalidPropertyValue, Broken);
+					return false;
+				}
+			}
+		}
+
+		if (IsSelector(Property))
+		{
+			Node->InitializeFromAsset(Tree);
+			Notify(Property, FindFProperty<FProperty>(SelectorStruct, TEXT("SelectedKeyType")));
+			Notify(Property, FindFProperty<FProperty>(SelectorStruct, TEXT("SelectedKeyName")));
+		}
+		else
+		{
+			Notify(Property, Property);
+		}
+	}
+
+	// A requested key the node replaced afterwards is not what the caller asked for.
+	for (const TPair<FName, TMap<FString, FName>>& Property : Requested)
+	{
+		if (!KeysOf(Node, Property.Key).OrderIndependentCompareEqual(Property.Value))
+		{
+			OutError = CortexAI::Fail(CortexErrorCodes::InvalidPropertyValue, FString::Printf(
+				TEXT("%s resets the key of '%s' for these values"), *Node->GetClass()->GetName(), *Property.Key.ToString()));
+			return false;
+		}
+	}
+	TArray<FCortexAIKeyRef> Refs;
+	CortexAI::CollectKeyRefs(Node, Refs);
+	for (const FCortexAIKeyRef& Ref : Refs)
+	{
+		if (Requested.Contains(Ref.RootProperty) || !BrokenBefore.Contains(Ref.Property))
+		{
+			const FString Broken = CortexAI::DescribeBrokenRef(Ref, Blackboard);
 			if (!Broken.IsEmpty())
 			{
 				OutError = CortexAI::Fail(CortexErrorCodes::InvalidPropertyValue, Broken);
 				return false;
 			}
-		}
-		return true;
-	};
-
-	auto Notify = [&](FProperty* Member, FProperty* Changed)
-	{
-		Node->PreEditChange(Member);
-		FPropertyChangedEvent Event(Changed);
-		Event.MemberProperty = Member;
-		Node->PostEditChangeProperty(Event);
-	};
-
-	for (const TPair<FProperty*, TSharedPtr<FJsonValue>>& Pair : Selectors)
-	{
-		if (!Assign(Pair.Key, Pair.Value))
-		{
-			return false;
-		}
-	}
-	if (NotifyTree)
-	{
-		Node->InitializeFromAsset(*NotifyTree);
-		const UScriptStruct* SelectorStruct = FBlackboardKeySelector::StaticStruct();
-		for (const TPair<FProperty*, TSharedPtr<FJsonValue>>& Pair : Selectors)
-		{
-			Notify(Pair.Key, FindFProperty<FProperty>(SelectorStruct, TEXT("SelectedKeyType")));
-			Notify(Pair.Key, FindFProperty<FProperty>(SelectorStruct, TEXT("SelectedKeyName")));
-		}
-	}
-	for (const TPair<FProperty*, TSharedPtr<FJsonValue>>& Pair : Others)
-	{
-		if (!Assign(Pair.Key, Pair.Value))
-		{
-			return false;
-		}
-		if (NotifyTree)
-		{
-			Notify(Pair.Key, Pair.Key);
 		}
 	}
 	return true;
@@ -435,6 +495,9 @@ struct FTreeWrite
 			return;
 		}
 		UBlackboardData* Blackboard = Tree->BlackboardAsset;
+		// A new object's undo snapshot is taken at construction, so the Root node's would hold no blackboard
+		// and undo would unbind the tree through its PostEditUndo. Undo only has to drop Tree->BTGraph.
+		TGuardValue<ITransaction*> NotRecorded(GUndo, nullptr);
 		Tree->BTGraph = FBlueprintEditorUtils::CreateNewGraph(
 			Tree, TEXT("Behavior Tree"), UBehaviorTreeGraph::StaticClass(), UEdGraphSchema_BehaviorTree::StaticClass());
 		Graph = CastChecked<UBehaviorTreeGraph>(Tree->BTGraph);
@@ -705,6 +768,13 @@ const UBTCompositeNode* AbortScope(const FGraphRef& Host)
 	return Above ? Cast<UBTCompositeNode>(Above->NodeInstance) : nullptr;
 }
 
+/** Records a node instance for undo. Trees built by code or script hold instances without the flag. */
+void ModifyInstance(UObject* Instance)
+{
+	Instance->SetFlags(RF_Transactional);
+	Instance->Modify();
+}
+
 /** Records the removal in the transaction, including a composite decorator's logic graph. */
 void ModifyForRemoval(UBehaviorTreeGraphNode* Node)
 {
@@ -760,17 +830,33 @@ FCortexCommandResult FCortexAITreeWriteOps::AddNode(const TSharedPtr<FJsonObject
 	{
 		return CortexAI::Fail(CortexErrorCodes::InvalidValue, TEXT("properties must be an object"));
 	}
+	// Rehearsed even without properties: the class defaults may name keys this blackboard lacks.
 	UBlackboardData* Blackboard = Write.Tree->BlackboardAsset;
-	if (Properties)
+	const FJsonObject Empty;
+	UBTNode* Scratch = NewObject<UBTNode>(GetTransientPackage(), Class);
+	if (Write.bSave)
 	{
-		UBTNode* Scratch = NewObject<UBTNode>(GetTransientPackage(), Class);
-		const bool bAccepted = ApplyProperties(Scratch, **Properties, Blackboard, nullptr, Error)
-			&& (Kind != ECortexAINodeKind::Decorator || CheckRequestedAbortMode(Scratch, **Properties, AbortScope(Dest), Error));
-		Scratch->MarkAsGarbage();
-		if (!bAccepted)
+		TArray<FCortexAIKeyRef> Defaults;
+		CortexAI::CollectKeyRefs(Scratch, Defaults);
+		for (const FCortexAIKeyRef& Ref : Defaults)
 		{
-			return Error;
+			const bool bOverridden = Properties && (*Properties)->HasField(Ref.RootProperty.ToString());
+			const FString Broken = bOverridden ? FString() : CortexAI::DescribeBrokenRef(Ref, Blackboard);
+			if (!Broken.IsEmpty())
+			{
+				Scratch->MarkAsGarbage();
+				return CortexAI::Fail(CortexErrorCodes::InvalidOperation, FString::Printf(
+					TEXT("Cannot save: the class default %s and saving would silently rewrite it; set it or omit save"), *Broken));
+			}
 		}
+	}
+	const bool bAccepted = ApplyProperties(Scratch, Properties ? **Properties : Empty, *Write.Tree, Error)
+		&& (!Properties || Kind != ECortexAINodeKind::Decorator
+			|| CheckRequestedAbortMode(Scratch, **Properties, AbortScope(Dest), Error));
+	Scratch->MarkAsGarbage();
+	if (!bAccepted)
+	{
+		return Error;
 	}
 	if (!Write.CheckSavable(Blackboard, [](const FCortexAITreeRef&) { return false; }, Error))
 	{
@@ -818,8 +904,8 @@ FCortexCommandResult FCortexAITreeWriteOps::AddNode(const TSharedPtr<FJsonObject
 		if (Properties)
 		{
 			UBTNode* Instance = CastChecked<UBTNode>(Node->NodeInstance);
-			Instance->Modify();
-			if (!ApplyProperties(Instance, **Properties, Blackboard, Write.Tree, Error))
+			ModifyInstance(Instance);
+			if (!ApplyProperties(Instance, **Properties, *Write.Tree, Error))
 			{
 				return Error;
 			}
@@ -867,11 +953,15 @@ FCortexCommandResult FCortexAITreeWriteOps::RemoveNode(const TSharedPtr<FJsonObj
 	for (const UBehaviorTreeGraphNode* Node : Removed)
 	{
 		RemovedIds.Add(MakeShared<FJsonValueString>(CortexAI::NodeId(Node)));
-		if (!Node->bInjectedNode && Node->NodeInstance)
+		if (Node->bInjectedNode)
 		{
-			RemovedInstances.Add(Node->NodeInstance);
+			continue;
+		}
+		for (const UBTNode* Instance : CortexAI::SubNodeInstances(Node))
+		{
+			RemovedInstances.Add(Instance);
 			TArray<FCortexAIKeyRef> Refs;
-			CortexAI::CollectKeyRefs(Node->NodeInstance, Refs);
+			CortexAI::CollectKeyRefs(Instance, Refs);
 			for (const FCortexAIKeyRef& Ref : Refs)
 			{
 				if (!Ref.Key.IsNone())
@@ -965,7 +1055,8 @@ FCortexCommandResult FCortexAITreeWriteOps::MoveNode(const TSharedPtr<FJsonObjec
 	// Decorators whose observer abort mode the destination composite will discard.
 	const UBTCompositeNode* Scope = Target.bSub ? AbortScope(Dest) : Cast<UBTCompositeNode>(Dest.Node ? Dest.Node->NodeInstance : nullptr);
 	TArray<UBehaviorTreeGraphNode*> Affected;
-	if (Kind == ECortexAINodeKind::Decorator)
+	// Injected subtree decorators keep their mode, and so do unlinked ones inside a composite decorator.
+	if (Kind == ECortexAINodeKind::Decorator || Kind == ECortexAINodeKind::CompositeDecorator)
 	{
 		Affected.Add(Target.Node);
 	}
@@ -980,18 +1071,21 @@ FCortexCommandResult FCortexAITreeWriteOps::MoveNode(const TSharedPtr<FJsonObjec
 	TArray<TSharedPtr<FJsonValue>> ResetValues;
 	for (const UBehaviorTreeGraphNode* Node : Affected)
 	{
-		UBTDecorator* Decorator = Node ? Cast<UBTDecorator>(Node->NodeInstance) : nullptr;
-		if (!Decorator || !Scope || CortexAI::ClampAbortMode(Decorator->GetFlowAbortMode(), Scope) == Decorator->GetFlowAbortMode())
+		for (UBTNode* Instance : Node && !Node->bInjectedNode && Scope ? CortexAI::CompiledSubNodeInstances(Node) : TArray<UBTNode*>())
 		{
-			continue;
+			UBTDecorator* Decorator = Cast<UBTDecorator>(Instance);
+			if (!Decorator || CortexAI::ClampAbortMode(Decorator->GetFlowAbortMode(), Scope) == Decorator->GetFlowAbortMode())
+			{
+				continue;
+			}
+			Reset.Add(Decorator);
+			TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("node_id"), CortexAI::NodeId(Node));
+			Entry->SetStringField(TEXT("from"), UBehaviorTreeTypes::DescribeFlowAbortMode(Decorator->GetFlowAbortMode()));
+			Entry->SetStringField(TEXT("to"), UBehaviorTreeTypes::DescribeFlowAbortMode(
+				CortexAI::ClampAbortMode(Decorator->GetFlowAbortMode(), Scope)));
+			ResetValues.Add(MakeShared<FJsonValueObject>(Entry));
 		}
-		Reset.Add(Decorator);
-		TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
-		Entry->SetStringField(TEXT("node_id"), CortexAI::NodeId(Node));
-		Entry->SetStringField(TEXT("from"), UBehaviorTreeTypes::DescribeFlowAbortMode(Decorator->GetFlowAbortMode()));
-		Entry->SetStringField(TEXT("to"), UBehaviorTreeTypes::DescribeFlowAbortMode(
-			CortexAI::ClampAbortMode(Decorator->GetFlowAbortMode(), Scope)));
-		ResetValues.Add(MakeShared<FJsonValueObject>(Entry));
 	}
 
 	TSharedRef<FJsonObject> Data = MakeShared<FJsonObject>();
@@ -1007,7 +1101,7 @@ FCortexCommandResult FCortexAITreeWriteOps::MoveNode(const TSharedPtr<FJsonObjec
 		Write.EnsureGraph();
 		for (UBTDecorator* Decorator : Reset)
 		{
-			Decorator->Modify();
+			ModifyInstance(Decorator);
 		}
 		if (Target.bSub)
 		{
@@ -1087,9 +1181,18 @@ FCortexCommandResult FCortexAITreeWriteOps::SetNodeProperties(const TSharedPtr<F
 			Write.EnsureGraph();
 			UBehaviorTreeGraphNode_Root* Root = Write.RootNode();
 			Root->Modify();
+			// Rebinding makes the engine auto-select keys on any node, so all of them belong to the undo step.
+			CortexAI::ForEachNode(CortexAI::BuildTreeView(Write.Tree), [](const FCortexAINode& Node)
+			{
+				if (Node.Instance)
+				{
+					ModifyInstance(Node.Instance);
+				}
+			});
 			Root->BlackboardAsset = Blackboard;
 			Root->UpdateBlackboard();
 			Write.Compile();
+			CortexAI::RefreshOpenBlackboardViews();
 		}
 		return Write.Finish(Data);
 	}
@@ -1114,7 +1217,7 @@ FCortexCommandResult FCortexAITreeWriteOps::SetNodeProperties(const TSharedPtr<F
 		Host.Parent = ParentOf(Target.Parent);
 	}
 	UBTNode* Scratch = DuplicateObject<UBTNode>(Instance, GetTransientPackage());
-	const bool bAccepted = ApplyProperties(Scratch, **Properties, Blackboard, nullptr, Error)
+	const bool bAccepted = ApplyProperties(Scratch, **Properties, *Write.Tree, Error)
 		&& CheckRequestedAbortMode(Scratch, **Properties, AbortScope(Host), Error);
 	Scratch->MarkAsGarbage();
 	if (!bAccepted || !Write.CheckSavable(Blackboard,
@@ -1132,8 +1235,8 @@ FCortexCommandResult FCortexAITreeWriteOps::SetNodeProperties(const TSharedPtr<F
 		FScopedTransaction Transaction(NSLOCTEXT("CortexAI", "SetProperties", "Cortex: Set Behavior Tree node properties"));
 		Write.EnsureGraph();
 		Target.Node->Modify();
-		Instance->Modify();
-		if (!ApplyProperties(Instance, **Properties, Blackboard, Write.Tree, Error))
+		ModifyInstance(Instance);
+		if (!ApplyProperties(Instance, **Properties, *Write.Tree, Error))
 		{
 			return Error;
 		}

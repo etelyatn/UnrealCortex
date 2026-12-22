@@ -14,33 +14,61 @@
 
 namespace
 {
-/** Context classes named by any TSubclassOf<UEnvQueryContext> of the object, including inside structs and arrays. */
-void CollectContexts(const FProperty* Property, const void* Data, TSet<FString>& Out)
+/**
+ * Context classes named by any TSubclassOf<UEnvQueryContext> of an object, including inside structs, arrays
+ * and subobjects (a composite generator holds its generators that way).
+ */
+struct FContextWalk
 {
-	if (const FClassProperty* ClassProperty = CastField<FClassProperty>(Property))
+	const UObject* Owner;
+	TSet<FString>& Out;
+	TSet<const UObject*> Visited;
+
+	void Fields(const UStruct* Struct, const void* Container)
 	{
-		const UClass* Context = Cast<UClass>(ClassProperty->GetObjectPropertyValue(Data));
-		if (Context && ClassProperty->MetaClass && ClassProperty->MetaClass->IsChildOf(UEnvQueryContext::StaticClass()))
+		for (TFieldIterator<FProperty> It(Struct); It; ++It)
 		{
-			Out.Add(Context->GetPathName());
+			for (int32 Index = 0; Index < It->ArrayDim; ++Index)
+			{
+				Value(*It, It->ContainerPtrToValuePtr<void>(Container, Index));
+			}
 		}
 	}
-	else if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property))
+
+	void Value(const FProperty* Property, const void* Data)
 	{
-		for (TFieldIterator<FProperty> It(StructProperty->Struct); It; ++It)
+		if (const FClassProperty* ClassProperty = CastField<FClassProperty>(Property))
 		{
-			CollectContexts(*It, It->ContainerPtrToValuePtr<void>(Data), Out);
+			const UClass* Context = Cast<UClass>(ClassProperty->GetObjectPropertyValue(Data));
+			if (Context && ClassProperty->MetaClass && ClassProperty->MetaClass->IsChildOf(UEnvQueryContext::StaticClass()))
+			{
+				Out.Add(Context->GetPathName());
+			}
+		}
+		else if (const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Property))
+		{
+			const UObject* Inner = ObjectProperty->GetObjectPropertyValue(Data);
+			// Generators are subobjects of the query or of the composite that lists them.
+			if (Inner && Inner->IsIn(Owner->GetOutermost()) && Inner->IsA<UEnvQueryGenerator>() && !Visited.Contains(Inner))
+			{
+				Visited.Add(Inner);
+				Fields(Inner->GetClass(), Inner);
+			}
+		}
+		else if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property))
+		{
+			Fields(StructProperty->Struct, Data);
+		}
+		else if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
+		{
+			FScriptArrayHelper Helper(ArrayProperty, Data);
+			for (int32 Index = 0; Index < Helper.Num(); ++Index)
+			{
+				Value(ArrayProperty->Inner, Helper.GetRawPtr(Index));
+			}
 		}
 	}
-	else if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
-	{
-		FScriptArrayHelper Helper(ArrayProperty, Data);
-		for (int32 Index = 0; Index < Helper.Num(); ++Index)
-		{
-			CollectContexts(ArrayProperty->Inner, Helper.GetRawPtr(Index), Out);
-		}
-	}
-}
+};
 
 TArray<TSharedPtr<FJsonValue>> Strings(const TSet<FString>& Values)
 {
@@ -63,10 +91,7 @@ TSharedRef<FJsonObject> QueryNodeToJson(const UObject* Node, TSet<FString>& AllC
 	Json->SetObjectField(TEXT("properties"), CortexAI::EditedProperties(Node, false));
 
 	TSet<FString> Contexts;
-	for (TFieldIterator<FProperty> It(Node->GetClass()); It; ++It)
-	{
-		CollectContexts(*It, It->ContainerPtrToValuePtr<void>(Node), Contexts);
-	}
+	FContextWalk{ Node, Contexts, {} }.Fields(Node->GetClass(), Node);
 	AllContexts.Append(Contexts);
 	Json->SetArrayField(TEXT("contexts"), Strings(Contexts));
 	return Json;

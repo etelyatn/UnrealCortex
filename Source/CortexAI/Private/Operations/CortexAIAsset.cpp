@@ -1,7 +1,10 @@
 #include "Operations/CortexAIAsset.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BehaviorTreeTypes.h"
+#include "BehaviorTree/BlackboardData.h"
+#include "BehaviorTreeEditor.h"
 #include "CortexAssetFingerprint.h"
 #include "CortexAssetMutationGuard.h"
 #include "CortexBatchMutation.h"
@@ -12,6 +15,7 @@
 #include "Editor.h"
 #include "Misc/PackageName.h"
 #include "Serialization/ArchiveObjectCrc32.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
@@ -196,4 +200,27 @@ TSharedRef<FJsonObject> CortexAI::EditedProperties(const UObject* Node, bool bIn
 		}
 	}
 	return Json;
+}
+
+void CortexAI::RefreshOpenBlackboardViews()
+{
+	UAssetEditorSubsystem* Editors = GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
+	if (!Editors)
+	{
+		return;
+	}
+	for (UObject* Asset : Editors->GetAllEditedAssets())
+	{
+		if (!Asset->IsA<UBehaviorTree>() && !Asset->IsA<UBlackboardData>())
+		{
+			continue;
+		}
+		for (IAssetEditorInstance* Editor : Editors->FindEditorsForAsset(Asset))
+		{
+			if (Editor->GetEditorName() == TEXT("Behavior Tree"))
+			{
+				static_cast<FBehaviorTreeEditor*>(Editor)->HandleDebuggedBlackboardChanged(nullptr);
+			}
+		}
+	}
 }

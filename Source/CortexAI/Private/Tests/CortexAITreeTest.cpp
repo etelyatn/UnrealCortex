@@ -9,16 +9,20 @@
 #include "BehaviorTree/BehaviorTreeTypes.h"
 #include "BehaviorTree/Composites/BTComposite_Selector.h"
 #include "BehaviorTree/Composites/BTComposite_Sequence.h"
+#include "BehaviorTree/Decorators/BTDecorator_Blackboard.h"
 #include "BehaviorTree/Decorators/BTDecorator_Cooldown.h"
 #include "BehaviorTree/Decorators/BTDecorator_ForceSuccess.h"
 #include "BehaviorTree/Tasks/BTTask_BlueprintBase.h"
 #include "BehaviorTree/Tasks/BTTask_MoveTo.h"
+#include "BehaviorTree/Tasks/BTTask_SetKeyValue.h"
 #include "BehaviorTree/Tasks/BTTask_Wait.h"
 #include "BehaviorTreeGraph.h"
+#include "BehaviorTreeGraphNode_CompositeDecorator.h"
 #include "EdGraphSchema_BehaviorTree.h"
 #include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "GameFramework/Pawn.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Tests/CortexAITestUtils.h"
@@ -607,7 +611,8 @@ bool FCortexAITreeSubtreeTest::RunTest(const FString& Parameters)
 
 	UBehaviorTree* Subtree = NewTree(Fixture, TEXT("BT_Sub"), Blackboard);
 	const FString SubRoot = Add(*this, Fixture, Subtree, TEXT("root"), TEXT("composite"), TEXT("BTComposite_Sequence")).Id;
-	Add(*this, Fixture, Subtree, SubRoot, TEXT("decorator"), TEXT("BTDecorator_Cooldown"));
+	Add(*this, Fixture, Subtree, SubRoot, TEXT("decorator"), TEXT("BTDecorator_Blackboard"),
+		Props({ {TEXT("BlackboardKey"), TEXT("Flag")}, {TEXT("FlowAbortMode"), TEXT("LowerPriority")} }));
 	Add(*this, Fixture, Subtree, SubRoot, TEXT("task"), TEXT("BTTask_Wait"));
 	TestEqual(TEXT("subtree root decorator compiled"), Subtree->RootDecorators.Num(), 1);
 
@@ -628,6 +633,13 @@ bool FCortexAITreeSubtreeTest::RunTest(const FString& Parameters)
 		return true;
 	}
 	TestTrue(TEXT("flagged injected"), Bool(Injected[0], TEXT("injected")));
+	const FString Branch = Add(*this, Fixture, Tree, Root, TEXT("composite"), TEXT("BTComposite_Sequence")).Id;
+	TSharedPtr<FJsonObject> Move = NodeParams(Fixture, Tree, Run);
+	Move->SetStringField(TEXT("new_parent"), Branch);
+	Move->SetBoolField(TEXT("dry_run"), true);
+	TestEqual(TEXT("injected modes are not reported as reset"),
+		Objects(Fixture.Run(TEXT("move_node"), Move).Data, TEXT("reset_flow_abort_modes")).Num(), 0);
+	TestTrue(TEXT("drop the branch"), Fixture.Run(TEXT("remove_node"), NodeParams(Fixture, Tree, Branch)).bSuccess);
 	TestEqual(TEXT("injected node is read-only"),
 		Fixture.Run(TEXT("remove_node"), NodeParams(Fixture, Tree, String(Injected[0], TEXT("node_id")))).ErrorCode,
 		CortexErrorCodes::InvalidOperation);
@@ -639,6 +651,220 @@ bool FCortexAITreeSubtreeTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult Cleared = Fixture.Run(TEXT("set_node_properties"), Clear);
 	TestTrue(TEXT("clear subtree: ") + Cleared.ErrorMessage, Cleared.bSuccess);
 	TestEqual(TEXT("injected decorators refreshed"), ReadDecorators().Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexAITreeUndoBlackboardTest,
+	"Cortex.AI.Tree.UndoKeepsBlackboard",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexAITreeUndoBlackboardTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexAITreeTests;
+	FFixture Fixture;
+	// Loaded blackboards are what a new Root graph node grabs on its own.
+	UBlackboardData* Blackboard = NewBlackboard(Fixture);
+	UBehaviorTree* Tree = NewTree(Fixture, TEXT("BT_Undo"), nullptr);
+
+	UBehaviorTree* Bound = NewTree(Fixture, TEXT("BT_UndoBound"), Blackboard);
+	Add(*this, Fixture, Bound, TEXT("root"), TEXT("composite"), TEXT("BTComposite_Selector"));
+	TestTrue(TEXT("undo first write of a bound tree"), GEditor->UndoTransaction());
+	TestTrue(TEXT("undo keeps the existing blackboard"), Bound->BlackboardAsset == Blackboard);
+	TestNull(TEXT("undo removes the runtime root"), Bound->RootNode.Get());
+	TestTrue(TEXT("redo bound"), GEditor->RedoTransaction());
+	TestTrue(TEXT("redo keeps the existing blackboard"), Bound->BlackboardAsset == Blackboard);
+	TestTrue(TEXT("redo restores the bound root"), Bound->RootNode && Bound->RootNode->IsA<UBTComposite_Selector>());
+
+	Add(*this, Fixture, Tree, TEXT("root"), TEXT("composite"), TEXT("BTComposite_Selector"));
+	TestTrue(TEXT("undo first write"), GEditor->UndoTransaction());
+	TestNull(TEXT("undo leaves the tree without a blackboard"), Tree->BlackboardAsset.Get());
+	TestTrue(TEXT("redo"), GEditor->RedoTransaction());
+	TestNull(TEXT("redo does not bind one either"), Tree->BlackboardAsset.Get());
+	TestTrue(TEXT("redo restores the root"), Tree->RootNode && Tree->RootNode->IsA<UBTComposite_Selector>());
+
+	const FString Root = String(Object(ReadTree(Fixture, Tree), TEXT("root")), TEXT("node_id"));
+	Add(*this, Fixture, Tree, Root, TEXT("task"), TEXT("BTTask_MoveTo"));
+	TSharedPtr<FJsonObject> Bind = NodeParams(Fixture, Tree, TEXT("root"));
+	Bind->SetObjectField(TEXT("properties"), Props({ {TEXT("BlackboardAsset"), *Blackboard->GetPathName()} }));
+	TestTrue(TEXT("bind blackboard"), Fixture.Run(TEXT("set_node_properties"), Bind).bSuccess);
+	TestTrue(TEXT("undo bind"), GEditor->UndoTransaction());
+	const UBTTaskNode* MoveTask = Tree->RootNode->Children.Num() == 1 ? Tree->RootNode->Children[0].ChildTask.Get() : nullptr;
+	if (TestNotNull(TEXT("task"), MoveTask))
+	{
+		const FStructProperty* Property = FindFProperty<FStructProperty>(MoveTask->GetClass(), TEXT("BlackboardKey"));
+		TestEqual(TEXT("undo restores auto-selected keys too"),
+			Property->ContainerPtrToValuePtr<FBlackboardKeySelector>(MoveTask)->SelectedKeyName, FName(NAME_None));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexAITreeKeyResettingNodeTest,
+	"Cortex.AI.Tree.KeyResettingNodes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexAITreeKeyResettingNodeTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexAITreeTests;
+	FFixture Fixture;
+	UBlackboardData* Blackboard = NewBlackboard(Fixture);
+	FFixture::AddKey<UBlackboardKeyType_Object>(Blackboard, TEXT("AnyObject"))->BaseClass = UObject::StaticClass();
+	// Gives the Pawn-typed selector something to fall back to, so the engine does not warn.
+	FFixture::AddKey<UBlackboardKeyType_Object>(Blackboard, TEXT("APawnKey"))->BaseClass = APawn::StaticClass();
+	UBehaviorTree* Tree = NewTree(Fixture, TEXT("BT_Reset"), Blackboard);
+	const FString Root = Add(*this, Fixture, Tree, TEXT("root"), TEXT("composite"), TEXT("BTComposite_Sequence")).Id;
+
+	// SetKeyValue tasks clear their key when the value class changes.
+	Add(*this, Fixture, Tree, Root, TEXT("task"), TEXT("BTTask_SetKeyValueObject"),
+		Props({ {TEXT("BaseClass"), TEXT("/Script/Engine.Actor")}, {TEXT("BlackboardKey"), TEXT("Target")} }));
+	const UBTTaskNode* Task = Tree->RootNode->Children.Num() == 1 ? Tree->RootNode->Children[0].ChildTask.Get() : nullptr;
+	if (TestNotNull(TEXT("task added"), Task))
+	{
+		const FStructProperty* Property = FindFProperty<FStructProperty>(Task->GetClass(), TEXT("BlackboardKey"));
+		TestEqual(TEXT("requested key survives"),
+			Property->ContainerPtrToValuePtr<FBlackboardKeySelector>(Task)->SelectedKeyName, FName(TEXT("Target")));
+	}
+
+	TSharedPtr<FJsonObject> Value = Params();
+	Value->SetStringField(TEXT("Key"), TEXT("AnyObject"));
+	TSharedPtr<FJsonObject> Incompatible = Props({ {TEXT("BaseClass"), TEXT("/Script/Engine.Pawn")} });
+	Incompatible->SetObjectField(TEXT("Value"), Value);
+	const FCortexCommandResult Refused = Fixture.Run(TEXT("add_node"),
+		AddParams(Fixture, Tree, Root, TEXT("task"), TEXT("BTTask_SetKeyValueObject"), Incompatible));
+	TestEqual(TEXT("incompatible value key refused"), Refused.ErrorCode, CortexErrorCodes::InvalidPropertyValue);
+	TestEqual(TEXT("refusal leaves no node"), Int(ReadTree(Fixture, Tree), TEXT("node_count")), 2);
+
+	// A class default naming a key the blackboard lacks would be rewritten by save.
+	UBlueprint* TaskBlueprint = NewTaskBlueprint(Fixture);
+	UObject* Default = TaskBlueprint->GeneratedClass->GetDefaultObject();
+	const FStructProperty* Subject = FindFProperty<FStructProperty>(TaskBlueprint->GeneratedClass, TEXT("SubjectKey"));
+	Subject->ContainerPtrToValuePtr<FBlackboardKeySelector>(Default)->SelectedKeyName = TEXT("NoSuchKey");
+	TSharedPtr<FJsonObject> Saving = AddParams(Fixture, Tree, Root, TEXT("task"), TaskBlueprint->GetPathName());
+	Saving->SetBoolField(TEXT("save"), true);
+	TestEqual(TEXT("save refused for a broken default"),
+		Fixture.Run(TEXT("add_node"), Saving).ErrorCode, CortexErrorCodes::InvalidOperation);
+	TestEqual(TEXT("still no node"), Int(ReadTree(Fixture, Tree), TEXT("node_count")), 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexAITreeCompositeDecoratorTest,
+	"Cortex.AI.Tree.CompositeDecoratorInternals",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexAITreeCompositeDecoratorTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexAITreeTests;
+	FFixture Fixture;
+	UBlackboardData* Blackboard = NewBlackboard(Fixture);
+	UBehaviorTree* Tree = NewTree(Fixture, TEXT("BT_Composite"), Blackboard);
+	const FString TreePath = Tree->GetPathName();
+
+	// Selector[ Wait guarded by (Blackboard[LowerPriority] OR Cooldown), Sequence[ Wait ] ]
+	UBTComposite_Selector* Selector = NewObject<UBTComposite_Selector>(Tree);
+	Tree->RootNode = Selector;
+	UBTDecorator_Blackboard* Condition = NewObject<UBTDecorator_Blackboard>(Tree);
+	const FStructProperty* Key = FindFProperty<FStructProperty>(UBTDecorator_Blackboard::StaticClass(), TEXT("BlackboardKey"));
+	Key->ContainerPtrToValuePtr<FBlackboardKeySelector>(Condition)->SelectedKeyName = TEXT("Flag");
+	FindFProperty<FByteProperty>(UBTDecorator::StaticClass(), TEXT("FlowAbortMode"))
+		->SetPropertyValue_InContainer(Condition, static_cast<uint8>(EBTFlowAbortMode::LowerPriority));
+	FBTCompositeChild& Guarded = Selector->Children.AddDefaulted_GetRef();
+	Guarded.ChildTask = NewObject<UBTTask_Wait>(Tree);
+	Guarded.Decorators = { Condition, NewObject<UBTDecorator_Cooldown>(Tree) };
+	Guarded.DecoratorOps = {
+		FBTDecoratorLogic(EBTDecoratorLogic::Or, 2),
+		FBTDecoratorLogic(EBTDecoratorLogic::Test, 0),
+		FBTDecoratorLogic(EBTDecoratorLogic::Test, 1) };
+	UBTComposite_Sequence* Sequence = NewObject<UBTComposite_Sequence>(Tree);
+	Selector->Children.AddDefaulted_GetRef().ChildComposite = Sequence;
+	Sequence->Children.AddDefaulted_GetRef().ChildTask = NewObject<UBTTask_Wait>(Tree);
+
+	Tree->BTGraph = FBlueprintEditorUtils::CreateNewGraph(
+		Tree, TEXT("Behavior Tree"), UBehaviorTreeGraph::StaticClass(), UEdGraphSchema_BehaviorTree::StaticClass());
+	Tree->BTGraph->GetSchema()->CreateDefaultNodesForGraph(*Tree->BTGraph);
+	Tree->BlackboardAsset = Blackboard;
+	UBehaviorTreeGraph* Graph = CastChecked<UBehaviorTreeGraph>(Tree->BTGraph);
+	Graph->OnCreated();
+	Graph->UpdateAsset();
+
+	auto Children = [&] { return Objects(Object(ReadTree(Fixture, Tree), TEXT("root")), TEXT("children")); };
+	const TArray<TSharedPtr<FJsonObject>> Before = Children();
+	if (!TestEqual(TEXT("two branches"), Before.Num(), 2) || !TestEqual(TEXT("composite decorator"), Objects(Before[0], TEXT("decorators")).Num(), 1))
+	{
+		return true;
+	}
+	const FString CompositeId = String(Objects(Before[0], TEXT("decorators"))[0], TEXT("node_id"));
+	const FString InnerTask = String(Objects(Before[1], TEXT("children"))[0], TEXT("node_id"));
+
+	// Moving under a Sequence resets the inner decorator's abort mode; report it and keep it undoable.
+	TSharedPtr<FJsonObject> Move = NodeParams(Fixture, Tree, CompositeId);
+	Move->SetStringField(TEXT("new_parent"), InnerTask);
+	const FCortexCommandResult Moved = Fixture.Run(TEXT("move_node"), Move);
+	TestTrue(TEXT("move: ") + Moved.ErrorMessage, Moved.bSuccess);
+	TestEqual(TEXT("inner reset reported"), Objects(Moved.Data, TEXT("reset_flow_abort_modes")).Num(), 1);
+	TestTrue(TEXT("undo"), GEditor->UndoTransaction());
+	TestEqual(TEXT("inner abort mode restored"), static_cast<int32>(Condition->GetFlowAbortMode()), static_cast<int32>(EBTFlowAbortMode::LowerPriority));
+
+	TSharedPtr<FJsonObject> Preview = NodeParams(Fixture, Tree, CompositeId);
+	Preview->SetBoolField(TEXT("dry_run"), true);
+	const FCortexCommandResult Removal = Fixture.Run(TEXT("remove_node"), Preview);
+	const TArray<TSharedPtr<FJsonValue>>* Keys = nullptr;
+	TestTrue(TEXT("inner keys listed"), Removal.Data.IsValid() && Removal.Data->TryGetArrayField(TEXT("referenced_keys"), Keys)
+		&& Keys->Num() == 1 && (*Keys)[0]->AsString() == TEXT("Flag"));
+
+	// An inner decorator nothing links to is inert, not drift.
+	UBehaviorTreeGraphNode_CompositeDecorator* Composite = nullptr;
+	for (UEdGraphNode* GraphNode : Graph->Nodes)
+	{
+		for (UBehaviorTreeGraphNode* Decorator : CastChecked<UBehaviorTreeGraphNode>(GraphNode)->Decorators)
+		{
+			if (UBehaviorTreeGraphNode_CompositeDecorator* Found = Cast<UBehaviorTreeGraphNode_CompositeDecorator>(Decorator))
+			{
+				Composite = Found;
+			}
+		}
+	}
+	if (!TestNotNull(TEXT("composite graph node"), Composite))
+	{
+		return true;
+	}
+	UEdGraph* Logic = Composite->GetBoundGraph();
+	UEdGraphNode* Template = nullptr;
+	for (UEdGraphNode* Inner : Logic->Nodes)
+	{
+		if (FindFProperty<FObjectProperty>(Inner->GetClass(), TEXT("NodeInstance")))
+		{
+			Template = Inner;
+		}
+	}
+	const FObjectProperty* Instance = FindFProperty<FObjectProperty>(Template->GetClass(), TEXT("NodeInstance"));
+	UEdGraphNode* Unlinked = NewObject<UEdGraphNode>(Logic, Template->GetClass());
+	Instance->SetObjectPropertyValue_InContainer(Unlinked, NewObject<UBTDecorator_Cooldown>(Tree));
+	Logic->Nodes.Add(Unlinked);
+	const FCortexCommandResult Valid = Fixture.Run(TEXT("validate"), AssetParams(TreePath));
+	TestTrue(TEXT("unlinked inner decorator is not drift"), Bool(Valid.Data, TEXT("valid")) && Bool(Valid.Data, TEXT("compiled")));
+
+	FindFProperty<FByteProperty>(UBTDecorator::StaticClass(), TEXT("FlowAbortMode"))->SetPropertyValue_InContainer(
+		Instance->GetObjectPropertyValue_InContainer(Unlinked), static_cast<uint8>(EBTFlowAbortMode::LowerPriority));
+	TSharedPtr<FJsonObject> Again = NodeParams(Fixture, Tree, CompositeId);
+	Again->SetStringField(TEXT("new_parent"), InnerTask);
+	const FCortexCommandResult MovedAgain = Fixture.Run(TEXT("move_node"), Again);
+	TestEqual(TEXT("only the linked decorator is reset"), Objects(MovedAgain.Data, TEXT("reset_flow_abort_modes")).Num(), 1);
+	TestTrue(TEXT("unlinked abort mode is not an error"),
+		Bool(Fixture.Run(TEXT("validate"), AssetParams(TreePath)).Data, TEXT("valid")));
+	TestTrue(TEXT("undo second move"), GEditor->UndoTransaction());
+
+	// A condition whose class is gone silently drops out of the runtime tree.
+	Instance->SetObjectPropertyValue_InContainer(Unlinked, nullptr);
+	TestFalse(TEXT("missing inner class reported"),
+		Bool(Fixture.Run(TEXT("validate"), AssetParams(TreePath)).Data, TEXT("valid")));
 	return true;
 }
 

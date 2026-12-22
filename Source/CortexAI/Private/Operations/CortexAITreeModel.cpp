@@ -69,6 +69,33 @@ TArray<UBehaviorTreeGraphNode*> LinkedChildren(const UBehaviorTreeGraphNode* Nod
 	return Children;
 }
 
+/** The logic graph of a composite decorator: one entry per decorator node, null when its class is missing. */
+TArray<UBTNode*> InnerDecorators(const UBehaviorTreeGraphNode_CompositeDecorator* Composite)
+{
+	TArray<UBTNode*> Result;
+	if (const UEdGraph* BoundGraph = Composite->GetBoundGraph())
+	{
+		for (const UEdGraphNode* Inner : BoundGraph->Nodes)
+		{
+			// The logic graph's decorator node class is not exported.
+			const FObjectProperty* Property = FindFProperty<FObjectProperty>(Inner->GetClass(), TEXT("NodeInstance"));
+			if (Property)
+			{
+				Result.Add(Cast<UBTDecorator>(Property->GetObjectPropertyValue_InContainer(Inner)));
+			}
+		}
+	}
+	return Result;
+}
+
+TArray<UBTNode*> LinkedDecorators(const UBehaviorTreeGraphNode_CompositeDecorator* Composite)
+{
+	TArray<UBTDecorator*> Compiled;
+	TArray<FBTDecoratorLogic> Operations;
+	Composite->CollectDecoratorData(Compiled, Operations);
+	return TArray<UBTNode*>(Compiled);
+}
+
 FCortexAINode FromSubNode(UBehaviorTreeGraphNode* GraphNode)
 {
 	FCortexAINode Node;
@@ -78,18 +105,13 @@ FCortexAINode FromSubNode(UBehaviorTreeGraphNode* GraphNode)
 	if (const UBehaviorTreeGraphNode_CompositeDecorator* Composite = Cast<UBehaviorTreeGraphNode_CompositeDecorator>(GraphNode))
 	{
 		Node.Kind = ECortexAINodeKind::CompositeDecorator;
-		if (const UEdGraph* BoundGraph = Composite->GetBoundGraph())
+		for (UBTNode* Decorator : InnerDecorators(Composite))
 		{
-			for (const UEdGraphNode* Inner : BoundGraph->Nodes)
-			{
-				// The logic graph's decorator node class is not exported.
-				const FObjectProperty* Property = FindFProperty<FObjectProperty>(Inner->GetClass(), TEXT("NodeInstance"));
-				if (UBTDecorator* Decorator = Property ? Cast<UBTDecorator>(Property->GetObjectPropertyValue_InContainer(Inner)) : nullptr)
-				{
-					Node.Decorators.Add(FromInstance(Decorator));
-				}
-			}
+			FCortexAINode& Inner = Node.Decorators.AddDefaulted_GetRef();
+			Inner.Instance = Decorator;
+			Inner.Kind = ECortexAINodeKind::Decorator;
 		}
+		Node.Linked = LinkedDecorators(Composite);
 		return Node;
 	}
 	Node.Instance = Cast<UBTNode>(GraphNode->NodeInstance);
@@ -204,10 +226,7 @@ TArray<const UBTNode*> CompiledDecorators(const FCortexAINode& Node)
 		}
 		if (Decorator.Kind == ECortexAINodeKind::CompositeDecorator)
 		{
-			for (const FCortexAINode& Inner : Decorator.Decorators)
-			{
-				Result.Add(Inner.Instance);
-			}
+			Result.Append(Decorator.Linked);
 		}
 		else if (Decorator.Instance)
 		{
@@ -305,6 +324,27 @@ const TCHAR* CortexAI::KindName(ECortexAINodeKind Kind)
 FString CortexAI::NodeId(const UBehaviorTreeGraphNode* Node)
 {
 	return Node->NodeGuid.ToString(EGuidFormats::DigitsWithHyphens);
+}
+
+TArray<UBTNode*> CortexAI::SubNodeInstances(const UBehaviorTreeGraphNode* Node)
+{
+	TArray<UBTNode*> Result;
+	if (const UBehaviorTreeGraphNode_CompositeDecorator* Composite = Cast<UBehaviorTreeGraphNode_CompositeDecorator>(Node))
+	{
+		Result = InnerDecorators(Composite);
+		Result.Remove(nullptr);
+	}
+	else if (UBTNode* Instance = Cast<UBTNode>(Node->NodeInstance))
+	{
+		Result.Add(Instance);
+	}
+	return Result;
+}
+
+TArray<UBTNode*> CortexAI::CompiledSubNodeInstances(const UBehaviorTreeGraphNode* Node)
+{
+	const UBehaviorTreeGraphNode_CompositeDecorator* Composite = Cast<UBehaviorTreeGraphNode_CompositeDecorator>(Node);
+	return Composite ? LinkedDecorators(Composite) : SubNodeInstances(Node);
 }
 
 FCortexAITreeView CortexAI::BuildTreeView(UBehaviorTree* Tree)
@@ -427,9 +467,12 @@ TSharedRef<FJsonObject> CortexAI::NodeToJson(const FCortexAINode& Node, bool bPr
 	{
 		Json->SetStringField(TEXT("name"), Composite->CompositeName);
 	}
-	else if (Node.GraphNode)
+	else
 	{
-		Json->SetStringField(TEXT("class"), Node.GraphNode->ClassData.GetClassName());
+		if (Node.GraphNode)
+		{
+			Json->SetStringField(TEXT("class"), Node.GraphNode->ClassData.GetClassName());
+		}
 		Json->SetBoolField(TEXT("missing_class"), true);
 	}
 	if (Node.bInjected)

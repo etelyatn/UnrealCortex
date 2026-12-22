@@ -31,6 +31,12 @@ namespace CortexAI
 	bool SaveAsset(UObject* Asset, FCortexCommandResult& OutError);
 
 	/**
+	 * Rebuilds the key lists of open Behavior Tree / Blackboard editors. Their rows reference entries of
+	 * UBlackboardData::Keys and do not observe changes made from outside the editor.
+	 */
+	void RefreshOpenBlackboardViews();
+
+	/**
 	 * Editable properties of a node that differ from its class default, with full values. Key selectors read
 	 * as their key name. bInstanceEditableOnly limits the set to what set_node_properties accepts.
 	 */

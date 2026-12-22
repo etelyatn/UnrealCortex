@@ -3,10 +3,13 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "BehaviorTree/Blackboard/BlackboardKeyType_Float.h"
+#include "BehaviorTree/Blackboard/BlackboardKeyType_Int.h"
 #include "BehaviorTree/Composites/BTComposite_Sequence.h"
+#include "BehaviorTree/Decorators/BTDecorator_Blackboard.h"
 #include "BehaviorTree/Tasks/BTTask_MoveTo.h"
 #include "BehaviorTree/Tasks/BTTask_Wait.h"
 #include "BehaviorTree/ValueOrBBKey.h"
+#include "Tests/CortexAITestTypes.h"
 #include "Tests/CortexAITestUtils.h"
 
 namespace CortexAIBlackboardTests
@@ -245,6 +248,51 @@ bool FCortexAIBlackboardUnloadedConsumerTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("unloaded consumer blocks removal"), Refused.ErrorCode, CortexErrorCodes::HasReferences);
 	const TArray<TSharedPtr<FJsonObject>> References = Objects(Refused.ErrorDetails, TEXT("references"));
 	TestTrue(TEXT("unloaded consumer named"), References.Num() == 1 && String(References[0], TEXT("tree")) == TreePath);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexAIBlackboardHiddenReferenceTest,
+	"Cortex.AI.Blackboard.ArrayAndOperatorReferences",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexAIBlackboardHiddenReferenceTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexAITest;
+	FFixture Fixture;
+	UBlackboardData* Blackboard = Fixture.NewAsset<UBlackboardData>(TEXT("BB_Hidden"));
+	FFixture::AddActorKey(Blackboard, TEXT("Second"));
+	FFixture::AddKey<UBlackboardKeyType_Int>(Blackboard, TEXT("Health"));
+
+	UBehaviorTree* Tree = Fixture.NewAsset<UBehaviorTree>(TEXT("BT_Hidden"));
+	Tree->BlackboardAsset = Blackboard;
+	UBTComposite_Sequence* Sequence = NewObject<UBTComposite_Sequence>(Tree);
+	Tree->RootNode = Sequence;
+	UCortexAITestArrayKeyTask* Task = NewObject<UCortexAITestArrayKeyTask>(Tree);
+	Task->Keys[1].SelectedKeyName = TEXT("Second");
+	FBTCompositeChild& Child = Sequence->Children.AddDefaulted_GetRef();
+	Child.ChildTask = Task;
+	UBTDecorator_Blackboard* Decorator = NewObject<UBTDecorator_Blackboard>(Tree);
+	const FStructProperty* Selector = FindFProperty<FStructProperty>(UBTDecorator_Blackboard::StaticClass(), TEXT("BlackboardKey"));
+	Selector->ContainerPtrToValuePtr<FBlackboardKeySelector>(Decorator)->SelectedKeyName = TEXT("Health");
+	Child.Decorators = { Decorator };
+
+	auto KeyParams = [&Fixture, Blackboard](const TCHAR* Name)
+	{
+		TSharedPtr<FJsonObject> Result = Fixture.WriteParams(Blackboard);
+		Result->SetStringField(TEXT("name"), Name);
+		return Result;
+	};
+	TestEqual(TEXT("fixed array element counts as a reference"),
+		Fixture.Run(TEXT("remove_key"), KeyParams(TEXT("Second"))).ErrorCode, CortexErrorCodes::HasReferences);
+
+	// Int and Float are both arithmetic, but the decorator compares against different value fields.
+	TSharedPtr<FJsonObject> Retype = KeyParams(TEXT("Health"));
+	Retype->SetStringField(TEXT("key_type"), TEXT("Float"));
+	TestEqual(TEXT("operand-changing retype refused"),
+		Fixture.Run(TEXT("update_key"), Retype).ErrorCode, CortexErrorCodes::HasReferences);
 	return true;
 }
 

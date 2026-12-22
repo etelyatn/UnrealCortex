@@ -66,3 +66,14 @@ def test_oversized_tree_read_names_its_selectors() -> None:
     assert "include_properties=false" in text
     assert "node=<node_id>" in text
     assert json.loads(text)
+
+
+def test_asset_listings_forward_their_native_limit() -> None:
+    connection = MagicMock()
+    connection.send_command.return_value = {"success": True, "data": {}}
+    router = make_router("ai", connection, docstring="ai")
+
+    for command in ("list_trees", "list_queries"):
+        for limit in (0, 500):
+            router(command=command, params={"limit": limit})
+            assert connection.send_command.call_args.args[1] == {"limit": limit}, (command, limit)

@@ -8,6 +8,7 @@
 #include "BehaviorTree/Blackboard/BlackboardKeyType_Object.h"
 #include "BehaviorTree/BlackboardData.h"
 #include "BehaviorTree/Decorators/BTDecorator_Blackboard.h"
+#include "BehaviorTree/Decorators/BTDecorator_CompareBBEntries.h"
 #include "CortexCommandRouter.h"
 #include "CortexEditorUtils.h"
 #include "Dom/JsonObject.h"
@@ -168,6 +169,7 @@ void NotifyKeysChanged(UBlackboardData* Blackboard)
 	Blackboard->UpdateIfHasSynchronizedKeys();
 	FPropertyChangedEvent Event(FindFProperty<FProperty>(UBlackboardData::StaticClass(), GET_MEMBER_NAME_CHECKED(UBlackboardData, Keys)));
 	Blackboard->PostEditChangeProperty(Event);
+	CortexAI::RefreshOpenBlackboardViews();
 }
 
 struct FKeyWrite
@@ -253,7 +255,10 @@ TArray<TSharedPtr<FJsonValue>> AffectedReferences(
 	{
 		const UBlackboardKeyType_Enum* OldEnum = Cast<UBlackboardKeyType_Enum>(OldKeyType);
 		const UBlackboardKeyType_Enum* NewEnum = Cast<UBlackboardKeyType_Enum>(NewKeyType);
-		bReinterpretsOperator = OldKeyType->GetTestOperation() != NewKeyType->GetTestOperation()
+		const EBlackboardKeyOperation::Type NewOperation = NewKeyType->GetTestOperation();
+		// Non-basic operators also pick the operand field by key class (IntValue for Int, FloatValue for Float).
+		bReinterpretsOperator = OldKeyType->GetTestOperation() != NewOperation
+			|| (NewOperation != EBlackboardKeyOperation::Basic && OldKeyType->GetClass() != NewKeyType->GetClass())
 			|| (OldEnum ? OldEnum->EnumType : nullptr) != (NewEnum ? NewEnum->EnumType : nullptr);
 	}
 
@@ -266,7 +271,9 @@ TArray<TSharedPtr<FJsonValue>> AffectedReferences(
 		{
 			if (Ref.Ref.Key == Key
 				&& (!NewKeyType || !CortexAI::IsKeyTypeAccepted(Ref.Ref, NewKeyType)
-					|| (bReinterpretsOperator && Ref.Node->IsA<UBTDecorator_Blackboard>())))
+					|| (bReinterpretsOperator && Ref.Node->IsA<UBTDecorator_Blackboard>())
+					// Compares two keys value by value, so both must keep the same type.
+					|| (OldKeyType && OldKeyType->GetClass() != NewKeyType->GetClass() && Ref.Node->IsA<UBTDecorator_CompareBBEntries>())))
 			{
 				Affected.Add(MakeShared<FJsonValueObject>(CortexAI::RefToJson(Tree, Ref)));
 			}
