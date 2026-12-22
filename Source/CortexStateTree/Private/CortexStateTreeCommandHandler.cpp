@@ -3,6 +3,7 @@
 #include "CortexCommandRouter.h"
 #include "CortexTypes.h"
 #include "Operations/CortexSTAssetOps.h"
+#include "Operations/CortexSTBindingEditOps.h"
 #include "Operations/CortexSTBindingOps.h"
 #include "Operations/CortexSTInspectOps.h"
 #include "Operations/CortexSTNodeEditOps.h"
@@ -91,6 +92,14 @@ FCortexCommandResult FCortexStateTreeCommandHandler::Execute(
 	if (Command == TEXT("get_node_bindings"))
 	{
 		return FCortexSTBindingOps::GetNodeBindings(Params);
+	}
+	if (Command == TEXT("add_binding"))
+	{
+		return FCortexSTBindingEditOps::AddBinding(Params);
+	}
+	if (Command == TEXT("remove_binding"))
+	{
+		return FCortexSTBindingEditOps::RemoveBinding(Params);
 	}
 	if (Command == TEXT("add_node"))
 	{
@@ -286,6 +295,21 @@ TArray<FCortexCommandInfo> FCortexStateTreeCommandHandler::GetSupportedCommands(
 			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard"))
 			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Report the node and the bindings that would be removed without mutating (default false)"))
 			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after removing; a failure restores node and bindings (default false)"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist the package only on full success (default false)")),
+		FCortexCommandInfo{ TEXT("add_binding"), TEXT("Bind a node property or OnDelegate transition to a node output, parameter, context value or delegate dispatcher") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))
+			.Required(TEXT("target"), TEXT("object"), TEXT("{node_id|transition_id, property_path, struct_part?}"))
+			.Required(TEXT("source"), TEXT("object"), TEXT("{kind: node|state_parameter|tree_parameter|context, node_id?, struct_part?, state_id?|state_path?, context_name?, property_path?, completion?: Succeeds|Fails|Completes}"))
+			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and report the binding without mutating (default false)"))
+			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after binding; a failure restores the previous bindings (default false)"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist the package only on full success (default false)")),
+		FCortexCommandInfo{ TEXT("remove_binding"), TEXT("Remove a StateTree property binding by the binding_id get_node_bindings reports") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))
+			.Required(TEXT("binding_id"), TEXT("string"), TEXT("<target struct GUID>:<target path>; an absent binding is a no-op"))
+			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Report the binding that would be removed (default false)"))
+			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after removing; a failure restores the binding (default false)"))
 			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist the package only on full success (default false)")),
 		FCortexCommandInfo{ TEXT("replace_node"), TEXT("Replace Blueprint StateTree nodes by native ones in place, keeping the editor node ID and every binding keyed by it") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))

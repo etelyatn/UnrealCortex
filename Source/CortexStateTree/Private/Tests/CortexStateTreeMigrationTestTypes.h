@@ -4,9 +4,11 @@
 #include "Blueprint/StateTreeConditionBlueprintBase.h"
 #include "Blueprint/StateTreeTaskBlueprintBase.h"
 #include "StateTreeConditionBase.h"
+#include "StateTreeDelegate.h"
 #include "StateTreeEvaluatorBase.h"
 #include "StateTreeExecutionTypes.h"
 #include "StateTreeTaskBase.h"
+#include "StructUtils/InstancedStructContainer.h"
 #include "Tests/CortexStateTreeTestSchema.h"
 #include "CortexStateTreeMigrationTestTypes.generated.h"
 
@@ -475,6 +477,75 @@ struct FCortexSTTestHookTask : public FStateTreeTaskCommonBase
 		const FPropertyChangedChainEvent& PropertyChangedEvent,
 		FStateTreeDataView InstanceDataView) override;
 #endif
+};
+
+/** An instanced object whose own reference to another one is shared. */
+UCLASS(EditInlineNew)
+class UCortexSTTestConfig : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	TObjectPtr<UCortexSTTestConfig> Fallback;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	int32 Level = 0;
+};
+
+USTRUCT()
+struct FCortexSTTestDelegateTaskInstanceData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FStateTreeDelegateDispatcher Fired;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FStateTreeDelegateListener Heard;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	int32 Number = 0;
+
+	/** A static array: a whole-array copy must not land in a scalar. */
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	int32 Samples[3] = {};
+
+	/** A shared object reference: a binding through it would write into the referenced object. */
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	TObjectPtr<AActor> Neighbor;
+
+	/** The engine's path resolver asserts on a bad index into this container. */
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FInstancedStructContainer Container;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	TArray<FInstancedStructContainer> Groups;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FVector Points[2] = {};
+
+	/** Its Items member redirects to the container Nodes (DefaultStateTree.ini). */
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	TObjectPtr<UStateTree> LinkedTree;
+
+	UPROPERTY(EditAnywhere, Instanced, Category = "Parameter")
+	TObjectPtr<UCortexSTTestConfig> Config;
+};
+
+/** One dispatcher and one listener: the two ends of a delegate binding. */
+USTRUCT(meta = (Hidden))
+struct FCortexSTTestDelegateTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+
+	using FInstanceDataType = FCortexSTTestDelegateTaskInstanceData;
+
+	/** A dispatcher declared on the node struct, addressed through the node-struct ID. */
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FStateTreeDelegateDispatcher NodeFired;
+
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 };
 
 namespace CortexSTTest

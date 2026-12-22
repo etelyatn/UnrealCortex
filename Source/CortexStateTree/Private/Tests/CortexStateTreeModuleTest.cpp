@@ -162,6 +162,8 @@ bool FCortexStateTreeModuleRegistrationTest::RunTest(const FString& Parameters)
 		TEXT("add_node"),
 		TEXT("move_node"),
 		TEXT("remove_node"),
+		TEXT("add_binding"),
+		TEXT("remove_binding"),
 	};
 
 	TestEqual(TEXT("statetree command set matches v1"), CommandNames.Num(), ExpectedNames.Num());

@@ -11641,6 +11641,96 @@
           ]
         },
         {
+          "name": "add_binding",
+          "description": "Bind a node property or OnDelegate transition to a node output, parameter, context value or delegate dispatcher",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Asset path"
+            },
+            {
+              "name": "target",
+              "type": "object",
+              "required": true,
+              "description": "{node_id|transition_id, property_path, struct_part?}"
+            },
+            {
+              "name": "source",
+              "type": "object",
+              "required": true,
+              "description": "{kind: node|state_parameter|tree_parameter|context, node_id?, struct_part?, state_id?|state_path?, context_name?, property_path?, completion?: Succeeds|Fails|Completes}"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Required stale-write guard"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and report the binding without mutating (default false)"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after binding; a failure restores the previous bindings (default false)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Persist the package only on full success (default false)"
+            }
+          ]
+        },
+        {
+          "name": "remove_binding",
+          "description": "Remove a StateTree property binding by the binding_id get_node_bindings reports",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Asset path"
+            },
+            {
+              "name": "binding_id",
+              "type": "string",
+              "required": true,
+              "description": "<target struct GUID>:<target path>; an absent binding is a no-op"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Required stale-write guard"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Report the binding that would be removed (default false)"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after removing; a failure restores the binding (default false)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Persist the package only on full success (default false)"
+            }
+          ]
+        },
+        {
           "name": "replace_node",
           "description": "Replace Blueprint StateTree nodes by native ones in place, keeping the editor node ID and every binding keyed by it",
           "params": [

@@ -131,6 +131,10 @@ TSharedPtr<FJsonObject> BindingReportOwnerJson(const FBindingReportState& State,
 		{
 			Kind = TEXT("property_function");
 		}
+		else if (Info.DataSource == TEXT("Transition"))
+		{
+			Kind = TEXT("transition");
+		}
 	}
 	Owner->SetStringField(TEXT("kind"), Kind);
 	Owner->SetStringField(TEXT("name"), Info.Name.ToString());
@@ -159,9 +163,25 @@ TSharedPtr<FJsonObject> BindingReportSideJson(const FBindingReportState& State, 
 	return Json;
 }
 
+/** The source side in add_binding's source.kind vocabulary. */
+FString BindingReportSourceKind(const TSharedPtr<FJsonObject>& Source)
+{
+	const FString OwnerKind = Source->GetObjectField(TEXT("owner"))->GetStringField(TEXT("kind"));
+	if (OwnerKind == TEXT("root_parameters"))
+	{
+		return TEXT("tree_parameter");
+	}
+	if (OwnerKind == TEXT("state_parameters"))
+	{
+		return TEXT("state_parameter");
+	}
+	return OwnerKind;
+}
+
 TSharedPtr<FJsonObject> BindingReportBindingJson(const FBindingReportState& State, const CortexSTCompat::FBindingInfo& Binding)
 {
 	TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+	Json->SetStringField(TEXT("binding_id"), FCortexSTBindingOps::MakeBindingId(Binding.Target.StructID, Binding.Target.Path));
 	Json->SetNumberField(TEXT("binding_index"), Binding.Index);
 	Json->SetBoolField(TEXT("implicit_context"), false);
 	Json->SetStringField(TEXT("direction"), Binding.bOutput ? TEXT("output") : TEXT("input"));
@@ -170,7 +190,9 @@ TSharedPtr<FJsonObject> BindingReportBindingJson(const FBindingReportState& Stat
 	{
 		Json->SetStringField(TEXT("completion_condition"), Binding.CompletionCondition);
 	}
-	Json->SetObjectField(TEXT("source"), BindingReportSideJson(State, Binding.Source));
+	const TSharedPtr<FJsonObject> Source = BindingReportSideJson(State, Binding.Source);
+	Json->SetStringField(TEXT("kind"), BindingReportSourceKind(Source));
+	Json->SetObjectField(TEXT("source"), Source);
 	Json->SetObjectField(TEXT("target"), BindingReportSideJson(State, Binding.Target));
 	return Json;
 }
@@ -255,7 +277,9 @@ void BindingReportAppendImplicitContext(
 		Segment.DisplayName = Property->GetFName();
 
 		TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+		Json->SetField(TEXT("binding_id"), MakeShared<FJsonValueNull>());
 		Json->SetField(TEXT("binding_index"), MakeShared<FJsonValueNull>());
+		Json->SetStringField(TEXT("kind"), TEXT("context"));
 		Json->SetBoolField(TEXT("implicit_context"), true);
 		Json->SetStringField(TEXT("direction"), TEXT("input"));
 		Json->SetBoolField(TEXT("is_function_binding"), false);
@@ -358,6 +382,42 @@ bool ReadBindingReportInteger(
 	OutValue = static_cast<int32>(Number);
 	return true;
 }
+}
+
+FString FCortexSTBindingOps::MakeBindingId(const FGuid& TargetStructId, const FString& TargetPath)
+{
+	return FString::Printf(TEXT("%s:%s"), *BindingReportGuidText(TargetStructId), *TargetPath);
+}
+
+TSharedPtr<FJsonObject> FCortexSTBindingOps::BuildBindingJson(const FCortexSTAssetContext& Context, const CortexSTCompat::FBindingInfo& Binding)
+{
+	return BindingReportBindingJson(FBindingReportState(Context), Binding);
+}
+
+TArray<TSharedPtr<FJsonValue>> FCortexSTBindingOps::BuildBindingList(const FCortexSTAssetContext& Context)
+{
+	const FBindingReportState State(Context);
+	TArray<TSharedPtr<FJsonValue>> Values;
+	Values.Reserve(State.Bindings.Num());
+	for (const CortexSTCompat::FBindingInfo& Binding : State.Bindings)
+	{
+		const TSharedPtr<FJsonObject> Full = BindingReportBindingJson(State, Binding);
+		TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+		Entry->SetStringField(TEXT("binding_id"), Full->GetStringField(TEXT("binding_id")));
+		Entry->SetStringField(TEXT("kind"), Full->GetStringField(TEXT("kind")));
+		for (const TCHAR* Side : { TEXT("source"), TEXT("target") })
+		{
+			const TSharedPtr<FJsonObject> SideJson = Full->GetObjectField(Side);
+			const TSharedPtr<FJsonObject> Owner = SideJson->GetObjectField(TEXT("owner"));
+			TSharedPtr<FJsonObject> Compact = MakeShared<FJsonObject>();
+			Compact->SetStringField(TEXT("struct_id"), SideJson->GetStringField(TEXT("struct_id")));
+			Compact->SetStringField(TEXT("owner"), Owner->GetStringField(TEXT("name")));
+			Compact->SetStringField(TEXT("path"), SideJson->GetStringField(TEXT("path")));
+			Entry->SetObjectField(Side, Compact);
+		}
+		Values.Add(MakeShared<FJsonValueObject>(Entry));
+	}
+	return Values;
 }
 
 int32 FCortexSTBindingOps::CountTreeBindings(const FCortexSTAssetContext& Context)

@@ -7,6 +7,7 @@
 #include "CortexTypes.h"
 
 class FJsonObject;
+class FJsonValue;
 
 /**
  * statetree.get_node_bindings: per-node binding inspection (read-only). Never validates, compiles or dirties the asset.
@@ -32,4 +33,13 @@ public:
 
 	/** Report of the named nodes (both directions, implicit context included) plus the whole-tree binding count; a node that no longer exists is reported {"node_id", "missing": true}. */
 	static TSharedPtr<FJsonObject> BuildNodesReport(const FCortexSTAssetContext& Context, const TArray<FGuid>& NodeIds);
+
+	/** A binding's identity: the engine stores one binding per exact target path and no ID of its own. */
+	static FString MakeBindingId(const FGuid& TargetStructId, const FString& TargetPath);
+
+	/** The get_node_bindings binding object of one stored or planned binding. */
+	static TSharedPtr<FJsonObject> BuildBindingJson(const FCortexSTAssetContext& Context, const CortexSTCompat::FBindingInfo& Binding);
+
+	/** Compact list of every stored binding (binding_id, kind, source/target paths and node IDs) for dump_tree. */
+	static TArray<TSharedPtr<FJsonValue>> BuildBindingList(const FCortexSTAssetContext& Context);
 };

@@ -384,23 +384,11 @@ inline FString LexBindableStructSource(const EStateTreeBindableStructSource Sour
 }
 #endif
 
-/** One stored editor binding with both sides resolved (redirects handled) and its segment GUIDs. False when BindingIndex is out of range or the engine has no node-binding surface (before 5.8). */
-inline bool ReadEditorBinding(const UStateTreeEditorData& EditorData, const int32 BindingIndex, FBindingInfo& Out)
+#if CORTEXST_HAS_NODE_BINDINGS
+/** A binding object (stored or planned) with both sides resolved against the editor data; Out.Index is left unset. */
+inline void DescribeBinding(const UStateTreeEditorData& EditorData, const FStateTreePropertyPathBinding& Binding, FBindingInfo& Out)
 {
-#if !CORTEXST_HAS_NODE_BINDINGS
-	(void)EditorData;
-	(void)BindingIndex;
-	(void)Out;
-	return false;
-#else
-	const TConstArrayView<FStateTreePropertyPathBinding> Bindings = EditorData.EditorBindings.GetBindings();
-	if (!Bindings.IsValidIndex(BindingIndex))
-	{
-		return false;
-	}
-	const FStateTreePropertyPathBinding& Binding = Bindings[BindingIndex];
 	Out = FBindingInfo();
-	Out.Index = BindingIndex;
 	Out.bOutput = Binding.IsOutputBinding();
 	Out.bFunction = Binding.GetPropertyFunctionNode().IsValid();
 	if (const FStateTreeEditorNode* FunctionNode = Binding.GetPropertyFunctionNode().GetPtr<const FStateTreeEditorNode>())
@@ -415,6 +403,25 @@ inline bool ReadEditorBinding(const UStateTreeEditorData& EditorData, const int3
 	}
 	Private::FillBindingSide(EditorData, Binding.GetSourcePath(), Out.Source);
 	Private::FillBindingSide(EditorData, Binding.GetTargetPath(), Out.Target);
+}
+#endif
+
+/** One stored editor binding with both sides resolved (redirects handled) and its segment GUIDs. False when BindingIndex is out of range or the engine has no node-binding surface (before 5.8). */
+inline bool ReadEditorBinding(const UStateTreeEditorData& EditorData, const int32 BindingIndex, FBindingInfo& Out)
+{
+#if !CORTEXST_HAS_NODE_BINDINGS
+	(void)EditorData;
+	(void)BindingIndex;
+	(void)Out;
+	return false;
+#else
+	const TConstArrayView<FStateTreePropertyPathBinding> Bindings = EditorData.EditorBindings.GetBindings();
+	if (!Bindings.IsValidIndex(BindingIndex))
+	{
+		return false;
+	}
+	DescribeBinding(EditorData, Bindings[BindingIndex], Out);
+	Out.Index = BindingIndex;
 	return true;
 #endif
 }

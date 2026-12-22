@@ -201,7 +201,7 @@ def test_combined_fixture_and_anim_text_index_stays_within_budget():
     payload = build_payload(document, format="text")
     text = payload["text"]
 
-    assert payload["command_count"] == 493
+    assert payload["command_count"] == 495
     # The whole live inventory, so it grows with every domain; 17k since the `ai` domain (#450).
     assert len(text) <= 17_000
     assert len(text) <= len(compact_json(document)) * 0.08

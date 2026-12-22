@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.119 Beta — All 23 modules shipped and tested.
+> **Status:** v0.4.120 Beta — All 23 modules shipped and tested.
 
 ---
 
@@ -278,6 +278,8 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 **Authoring:** Add, remove, rename, move, and configure states. Add and update simple transitions with trigger, priority, target, and Gameplay Tag validation.
 
 **Node authoring:** `statetree.add_node`, `move_node` and `remove_node` create, reorder, reparent and delete tasks, enter conditions, transition conditions, considerations, evaluators and global tasks, from native node structs or Blueprint classes. Each call is one undo step; schema restrictions are enforced; `compile:true` rolls back on failure; a removal reports every binding it deletes and a move that would break a binding is refused (UE 5.8+).
+
+**Binding authoring:** `statetree.add_binding` and `remove_binding` bind node properties to another node's output, state or tree parameters and schema context values, and wire delegate dispatchers to listeners and `OnDelegate` transitions. Both sides are validated before anything is written; `get_node_bindings` reports the `binding_id` that `remove_binding` takes (UE 5.8+).
 
 **Validation and compile:** Run mutating StateTree validation fixups and explicit compile with structured diagnostics. `statetree_compose` creates or updates multi-state structures with fingerprint threading and cleanup on create failure.
 
