@@ -159,6 +159,7 @@ bool FCortexStateTreeModuleRegistrationTest::RunTest(const FString& Parameters)
 		TEXT("replace_node"),
 		TEXT("set_node_properties"),
 		TEXT("get_runtime_state"),
+		TEXT("describe_node_class"),
 		TEXT("add_node"),
 		TEXT("move_node"),
 		TEXT("remove_node"),

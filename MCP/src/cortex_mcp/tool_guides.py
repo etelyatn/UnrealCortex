@@ -421,21 +421,37 @@ TOOL_GUIDES: dict[str, str] = {
     ),
     "statetree_compose": _guide(
         """\
-        Create or update a StateTree asset with sequential mutation steps.
+        Create or update a StateTree asset: states, transitions, nodes and property bindings.
 
-        mode='create' builds a new asset and requires schema_class; mode='update' mutates an
-        existing asset and requires expected_fingerprint, used as the initial stale-write guard and
-        refreshed after each successful step. validate/compile/save gate the statetree.validate_asset,
-        statetree.compile and final save steps.
+        mode='create' builds a new asset and requires schema_class (root state: root_name, default
+        'Root'); mode='update' requires expected_fingerprint, the initial stale-write guard,
+        refreshed after each step. validate/compile/save gate the trailing steps.
 
-        Mutations come from explicit `operations` items — each an envelope such as
-        {'command': 'add_state', 'params': {...}} or {'op': 'add_state', ...} — and/or the
-        states/transitions/removals shorthands, which are synthesized into statetree.add_state /
-        add_transition / remove_state / remove_transition calls. Explicit operations and shorthands
-        may be combined in one call.
+        Shorthands: states / transitions (add_state / add_transition params), removals
+        ({states, transitions}), node_removals ([{node_id}]), and
+        nodes: [{slot, class, alias?, name?, index?, properties?, owner_ref? | state_id? |
+        state_path? | transition_id?}] - owner_ref is a transition alias or id for
+        transition_condition, a state path or id for state slots, absent for global_task and
+        evaluator; properties become set_node_properties.
+        bindings: [{to_ref, to_path, from_ref?, from_path?, kind?, completion?, to_struct_part?,
+        from_struct_part?}] - to_ref is a node or transition; kind is node (default, from_ref is a
+        node), state_parameter (from_ref is a state), tree_parameter (no from_ref) or context
+        (from_ref is the context name, optional).
+        operations: [{command, params}] for any supported command, move_node and remove_binding
+        included.
 
-        Returns the success/failure payload with step counts and the latest known fingerprint.
-        Create mode performs best-effort statetree.delete_asset cleanup when a later step fails."""
+        Order: operations, node_removals, removals, states, transitions, nodes, bindings,
+        validate, compile. transitions[], nodes[] and add_node/add_transition operations accept
+        alias; later steps use it wherever a node_id or transition_id goes, and the reply maps
+        aliases to ids.
+
+        Preflight runs before any write: selectors, references, slots, owners, node classes and
+        schema slot rules (statetree.describe_node_class), and the first property name of paths on
+        planned nodes. Types and accessibility are checked by the step itself. dry_run=true stops
+        after preflight and returns the planned steps. Node classes and bindings need UE 5.8+.
+
+        A failed step in create mode deletes the asset (not after a lost response). Update mode has
+        no cross-step rollback: the failure lists committed_steps, failed_step.outcome and saved."""
     ),
     # --- standalone specs ---
     "editor_restart": _guide(

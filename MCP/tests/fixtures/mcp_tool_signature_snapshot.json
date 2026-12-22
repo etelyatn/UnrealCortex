@@ -364,7 +364,11 @@
         "states",
         "transitions",
         "removals",
-        "expected_fingerprint"
+        "expected_fingerprint",
+        "nodes",
+        "bindings",
+        "node_removals",
+        "dry_run"
       ]
     },
     "widget_compose": {
@@ -1767,7 +1771,11 @@
         "states",
         "transitions",
         "removals",
-        "expected_fingerprint"
+        "expected_fingerprint",
+        "nodes",
+        "bindings",
+        "node_removals",
+        "dry_run"
       ]
     }
   },

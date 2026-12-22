@@ -1098,9 +1098,19 @@ FCortexCommandResult FCortexSTBindingEditOps::RemoveBinding(const TSharedPtr<FJs
 	}
 	const TArray<TSharedPtr<FJsonValue>> FunctionInputs = BindEditAddFunctionInputs(All, Removed);
 	BindEditSetCommonFields(Context, *Data, bDryRun, BindingId, FunctionInputs);
-	if (bDryRun || Found == INDEX_NONE)
+	// An absent binding with save or compile still goes through Apply, which honours both without changing anything.
+	if (bDryRun || (Found == INDEX_NONE && !Edit.bSave && !Edit.bCompile))
 	{
 		return CortexSTEdit::Unapplied(Context, Data);
+	}
+	if (Found == INDEX_NONE)
+	{
+		Edit.bChanges = false;
+		Edit.Label = TEXT("Cortex: Remove StateTree binding");
+		Edit.NodeCountAfter = BindEditCountNodes(Context);
+		Edit.BindingCountAfter = All.Num();
+		Edit.Mutate = []() {};
+		return CortexSTEdit::Apply(Context, Edit, Data);
 	}
 
 	FCortexSTNodeLocation Node;

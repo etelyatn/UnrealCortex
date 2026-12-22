@@ -6,37 +6,38 @@ import json
 import logging
 from typing import Any
 
-from cortex_mcp.tcp_client import UEConnection
-from cortex_mcp.tool_output import canonical_failure
+from cortex_mcp.tcp_client import UECommandError, UECommandNotDispatchedError, UEConnection
+from cortex_mcp.tool_output import CONNECTION_ERROR_CODE, canonical_failure, static_dry_run_payload
+
+from .preflight import NODE_COMMANDS, PlannedTree, Step, check_property_names, synthesize_steps
 
 logger = logging.getLogger(__name__)
 
 _VALID_MODES = {"create", "update"}
-_SUPPORTED_COMPOSE_COMMANDS = {
-    "add_state",
-    "remove_state",
-    "rename_state",
-    "move_state",
-    "set_state_properties",
-    "add_transition",
-    "remove_transition",
-    "set_transition_properties",
-}
-_STATE_SELECTOR_KEYS = (("state_id", "state_path"), ("parent_state_id", "parent_state_path"), ("new_parent_state_id", "new_parent_state_path"))
-_TRANSITION_SELECTOR_KEYS = (
-    ("state_id", "state_path"),
-    ("source_state_id", "source_state_path"),
-    ("target_state_id", "target_state_path"),
-)
+# Params (also inside add_binding's target/source) that may name an alias.
+_REFERENCE_KEYS = ("node_id", "transition_id", "new_transition_id")
 
 
 class _ComposeFailure(RuntimeError):
-    """Internal failure wrapper with command context."""
+    """A command that did not succeed, with what is known about it."""
 
-    def __init__(self, command: str, message: str, response: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        command: str,
+        message: str,
+        *,
+        code: str = "INVALID_OPERATION",
+        details: dict[str, Any] | None = None,
+        response: dict[str, Any] | None = None,
+        unknown: bool = False,
+    ):
         super().__init__(message)
         self.command = command
+        self.code = code
+        self.details = details or {}
         self.response = response or {}
+        # The command was sent and no answer arrived: it may have run, or still run.
+        self.unknown = unknown
 
 
 def _coerce_response(response: Any) -> dict[str, Any]:
@@ -71,77 +72,6 @@ def _failure_code(response: dict[str, Any], fallback: str = "INVALID_OPERATION")
     return code if isinstance(code, str) and code else fallback
 
 
-def _normalize_operation(operation: dict[str, Any]) -> dict[str, Any]:
-    """Normalize explicit operation specs to command/params form."""
-    command = operation.get("command") or operation.get("op")
-    if not command:
-        raise ValueError("Operation missing 'command'")
-
-    params = dict(operation.get("params") or {})
-    if not params:
-        params = {
-            key: value
-            for key, value in operation.items()
-            if key not in {"command", "op", "params"}
-        }
-
-    if command.startswith("statetree."):
-        command = command.split(".", 1)[1]
-
-    return {"command": command, "params": params}
-
-
-def _validate_supported_operations(planned_operations: list[dict[str, Any]]) -> None:
-    """Reject commands outside the declared compose mutation surface."""
-    for operation in planned_operations:
-        command = operation["command"]
-        if command not in _SUPPORTED_COMPOSE_COMMANDS:
-            raise ValueError(f"Unsupported StateTree compose command: {command}")
-
-
-def _synthesize_operations(
-    operations: list[dict[str, Any]] | None = None,
-    states: list[dict[str, Any]] | None = None,
-    transitions: list[dict[str, Any]] | None = None,
-    removals: dict[str, list[dict[str, Any]]] | list[dict[str, Any]] | None = None,
-) -> list[dict[str, Any]]:
-    """Combine explicit operations with convenience state/transition specs."""
-    synthesized: list[dict[str, Any]] = []
-
-    for operation in operations or []:
-        synthesized.append(_normalize_operation(operation))
-
-    if isinstance(removals, dict):
-        for state in removals.get("states", []):
-            synthesized.append({"command": "remove_state", "params": dict(state)})
-        for transition in removals.get("transitions", []):
-            synthesized.append({"command": "remove_transition", "params": dict(transition)})
-    elif isinstance(removals, list):
-        for removal in removals:
-            command = removal.get("command") or removal.get("op")
-            if command:
-                synthesized.append(_normalize_operation(removal))
-                continue
-
-            removal_type = removal.get("type")
-            if removal_type == "state":
-                params = {k: v for k, v in removal.items() if k != "type"}
-                synthesized.append({"command": "remove_state", "params": params})
-            elif removal_type == "transition":
-                params = {k: v for k, v in removal.items() if k != "type"}
-                synthesized.append({"command": "remove_transition", "params": params})
-            else:
-                raise ValueError("Removal entries must specify type 'state' or 'transition'")
-
-    for state in states or []:
-        synthesized.append({"command": "add_state", "params": dict(state)})
-
-    for transition in transitions or []:
-        synthesized.append({"command": "add_transition", "params": dict(transition)})
-
-    return synthesized
-
-
 def _validate_compose_spec(
     *,
     mode: str,
@@ -160,166 +90,140 @@ def _validate_compose_spec(
         raise ValueError("Missing required field: expected_fingerprint (required in update mode)")
 
 
-def _send_statetree_command(
-    connection: UEConnection,
-    command: str,
-    params: dict[str, Any],
-) -> dict[str, Any]:
-    """Send a StateTree command and raise on failure."""
-    response = _coerce_response(connection.send_command(f"statetree.{command}", params))
+def _send(connection: UEConnection, command: str, params: dict[str, Any], *, write: bool = True) -> dict[str, Any]:
+    """Send a StateTree command and return its data; raise _ComposeFailure otherwise.
+
+    A write is sent once: replaying it after a lost connection would report an applied step as refused.
+    """
+    qualified = f"statetree.{command}"
+    send = connection.send_command_once if write else connection.send_command
+    try:
+        response = _coerce_response(send(qualified, params))
+    except UECommandError as exc:
+        error = {"code": exc.code, "message": exc.message, "details": exc.details}
+        raise _ComposeFailure(
+            qualified, exc.message, code=exc.code, details=exc.details,
+            response={"success": False, "error": error},
+        ) from exc
+    except UECommandNotDispatchedError as exc:
+        raise _ComposeFailure(qualified, str(exc), code=CONNECTION_ERROR_CODE) from exc
+    except ConnectionError as exc:
+        raise _ComposeFailure(qualified, str(exc), code=CONNECTION_ERROR_CODE, unknown=True) from exc
     if response.get("success", True) is False:
         raise _ComposeFailure(
-            command=f"statetree.{command}",
-            message=_error_message(response, f"statetree.{command} failed"),
+            qualified,
+            _error_message(response, f"{qualified} failed"),
+            code=_failure_code(response),
             response=response,
         )
-    return response
+    return _extract_data(response)
 
 
-def _build_cleanup_params(asset_path: str, fingerprint: dict[str, Any] | None) -> dict[str, Any]:
-    """Build delete parameters for best-effort create-mode cleanup."""
-    params: dict[str, Any] = {"asset_path": asset_path, "force": True}
-    if fingerprint is not None:
-        params["expected_fingerprint"] = fingerprint
-    return params
+def _resolve_references(params: dict[str, Any], ids: dict[str, str]) -> dict[str, Any]:
+    """Replace aliases by the ids their steps created."""
+    resolved = dict(params)
+    for key in _REFERENCE_KEYS:
+        if isinstance(resolved.get(key), str):
+            resolved[key] = ids.get(resolved[key], resolved[key])
+    for key in ("target", "source"):
+        if isinstance(resolved.get(key), dict):
+            resolved[key] = _resolve_references(resolved[key], ids)
+    return resolved
 
 
-def _selector_value(params: dict[str, Any], id_key: str, path_key: str) -> tuple[str | None, str | None]:
-    """Read one state selector pair from params."""
-    state_id = params.get(id_key)
-    state_path = params.get(path_key)
-    return (state_id if isinstance(state_id, str) and state_id else None, state_path if isinstance(state_path, str) and state_path else None)
+def _public_aliases(ids: dict[str, str]) -> dict[str, str]:
+    return {alias: created for alias, created in ids.items() if not alias.startswith("#")}
 
 
-def _resolve_state_selector(
-    params: dict[str, Any],
-    id_key: str,
-    path_key: str,
-    states_by_id: dict[str, dict[str, Any]],
-    state_path_counts: dict[str, int],
-) -> dict[str, Any] | None:
-    """Resolve a state selector from preflight state data."""
-    state_id, state_path = _selector_value(params, id_key, path_key)
-    if state_id and state_path:
-        raise ValueError(f"Specify exactly one of {id_key} or {path_key}")
-    if state_id:
-        state = states_by_id.get(state_id)
-        if state is None:
-            raise ValueError(f"State not found: {state_id}")
-        return state
-    if state_path:
-        count = state_path_counts.get(state_path, 0)
-        if count == 0:
-            raise ValueError(f"State path not found: {state_path}")
-        if count > 1:
-            raise ValueError(f"State path is ambiguous: {state_path}")
-        for state in states_by_id.values():
-            if state.get("path") == state_path:
-                return state
-    return None
-
-
-def _build_preflight_state_maps(states: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
-    """Build lookup maps for state selectors."""
-    states_by_id: dict[str, dict[str, Any]] = {}
-    state_path_counts: dict[str, int] = {}
-    for state in states:
-        state_id = state.get("id")
-        state_path = state.get("path")
-        if isinstance(state_id, str) and state_id:
-            states_by_id[state_id] = state
-        if isinstance(state_path, str) and state_path:
-            state_path_counts[state_path] = state_path_counts.get(state_path, 0) + 1
-    return states_by_id, state_path_counts
-
-
-def _validate_operation_preflight(
-    operation: dict[str, Any],
-    states_by_id: dict[str, dict[str, Any]],
-    state_path_counts: dict[str, int],
+def _plan(
+    connection: UEConnection,
+    tree: PlannedTree,
+    steps: list[Step],
+    *,
+    mode: str,
+    asset_path: str,
+    schema_class: str,
+    root_name: str,
+    expected_fingerprint: dict[str, Any] | None,
 ) -> None:
-    """Validate selector references for one planned update operation."""
-    command = operation["command"]
-    params = operation["params"]
+    """Check every step before any write; only reads are sent."""
+    if mode == "create":
+        tree.seed_new_asset(root_name)
+    else:
+        dump = _send(
+            connection,
+            "dump_tree",
+            {
+                "asset_path": asset_path,
+                "include_transitions": True,
+                "include_nodes": any(step.command in NODE_COMMANDS for step in steps),
+            },
+            write=False,
+        )
+        if dump.get("fingerprint") != expected_fingerprint:
+            raise ValueError("Expected fingerprint does not match current StateTree fingerprint")
+        tree.seed_from_dump(dump)
 
-    if command in {"remove_state", "rename_state", "move_state", "set_state_properties", "remove_transition", "set_transition_properties"}:
-        _resolve_state_selector(params, "state_id", "state_path", states_by_id, state_path_counts)
+    for index, step in enumerate(steps):
+        try:
+            tree.apply(step)
+        except ValueError as exc:
+            raise ValueError(f"{step.command} (step {index}): {exc}") from exc
 
-    if command == "add_state":
-        parent = _resolve_state_selector(params, "parent_state_id", "parent_state_path", states_by_id, state_path_counts)
-        if params.get("parent_state_id") or params.get("parent_state_path"):
-            if parent is None:
-                raise ValueError("Parent state not found")
-
-    if command == "move_state":
-        if params.get("new_parent_state_id") or params.get("new_parent_state_path"):
-            _resolve_state_selector(params, "new_parent_state_id", "new_parent_state_path", states_by_id, state_path_counts)
-
-    if command == "add_transition":
-        _resolve_state_selector(params, "source_state_id", "source_state_path", states_by_id, state_path_counts)
-        if params.get("target_state_id") or params.get("target_state_path"):
-            _resolve_state_selector(params, "target_state_id", "target_state_path", states_by_id, state_path_counts)
-
-
-def _apply_operation_to_preflight_state_maps(
-    operation: dict[str, Any],
-    states_by_id: dict[str, dict[str, Any]],
-    state_path_counts: dict[str, int],
-) -> None:
-    """Apply a coarse local state-map update so later ops preflight against intended order."""
-    command = operation["command"]
-    params = operation["params"]
-
-    if command == "remove_state":
-        state = _resolve_state_selector(params, "state_id", "state_path", states_by_id, state_path_counts)
-        if state is None:
-            return
-        state_id = state.get("id")
-        state_path = state.get("path")
-        if isinstance(state_id, str):
-            states_by_id.pop(state_id, None)
-        if isinstance(state_path, str) and state_path in state_path_counts:
-            state_path_counts[state_path] = max(0, state_path_counts[state_path] - 1)
-            if state_path_counts[state_path] == 0:
-                state_path_counts.pop(state_path, None)
-        return
-
-    if command == "add_state":
-        parent = _resolve_state_selector(params, "parent_state_id", "parent_state_path", states_by_id, state_path_counts)
-        parent_path = parent.get("path") if parent else "Root"
-        state_name = params.get("name")
-        if isinstance(parent_path, str) and isinstance(state_name, str) and state_name:
-            new_path = f"{parent_path}/{state_name}"
-            state_path_counts[new_path] = state_path_counts.get(new_path, 0) + 1
+    schema = {"schema_class": schema_class} if mode == "create" else {"asset_path": asset_path}
+    described = {
+        (slot, class_path): _send(
+            connection,
+            "describe_node_class",
+            {"slot": slot, **({"class": class_path} if class_path else {}), **schema},
+            write=False,
+        )
+        for slot, class_path in tree.checks.types
+    }
+    check_property_names(tree.checks, described)
 
 
-def _preflight_update(
+def _delete_created_asset(
     connection: UEConnection,
     asset_path: str,
-    expected_fingerprint: dict[str, Any],
-    planned_operations: list[dict[str, Any]],
+    fingerprint: dict[str, Any] | None,
+    failure: _ComposeFailure,
 ) -> dict[str, Any]:
-    """Inspect update targets and reject invalid plans before any mutation runs."""
-    dump_response = _send_statetree_command(
-        connection,
-        "dump_tree",
-        {"asset_path": asset_path, "include_transitions": True, "include_nodes": False},
+    """Best-effort removal of the asset this call created, after a later step was refused."""
+    # A refused compile changes the fingerprint and reports the new one.
+    compile_details = failure.details.get("compile")
+    reported = failure.details.get("fingerprint") or (
+        compile_details.get("fingerprint") if isinstance(compile_details, dict) else None
     )
-    dump_data = _extract_data(dump_response)
-    current_fingerprint = dump_data.get("fingerprint")
-    if current_fingerprint != expected_fingerprint:
-        raise ValueError("Expected fingerprint does not match current StateTree fingerprint")
+    fingerprint = reported or fingerprint
+    cleanup: dict[str, Any] = {"attempted": True, "command": "statetree.delete_asset"}
+    for attempt in range(2):
+        params: dict[str, Any] = {"asset_path": asset_path, "force": True}
+        if fingerprint is not None:
+            params["expected_fingerprint"] = fingerprint
+        cleanup["params"] = params
+        try:
+            return {**cleanup, "success": True, "result": _send(connection, "delete_asset", params)}
+        except _ComposeFailure as exc:
+            fingerprint = exc.details.get("current_fingerprint")
+            if attempt == 0 and exc.code == "STALE_PRECONDITION" and fingerprint:
+                continue
+            logger.warning("StateTree cleanup failed for %s: %s", asset_path, exc)
+            return {**cleanup, "success": False, "error": str(exc)}
 
-    states = dump_data.get("states")
-    if not isinstance(states, list):
-        raise ValueError("StateTree preflight expected dump_tree to return states")
 
-    states_by_id, state_path_counts = _build_preflight_state_maps([state for state in states if isinstance(state, dict)])
-    for operation in planned_operations:
-        _validate_operation_preflight(operation, states_by_id, state_path_counts)
-        _apply_operation_to_preflight_state_maps(operation, states_by_id, state_path_counts)
-
-    return dump_data
+def _failed_step_outcome(connection: UEConnection, asset_path: str, fingerprint: dict[str, Any] | None) -> str:
+    """Whether a refused step left the tree as the last committed one did."""
+    try:
+        dump = _send(
+            connection,
+            "dump_tree",
+            {"asset_path": asset_path, "include_transitions": False, "include_nodes": False},
+            write=False,
+        )
+    except _ComposeFailure:
+        return "unknown"
+    return "not_applied" if dump.get("fingerprint") == fingerprint else "partially_applied"
 
 
 def register_statetree_composite_tools(mcp, connection: UEConnection) -> None:
@@ -339,6 +243,10 @@ def register_statetree_composite_tools(mcp, connection: UEConnection) -> None:
         transitions: list[dict] | None = None,
         removals: dict | list[dict] | None = None,
         expected_fingerprint: dict | None = None,
+        nodes: list[dict] | None = None,
+        bindings: list[dict] | None = None,
+        node_removals: list[dict] | None = None,
+        dry_run: bool = False,
     ) -> str:
         """Create or update a StateTree asset from a validated mutation plan."""
         try:
@@ -348,13 +256,16 @@ def register_statetree_composite_tools(mcp, connection: UEConnection) -> None:
                 schema_class=schema_class,
                 expected_fingerprint=expected_fingerprint,
             )
-            planned_operations = _synthesize_operations(
+            steps = synthesize_steps(
                 operations=operations,
+                node_removals=node_removals,
+                removals=removals,
                 states=states,
                 transitions=transitions,
-                removals=removals,
+                nodes=nodes,
+                bindings=bindings,
             )
-            _validate_supported_operations(planned_operations)
+            tree = PlannedTree(steps)
         except (TypeError, ValueError) as exc:
             return json.dumps(canonical_failure(
                 "INVALID_FIELD",
@@ -364,63 +275,92 @@ def register_statetree_composite_tools(mcp, connection: UEConnection) -> None:
 
         current_fingerprint = dict(expected_fingerprint) if expected_fingerprint is not None else None
         completed_steps = 0
-        total_steps = len(planned_operations) + (1 if mode == "create" else 0) + (1 if validate else 0) + (1 if compile else 0)
+        total_steps = len(steps) + (1 if mode == "create" else 0) + (1 if validate else 0) + (1 if compile else 0)
         created_asset = False
+        writing = False
+        saved = False
+        ids: dict[str, str] = {}
+        committed: list[dict[str, Any]] = []
         validation_data: dict[str, Any] = {}
         compile_data: dict[str, Any] = {}
+        create_params: dict[str, Any] = {"asset_path": asset_path, "schema_class": schema_class, "save": False}
+        if root_name:
+            create_params["root_name"] = root_name
 
         try:
-            if mode == "update":
-                preflight_data = _preflight_update(connection, asset_path, dict(expected_fingerprint or {}), planned_operations)
-                current_fingerprint = preflight_data.get("fingerprint", current_fingerprint)
+            _plan(
+                connection,
+                tree,
+                steps,
+                mode=mode,
+                asset_path=asset_path,
+                schema_class=schema_class,
+                root_name=root_name,
+                expected_fingerprint=current_fingerprint,
+            )
 
-            if mode == "create":
-                create_params: dict[str, Any] = {
+            if dry_run:
+                planned = [
+                    {"command": f"statetree.{step.command}", "params": step.params, "alias": step.alias}
+                    for step in steps
+                ]
+                if mode == "create":
+                    _send(connection, "create_asset", {**create_params, "dry_run": True}, write=False)
+                    planned.insert(0, {"command": "statetree.create_asset", "params": create_params})
+                return json.dumps({
+                    **static_dry_run_payload(planned, total_steps),
+                    "mode": mode,
                     "asset_path": asset_path,
-                    "schema_class": schema_class,
-                    "save": False,
-                }
-                if root_name:
-                    create_params["root_name"] = root_name
+                })
 
-                create_response = _send_statetree_command(connection, "create_asset", create_params)
-                create_data = _extract_data(create_response)
+            writing = True
+            if mode == "create":
+                create_data = _send(connection, "create_asset", create_params)
                 asset_path = create_data.get("asset_path", asset_path)
                 current_fingerprint = create_data.get("fingerprint", current_fingerprint)
                 created_asset = True
                 completed_steps += 1
 
-            for operation_index, operation in enumerate(planned_operations):
-                params = dict(operation["params"])
+            for index, step in enumerate(steps):
+                params = _resolve_references(step.params, ids)
                 params["asset_path"] = asset_path
                 if current_fingerprint is not None and "expected_fingerprint" not in params:
                     params["expected_fingerprint"] = current_fingerprint
                 params.setdefault("compile", False)
-                params.setdefault(
-                    "save",
-                    bool(save and not validate and not compile and operation_index == len(planned_operations) - 1),
-                )
+                params.setdefault("save", bool(save and not validate and not compile and index == len(steps) - 1))
 
-                op_response = _send_statetree_command(connection, operation["command"], params)
-                current_fingerprint = _extract_data(op_response).get("fingerprint", current_fingerprint)
+                data = _send(connection, step.command, params)
+                current_fingerprint = data.get("fingerprint", current_fingerprint)
+                saved = saved or (bool(params["save"]) and data.get("saved") is not False)
+                if step.alias is not None:
+                    id_key = "node_id" if step.command == "add_node" else "transition_id"
+                    if not data.get(id_key):
+                        raise _ComposeFailure(f"statetree.{step.command}", f"statetree.{step.command} returned no {id_key}")
+                    ids[step.alias] = data[id_key]
+                committed.append({
+                    "index": index,
+                    "command": f"statetree.{step.command}",
+                    "alias": step.alias if step.alias in _public_aliases(ids) else None,
+                    "id": data.get("node_id") or data.get("transition_id") or data.get("binding_id") or data.get("state_id"),
+                })
                 completed_steps += 1
 
             if validate:
                 validate_params: dict[str, Any] = {"asset_path": asset_path, "save": bool(save and not compile)}
                 if current_fingerprint is not None:
                     validate_params["expected_fingerprint"] = current_fingerprint
-                validate_response = _send_statetree_command(connection, "validate_asset", validate_params)
-                validation_data = _extract_data(validate_response)
+                validation_data = _send(connection, "validate_asset", validate_params)
                 current_fingerprint = validation_data.get("fingerprint", current_fingerprint)
+                saved = saved or validate_params["save"]
                 completed_steps += 1
 
             if compile:
                 compile_params: dict[str, Any] = {"asset_path": asset_path, "save": save}
                 if current_fingerprint is not None:
                     compile_params["expected_fingerprint"] = current_fingerprint
-                compile_response = _send_statetree_command(connection, "compile", compile_params)
-                compile_data = _extract_data(compile_response)
+                compile_data = _send(connection, "compile", compile_params)
                 current_fingerprint = compile_data.get("fingerprint", current_fingerprint)
+                saved = saved or bool(save)
                 completed_steps += 1
 
             return json.dumps(
@@ -430,7 +370,9 @@ def register_statetree_composite_tools(mcp, connection: UEConnection) -> None:
                     "asset_path": asset_path,
                     "completed_steps": completed_steps,
                     "total_steps": total_steps,
-                    "operations_executed": len(planned_operations),
+                    "operations_executed": len(steps),
+                    "aliases": _public_aliases(ids),
+                    "saved": saved,
                     "fingerprint": current_fingerprint,
                     "validation": validation_data,
                     "compile": compile_data,
@@ -449,44 +391,36 @@ def register_statetree_composite_tools(mcp, connection: UEConnection) -> None:
                 },
             ))
         except _ComposeFailure as exc:
+            failed_step: dict[str, Any] = {"command": exc.command, "error": str(exc), "response": exc.response}
             cleanup: dict[str, Any] | None = None
-
-            if mode == "create" and created_asset:
-                cleanup_params = _build_cleanup_params(asset_path, current_fingerprint)
-                try:
-                    cleanup_response = _send_statetree_command(connection, "delete_asset", cleanup_params)
+            if exc.unknown and writing:
+                failed_step["outcome"] = "unknown"
+                if mode == "create":
                     cleanup = {
-                        "attempted": True,
-                        "command": "statetree.delete_asset",
-                        "success": True,
-                        "params": cleanup_params,
-                        "result": _extract_data(cleanup_response),
+                        "attempted": False,
+                        "reason": "No response: the command may still run. Check the asset and delete it yourself.",
                     }
-                except Exception as cleanup_exc:  # pragma: no cover - defensive path
-                    logger.warning("StateTree cleanup failed for %s: %s", asset_path, cleanup_exc)
-                    cleanup = {
-                        "attempted": True,
-                        "command": "statetree.delete_asset",
-                        "success": False,
-                        "params": cleanup_params,
-                        "error": str(cleanup_exc),
-                    }
+            elif created_asset:
+                cleanup = _delete_created_asset(connection, asset_path, current_fingerprint, exc)
+            elif writing and mode == "update":
+                failed_step["outcome"] = _failed_step_outcome(connection, asset_path, current_fingerprint)
 
-            return json.dumps(canonical_failure(
-                _failure_code(exc.response),
-                str(exc),
-                {
-                    "mode": mode,
-                    "asset_path": asset_path,
-                    "summary": f"statetree_compose failed during {exc.command}",
-                    "completed_steps": completed_steps,
-                    "total_steps": total_steps,
-                    "failed_step": {
-                        "command": exc.command,
-                        "error": str(exc),
-                        "response": exc.response,
-                    },
-                    "fingerprint": current_fingerprint,
-                    "cleanup": cleanup,
-                },
-            ))
+            details: dict[str, Any] = {
+                "mode": mode,
+                "asset_path": asset_path,
+                "summary": f"statetree_compose failed during {exc.command}",
+                "completed_steps": completed_steps,
+                "total_steps": total_steps,
+                "failed_step": failed_step,
+                "fingerprint": current_fingerprint,
+                "cleanup": cleanup,
+                "aliases": _public_aliases(ids),
+                "committed_steps": committed,
+                "saved": saved,
+            }
+            if mode == "update" and committed and not saved:
+                details["hint"] = (
+                    "committed_steps are unsaved in editor memory: undo them in the editor (one undo step each), "
+                    "or discard every unsaved change to the asset with core_cmd reload_asset"
+                )
+            return json.dumps(canonical_failure(exc.code, str(exc), details))

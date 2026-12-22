@@ -593,4 +593,92 @@ bool FCortexStateTreeNodeEditRefusalTest::RunTest(const FString& Parameters)
 		CortexST::FindEditorNode(Restricted.Context, StrayId, Location));
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStateTreeNodeEditDescribeClassTest,
+	"Cortex.StateTree.NodeEdit.DescribeClass",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexStateTreeNodeEditDescribeClassTest::RunTest(const FString& Parameters)
+{
+	FNodeEditTree Tree;
+	UBlueprint* Blueprint = CortexSTTest::MakeTaskBlueprint(Tree.Folder, TEXT("BP_Task"), UStateTreeTaskBlueprintBase::StaticClass(),
+		{ { FName(TEXT("Delay")), UEdGraphSchema_K2::PC_Int, FString(), FString(), true } });
+	Tree.ExtraAssets.Add(Tree.Folder / TEXT("BP_Task"));
+	if (!TestTrue(TEXT("Blueprint class is created"), Blueprint != nullptr && Blueprint->GeneratedClass != nullptr)
+		|| !Tree.Build(*this))
+	{
+		return false;
+	}
+
+	const auto Describe = [&Tree](const TCHAR* Slot, const FString& Class, const FString& Schema, const FString& Asset)
+	{
+		TSharedPtr<FJsonObject> Params = CortexStateTreeTest::Params();
+		Params->SetStringField(TEXT("slot"), Slot);
+		Params->SetStringField(TEXT("class"), Class);
+		if (Class.IsEmpty())
+		{
+			Params->RemoveField(TEXT("class"));
+		}
+		if (!Schema.IsEmpty())
+		{
+			Params->SetStringField(TEXT("schema_class"), Schema);
+		}
+		if (!Asset.IsEmpty())
+		{
+			Params->SetStringField(TEXT("asset_path"), Asset);
+		}
+		return Tree.Run(TEXT("describe_node_class"), Params);
+	};
+	const auto HasName = [](const FCortexCommandResult& Result, const TCHAR* Field, const TCHAR* Name)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+		return Result.Data.IsValid() && Result.Data->TryGetArrayField(Field, Values)
+			&& Values->ContainsByPredicate([Name](const TSharedPtr<FJsonValue>& Value) { return Value->AsString() == Name; });
+	};
+	const FString Schema = CortexStateTreeTest::GetTestSchemaClassPath();
+	const uint32 Before = Tree.ContentHash();
+	const bool bWasDirty = Tree.Context.StateTree->GetOutermost()->IsDirty();
+
+	const FCortexCommandResult Native = Describe(TEXT("task"), NodeEditTaskPath, Schema, FString());
+	TestTrue(FString::Printf(TEXT("native task is described from a schema class (%s)"), *Native.ErrorMessage), Native.bSuccess);
+	TestTrue(TEXT("instance properties are listed"), HasName(Native, TEXT("instance_properties"), TEXT("Count")));
+
+	const FCortexCommandResult ByAsset = Describe(TEXT("enter_condition"), NodeEditConditionPath, FString(), Tree.AssetPath);
+	TestTrue(FString::Printf(TEXT("condition is described from an asset (%s)"), *ByAsset.ErrorMessage), ByAsset.bSuccess);
+
+	const FCortexCommandResult Scripted = Describe(TEXT("global_task"), Blueprint->GeneratedClass->GetPathName(), Schema, FString());
+	TestTrue(FString::Printf(TEXT("Blueprint task is described (%s)"), *Scripted.ErrorMessage), Scripted.bSuccess);
+	TestTrue(TEXT("Blueprint variables are listed"), HasName(Scripted, TEXT("instance_properties"), TEXT("Delay")));
+	TestEqual(TEXT("describing changes nothing"), Tree.ContentHash(), Before);
+	TestEqual(TEXT("describing does not dirty the asset"), Tree.Context.StateTree->GetOutermost()->IsDirty(), bWasDirty);
+
+	// The same input is refused with the same error as add_node, which shares the type rules.
+	const auto SameAsAdd = [this, &Tree, &Describe, &Schema](const TCHAR* Slot, const FString& Class)
+	{
+		const FCortexCommandResult Described = Describe(Slot, Class, Schema, FString());
+		const FCortexCommandResult Added = Tree.Run(TEXT("add_node"), Tree.AddParams(Slot, Class, TEXT("Root/A")));
+		TestFalse(FString::Printf(TEXT("describe refuses %s in %s"), *Class, Slot), Described.bSuccess);
+		TestEqual(TEXT("same code as add_node"), Described.ErrorCode, Added.ErrorCode);
+		TestEqual(TEXT("same message as add_node"), Described.ErrorMessage, Added.ErrorMessage);
+	};
+	SameAsAdd(TEXT("task"), TEXT("/Script/CortexStateTree.NoSuchTask"));
+	SameAsAdd(TEXT("task"), NodeEditConditionPath);
+
+	TestEqual(TEXT("a slot the schema disallows is refused"),
+		Describe(TEXT("evaluator"), NodeEditEvaluatorPath,
+			TEXT("/Script/CortexStateTree.CortexStateTreeRestrictedSchema"), FString()).ErrorCode,
+		CortexErrorCodes::InvalidOperation);
+	TestTrue(TEXT("a slot can be checked without a class"),
+		Describe(TEXT("evaluator"), FString(), Schema, FString()).bSuccess);
+	TestEqual(TEXT("a disallowed slot is refused without a class"),
+		Describe(TEXT("evaluator"), FString(), TEXT("/Script/CortexStateTree.CortexStateTreeRestrictedSchema"), FString()).ErrorCode,
+		CortexErrorCodes::InvalidOperation);
+	TestEqual(TEXT("both schema_class and asset_path are refused"),
+		Describe(TEXT("task"), NodeEditTaskPath, Schema, Tree.AssetPath).ErrorCode, CortexErrorCodes::InvalidField);
+	TestEqual(TEXT("neither schema_class nor asset_path is refused"),
+		Describe(TEXT("task"), NodeEditTaskPath, FString(), FString()).ErrorCode, CortexErrorCodes::InvalidField);
+	TestFalse(TEXT("an unknown schema is refused"),
+		Describe(TEXT("task"), NodeEditTaskPath, TEXT("/Script/NoSuchModule.NoSuchSchema"), FString()).bSuccess);
+	return true;
+}
 #endif

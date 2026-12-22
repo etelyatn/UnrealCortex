@@ -10709,6 +10709,12 @@
               "description": "Root state display name"
             },
             {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Check path, existence and schema without creating"
+            },
+            {
               "name": "save",
               "type": "boolean",
               "required": false,
@@ -11451,6 +11457,36 @@
               "type": "object",
               "required": true,
               "description": "Required stale-write guard"
+            }
+          ]
+        },
+        {
+          "name": "describe_node_class",
+          "description": "Check a node class against a slot and schema by add_node's rules and list its property names (read-only, UE 5.8+)",
+          "params": [
+            {
+              "name": "slot",
+              "type": "string",
+              "required": true,
+              "description": "task, single_task, enter_condition, consideration, transition_condition, global_task or evaluator"
+            },
+            {
+              "name": "class",
+              "type": "string",
+              "required": false,
+              "description": "Node struct or class, as for add_node; omit to check only the schema slot"
+            },
+            {
+              "name": "schema_class",
+              "type": "string",
+              "required": false,
+              "description": "Schema of an asset to be created; exactly one of schema_class or asset_path"
+            },
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": false,
+              "description": "Existing asset whose schema applies"
             }
           ]
         },
