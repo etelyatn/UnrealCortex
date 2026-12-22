@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "Misc/EngineVersionComparison.h"
 
 #include "CortexCustomizableObjectCommandHandler.h"
 #include "CortexCustomizableObjectErrorCodes.h"
@@ -511,6 +512,7 @@ bool FCortexCOUpdateInvalidOptionTest::RunTest(const FString& Parameters)
 
 						// Seed a stale stored enum option directly into the instance descriptor.
 						FCustomizableObjectInstanceDescriptor& Descriptor = Instance->GetPrivate()->GetDescriptor();
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 						for (FCustomizableObjectIntParameterValue& Entry : Descriptor.IntParameters)
 						{
 							if (Entry.ParameterName == TEXT("Outfit"))
@@ -518,6 +520,10 @@ bool FCortexCOUpdateInvalidOptionTest::RunTest(const FString& Parameters)
 								Entry.ParameterValueName = TEXT("Nope");
 							}
 						}
+#else
+						// 5.9 stores only the parameters that were set, so the entry may not exist yet.
+						Descriptor.IntParameterValues.FindOrAdd(TEXT("Outfit")).Value = TEXT("Nope");
+#endif
 						Instance->Modify();
 						TSharedPtr<FJsonObject> SeedParams = CortexCOTest::MakeJson();
 						SeedParams->SetStringField(TEXT("instance"), InstancePath);
