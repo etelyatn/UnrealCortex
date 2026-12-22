@@ -471,6 +471,20 @@ bool FCortexCORemoveSectionTagsTest::RunTest(const FString& Parameters)
 	const FString OtherTag = TEXT("UserTag");
 	*Tags = { OtherTag, SectionTag };
 
+	// A modifier that needs ALL its tags: dropping the section tag would make it match every surface with
+	// UserTag, so its tag stays and is reported instead.
+	const FString StrictName = CortexCOAddNodeType(*this, Handler, AssetPath,
+		CortexCOFirstNodeTypeOfClass(*this, Handler, AssetPath, TEXT("CONodeModifierExtendSkeletalMeshSection")));
+	UEdGraphNode* Strict = CortexCOFindGraphNode(Fixture.Object, StrictName);
+	TArray<FString>* StrictTags = Strict != nullptr ? CortexCORequiredTags(Strict) : nullptr;
+	FProperty* Policy = Strict != nullptr ? FindFProperty<FProperty>(Strict->GetClass(), TEXT("MultipleTagPolicy")) : nullptr;
+	if (!TestTrue(TEXT("the strict modifier exposes RequiredTags and MultipleTagPolicy"), StrictTags != nullptr && Policy != nullptr))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the policy is set to AllRequired"), Policy->ImportText_InContainer(TEXT("AllRequired"), Strict, Strict, PPF_None, nullptr) != nullptr);
+	*StrictTags = { OtherTag, SectionTag };
+
 	const TSharedPtr<FJsonObject> Graph = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
 	TSharedPtr<FJsonObject> Dry = CortexCONodeEditParams(AssetPath, SectionName, CortexCOTest::FingerprintOf(Graph));
 	Dry->SetBoolField(TEXT("dry_run"), true);
@@ -482,6 +496,9 @@ bool FCortexCORemoveSectionTagsTest::RunTest(const FString& Parameters)
 		const TArray<TSharedPtr<FJsonValue>>* Cleared = Removed != nullptr ? CortexCOTest::ArrayField(*Removed, TEXT("cleared_tags")) : nullptr;
 		TestTrue(TEXT("dry_run names the modifier whose tag would be cleared"),
 			Cleared != nullptr && Cleared->Num() == 1 && (*Cleared)[0]->AsString() == ModifierName);
+		const TArray<TSharedPtr<FJsonValue>>* Kept = Removed != nullptr ? CortexCOTest::ArrayField(*Removed, TEXT("kept_tags")) : nullptr;
+		TestTrue(TEXT("dry_run names the all-required modifier whose tag stays"),
+			Kept != nullptr && Kept->Num() == 1 && (*Kept)[0]->AsString() == StrictName);
 	}
 	TestTrue(TEXT("dry_run leaves the tag"), CortexCORequiredTags(Modifier)->Contains(SectionTag));
 
@@ -507,6 +524,11 @@ bool FCortexCORemoveSectionTagsTest::RunTest(const FString& Parameters)
 		const TArray<FString>& After = *CortexCORequiredTags(Modifier);
 		TestFalse(TEXT("the removed section's tag is cleared"), After.Contains(SectionTag));
 		TestTrue(TEXT("unrelated user tags are kept"), After.Contains(OtherTag));
+	}
+	if (UEdGraphNode* StrictAfter = CortexCOFindGraphNode(Fixture.Object, StrictName))
+	{
+		TestTrue(TEXT("an all-required modifier keeps its tags (it must not widen to every UserTag surface)"),
+			CortexCORequiredTags(StrictAfter)->Num() == 2 && CortexCORequiredTags(StrictAfter)->Contains(SectionTag));
 	}
 	TestTrue(TEXT("undo succeeds"), GEditor != nullptr && GEditor->UndoTransaction());
 	Modifier = CortexCOFindGraphNode(Fixture.Object, ModifierName);
@@ -571,6 +593,7 @@ bool FCortexCORemoveEnumParameterRollbackTest::RunTest(const FString& Parameters
 
 	const TSharedPtr<FJsonObject> Before = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
 	const FString BeforeContent = CortexCOGraphContent(Before);
+	const FString BeforeFingerprint = CortexCOTest::Serialize(CortexCOTest::FingerprintOf(Before));
 	TestEqual(TEXT("fixture links the enum into the switch"), CortexCOOutputLinkCount(Before, EnumName, TEXT("enum")), 1);
 
 	CortexCO::SetGraphAuthorFaultPointForTest(CortexCO::ECortexCOFaultPoint::AfterRemoveNode);
@@ -580,6 +603,8 @@ bool FCortexCORemoveEnumParameterRollbackTest::RunTest(const FString& Parameters
 	TestEqual(TEXT("faulted remove reports READBACK_MISMATCH"), Fault.ErrorCode, CortexErrorCodes::ReadbackMismatch);
 	const TSharedPtr<FJsonObject> AfterFault = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
 	TestEqual(TEXT("rollback restores the whole graph including the switch pins"), CortexCOGraphContent(AfterFault), BeforeContent);
+	TestEqual(TEXT("rollback restores the fingerprint exactly (pin type casing included), so the caller's token stays valid"),
+		CortexCOTest::Serialize(CortexCOTest::FingerprintOf(AfterFault)), BeforeFingerprint);
 	TestEqual(TEXT("rollback restores the enum -> switch link"), CortexCOOutputLinkCount(AfterFault, EnumName, TEXT("enum")), 1);
 
 	const FCortexCommandResult Removed = CortexCOTest::Run(Handler, TEXT("remove_node"),

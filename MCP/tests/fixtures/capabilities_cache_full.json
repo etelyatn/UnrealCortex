@@ -13646,7 +13646,7 @@
         },
         {
           "name": "remove_node",
-          "description": "Remove one node and every link to it using the editor's delete sequence; guarded by expected_fingerprint and undoable. Refuses the base Object node and nodes other CustomizableObjects reference (CROSS_ASSET_EDIT). dry_run reports what would be removed; save defaults to false.",
+          "description": "Remove one node and every link to it using the editor's delete sequence; guarded by expected_fingerprint and undoable. Also edits other nodes that refer to it: Import nodes of a removed Export are cleared (removed.cleared_imports) and a removed mesh section's tag is dropped from modifiers' RequiredTags (removed.cleared_tags; kept and reported in removed.kept_tags for modifiers that require all their tags). Refuses the base Object node and nodes other CustomizableObjects reference, including by modifier tag (CROSS_ASSET_EDIT). dry_run reports what would be removed; save defaults to false.",
           "params": [
             {
               "name": "asset_path",

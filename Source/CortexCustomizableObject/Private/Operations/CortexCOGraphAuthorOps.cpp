@@ -15,6 +15,7 @@
 #include "MuCOE/EdGraphSchema_CustomizableObject.h"
 #include "MuCOE/Nodes/CustomizableObjectNode.h"
 #include "Operations/CortexCOAddress.h"
+#include "MuCO/ICustomizableObjectEditorModule.h"
 #include "Operations/CortexCOAsset.h"
 #include "Operations/CortexCOGraphReadOps.h"
 #include "Operations/CortexCONodeTypeOps.h"
@@ -1873,6 +1874,31 @@ namespace CortexCO
 			return Tags.Contains(Tag);
 		}
 
+		int32 RequiredTagCount(const UEdGraphNode* Node)
+		{
+			const FArrayProperty* Property = FindRequiredTagsProperty(Node);
+			return Property != nullptr ? Property->ContainerPtrToValuePtr<TArray<FString>>(Node)->Num() : 0;
+		}
+
+		/** Modifier policy "all tags required": it applies only to surfaces that carry every tag in its list. */
+		bool RequiresAllTags(const UEdGraphNode* Node)
+		{
+			const FProperty* Property = FindFProperty<FProperty>(Node->GetClass(), TEXT("MultipleTagPolicy"));
+			const UEnum* Enum = nullptr;
+			int64 Value = 0;
+			if (const FEnumProperty* EnumProperty = CastField<FEnumProperty>(Property))
+			{
+				Enum = EnumProperty->GetEnum();
+				Value = EnumProperty->GetUnderlyingProperty()->GetSignedIntPropertyValue(EnumProperty->ContainerPtrToValuePtr<void>(Node));
+			}
+			else if (const FByteProperty* ByteProperty = CastField<FByteProperty>(Property))
+			{
+				Enum = ByteProperty->Enum;
+				Value = ByteProperty->GetPropertyValue_InContainer(Node);
+			}
+			return Enum != nullptr && Enum->GetNameStringByValue(Value).EndsWith(TEXT("AllRequired"));
+		}
+
 		void RemoveRequiredTag(UEdGraphNode* Node, const FString& Tag)
 		{
 			if (const FArrayProperty* Property = FindRequiredTagsProperty(Node))
@@ -1903,9 +1929,57 @@ namespace CortexCO
 				&& Stored == Guid;
 		}
 
-		/** Other CustomizableObjects (loaded or registered referencers) that refer to the node by guid. */
+		/**
+		 * Other CustomizableObjects that refer to the node: by guid (loaded objects and registered referencers), or,
+		 * for a mesh section (InternalTag set), by the tag a modifier selects it with. A tag is a plain string, so it
+		 * creates no package dependency; the editor's own tag picker offers a section to every object of the
+		 * hierarchy, and so does this scan.
+		 */
 		TArray<FString> FindCrossAssetReferencers(UCustomizableObject* Object, const FGuid& NodeGuid, const FString& InternalTag)
 		{
+			if (!InternalTag.IsEmpty())
+			{
+				TSet<UCustomizableObject*> Hierarchy;
+				if (ICustomizableObjectEditorModule* EditorModule = ICustomizableObjectEditorModule::Get())
+				{
+					EditorModule->GetAllObjectsInGraph(Object, Hierarchy);
+				}
+				// Loaded objects the registry does not know yet (unsaved children) belong to the hierarchy
+				// when their parent chain ends in the same root.
+				UCustomizableObject* Root = nullptr;
+				FString RootError;
+				if (ResolveRootObjectGuarded(Object, Root, RootError))
+				{
+					for (TObjectIterator<UCustomizableObject> It; It; ++It)
+					{
+						UCustomizableObject* OtherRoot = nullptr;
+						if (IsValid(*It) && *It != Object && ResolveRootObjectGuarded(*It, OtherRoot, RootError) && OtherRoot == Root)
+						{
+							Hierarchy.Add(*It);
+						}
+					}
+				}
+				TArray<FString> TagReferencers;
+				for (UCustomizableObject* Candidate : Hierarchy)
+				{
+					const UEdGraph* CandidateGraph = Candidate != Object && IsValid(Candidate) ? GetSourceGraph(Candidate) : nullptr;
+					if (CandidateGraph == nullptr)
+					{
+						continue;
+					}
+					for (const UEdGraphNode* Node : CandidateGraph->Nodes)
+					{
+						if (Node != nullptr && HasRequiredTag(Node, InternalTag))
+						{
+							TagReferencers.AddUnique(Candidate->GetPathName());
+							break;
+						}
+					}
+				}
+				TagReferencers.Sort();
+				return TagReferencers;
+			}
+
 			TSet<UCustomizableObject*> Candidates;
 			for (TObjectIterator<UCustomizableObject> It; It; ++It)
 			{
@@ -1946,8 +2020,7 @@ namespace CortexCO
 				{
 					if (Node != nullptr
 						&& (PointsAt(Node, TEXT("ParentObject"), TEXT("ParentObjectGroupId"), Object, NodeGuid)
-							|| PointsAt(Node, TEXT("ExternalObject"), TEXT("ExternalObjectNodeId"), Object, NodeGuid)
-							|| (!InternalTag.IsEmpty() && HasRequiredTag(Node, InternalTag))))
+							|| PointsAt(Node, TEXT("ExternalObject"), TEXT("ExternalObjectNodeId"), Object, NodeGuid)))
 					{
 						Referencers.AddUnique(Candidate->GetPathName());
 						break;
@@ -2098,8 +2171,11 @@ namespace CortexCO
 			}
 		}
 
-		// Modifiers of this graph that select the removed mesh section by its internal tag.
+		// Modifiers of this graph that select the removed mesh section by its internal tag. Dropping the tag is
+		// right for "any tag" modifiers, but a modifier that requires ALL its tags would start matching every
+		// surface that carries the remaining tags; its tag stays (it then matches nothing) and is reported.
 		TArray<UEdGraphNode*> TagHolders;
+		TArray<UEdGraphNode*> KeptTagHolders;
 		FString SectionTag;
 		if (IsTaggableSection(Node))
 		{
@@ -2110,7 +2186,7 @@ namespace CortexCO
 				{
 					if (Other != nullptr && Other != Node && HasRequiredTag(Other, SectionTag))
 					{
-						TagHolders.Add(Other);
+						(RequiresAllTags(Other) && RequiredTagCount(Other) > 1 ? KeptTagHolders : TagHolders).Add(Other);
 					}
 				}
 			}
@@ -2133,6 +2209,12 @@ namespace CortexCO
 			ClearedTags.Add(MakeShared<FJsonValueString>(Holder->GetName()));
 		}
 		Removed->SetArrayField(TEXT("cleared_tags"), ClearedTags);
+		TArray<TSharedPtr<FJsonValue>> KeptTags;
+		for (const UEdGraphNode* Holder : KeptTagHolders)
+		{
+			KeptTags.Add(MakeShared<FJsonValueString>(Holder->GetName()));
+		}
+		Removed->SetArrayField(TEXT("kept_tags"), KeptTags);
 
 		if (bDryRun)
 		{

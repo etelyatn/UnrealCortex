@@ -77,6 +77,30 @@ bool FCortexCOStructCodecTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("a number given as text is refused"),
 		CortexCO::ParseInstancedStructJson(Seed, MakeShared<FJsonValueObject>(TextNumber), Refused, Reason));
 
+	// An integer field must not be silently truncated, even when the value is large.
+	FInstancedStruct PointSeed;
+	PointSeed.InitializeAs<FIntPoint>(1, 2);
+	TSharedRef<FJsonObject> Fraction = MakeShared<FJsonObject>();
+	Fraction->SetNumberField(TEXT("x"), 20000.5);
+	FInstancedStruct PointResult;
+	TestFalse(TEXT("a fractional value for an integer field is refused"),
+		CortexCO::ParseInstancedStructJson(PointSeed, MakeShared<FJsonValueObject>(Fraction), PointResult, Reason));
+	TSharedRef<FJsonObject> Whole = MakeShared<FJsonObject>();
+	Whole->SetNumberField(TEXT("x"), 20001);
+	if (TestTrue(TEXT("a whole value for an integer field is accepted"),
+		CortexCO::ParseInstancedStructJson(PointSeed, MakeShared<FJsonValueObject>(Whole), PointResult, Reason)))
+	{
+		const FIntPoint* Point = PointResult.GetPtr<FIntPoint>();
+		TestTrue(TEXT("the integer is stored exactly"), Point != nullptr && Point->X == 20001 && Point->Y == 2);
+	}
+
+	// A float field holds a large whole number within single precision.
+	TSharedRef<FJsonObject> Large = MakeShared<FJsonObject>();
+	Large->SetNumberField(TEXT("r"), 123456789.0);
+	FInstancedStruct LargeResult;
+	TestTrue(TEXT("a large whole value for a float field is accepted at single precision"),
+		CortexCO::ParseInstancedStructJson(Seed, MakeShared<FJsonValueObject>(Large), LargeResult, Reason));
+
 	// Different struct types never compare equal.
 	FInstancedStruct Other;
 	Other.InitializeAs<FVector>(1.0, 2.0, 3.0);

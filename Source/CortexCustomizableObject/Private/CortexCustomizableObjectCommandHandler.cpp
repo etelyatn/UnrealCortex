@@ -349,7 +349,7 @@ TArray<FCortexCommandInfo> FCortexCustomizableObjectCommandHandler::GetSupported
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("remove_node"),
-			TEXT("Remove one node and every link to it using the editor's delete sequence; guarded by expected_fingerprint and undoable. Refuses the base Object node and nodes other CustomizableObjects reference (CROSS_ASSET_EDIT). dry_run reports what would be removed; save defaults to false.")
+			TEXT("Remove one node and every link to it using the editor's delete sequence; guarded by expected_fingerprint and undoable. Also edits other nodes that refer to it: Import nodes of a removed Export are cleared (removed.cleared_imports) and a removed mesh section's tag is dropped from modifiers' RequiredTags (removed.cleared_tags; kept and reported in removed.kept_tags for modifiers that require all their tags). Refuses the base Object node and nodes other CustomizableObjects reference, including by modifier tag (CROSS_ASSET_EDIT). dry_run reports what would be removed; save defaults to false.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("CustomizableObject asset path"))
 			.Required(TEXT("node"), TEXT("string"), TEXT("NodeName from get_graph"))
