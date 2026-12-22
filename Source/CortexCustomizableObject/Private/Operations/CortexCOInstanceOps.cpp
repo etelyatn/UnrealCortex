@@ -495,7 +495,7 @@ namespace CortexCO
 			Result.Type = Type;
 			Result.TypeString = ParameterTypeToString(Type);
 
-			if (bForWrite && Object->IsParameterMultidimensional(Name))
+			if (bForWrite && IsParameterMultidimensional(*Object, Name))
 			{
 				Result.ErrorCode = CortexErrorCodes::UnsupportedOperation;
 				Result.Reason = TEXT("unsupported_type");
@@ -1002,7 +1002,7 @@ namespace CortexCO
 					Param->SetStringField(TEXT("struct"), Struct->GetPathName());
 				}
 			}
-			Param->SetBoolField(TEXT("multidimensional"), Object->IsParameterMultidimensional(Name));
+			Param->SetBoolField(TEXT("multidimensional"), IsParameterMultidimensional(*Object, Name));
 			return Param;
 		}
 
@@ -1246,8 +1246,8 @@ namespace CortexCO
 						Param->SetField(TEXT("effective_value"), Effective);
 					}
 				}
-				const bool bMultidimensional = Object->IsParameterMultidimensional(Name);
 #if UE_VERSION_OLDER_THAN(5, 9, 0) // 5.9 no longer supports parameter ranges
+				const bool bMultidimensional = IsParameterMultidimensional(*Object, Name);
 				if (bMultidimensional && (Type == EnumParameterType || Type == EMutableParameterType::Float))
 				{
 					TArray<TSharedPtr<FJsonValue>> RangeValues;
