@@ -70,19 +70,23 @@ reload changes neither the channel nor the content hash.
 Before assignment the request is normalized through structs, arrays and instanced objects:
 
 - A class reference takes a class name, `/Script/` path, Blueprint asset path or generated class path,
-  and must derive from the property's meta class. Abstract, deprecated and skeleton classes are refused.
-  The serializer alone checks none of this and would store any class.
+  and must derive from the property's meta class. Deprecated and skeleton classes are refused, abstract
+  ones too unless the property has `AllowAbstract`. The serializer alone checks none of this.
 - A data provider value (`FAIDataProvider*Value`) takes a literal, which sets the default and clears the
   binding, or an object with `DefaultValue`, `DataBinding`, `DataField`.
 - An instanced object is `{"_class": ..., "properties": {...}}`; `_class` resolves as above. Nested
-  generators of a composite are versioned and notified like top-level ones.
+  generators of a composite are versioned and notified like top-level ones. A path is refused: it would
+  share another node's subobject or make a composite contain itself. Non-editable fields, which readback
+  includes, are ignored; a caller-set `ItemType` would crash the query at runtime.
 
 Combinations the editor cannot produce are refused when requested or resulting from the request:
 
 - `FilterType` other than `Match` on a bool test, or `Match` on a float test; a non-`Constant`
   `ScoringEquation` on a bool test. These two are applied last because `TestMode` switches the mode.
 - A composite holding an async generator: `VerifyItemTypes` asserts on it and would crash the editor.
-- A composite whose generators produce different item types: the engine generates no items for it.
+- A composite whose generators produce different item types: the engine generates no items for it. The
+  engine verifies only the outermost composite, so nested ones are verified here, innermost first.
+- A trace channel the project does not define: the engine would store an invalid one.
 
 ## Shared code
 

@@ -113,7 +113,7 @@ FCortexCommandResult CortexAI::ListAssets(const TSharedPtr<FJsonObject>& Params,
 	return FCortexCommandRouter::Success(Data);
 }
 
-UClass* CortexAI::ResolveClass(const FString& Name, const UClass* Base)
+UClass* CortexAI::ResolveClass(const FString& Name, const UClass* Base, bool bAllowAbstract)
 {
 	UClass* Found = nullptr;
 	if (Name.StartsWith(TEXT("/Script/")))
@@ -151,7 +151,8 @@ UClass* CortexAI::ResolveClass(const FString& Name, const UClass* Base)
 	}
 
 	const bool bUsable = Found && Found->IsChildOf(Base)
-		&& !Found->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)
+		&& (bAllowAbstract || !Found->HasAnyClassFlags(CLASS_Abstract))
+		&& !Found->HasAnyClassFlags(CLASS_Deprecated | CLASS_NewerVersionExists)
 		&& !Found->GetName().StartsWith(TEXT("SKEL_")) && !Found->GetName().StartsWith(TEXT("REINST_"));
 	return bUsable ? Found : nullptr;
 }

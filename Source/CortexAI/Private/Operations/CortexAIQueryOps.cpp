@@ -243,6 +243,12 @@ TSharedRef<FJsonObject> NormalizeQueryFields(const UStruct* Struct, const FJsonO
 	{
 		const FString Name = CortexEngineCompat::JsonKeyToString(Pair.Key);
 		const FProperty* Property = Struct->FindPropertyByName(FName(*Name));
+		if (Property && Struct->IsA<UClass>()
+			&& (!Property->HasAnyPropertyFlags(CPF_Edit) || Property->HasAnyPropertyFlags(CPF_EditConst)))
+		{
+			// Readback of a nested object includes engine-derived state such as ItemType; a caller must not set it.
+			continue;
+		}
 		Result->SetField(Name, Property ? NormalizeQueryValue(Property, Pair.Value, OutProblem) : Pair.Value);
 		bTraceChannel |= Property && Struct == FEnvTraceData::StaticStruct()
 			&& Property->GetFName() == GET_MEMBER_NAME_CHECKED(FEnvTraceData, TraceChannel);
@@ -262,9 +268,9 @@ TSharedRef<FJsonObject> NormalizeQueryFields(const UStruct* Struct, const FJsonO
  */
 TSharedPtr<FJsonValue> NormalizeQueryValue(const FProperty* Property, const TSharedPtr<FJsonValue>& Value, FString& OutProblem)
 {
-	auto ResolveClassPath = [&OutProblem, Property](const FString& Name, const UClass* Base) -> FString
+	auto ResolveClassPath = [&OutProblem, Property](const FString& Name, const UClass* Base, bool bAllowAbstract) -> FString
 	{
-		const UClass* Class = CortexAI::ResolveClass(Name, Base);
+		const UClass* Class = CortexAI::ResolveClass(Name, Base, bAllowAbstract);
 		if (!Class)
 		{
 			OutProblem = FString::Printf(TEXT("'%s' is not a usable %s class for '%s'"), *Name, *Base->GetName(), *Property->GetName());
@@ -272,12 +278,16 @@ TSharedPtr<FJsonValue> NormalizeQueryValue(const FProperty* Property, const TSha
 		return GetPathNameSafe(Class);
 	};
 
+	const bool bNamesObject = Value->Type == EJson::String && !Value->AsString().IsEmpty() && Value->AsString() != TEXT("None");
 	const FStructProperty* Struct = CastField<FStructProperty>(Property);
 	if (const FClassProperty* ClassProperty = CastField<FClassProperty>(Property))
 	{
-		if (Value->Type == EJson::String && !Value->AsString().IsEmpty() && Value->AsString() != TEXT("None"))
+		if (bNamesObject)
 		{
-			return MakeShared<FJsonValueString>(ResolveClassPath(Value->AsString(), ClassProperty->MetaClass));
+			// Read as the editor's class picker does: the bare specifier has an empty value.
+			const FString* AllowAbstract = Property->FindMetaData(TEXT("AllowAbstract"));
+			return MakeShared<FJsonValueString>(ResolveClassPath(
+				Value->AsString(), ClassProperty->MetaClass, AllowAbstract && (AllowAbstract->IsEmpty() || AllowAbstract->ToBool())));
 		}
 	}
 	else if (Struct && Value->Type == EJson::Object)
@@ -307,11 +317,16 @@ TSharedPtr<FJsonValue> NormalizeQueryValue(const FProperty* Property, const TSha
 	else if (const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Property))
 	{
 		FString ClassName;
-		if (Property->HasAllPropertyFlags(CPF_InstancedReference) && Value->Type == EJson::Object
+		if (Property->HasAllPropertyFlags(CPF_InstancedReference) && bNamesObject)
+		{
+			// A path would share another node's subobject, or make a composite contain itself.
+			OutProblem = FString::Printf(TEXT("'%s' takes an object with _class, not a path"), *Property->GetName());
+		}
+		else if (Property->HasAllPropertyFlags(CPF_InstancedReference) && Value->Type == EJson::Object
 			&& Value->AsObject()->TryGetStringField(TEXT("_class"), ClassName))
 		{
 			TSharedRef<FJsonObject> Instance = MakeShared<FJsonObject>();
-			const FString ClassPath = ResolveClassPath(ClassName, ObjectProperty->PropertyClass);
+			const FString ClassPath = ResolveClassPath(ClassName, ObjectProperty->PropertyClass, false);
 			Instance->SetStringField(TEXT("_class"), ClassPath);
 			const TSharedPtr<FJsonObject>* Fields = nullptr;
 			const UClass* Class = OutProblem.IsEmpty() ? FindObject<UClass>(nullptr, *ClassPath) : nullptr;
@@ -335,8 +350,9 @@ void NotifyQueryPropertyChanged(UEnvQueryNode* Node, FProperty* Property)
 /**
  * Brings a node into the state a reload would leave it in. Existing holds the subobjects it had before the
  * edit: newer nested generators come from the serializer, which neither versions nor notifies them.
+ * Returns what is wrong with a requested trace channel, or an empty string.
  */
-void SettleQueryNode(UEnvQueryNode* Node, const TSet<UObject*>& Existing)
+FString SettleQueryNode(UEnvQueryNode* Node, const TSet<UObject*>& Existing, const TSet<FName>& Requested)
 {
 	TArray<UEnvQueryNode*> Changed = { Node };
 	TArray<UObject*> Owned;
@@ -365,21 +381,44 @@ void SettleQueryNode(UEnvQueryNode* Node, const TSet<UObject*>& Existing)
 	{
 		for (TFieldIterator<FStructProperty> It(Member->GetClass()); It; ++It)
 		{
-			if (It->Struct == FEnvTraceData::StaticStruct())
+			if (It->Struct != FEnvTraceData::StaticStruct())
 			{
-				It->ContainerPtrToValuePtr<FEnvTraceData>(Member)->OnPostLoad();
+				continue;
+			}
+			FEnvTraceData* Trace = It->ContainerPtrToValuePtr<FEnvTraceData>(Member);
+			Trace->OnPostLoad();
+			if (Trace->TraceChannel == TraceTypeQuery_MAX && (Member != Node || Requested.Contains(It->GetFName())))
+			{
+				return FString::Printf(TEXT("The project has no such trace channel for '%s'"), *It->GetName());
 			}
 		}
 	}
+	return FString();
 }
 
-bool HoldsAsyncGenerator(const UEnvQueryGenerator_Composite* Composite)
+/**
+ * Derives the item types of a composite from its generators, nested composites first because the engine only
+ * ever does the outermost. Returns why the engine could not run it, or an empty string.
+ */
+FString VerifyComposite(UEnvQueryGenerator_Composite* Composite)
 {
-	return Composite->Generators.ContainsByPredicate([](const UEnvQueryGenerator* Generator)
+	for (UEnvQueryGenerator* Generator : Composite->Generators)
 	{
-		const UEnvQueryGenerator_Composite* Nested = Cast<UEnvQueryGenerator_Composite>(Generator);
-		return Generator && (Generator->CanRunAsync() || (Nested && HoldsAsyncGenerator(Nested)));
-	});
+		// VerifyItemTypes asserts on these, here and whenever the graph compiles.
+		if (Generator && Generator->CanRunAsync())
+		{
+			return TEXT("Composite generators cannot hold async generators");
+		}
+		UEnvQueryGenerator_Composite* Nested = Cast<UEnvQueryGenerator_Composite>(Generator);
+		const FString Problem = Nested ? VerifyComposite(Nested) : FString();
+		if (!Problem.IsEmpty())
+		{
+			return Problem;
+		}
+	}
+	Composite->VerifyItemTypes();
+	return Composite->bHasMatchingItemType ? FString()
+		: FString(TEXT("Nested generators must produce the same item type, or set bAllowDifferentItemTypes with ForcedItemType"));
 }
 
 /** Assigns JSON values to editable node properties. Run on a scratch copy first: a refusal must not reach the asset. */
@@ -440,7 +479,11 @@ bool ApplyQueryProperties(UEnvQueryNode* Node, const FJsonObject& Properties, FC
 		}
 		NotifyQueryPropertyChanged(Node, Pair.Key);
 	}
-	SettleQueryNode(Node, Existing);
+	const FString TraceProblem = SettleQueryNode(Node, Existing, Requested);
+	if (!TraceProblem.IsEmpty())
+	{
+		return Refuse(TraceProblem);
+	}
 
 	if (const UEnvQueryTest* Test = Cast<UEnvQueryTest>(Node))
 	{
@@ -455,20 +498,15 @@ bool ApplyQueryProperties(UEnvQueryNode* Node, const FJsonObject& Properties, FC
 			return Refuse(TEXT("This test yields a bool; ScoringEquation must be Constant"));
 		}
 	}
-	if (UEnvQueryGenerator_Composite* Composite = Cast<UEnvQueryGenerator_Composite>(Node))
+	UEnvQueryGenerator_Composite* Composite = Cast<UEnvQueryGenerator_Composite>(Node);
+	if (Composite && (Requested.Contains(GET_MEMBER_NAME_CHECKED(UEnvQueryGenerator_Composite, Generators))
+		|| Requested.Contains(TEXT("bAllowDifferentItemTypes"))
+		|| Requested.Contains(GET_MEMBER_NAME_CHECKED(UEnvQueryGenerator_Composite, ForcedItemType))))
 	{
-		// VerifyItemTypes asserts on these, here and whenever the graph compiles.
-		if (HoldsAsyncGenerator(Composite))
+		const FString Problem = VerifyComposite(Composite);
+		if (!Problem.IsEmpty())
 		{
-			return Refuse(TEXT("Composite generators cannot hold async generators"));
-		}
-		Composite->VerifyItemTypes();
-		if (!Composite->bHasMatchingItemType
-			&& (Requested.Contains(GET_MEMBER_NAME_CHECKED(UEnvQueryGenerator_Composite, Generators))
-				|| Requested.Contains(TEXT("bAllowDifferentItemTypes"))
-				|| Requested.Contains(GET_MEMBER_NAME_CHECKED(UEnvQueryGenerator_Composite, ForcedItemType))))
-		{
-			return Refuse(TEXT("Nested generators must produce the same item type, or set bAllowDifferentItemTypes with ForcedItemType"));
+			return Refuse(Problem);
 		}
 	}
 	return true;

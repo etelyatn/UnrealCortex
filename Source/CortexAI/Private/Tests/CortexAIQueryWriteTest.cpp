@@ -11,12 +11,15 @@
 #include "EnvironmentQuery/Contexts/EnvQueryContext_Item.h"
 #include "EnvironmentQuery/EnvQuery.h"
 #include "EnvironmentQuery/EnvQueryOption.h"
+#include "EnvironmentQuery/Generators/EnvQueryGenerator_ActorsOfClass.h"
 #include "EnvironmentQuery/Generators/EnvQueryGenerator_Composite.h"
 #include "EnvironmentQuery/Generators/EnvQueryGenerator_OnCircle.h"
 #include "EnvironmentQuery/Generators/EnvQueryGenerator_SimpleGrid.h"
+#include "EnvironmentQuery/Items/EnvQueryItemType_Actor.h"
 #include "EnvironmentQuery/Tests/EnvQueryTest_Distance.h"
 #include "EnvironmentQuery/Tests/EnvQueryTest_Pathfinding.h"
 #include "EnvironmentQuery/Tests/EnvQueryTest_Trace.h"
+#include "GameFramework/Controller.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -366,6 +369,59 @@ bool FCortexAIQueryUndoTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexAIQueryNestedTest,
+	"Cortex.AI.Query.NestedGenerators",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexAIQueryNestedTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexAIQueryWriteTests;
+	if (!PluginLoaded(*this))
+	{
+		return true;
+	}
+	FFixture Fixture;
+	UEnvQuery* Query = Fixture.NewAsset<UEnvQuery>(TEXT("EQS_Nested"));
+
+	// The item type decides the memory layout of generated items, so it always is the leaf generator's own.
+	const FString Composite = Apply(*this, Fixture, Query, TEXT("add_option"), TEXT(R"({"class": "EnvQueryGenerator_Composite",
+		"properties": {"Generators": [{"_class": "EnvQueryGenerator_Composite", "properties": {"Generators": [
+			{"_class": "EnvQueryGenerator_ActorsOfClass", "properties": {
+				"SearchedActorClass": "/Script/Engine.Controller", "ItemType": "EnvQueryItemType_Point"}}]}}]}})"));
+	const UEnvQueryGenerator_Composite* Outer = Query->GetOptions().Num() == 1
+		? Cast<UEnvQueryGenerator_Composite>(Query->GetOptions()[0]->Generator) : nullptr;
+	const UEnvQueryGenerator_Composite* Inner = Outer && Outer->Generators.Num() == 1
+		? Cast<UEnvQueryGenerator_Composite>(Outer->Generators[0]) : nullptr;
+	const UEnvQueryGenerator_ActorsOfClass* Leaf = Inner && Inner->Generators.Num() == 1
+		? Cast<UEnvQueryGenerator_ActorsOfClass>(Inner->Generators[0]) : nullptr;
+	if (!TestNotNull(TEXT("nested leaf"), Leaf))
+	{
+		return true;
+	}
+	const UClass* ActorItem = UEnvQueryItemType_Actor::StaticClass();
+	TestTrue(TEXT("leaf keeps its item type"), Leaf->ItemType.Get() == ActorItem);
+	TestTrue(TEXT("item type reaches both composites"), Inner->ItemType.Get() == ActorItem && Outer->ItemType.Get() == ActorItem);
+	TestTrue(TEXT("abstract class where the property allows it"), Leaf->SearchedActorClass.Get() == AController::StaticClass());
+
+	const FString Arc = Apply(*this, Fixture, Query, TEXT("add_option"), TEXT(R"({"class": "EnvQueryGenerator_Composite",
+		"properties": {"Generators": [{"_class": "EnvQueryGenerator_OnCircle", "properties": {"ArcAngle": 90}}]}})"));
+	const FString Before = OptionsText(Fixture, Query->GetPathName());
+	const TArray<TSharedPtr<FJsonObject>> Options = Objects(Read(Fixture, Query->GetPathName()), TEXT("options"));
+	for (int32 Index = 0; Index < Options.Num(); ++Index)
+	{
+		TSharedPtr<FJsonObject> Params = Fixture.WriteParams(Query);
+		Params->SetStringField(TEXT("node"), Index == 0 ? Composite : Arc);
+		Params->SetObjectField(TEXT("properties"), Object(Object(Options[Index], TEXT("generator")), TEXT("properties")));
+		const FCortexCommandResult Result = Fixture.Run(TEXT("set_query_node_properties"), Params);
+		TestTrue(TEXT("nested readback is writable: ") + Result.ErrorMessage, Result.bSuccess);
+	}
+	TestEqual(TEXT("writing the readback changes nothing"), OptionsText(Fixture, Query->GetPathName()), Before);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexAIQueryRefusalTest,
 	"Cortex.AI.Query.GuardsAndRefusals",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
@@ -389,9 +445,11 @@ bool FCortexAIQueryRefusalTest::RunTest(const FString& Parameters)
 	const FString Composite = Apply(*this, Fixture, Query, TEXT("add_option"), TEXT(R"({"class": "EnvQueryGenerator_Composite"})"));
 	const double Baseline = Hash(Fixture, Query);
 
+	const FString CompositePath = GetPathNameSafe(Query->GetOptions()[1]->Generator);
+	const FString GridPath = GetPathNameSafe(Query->GetOptions()[0]->Generator);
 	auto Fill = [&](FString Text)
 	{
-		return Text.Replace(TEXT("$OPTION"), *Option).Replace(TEXT("$DISTANCE"), *Distance)
+		return Text.Replace(TEXT("$SELF"), *CompositePath).Replace(TEXT("$OTHER"), *GridPath).Replace(TEXT("$OPTION"), *Option).Replace(TEXT("$DISTANCE"), *Distance)
 			.Replace(TEXT("$TRACE"), *Trace).Replace(TEXT("$COMPOSITE"), *Composite);
 	};
 	struct FCase
@@ -452,9 +510,17 @@ bool FCortexAIQueryRefusalTest::RunTest(const FString& Parameters)
 		{ TEXT("set_query_node_properties"), TEXT(R"({"node": "$TRACE", "properties": {"ScoringEquation": "Linear"}})"), BadProperty },
 		{ TEXT("set_query_node_properties"), TEXT(R"({"node": "$COMPOSITE", "properties": {"Generators": [
 			{"_class": "EnvQueryTest_Distance"}]}})"), BadProperty },
+		// A path would share a subobject; with its own path the composite would contain itself.
+		{ TEXT("set_query_node_properties"), TEXT(R"({"node": "$COMPOSITE", "properties": {"Generators": ["$SELF"]}})"), BadProperty },
+		{ TEXT("set_query_node_properties"), TEXT(R"({"node": "$COMPOSITE", "properties": {"Generators": ["$OTHER"]}})"), BadProperty },
 		// Points and actors.
 		{ TEXT("set_query_node_properties"), TEXT(R"({"node": "$COMPOSITE", "properties": {"Generators": [
 			{"_class": "EnvQueryGenerator_SimpleGrid"}, {"_class": "EnvQueryGenerator_ActorsOfClass"}]}})"), BadProperty },
+		{ TEXT("set_query_node_properties"), TEXT(R"({"node": "$COMPOSITE", "properties": {"Generators": [
+			{"_class": "EnvQueryGenerator_Composite", "properties": {"Generators": [
+				{"_class": "EnvQueryGenerator_SimpleGrid"}, {"_class": "EnvQueryGenerator_ActorsOfClass"}]}}]}})"), BadProperty },
+		// No such trace channel in the project: the engine would store an invalid one.
+		{ TEXT("set_query_node_properties"), TEXT(R"({"node": "$TRACE", "properties": {"TraceData": {"TraceChannel": "TraceTypeQuery32"}}})"), BadProperty },
 		// The engine asserts on this one.
 		{ TEXT("set_query_node_properties"), TEXT(R"({"node": "$COMPOSITE", "properties": {"Generators": [
 			{"_class": "EnvQueryGenerator_SimpleGrid", "properties": {"bCanRunAsync": true}}]}})"), BadProperty },
