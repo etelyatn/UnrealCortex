@@ -1,6 +1,7 @@
 #include "Operations/CortexSTInspectOps.h"
 
 #include "CortexCommandRouter.h"
+#include "Operations/CortexSTBindingOps.h"
 #include "CortexSTTypes.h"
 #include "StateTreeEditorData.h"
 #include "StateTreeState.h"
@@ -683,6 +684,7 @@ FCortexCommandResult FCortexSTInspectOps::DumpTree(const TSharedPtr<FJsonObject>
 	{
 		Data->SetArrayField(TEXT("evaluators"), CortexST::SerializeNodes(Context.EditorData->Evaluators, TEXT("Evaluator")));
 		Data->SetArrayField(TEXT("global_tasks"), CortexST::SerializeNodes(Context.EditorData->GlobalTasks, TEXT("GlobalTask")));
+		Data->SetArrayField(TEXT("bindings"), FCortexSTBindingOps::BuildBindingList(Context));
 	}
 	Data->SetObjectField(TEXT("validation"), CortexST::BuildValidationPayload(Context.StateTree));
 	Data->SetObjectField(TEXT("fingerprint"), CortexST::MakeFingerprint(Context.StateTree));

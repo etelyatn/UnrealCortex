@@ -279,6 +279,8 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 **Node authoring:** `statetree.add_node`, `move_node` and `remove_node` create, reorder, reparent and delete tasks, enter conditions, transition conditions, considerations, evaluators and global tasks, from native node structs or Blueprint classes. Each call is one undo step; schema restrictions are enforced; `compile:true` rolls back on failure; a removal reports every binding it deletes and a move that would break a binding is refused (UE 5.8+).
 
+**Binding authoring:** `statetree.add_binding` and `remove_binding` bind node properties to another node's output, state or tree parameters and schema context values, and wire delegate dispatchers to listeners and `OnDelegate` transitions. Both sides are validated before anything is written; `get_node_bindings` reports the `binding_id` that `remove_binding` takes (UE 5.8+).
+
 **Validation and compile:** Run mutating StateTree validation fixups and explicit compile with structured diagnostics. `statetree_compose` creates or updates multi-state structures with fingerprint threading and cleanup on create failure.
 
 **Node migration:** `statetree.get_node_bindings` reports every stored property binding per node (source and target, with resolved paths and property GUIDs); `statetree.replace_node` swaps a Blueprint task, condition, evaluator or consideration for a native one in place, keeping the editor node ID so every binding survives, and refuses rather than drops a binding (UE 5.8+, `NOT_AVAILABLE` below). `statetree.get_runtime_state` reports the running components of the PIE world.

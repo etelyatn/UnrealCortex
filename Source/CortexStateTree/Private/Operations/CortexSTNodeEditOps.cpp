@@ -4,7 +4,6 @@
 #include "Blueprint/StateTreeConsiderationBlueprintBase.h"
 #include "Blueprint/StateTreeEvaluatorBlueprintBase.h"
 #include "Blueprint/StateTreeTaskBlueprintBase.h"
-#include "CortexAssetMutationGuard.h"
 #include "CortexCommandRouter.h"
 #include "CortexSTCompat.h"
 #include "CortexSTNodeLocator.h"
@@ -14,13 +13,10 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Misc/PackageName.h"
-#include "Operations/CortexSTAssetOps.h"
 #include "Operations/CortexSTBindingOps.h"
+#include "Operations/CortexSTEditApply.h"
 #include "Operations/CortexSTTransitionOps.h"
-#include "Operations/CortexSTValidationOps.h"
-#include "ScopedTransaction.h"
 #include "StateTree.h"
-#include "StateTreeCompilerLog.h"
 #include "StateTreeEditorData.h"
 #include "StateTreeEditorNode.h"
 #include "StateTreeNodeBase.h"
@@ -49,37 +45,6 @@ FCortexCommandResult NodeEditInvalid(const FString& Message)
 // Parameters
 // ---------------------------------------------------------------------------------------------------------------------
 
-bool NodeEditReadBool(const TSharedPtr<FJsonObject>& Params, const TCHAR* Field, bool& OutValue, FCortexCommandResult& OutError)
-{
-	OutValue = false;
-	if (!Params->HasField(Field))
-	{
-		return true;
-	}
-	if (!Params->HasTypedField<EJson::Boolean>(Field) || !Params->TryGetBoolField(Field, OutValue))
-	{
-		OutError = NodeEditInvalid(FString::Printf(TEXT("%s must be a boolean"), Field));
-		return false;
-	}
-	return true;
-}
-
-/** Absent leaves OutValue empty; present must be a non-empty string. */
-bool NodeEditReadString(const TSharedPtr<FJsonObject>& Params, const TCHAR* Field, FString& OutValue, FCortexCommandResult& OutError)
-{
-	OutValue.Reset();
-	if (!Params->HasField(Field))
-	{
-		return true;
-	}
-	if (!Params->HasTypedField<EJson::String>(Field) || !Params->TryGetStringField(Field, OutValue) || OutValue.IsEmpty())
-	{
-		OutError = NodeEditInvalid(FString::Printf(TEXT("%s must be a non-empty string"), Field));
-		return false;
-	}
-	return true;
-}
-
 /** Absent leaves OutIndex unset; present must be a non-negative integer. */
 bool NodeEditReadIndex(const TSharedPtr<FJsonObject>& Params, TOptional<int32>& OutIndex, FCortexCommandResult& OutError)
 {
@@ -103,7 +68,7 @@ bool NodeEditReadSlot(const TSharedPtr<FJsonObject>& Params, const TCHAR* Field,
 {
 	OutSlot.Reset();
 	FString Text;
-	if (!NodeEditReadString(Params, Field, Text, OutError))
+	if (!CortexSTEdit::ReadString(Params, Field, Text, OutError))
 	{
 		return false;
 	}
@@ -238,9 +203,9 @@ bool NodeEditResolveContainer(
 	FString StateId;
 	FString StatePath;
 	FString TransitionId;
-	if (!NodeEditReadString(Params, StateIdField, StateId, OutError)
-		|| !NodeEditReadString(Params, StatePathField, StatePath, OutError)
-		|| !NodeEditReadString(Params, TransitionIdField, TransitionId, OutError))
+	if (!CortexSTEdit::ReadString(Params, StateIdField, StateId, OutError)
+		|| !CortexSTEdit::ReadString(Params, StatePathField, StatePath, OutError)
+		|| !CortexSTEdit::ReadString(Params, TransitionIdField, TransitionId, OutError))
 	{
 		return false;
 	}
@@ -364,53 +329,6 @@ bool NodeEditCheckStateType(const FNodeContainer& Container, FCortexCommandResul
 	return false;
 }
 
-/**
- * What the validation pass of a compile would delete from the tree as it is now: schema-disallowed nodes and bindings it cannot
- * resolve. A compile (including the recovery compile) is only run when this is empty.
- */
-TArray<FString> NodeEditCompileDiscards(const FCortexSTAssetContext& Context)
-{
-	TArray<FString> Discards;
-	if (const UStateTreeSchema* Schema = Context.EditorData->Schema)
-	{
-		if (!Schema->AllowEvaluators() && !Context.EditorData->Evaluators.IsEmpty())
-		{
-			Discards.Add(TEXT("evaluators the schema does not allow"));
-		}
-		TArray<FCortexSTStateRef> States;
-		CortexST::CollectAllStates(Context, States);
-		for (const FCortexSTStateRef& Ref : States)
-		{
-			const auto Discard = [&Discards, &Ref](const TCHAR* What)
-			{
-				Discards.Add(FString::Printf(TEXT("%s of state %s"), What, *Ref.Path));
-			};
-			if (!Schema->AllowEnterConditions() && !Ref.State->EnterConditions.IsEmpty())
-			{
-				Discard(TEXT("enter conditions"));
-			}
-			const TArray<FStateTreeEditorNode>* Considerations = CortexSTCompat::GetConsiderations(*Ref.State);
-			if (!CortexSTCompat::AllowsConsiderations(*Schema) && Considerations != nullptr && !Considerations->IsEmpty())
-			{
-				Discard(TEXT("considerations"));
-			}
-			if (!Schema->AllowMultipleTasks() && !Ref.State->Tasks.IsEmpty())
-			{
-				Discard(TEXT("tasks"));
-			}
-			if (Schema->AllowMultipleTasks() && Ref.State->SingleTask.Node.IsValid())
-			{
-				Discard(TEXT("single task"));
-			}
-		}
-	}
-	if (const int32 Dropped = CortexSTCompat::CountBindingsValidationWouldDrop(*Context.EditorData))
-	{
-		Discards.Add(FString::Printf(TEXT("%d stored binding(s) with an unresolvable or duplicate target"), Dropped));
-	}
-	return Discards;
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Responses
 // ---------------------------------------------------------------------------------------------------------------------
@@ -525,308 +443,6 @@ bool NodeEditIsAccessible(const UStateTreeEditorData& EditorData, const CortexST
 	return CortexSTCompat::GetAccessibleStructIds(EditorData, Binding.Target.StructID).Contains(Binding.Source.StructID);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Apply, verify and recover
-// ---------------------------------------------------------------------------------------------------------------------
-
-/** Every node array of the tree and the stored bindings: compile validation can rewrite more than the edited container. */
-struct FNodeTreeSnapshot
-{
-	TArray<TPair<TArray<FStateTreeEditorNode>*, TArray<FStateTreeEditorNode>>> Arrays;
-	TArray<TPair<FStateTreeEditorNode*, FStateTreeEditorNode>> Singles;
-	CortexSTCompat::FEditorBindingsJournal Bindings;
-	TSharedPtr<FJsonObject> BindingReport;
-
-	void Capture(const FCortexSTAssetContext& Context)
-	{
-		const auto AddArray = [this](TArray<FStateTreeEditorNode>& Array)
-		{
-			Arrays.Emplace(&Array, Array);
-		};
-		AddArray(Context.EditorData->Evaluators);
-		AddArray(Context.EditorData->GlobalTasks);
-		TArray<FCortexSTStateRef> States;
-		CortexST::CollectAllStates(Context, States, /*bIncludeSelectorFields=*/false);
-		for (const FCortexSTStateRef& Ref : States)
-		{
-			AddArray(Ref.State->EnterConditions);
-			if (TArray<FStateTreeEditorNode>* Considerations = CortexSTCompat::GetConsiderations(*Ref.State))
-			{
-				AddArray(*Considerations);
-			}
-			AddArray(Ref.State->Tasks);
-			Singles.Emplace(&Ref.State->SingleTask, Ref.State->SingleTask);
-			for (FStateTreeTransition& Transition : Ref.State->Transitions)
-			{
-				AddArray(Transition.Conditions);
-			}
-		}
-		CortexSTCompat::CaptureEditorBindings(*Context.EditorData, Bindings);
-		BindingReport = FCortexSTBindingOps::BuildTreeReport(Context);
-	}
-
-	bool Restore(const FCortexSTAssetContext& Context)
-	{
-		for (TPair<TArray<FStateTreeEditorNode>*, TArray<FStateTreeEditorNode>>& Entry : Arrays)
-		{
-			*Entry.Key = Entry.Value;
-		}
-		for (TPair<FStateTreeEditorNode*, FStateTreeEditorNode>& Entry : Singles)
-		{
-			*Entry.Key = Entry.Value;
-		}
-		return CortexSTCompat::RestoreEditorBindings(*Context.EditorData, Bindings);
-	}
-
-	bool Matches(const FCortexSTAssetContext& Context) const
-	{
-		for (const TPair<TArray<FStateTreeEditorNode>*, TArray<FStateTreeEditorNode>>& Entry : Arrays)
-		{
-			if (Entry.Key->Num() != Entry.Value.Num())
-			{
-				return false;
-			}
-			for (int32 Index = 0; Index < Entry.Value.Num(); ++Index)
-			{
-				if (!CortexST::EditorNodeContentMatches((*Entry.Key)[Index], Entry.Value[Index]))
-				{
-					return false;
-				}
-			}
-		}
-		for (const TPair<FStateTreeEditorNode*, FStateTreeEditorNode>& Entry : Singles)
-		{
-			if (!CortexST::EditorNodeContentMatches(*Entry.Key, Entry.Value))
-			{
-				return false;
-			}
-		}
-		const TSharedPtr<FJsonObject> After = FCortexSTBindingOps::BuildTreeReport(Context);
-		return BindingReport.IsValid() && After.IsValid()
-			&& FJsonValue::CompareEqual(*MakeShared<FJsonValueObject>(BindingReport), *MakeShared<FJsonValueObject>(After));
-	}
-};
-
-struct FNodeEdit
-{
-	FString Label;
-	TArray<UStateTreeState*> States;
-	TFunction<void()> Mutate;
-	/** Bindings the mutation broke; a non-empty result rolls the call back. */
-	TFunction<TArray<TSharedPtr<FJsonValue>>()> FindBrokenBindings;
-	FGuid NodeId;
-	bool bNodeExistsAfter = true;
-	int32 NodeCountAfter = 0;
-	int32 BindingCountAfter = 0;
-	bool bChanges = true;
-	bool bCompile = false;
-	bool bSave = false;
-};
-
-FCortexCommandResult NodeEditApply(const FCortexSTAssetContext& Context, const FNodeEdit& Edit, const TSharedPtr<FJsonObject>& Data)
-{
-	UPackage* Package = Context.StateTree->GetOutermost();
-	const bool bWasDirty = Package->IsDirty();
-	FNodeTreeSnapshot Snapshot;
-	Snapshot.Capture(Context);
-	TArray<FCortexSTNodeLocation> NodesBefore;
-	CortexST::CollectEditorNodes(Context, NodesBefore);
-	const int32 NodeCountBefore = NodesBefore.Num();
-
-	TUniquePtr<FScopedTransaction> Transaction = MakeUnique<FScopedTransaction>(FText::FromString(Edit.Label));
-	Context.StateTree->Modify();
-	Context.EditorData->Modify();
-	for (UStateTreeState* State : Edit.States)
-	{
-		if (State != nullptr)
-		{
-			State->Modify();
-		}
-	}
-	Edit.Mutate();
-	if (Edit.bChanges)
-	{
-		Context.StateTree->MarkPackageDirty();
-	}
-
-	bool bCompiled = false;
-	const auto Recover = [&](const TCHAR* Phase, const FString& Code, const FString& Message, const TSharedPtr<FJsonObject>& Details)
-	{
-		const bool bRestored = Snapshot.Restore(Context);
-		// Cancel only drops the undo record; the restore above is what reverts the content.
-		Transaction->Cancel();
-		Transaction.Reset();
-		bool bVerified = bRestored && Snapshot.Matches(Context);
-		FString RecoveryCompile = TEXT("not_needed");
-		if (bCompiled)
-		{
-			if (bVerified && NodeEditCompileDiscards(Context).IsEmpty())
-			{
-				FStateTreeCompilerLog RecoveryLog;
-				// A tree that did not compile before the call still does not; that is reported, not a quarantine reason.
-				RecoveryCompile = CortexSTCompat::CompileStateTree(Context.StateTree, RecoveryLog) ? TEXT("succeeded") : TEXT("failed");
-				// The compiler may rewrite binding path segments, so after it only the counts are compared.
-				TArray<FCortexSTNodeLocation> Restored;
-				CortexST::CollectEditorNodes(Context, Restored);
-				bVerified = Restored.Num() == NodeCountBefore
-					&& CortexSTCompat::GetEditorBindingCount(*Context.EditorData) == Snapshot.Bindings.Count;
-			}
-			else
-			{
-				// Compiling the pre-call content would delete part of it.
-				RecoveryCompile = TEXT("skipped");
-			}
-		}
-		Package->SetDirtyFlag(bWasDirty);
-		if (!bVerified)
-		{
-			FCortexAssetMutationGuard::Block(Context.StateTree, FString::Printf(
-				TEXT("StateTree node edit: the pre-call state could not be restored and verified after a %s failure"), Phase));
-		}
-		Details->SetStringField(TEXT("asset_path"), Context.AssetPath);
-		Details->SetStringField(TEXT("failed_phase"), Phase);
-		Details->SetStringField(TEXT("rollback_status"), bVerified ? TEXT("restored") : TEXT("verification_failed"));
-		Details->SetStringField(TEXT("recovery_compile"), RecoveryCompile);
-		Details->SetBoolField(TEXT("asset_blocked"), !bVerified);
-		Details->SetBoolField(TEXT("applied"), false);
-		const TSharedPtr<FJsonObject> RestoredFingerprint = CortexST::MakeFingerprint(Context.StateTree);
-		Details->SetObjectField(TEXT("fingerprint"), RestoredFingerprint);
-		const TSharedPtr<FJsonObject>* CompileDetails = nullptr;
-		if (Details->TryGetObjectField(TEXT("compile"), CompileDetails))
-		{
-			(*CompileDetails)->SetObjectField(TEXT("fingerprint"), RestoredFingerprint);
-		}
-		return NodeEditError(
-			bVerified ? Code : CortexErrorCodes::VerificationFailed,
-			bVerified ? Message : Message + TEXT("; the pre-call content could not be verified and the asset is blocked"),
-			Details);
-	};
-
-	if (Edit.FindBrokenBindings)
-	{
-		const TArray<TSharedPtr<FJsonValue>> Broken = Edit.FindBrokenBindings();
-		if (!Broken.IsEmpty())
-		{
-			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-			Details->SetArrayField(TEXT("inaccessible_bindings"), Broken);
-			return Recover(TEXT("bindings"), CortexErrorCodes::VerificationFailed,
-				TEXT("The move would leave a binding source inaccessible to its target; nothing was changed"), Details);
-		}
-	}
-
-	Data->SetStringField(TEXT("compile_status"), TEXT("not_run"));
-	if (Edit.bCompile)
-	{
-		const TArray<FString> Discards = NodeEditCompileDiscards(Context);
-		if (!Discards.IsEmpty())
-		{
-			TArray<TSharedPtr<FJsonValue>> Values;
-			for (const FString& Discard : Discards)
-			{
-				Values.Add(MakeShared<FJsonValueString>(Discard));
-			}
-			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-			Details->SetArrayField(TEXT("compile_would_discard"), Values);
-			return Recover(TEXT("preflight"), CortexErrorCodes::VerificationFailed,
-				TEXT("Compiling would delete stored content beyond this edit; fix it first (statetree.validate_asset applies the engine cleanup)"),
-				Details);
-		}
-		bCompiled = true;
-		FStateTreeCompilerLog CompileLog;
-		const bool bSucceeded = CortexSTCompat::CompileStateTree(Context.StateTree, CompileLog);
-		const TSharedPtr<FJsonObject> Compile = FCortexSTValidationOps::MakeCompilePayload(
-			Context.AssetPath, Context.StateTree, CompileLog, bSucceeded);
-		if (!bSucceeded || Compile->GetNumberField(TEXT("error_count")) > 0 || !Context.StateTree->IsReadyToRun())
-		{
-			TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-			Details->SetObjectField(TEXT("compile"), Compile);
-			return Recover(TEXT("compile"), CortexErrorCodes::CompileFailed,
-				FString::Printf(TEXT("StateTree compilation failed for %s"), *Context.AssetPath), Details);
-		}
-		Data->SetObjectField(TEXT("compile"), Compile);
-		Data->SetStringField(TEXT("compile_status"), TEXT("success"));
-	}
-
-	// Readback: the node is where it was planned and nothing else disappeared.
-	TArray<FCortexSTNodeLocation> Nodes;
-	CortexST::CollectEditorNodes(Context, Nodes);
-	const bool bNodeExists = Nodes.ContainsByPredicate([&Edit](const FCortexSTNodeLocation& Location) { return Location.Node->ID == Edit.NodeId; });
-	const int32 BindingCount = CortexSTCompat::GetEditorBindingCount(*Context.EditorData);
-	if (bNodeExists != Edit.bNodeExistsAfter || Nodes.Num() != Edit.NodeCountAfter || BindingCount != Edit.BindingCountAfter)
-	{
-		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-		Details->SetNumberField(TEXT("expected_node_count"), Edit.NodeCountAfter);
-		Details->SetNumberField(TEXT("node_count"), Nodes.Num());
-		Details->SetNumberField(TEXT("expected_binding_count"), Edit.BindingCountAfter);
-		Details->SetNumberField(TEXT("binding_count"), BindingCount);
-		return Recover(TEXT("readback"), CortexErrorCodes::VerificationFailed,
-			TEXT("The tree does not hold the planned nodes and bindings after the edit"), Details);
-	}
-
-	// Without a compile here, PIE has to know the compiled data is stale, as after an edit in the StateTree editor.
-	if (Edit.bChanges && !Edit.bCompile)
-	{
-		CortexSTCompat::MarkStateTreeModified(Context.StateTree);
-	}
-
-	bool bSaved = false;
-	if (Edit.bSave)
-	{
-		const FCortexCommandResult SaveResult = FCortexSTAssetOps::SaveAsset(Context.AssetPath);
-		if (!SaveResult.bSuccess)
-		{
-			return Recover(TEXT("save"), CortexErrorCodes::SaveFailed, SaveResult.ErrorMessage, MakeShared<FJsonObject>());
-		}
-		bSaved = true;
-	}
-	Transaction.Reset();
-
-	Data->SetBoolField(TEXT("applied"), Edit.bChanges);
-	Data->SetBoolField(TEXT("saved"), bSaved);
-	Data->SetObjectField(TEXT("validation"), CortexST::BuildValidationPayload(Context.StateTree));
-	Data->SetObjectField(TEXT("fingerprint"), CortexST::MakeFingerprint(Context.StateTree));
-	return FCortexCommandRouter::Success(Data);
-}
-
-/** Response of a call that writes nothing (dry run or no-op). */
-FCortexCommandResult NodeEditUnapplied(const FCortexSTAssetContext& Context, const TSharedPtr<FJsonObject>& Data)
-{
-	Data->SetStringField(TEXT("compile_status"), TEXT("not_run"));
-	Data->SetBoolField(TEXT("applied"), false);
-	Data->SetBoolField(TEXT("saved"), false);
-	Data->SetObjectField(TEXT("validation"), CortexST::BuildValidationPayload(Context.StateTree));
-	Data->SetObjectField(TEXT("fingerprint"), CortexST::MakeFingerprint(Context.StateTree));
-	return FCortexCommandRouter::Success(Data);
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Shared entry
-// ---------------------------------------------------------------------------------------------------------------------
-
-/** asset_path, availability, quarantine, compile/save flags, load and the stale-write guard. */
-bool NodeEditOpen(
-	const TSharedPtr<FJsonObject>& Params,
-	FCortexSTAssetContext& OutContext,
-	FNodeEdit& OutEdit,
-	FCortexCommandResult& OutError)
-{
-	FString AssetPath;
-	if (!CortexST::GetRequiredString(Params, TEXT("asset_path"), AssetPath, OutError))
-	{
-		return false;
-	}
-	if (!CortexSTCompat::bNodeBindingsAvailable)
-	{
-		OutError = NodeEditError(CortexErrorCodes::NotAvailable, TEXT("StateTree node authoring needs Unreal Engine 5.8 or newer"));
-		return false;
-	}
-	return !CortexST::CheckMutationBlocked(AssetPath, OutError)
-		&& NodeEditReadBool(Params, TEXT("compile"), OutEdit.bCompile, OutError)
-		&& NodeEditReadBool(Params, TEXT("save"), OutEdit.bSave, OutError)
-		&& CortexST::LoadAssetContext(AssetPath, OutContext, OutError)
-		&& CortexST::CheckExpectedFingerprint(OutContext.StateTree, Params, OutError);
-}
-
 bool NodeEditFindNode(
 	const FCortexSTAssetContext& Context,
 	const TSharedPtr<FJsonObject>& Params,
@@ -869,13 +485,13 @@ FCortexCommandResult FCortexSTNodeEditOps::AddNode(const TSharedPtr<FJsonObject>
 {
 	FCortexCommandResult Error;
 	FCortexSTAssetContext Context;
-	FNodeEdit Edit;
+	FCortexSTEdit Edit;
 	bool bDryRun = false;
 	if (!Params.IsValid())
 	{
 		return NodeEditInvalid(TEXT("Missing parameters"));
 	}
-	if (!NodeEditReadBool(Params, TEXT("dry_run"), bDryRun, Error) || !NodeEditOpen(Params, Context, Edit, Error))
+	if (!CortexSTEdit::ReadBool(Params, TEXT("dry_run"), bDryRun, Error) || !CortexSTEdit::Open(Params, Context, Edit, Error))
 	{
 		return Error;
 	}
@@ -887,7 +503,7 @@ FCortexCommandResult FCortexSTNodeEditOps::AddNode(const TSharedPtr<FJsonObject>
 	if (!NodeEditReadSlot(Params, TEXT("slot"), Slot, Error)
 		|| !NodeEditReadIndex(Params, Index, Error)
 		|| !CortexST::GetRequiredString(Params, TEXT("class"), ClassText, Error)
-		|| !NodeEditReadString(Params, TEXT("name"), Name, Error))
+		|| !CortexSTEdit::ReadString(Params, TEXT("name"), Name, Error))
 	{
 		return Error;
 	}
@@ -1004,7 +620,7 @@ FCortexCommandResult FCortexSTNodeEditOps::AddNode(const TSharedPtr<FJsonObject>
 	{
 		Data->SetField(TEXT("node_id"), MakeShared<FJsonValueNull>());
 		Data->SetField(TEXT("name"), NodeEditStringOrNull(Name));
-		return NodeEditUnapplied(Context, Data);
+		return CortexSTEdit::Unapplied(Context, Data);
 	}
 
 	NewNode.ID = FGuid::NewGuid();
@@ -1037,7 +653,7 @@ FCortexCommandResult FCortexSTNodeEditOps::AddNode(const TSharedPtr<FJsonObject>
 		}
 	};
 
-	const FCortexCommandResult Result = NodeEditApply(Context, Edit, Data);
+	const FCortexCommandResult Result = CortexSTEdit::Apply(Context, Edit, Data);
 	if (Result.bSuccess)
 	{
 		UE_LOG(LogCortexStateTree, Log, TEXT("Added StateTree %s node to %s"),
@@ -1050,7 +666,7 @@ FCortexCommandResult FCortexSTNodeEditOps::RemoveNode(const TSharedPtr<FJsonObje
 {
 	FCortexCommandResult Error;
 	FCortexSTAssetContext Context;
-	FNodeEdit Edit;
+	FCortexSTEdit Edit;
 	bool bDryRun = false;
 	if (!Params.IsValid())
 	{
@@ -1058,8 +674,8 @@ FCortexCommandResult FCortexSTNodeEditOps::RemoveNode(const TSharedPtr<FJsonObje
 	}
 	FCortexSTNodeLocation Location;
 	FNodeContainer Container;
-	if (!NodeEditReadBool(Params, TEXT("dry_run"), bDryRun, Error)
-		|| !NodeEditOpen(Params, Context, Edit, Error)
+	if (!CortexSTEdit::ReadBool(Params, TEXT("dry_run"), bDryRun, Error)
+		|| !CortexSTEdit::Open(Params, Context, Edit, Error)
 		|| !NodeEditFindNode(Context, Params, Location, Container, Error))
 	{
 		return Error;
@@ -1098,7 +714,7 @@ FCortexCommandResult FCortexSTNodeEditOps::RemoveNode(const TSharedPtr<FJsonObje
 	Data->SetArrayField(TEXT("removed_bindings"), Removed);
 	if (bDryRun)
 	{
-		return NodeEditUnapplied(Context, Data);
+		return CortexSTEdit::Unapplied(Context, Data);
 	}
 
 	Edit.NodeId = NodeId;
@@ -1123,7 +739,7 @@ FCortexCommandResult FCortexSTNodeEditOps::RemoveNode(const TSharedPtr<FJsonObje
 		}
 	};
 
-	const FCortexCommandResult Result = NodeEditApply(Context, Edit, Data);
+	const FCortexCommandResult Result = CortexSTEdit::Apply(Context, Edit, Data);
 	if (Result.bSuccess)
 	{
 		UE_LOG(LogCortexStateTree, Log, TEXT("Removed StateTree node %s and %d binding(s) from %s"),
@@ -1136,7 +752,7 @@ FCortexCommandResult FCortexSTNodeEditOps::MoveNode(const TSharedPtr<FJsonObject
 {
 	FCortexCommandResult Error;
 	FCortexSTAssetContext Context;
-	FNodeEdit Edit;
+	FCortexSTEdit Edit;
 	if (!Params.IsValid())
 	{
 		return NodeEditInvalid(TEXT("Missing parameters"));
@@ -1145,7 +761,7 @@ FCortexCommandResult FCortexSTNodeEditOps::MoveNode(const TSharedPtr<FJsonObject
 	FNodeContainer Source;
 	TOptional<ECortexSTNodeSlot> NewSlot;
 	TOptional<int32> Index;
-	if (!NodeEditOpen(Params, Context, Edit, Error)
+	if (!CortexSTEdit::Open(Params, Context, Edit, Error)
 		|| !NodeEditFindNode(Context, Params, Location, Source, Error)
 		|| !NodeEditReadSlot(Params, TEXT("new_slot"), NewSlot, Error)
 		|| !NodeEditReadIndex(Params, Index, Error))
@@ -1232,7 +848,7 @@ FCortexCommandResult FCortexSTNodeEditOps::MoveNode(const TSharedPtr<FJsonObject
 	Data->SetObjectField(TEXT("node_type"), NodeEditTypeJson(*Location.Node));
 	if (!Edit.bChanges && !Edit.bCompile && !Edit.bSave)
 	{
-		return NodeEditUnapplied(Context, Data);
+		return CortexSTEdit::Unapplied(Context, Data);
 	}
 
 	// A move deletes no binding, but it can put a source behind its target; compare what was reachable before and after.
@@ -1299,7 +915,7 @@ FCortexCommandResult FCortexSTNodeEditOps::MoveNode(const TSharedPtr<FJsonObject
 		return Broken;
 	};
 
-	const FCortexCommandResult Result = NodeEditApply(Context, Edit, Data);
+	const FCortexCommandResult Result = CortexSTEdit::Apply(Context, Edit, Data);
 	if (Result.bSuccess)
 	{
 		UE_LOG(LogCortexStateTree, Log, TEXT("Moved StateTree node %s in %s"), *NodeEditGuid(NodeId), *Context.AssetPath);
