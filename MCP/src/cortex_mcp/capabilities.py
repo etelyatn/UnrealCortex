@@ -31,6 +31,7 @@ CORE_DOMAINS = (
     "mvvm",
     "customizable_object",
     "automation",
+    "nav",
 )
 
 _OPTIONAL_DOMAINS = ("gen", "anim", "replay")
@@ -168,6 +169,11 @@ _ROUTER_SUMMARIES: dict[str, str] = {
         "Automation tests: list_tests filters pages; run_tests needs filters and returns a job "
         "polled with get_run (tests or dirty_packages); cancel_run stops for partial counts; "
         "list_reports lists retained runs."
+    ),
+    "nav": (
+        "Read-only navmesh queries in editor or PIE (world auto|editor|pie): get_info lists nav "
+        "data, bounds, agents; project_point, find_path, random_point, test_reachable answer "
+        "valid/reachable false plus a reason, not an error."
     ),
     "anim": (
         "Animation inspection and guarded authoring; call only complete-family commands listed "
