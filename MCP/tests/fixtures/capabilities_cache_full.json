@@ -11455,6 +11455,192 @@
           ]
         },
         {
+          "name": "add_node",
+          "description": "Add a task, condition, consideration, evaluator or global task node; returns the new node_id (UE 5.8+)",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Asset path"
+            },
+            {
+              "name": "slot",
+              "type": "string",
+              "required": true,
+              "description": "task, single_task, enter_condition, consideration, transition_condition, global_task or evaluator"
+            },
+            {
+              "name": "class",
+              "type": "string",
+              "required": true,
+              "description": "Native node struct path, or a Blueprint (_C) or native class deriving the slot's StateTree Blueprint base"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Required stale-write guard"
+            },
+            {
+              "name": "state_id",
+              "type": "string",
+              "required": false,
+              "description": "Owning state GUID (task, single_task, enter_condition, consideration)"
+            },
+            {
+              "name": "state_path",
+              "type": "string",
+              "required": false,
+              "description": "Owning state path (task, single_task, enter_condition, consideration)"
+            },
+            {
+              "name": "transition_id",
+              "type": "string",
+              "required": false,
+              "description": "Owning transition (slot transition_condition)"
+            },
+            {
+              "name": "index",
+              "type": "number",
+              "required": false,
+              "description": "Insert position (default end; not for single_task)"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": false,
+              "description": "Node display name (not for single_task, which takes the state name)"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and report the planned node without mutating (default false)"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after adding; a failure removes the node again (default false)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Persist the package only on full success (default false)"
+            }
+          ]
+        },
+        {
+          "name": "move_node",
+          "description": "Reorder a StateTree node or move it to a compatible slot or owner, keeping its ID and bindings (UE 5.8+)",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Asset path"
+            },
+            {
+              "name": "node_id",
+              "type": "string",
+              "required": true,
+              "description": "Editor node ID"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Required stale-write guard"
+            },
+            {
+              "name": "index",
+              "type": "number",
+              "required": false,
+              "description": "Final position in the destination (default end)"
+            },
+            {
+              "name": "new_slot",
+              "type": "string",
+              "required": false,
+              "description": "Destination slot with the same node base (default: current slot)"
+            },
+            {
+              "name": "new_state_id",
+              "type": "string",
+              "required": false,
+              "description": "Destination state GUID"
+            },
+            {
+              "name": "new_state_path",
+              "type": "string",
+              "required": false,
+              "description": "Destination state path"
+            },
+            {
+              "name": "new_transition_id",
+              "type": "string",
+              "required": false,
+              "description": "Destination transition (slot transition_condition)"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after moving; a failure restores the old place (default false)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Persist the package only on full success (default false)"
+            }
+          ]
+        },
+        {
+          "name": "remove_node",
+          "description": "Remove a StateTree node and the bindings that read from or write into it, reporting them (UE 5.8+)",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Asset path"
+            },
+            {
+              "name": "node_id",
+              "type": "string",
+              "required": true,
+              "description": "Editor node ID"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Required stale-write guard"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Report the node and the bindings that would be removed without mutating (default false)"
+            },
+            {
+              "name": "compile",
+              "type": "boolean",
+              "required": false,
+              "description": "Compile after removing; a failure restores node and bindings (default false)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Persist the package only on full success (default false)"
+            }
+          ]
+        },
+        {
           "name": "replace_node",
           "description": "Replace Blueprint StateTree nodes by native ones in place, keeping the editor node ID and every binding keyed by it",
           "params": [
