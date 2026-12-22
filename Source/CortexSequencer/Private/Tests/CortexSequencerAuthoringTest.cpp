@@ -12,6 +12,9 @@
 #include "MovieSceneSequence.h"
 #include "Operations/CortexSequencerTypes.h"
 #include "Tests/CortexSequencerTestUtils.h"
+#include "Tracks/MovieSceneDoubleTrack.h"
+#include "Tracks/MovieSceneEulerTransformTrack.h"
+#include "Tracks/MovieSceneFadeTrack.h"
 #include "UObject/Package.h"
 
 namespace
@@ -122,6 +125,172 @@ const TSharedPtr<FJsonObject> MasterTrack(const TSharedPtr<FJsonObject>& Model, 
 	return (*Tracks)[Index]->AsObject();
 }
 } // namespace
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexSequencerUnsupportedTrackOpsTest,
+	"Cortex.Sequencer.Authoring.UnsupportedTrackOps",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexSequencerUnsupportedTrackOpsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexSequencerCommandHandler Handler;
+	const TSharedPtr<FJsonObject> Created = CreateSequence(*this, Handler, TEXT("LS_Unsupported"));
+	if (!TestNotNull(TEXT("sequence is created"), Created.Get()))
+	{
+		return false;
+	}
+	FString AssetPath;
+	Created->TryGetStringField(TEXT("asset_path"), AssetPath);
+	ON_SCOPE_EXIT
+	{
+		DeleteSequence(AssetPath);
+	};
+
+	TSharedPtr<FJsonObject> BindParams = WithFingerprint(ParamsWithPath(AssetPath), FingerprintOf(Created));
+	BindParams->SetStringField(TEXT("spawnable"), TEXT("/Script/Engine.CameraActor"));
+	const FCortexCommandResult BindResult = Run(Handler, TEXT("add_binding"), BindParams);
+	if (!TestTrue(*FString::Printf(TEXT("spawnable binding succeeds: %s"), *BindResult.ErrorMessage), BindResult.bSuccess))
+	{
+		return false;
+	}
+	const FString BindingId = BindResult.Data->GetStringField(TEXT("binding_id"));
+
+	auto Request = [&Handler, &AssetPath, &BindingId]()
+	{
+		TSharedPtr<FJsonObject> Result = WithFingerprint(ParamsWithPath(AssetPath), FingerprintOf(ReadModel(Handler, AssetPath)));
+		Result->SetStringField(TEXT("binding"), BindingId);
+		return Result;
+	};
+	auto AddTrack = [this, &Handler, &Request](const TCHAR* Type, const TCHAR* Property)
+	{
+		TSharedPtr<FJsonObject> TrackParams = Request();
+		TrackParams->SetStringField(TEXT("track_type"), Type);
+		if (Property != nullptr)
+		{
+			TrackParams->SetStringField(TEXT("property"), Property);
+		}
+		const FCortexCommandResult Result = Run(Handler, TEXT("add_track"), TrackParams);
+		TestTrue(*FString::Printf(TEXT("%s track succeeds: %s"), Type, *Result.ErrorMessage), Result.bSuccess);
+		return Result.bSuccess ? static_cast<int32>(Result.Data->GetNumberField(TEXT("track_index"))) : INDEX_NONE;
+	};
+	auto AddSection = [&Handler, &Request](int32 Track)
+	{
+		TSharedPtr<FJsonObject> SectionParams = Request();
+		SectionParams->SetNumberField(TEXT("track"), Track);
+		SectionParams->SetNumberField(TEXT("start"), 0);
+		SectionParams->SetNumberField(TEXT("end"), 48);
+		SectionParams->SetStringField(TEXT("time_unit"), TEXT("display"));
+		return Run(Handler, TEXT("add_section"), SectionParams);
+	};
+	auto SetKeys = [&Handler, &Request](int32 Track, int32 Section, const TSharedPtr<FJsonObject>& Key)
+	{
+		TSharedPtr<FJsonObject> KeysParams = Request();
+		KeysParams->SetNumberField(TEXT("track"), Track);
+		KeysParams->SetNumberField(TEXT("section"), Section);
+		KeysParams->SetStringField(TEXT("time_unit"), TEXT("display"));
+		KeysParams->SetArrayField(TEXT("keys"), { MakeShared<FJsonValueObject>(Key) });
+		return Run(Handler, TEXT("set_keys"), KeysParams);
+	};
+	auto SectionCount = [&Handler, &AssetPath](int32 Track)
+	{
+		const TSharedPtr<FJsonObject> Binding = FirstBinding(ReadModel(Handler, AssetPath));
+		const TArray<TSharedPtr<FJsonValue>>& Tracks = Binding->GetArrayField(TEXT("tracks"));
+		return static_cast<int32>(Tracks[Track]->AsObject()->GetNumberField(TEXT("section_count")));
+	};
+	auto TestRefusal = [this](const TCHAR* What, const FCortexCommandResult& Result, const TCHAR* TrackType, const TCHAR* Compatible)
+	{
+		TestFalse(*FString::Printf(TEXT("%s is refused"), What), Result.bSuccess);
+		TestEqual(*FString::Printf(TEXT("%s error code"), What), Result.ErrorCode, CortexErrorCodes::InvalidOperation);
+		TestTrue(
+			*FString::Printf(TEXT("%s names the track type: %s"), What, *Result.ErrorMessage),
+			Result.ErrorMessage.Contains(FString::Printf(TEXT("type '%s'"), TrackType)));
+		TestTrue(
+			*FString::Printf(TEXT("%s names the usable track indices: %s"), What, *Result.ErrorMessage),
+			Result.ErrorMessage.EndsWith(Compatible));
+	};
+
+	const int32 FloatTrack = AddTrack(TEXT("float"), TEXT("CustomTimeDilation"));
+	const int32 EventTrack = AddTrack(TEXT("event"), nullptr);
+	const int32 TransformTrack = AddTrack(TEXT("transform"), nullptr);
+	TestEqual(TEXT("user tracks start after the reserved spawn track"), FloatTrack, 1);
+	const int32 SpawnSections = SectionCount(0);
+
+	TestRefusal(TEXT("add_section on the spawn track"), AddSection(0), TEXT("spawn"), TEXT("1 (float), 2 (event), 3 (transform)."));
+	TestEqual(TEXT("no section is created on the spawn track"), SectionCount(0), SpawnSections);
+
+	TestRefusal(TEXT("numeric set_keys on the spawn track"), SetKeys(0, 0, MakeKey(0, 1.0)), TEXT("spawn"), TEXT("1 (float), 3 (transform)."));
+	TSharedPtr<FJsonObject> BoolKey = MakeKey(0, 0);
+	BoolKey->SetBoolField(TEXT("value"), false);
+	TestRefusal(TEXT("bool set_keys on the spawn track"), SetKeys(0, 0, BoolKey), TEXT("spawn"), TEXT("1 (float), 3 (transform)."));
+	TestRefusal(TEXT("set_keys on a missing spawn section"), SetKeys(0, 7, BoolKey), TEXT("spawn"), TEXT("1 (float), 3 (transform)."));
+	TestRefusal(TEXT("set_keys on an event track"), SetKeys(EventTrack, 0, BoolKey), TEXT("event"), TEXT("1 (float), 3 (transform)."));
+
+	auto AddEventKey = [&Handler, &Request](int32 Track)
+	{
+		TSharedPtr<FJsonObject> EventParams = Request();
+		EventParams->SetNumberField(TEXT("track"), Track);
+		EventParams->SetNumberField(TEXT("section"), 0);
+		EventParams->SetNumberField(TEXT("time"), 0);
+		EventParams->SetStringField(TEXT("time_unit"), TEXT("display"));
+		EventParams->SetStringField(TEXT("function"), TEXT("K2_DestroyActor"));
+		return Run(Handler, TEXT("add_event_key"), EventParams);
+	};
+	TestRefusal(TEXT("add_event_key on the spawn track"), AddEventKey(0), TEXT("spawn"), TEXT("2 (event)."));
+	TestRefusal(TEXT("add_event_key on a float track"), AddEventKey(FloatTrack), TEXT("float"), TEXT("2 (event)."));
+
+	for (const int32 Track : { FloatTrack, EventTrack, TransformTrack })
+	{
+		const FCortexCommandResult Result = AddSection(Track);
+		TestTrue(*FString::Printf(TEXT("add_section succeeds on the returned track %d: %s"), Track, *Result.ErrorMessage), Result.bSuccess);
+	}
+
+	// Tracks authored outside this domain read back as "other".
+	ULevelSequence* Sequence = LoadObject<ULevelSequence>(nullptr, *AssetPath);
+	FGuid BindingGuid;
+	if (!TestNotNull(TEXT("sequence loads"), Sequence) || !TestTrue(TEXT("binding id parses"), FGuid::Parse(BindingId, BindingGuid)))
+	{
+		return false;
+	}
+	UMovieScene* MovieScene = Sequence->GetMovieScene();
+	MovieScene->AddTrack(UMovieSceneDoubleTrack::StaticClass(), BindingGuid);
+	UMovieSceneTrack* EulerTrack = MovieScene->AddTrack(UMovieSceneEulerTransformTrack::StaticClass(), BindingGuid);
+	if (!TestNotNull(TEXT("euler transform track is added"), EulerTrack))
+	{
+		return false;
+	}
+	EulerTrack->AddSection(*EulerTrack->CreateNewSection());
+
+	TestRefusal(TEXT("add_section on an unsupported track"), AddSection(4), TEXT("other"), TEXT("1 (float), 2 (event), 3 (transform)."));
+	TestEqual(TEXT("no section is created on the unsupported track"), SectionCount(4), 0);
+
+	TSharedPtr<FJsonObject> LocationKey = MakeTransformKey(0, FVector(1, 2, 3), TOptional<FRotator>(), TOptional<FVector>());
+	const FCortexCommandResult EulerKeys = SetKeys(5, 0, LocationKey);
+	TestTrue(*FString::Printf(TEXT("set_keys still writes an authored transform section: %s"), *EulerKeys.ErrorMessage), EulerKeys.bSuccess);
+
+	const FCortexCommandResult Validation = Run(Handler, TEXT("validate"), ParamsWithPath(AssetPath));
+	TestTrue(TEXT("the sequence still validates"), Validation.bSuccess && Validation.Data->GetBoolField(TEXT("valid")));
+
+	TestRefusal(TEXT("set_keys hint with an authored transform track"), SetKeys(0, 0, BoolKey), TEXT("spawn"), TEXT("1 (float), 3 (transform), 5 (other)."));
+
+	// A fade track reads as "float" but its section has no float channel this command can write.
+	UMovieSceneTrack* FadeTrack = MovieScene->AddTrack(UMovieSceneFadeTrack::StaticClass());
+	if (!TestNotNull(TEXT("fade track is added"), FadeTrack))
+	{
+		return false;
+	}
+	FadeTrack->AddSection(*FadeTrack->CreateNewSection());
+
+	TSharedPtr<FJsonObject> FadeParams = Request();
+	FadeParams->RemoveField(TEXT("binding"));
+	FadeParams->SetNumberField(TEXT("track"), 0);
+	FadeParams->SetNumberField(TEXT("section"), 0);
+	FadeParams->SetStringField(TEXT("time_unit"), TEXT("display"));
+	FadeParams->SetArrayField(TEXT("keys"), { MakeShared<FJsonValueObject>(MakeKey(0, 1.0)) });
+	TestRefusal(TEXT("set_keys on a fade track"), Run(Handler, TEXT("set_keys"), FadeParams), TEXT("float"), TEXT("pass binding to target a binding track."));
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexSequencerCreateReadTest,

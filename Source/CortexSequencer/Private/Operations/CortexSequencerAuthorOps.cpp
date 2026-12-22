@@ -452,6 +452,110 @@ bool SelectTrack(
 	return true;
 }
 
+bool AcceptsSections(const UMovieSceneTrack* Track)
+{
+	const ECortexSequencerTrackType Type = FCortexSequencerTrack::FromTrack(Track);
+	return Type != ECortexSequencerTrackType::Spawn && Type != ECortexSequencerTrackType::Other;
+}
+
+/** Track types set_keys refuses outright; any other track is decided by its section class. */
+bool RefusesKeys(ECortexSequencerTrackType Type)
+{
+	return Type == ECortexSequencerTrackType::Spawn
+		|| Type == ECortexSequencerTrackType::Event
+		|| Type == ECortexSequencerTrackType::Audio
+		|| Type == ECortexSequencerTrackType::CameraCut;
+}
+
+/** Whether set_keys can write this track: fade and slomo read as "float" but hold no channel it writes. */
+bool AcceptsKeys(const UMovieSceneTrack* Track)
+{
+	const ECortexSequencerTrackType Type = FCortexSequencerTrack::FromTrack(Track);
+	if (RefusesKeys(Type))
+	{
+		return false;
+	}
+	const TArray<UMovieSceneSection*>& Sections = Track->GetAllSections();
+	if (Sections.Num() == 0)
+	{
+		return Type != ECortexSequencerTrackType::Other;
+	}
+	return Sections.ContainsByPredicate([](const UMovieSceneSection* Section)
+	{
+		return Section->IsA<UMovieSceneFloatSection>()
+			|| Section->IsA<UMovieSceneBoolSection>()
+			|| Section->IsA<UMovieScene3DTransformSection>();
+	});
+}
+
+bool AcceptsEventKeys(const UMovieSceneTrack* Track)
+{
+	return FCortexSequencerTrack::FromTrack(Track) == ECortexSequencerTrackType::Event;
+}
+
+/** Refuses a command the selected track does not support and lists the indices of the same owner that do. */
+FCortexCommandResult SequencerAuthorUnsupportedTrack(
+	UMovieScene* MovieScene,
+	const UMovieSceneTrack* Track,
+	bool bHasBinding,
+	const FString& BindingSelector,
+	int32 TrackIndex,
+	const TCHAR* Command,
+	bool (*Supports)(const UMovieSceneTrack*))
+{
+	TArray<FString> Usable;
+	auto Collect = [&Usable, Supports](const UMovieSceneTrack* Candidate, int32 Index)
+	{
+		if (Candidate != nullptr && Supports(Candidate))
+		{
+			Usable.Add(FString::Printf(
+				TEXT("%d (%s)"), Index, FCortexSequencerTrack::ToString(FCortexSequencerTrack::FromTrack(Candidate))));
+		}
+	};
+
+	if (bHasBinding)
+	{
+		FGuid BindingId;
+		FCortexCommandResult Unused;
+		if (FCortexSequencerBinding::TryResolve(MovieScene, BindingSelector, BindingId, Unused))
+		{
+			if (const FMovieSceneBinding* Binding = FindBinding(MovieScene, BindingId))
+			{
+				for (int32 Index = 0; Index < Binding->GetTracks().Num(); ++Index)
+				{
+					Collect(Binding->GetTracks()[Index], Index);
+				}
+			}
+		}
+	}
+	else
+	{
+		for (int32 Index = 0; Index < FCortexSequencerTrack::GetMasterTrackCount(MovieScene); ++Index)
+		{
+			Collect(FCortexSequencerTrack::GetMasterTrack(MovieScene, Index), Index);
+		}
+	}
+
+	const FString Owner = bHasBinding
+		? FString::Printf(TEXT("binding '%s'"), *BindingSelector)
+		: FString(TEXT("the master list"));
+	const FString Hint = Usable.Num() > 0
+		? FString::Printf(TEXT("Tracks there that do: %s."), *FString::Join(Usable, TEXT(", ")))
+		: FString(bHasBinding
+			? TEXT("No track there does; create one with add_track.")
+			: TEXT("No master track does; pass binding to target a binding track."));
+	return FCortexCommandRouter::Error(
+		CortexErrorCodes::InvalidOperation,
+		FString::Printf(
+			TEXT("Track %d on %s has type '%s' (%s), which does not support %s. %s"),
+			TrackIndex,
+			*Owner,
+			FCortexSequencerTrack::ToString(FCortexSequencerTrack::FromTrack(Track)),
+			*Track->GetClass()->GetName(),
+			Command,
+			*Hint));
+}
+
 UMovieSceneSection* SelectSection(
 	UMovieSceneTrack* Track,
 	int32 SectionIndex,
@@ -927,6 +1031,11 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddSection(const TSharedPtr<FJso
 	{
 		return Error;
 	}
+	if (!AcceptsSections(Track))
+	{
+		return SequencerAuthorUnsupportedTrack(
+			Asset.MovieScene, Track, bHasBinding, BindingSelector, TrackIndex, TEXT("add_section"), &AcceptsSections);
+	}
 
 	FString SoundPath;
 	bool bHasSound = false;
@@ -1072,6 +1181,13 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 	{
 		return Error;
 	}
+	// A spawn section is a bool section, so the section class alone cannot gate set_keys.
+	// "other" tracks stay gated by section class: authored property tracks can hold keyable sections.
+	if (RefusesKeys(FCortexSequencerTrack::FromTrack(Track)))
+	{
+		return SequencerAuthorUnsupportedTrack(
+			Asset.MovieScene, Track, bHasBinding, BindingSelector, TrackIndex, TEXT("set_keys"), &AcceptsKeys);
+	}
 	UMovieSceneSection* Section = SelectSection(Track, SectionIndex, Error);
 	if (Section == nullptr)
 	{
@@ -1080,7 +1196,6 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 
 	const FFrameRate DisplayRate = Asset.MovieScene->GetDisplayRate();
 	const FFrameRate TickRate = Asset.MovieScene->GetTickResolution();
-	const ECortexSequencerTrackType TrackType = FCortexSequencerTrack::FromTrack(Track);
 
 	TSet<int32> SeenTimes;
 	int32 ChannelCount = 0;
@@ -1234,9 +1349,8 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 	}
 	else
 	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidOperation,
-			FString::Printf(TEXT("Track type %s does not accept set_keys"), FCortexSequencerTrack::ToString(TrackType)));
+		return SequencerAuthorUnsupportedTrack(
+			Asset.MovieScene, Track, bHasBinding, BindingSelector, TrackIndex, TEXT("set_keys"), &AcceptsKeys);
 	}
 
 	Asset.Sequence->GetPackage()->MarkPackageDirty();
@@ -1314,9 +1428,8 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddEventKey(const TSharedPtr<FJs
 	UMovieSceneEventTrack* EventTrack = Cast<UMovieSceneEventTrack>(Track);
 	if (EventTrack == nullptr)
 	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidOperation,
-			TEXT("The selected track is not an event track"));
+		return SequencerAuthorUnsupportedTrack(
+			Asset.MovieScene, Track, true, BindingSelector, TrackIndex, TEXT("add_event_key"), &AcceptsEventKeys);
 	}
 	UMovieSceneSection* Section = SelectSection(Track, SectionIndex, Error);
 	if (Section == nullptr)
