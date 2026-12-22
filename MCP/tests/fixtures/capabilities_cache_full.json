@@ -14310,6 +14310,486 @@
           ]
         }
       ]
+    },
+    "ai": {
+      "name": "Cortex AI",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "list_trees",
+          "description": "List Behavior Tree assets. Read-only.",
+          "params": [
+            {
+              "name": "path_filter",
+              "type": "string",
+              "required": false,
+              "description": "Content path prefix (default /Game)"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum entries (default 200, 0 = all)"
+            }
+          ]
+        },
+        {
+          "name": "get_tree",
+          "description": "Behavior Tree hierarchy with decorators, services, tasks, key references, node ids and fingerprint. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Behavior Tree asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": false,
+              "description": "Read only the subtree at this node id"
+            },
+            {
+              "name": "include_properties",
+              "type": "boolean",
+              "required": false,
+              "description": "Include non-default node properties (default true)"
+            }
+          ]
+        },
+        {
+          "name": "validate",
+          "description": "Check a Behavior Tree for missing classes, node errors, broken key references and runtime/graph drift. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Behavior Tree asset path"
+            }
+          ]
+        },
+        {
+          "name": "get_blackboard",
+          "description": "Blackboard keys including inherited ones, parent and fingerprint. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Blackboard asset path"
+            }
+          ]
+        },
+        {
+          "name": "add_key",
+          "description": "Add a blackboard key.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Blackboard asset path"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": true,
+              "description": "Key name, unique across the blackboard family"
+            },
+            {
+              "name": "key_type",
+              "type": "string",
+              "required": true,
+              "description": "Object, Class, Enum, Bool, Int, Float, String, Name, Vector, Rotator, Struct or a UBlackboardKeyType class path"
+            },
+            {
+              "name": "base_class",
+              "type": "string",
+              "required": false,
+              "description": "Object/Class keys only: allowed base class (name or path)"
+            },
+            {
+              "name": "enum_type",
+              "type": "string",
+              "required": false,
+              "description": "Enum keys only: enum name or path"
+            },
+            {
+              "name": "description",
+              "type": "string",
+              "required": false,
+              "description": "Key description"
+            },
+            {
+              "name": "category",
+              "type": "string",
+              "required": false,
+              "description": "Key category"
+            },
+            {
+              "name": "instance_synced",
+              "type": "boolean",
+              "required": false,
+              "description": "Synchronize the value across blackboard instances"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "update_key",
+          "description": "Change a key's type or metadata; refuses a type that breaks node references unless force.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Blackboard asset path"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": true,
+              "description": "Existing key declared in this blackboard"
+            },
+            {
+              "name": "key_type",
+              "type": "string",
+              "required": false,
+              "description": "New key type"
+            },
+            {
+              "name": "force",
+              "type": "boolean",
+              "required": false,
+              "description": "Apply even when node references become incompatible"
+            },
+            {
+              "name": "base_class",
+              "type": "string",
+              "required": false,
+              "description": "Object/Class keys only: allowed base class (name or path)"
+            },
+            {
+              "name": "enum_type",
+              "type": "string",
+              "required": false,
+              "description": "Enum keys only: enum name or path"
+            },
+            {
+              "name": "description",
+              "type": "string",
+              "required": false,
+              "description": "Key description"
+            },
+            {
+              "name": "category",
+              "type": "string",
+              "required": false,
+              "description": "Key category"
+            },
+            {
+              "name": "instance_synced",
+              "type": "boolean",
+              "required": false,
+              "description": "Synchronize the value across blackboard instances"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "remove_key",
+          "description": "Remove a key; refuses with HAS_REFERENCES while tree nodes use it unless force.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Blackboard asset path"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": true,
+              "description": "Key declared in this blackboard"
+            },
+            {
+              "name": "force",
+              "type": "boolean",
+              "required": false,
+              "description": "Remove even when referenced; references are returned"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "add_node",
+          "description": "Add a composite, task, decorator or service node (native or Blueprint class).",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Behavior Tree asset path"
+            },
+            {
+              "name": "parent",
+              "type": "string",
+              "required": true,
+              "description": "Parent composite id (composite/task), host node id (decorator/service), or root"
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "required": true,
+              "description": "composite, task, decorator or service"
+            },
+            {
+              "name": "class",
+              "type": "string",
+              "required": true,
+              "description": "Node class name, /Script/ path or Blueprint asset path"
+            },
+            {
+              "name": "index",
+              "type": "number",
+              "required": false,
+              "description": "Position among siblings (default append)"
+            },
+            {
+              "name": "properties",
+              "type": "object",
+              "required": false,
+              "description": "Node properties to set"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "remove_node",
+          "description": "Remove a node and its subtree; returns removed ids and the keys they referenced.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Behavior Tree asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": true,
+              "description": "Node id from get_tree"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "move_node",
+          "description": "Move or reorder a node with its subtree.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Behavior Tree asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": true,
+              "description": "Node id from get_tree"
+            },
+            {
+              "name": "new_parent",
+              "type": "string",
+              "required": true,
+              "description": "New parent/host node id or root"
+            },
+            {
+              "name": "index",
+              "type": "number",
+              "required": false,
+              "description": "Position among the new siblings (default append)"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "set_node_properties",
+          "description": "Set editable node properties; node root sets BlackboardAsset.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Behavior Tree asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": true,
+              "description": "Node id from get_tree"
+            },
+            {
+              "name": "properties",
+              "type": "object",
+              "required": true,
+              "description": "Property name to value; blackboard key selectors accept the key name"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "list_queries",
+          "description": "List Environment Query assets. Read-only.",
+          "params": [
+            {
+              "name": "path_filter",
+              "type": "string",
+              "required": false,
+              "description": "Content path prefix (default /Game)"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Maximum entries (default 200, 0 = all)"
+            }
+          ]
+        },
+        {
+          "name": "get_query",
+          "description": "Environment Query options: generator, tests (including disabled ones), scoring and contexts. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Environment Query asset path"
+            }
+          ]
+        }
+      ]
     }
   }
 }

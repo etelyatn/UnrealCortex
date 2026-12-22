@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Unreal%20Engine-5.8%2B-blue?style=flat-square&logo=unrealengine" alt="UE 5.8+">
   <img src="https://img.shields.io/badge/Type-Editor%20Only-green?style=flat-square" alt="Editor Only">
-  <img src="https://img.shields.io/badge/Modules-22-lightgrey?style=flat-square" alt="22 Modules">
+  <img src="https://img.shields.io/badge/Modules-23-lightgrey?style=flat-square" alt="23 Modules">
   <img src="https://img.shields.io/badge/Python-3.10%2B-yellow?style=flat-square&logo=python" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT">
 </p>
@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.117 Beta — All 22 modules shipped and tested.
+> **Status:** v0.4.118 Beta — All 23 modules shipped and tested.
 
 ---
 
@@ -286,6 +286,25 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 **Current boundary:** Creating or editing property bindings, parameter bags, transition depth and node operations inside `statetree_compose` are not exposed. A node replacement swaps data and bindings, never logic.
 
 **Example tasks:** *"Create ST_Guard with Patrol and Chase states and a SawTarget transition"* · *"Add BP_PatrolTask to Root/Patrol and set its radius"* · *"Add a distance condition to the Patrol → Chase transition"* · *"Review all StateTrees for dangling transitions and invalid tags"* · *"Compile ST_BossBehavior and summarize diagnostics"*
+
+</details>
+
+<details>
+<summary><strong>Behavior Trees, Blackboard and EQS — CortexAI</strong> &nbsp;·&nbsp; inspect, author nodes and keys, validate, query readback</summary>
+
+<br>
+
+**Inspection:** `ai.list_trees` / `ai.get_tree` return the hierarchy with decorators, services, tasks, blackboard key references and stable node ids (narrow large trees with `node` or `include_properties=false`). `ai.get_blackboard` lists own and inherited keys.
+
+**Authoring:** `ai.add_node`, `remove_node`, `move_node` and `set_node_properties` edit the editor graph and recompile the runtime tree; native and Blueprint node classes. `ai.add_key`, `update_key` and `remove_key` edit blackboards; removing or breaking a key that nodes use is refused unless forced. `ai.validate` reports missing classes, broken key references, unusable observer-abort modes and incomplete SimpleParallel nodes.
+
+**Guarded writes:** Every write needs `expected_fingerprint` from a read or a `dry_run` preview, is one undo step, and defaults `save` to false. Save is refused while a tree has broken key references, because the engine would silently rewrite them.
+
+**EQS:** `ai.list_queries` / `ai.get_query` read generators, tests (including disabled ones), scoring and contexts.
+
+**Boundary:** EQS authoring, composite-decorator logic authoring, key rename and asset creation are not exposed. A tree with no editor graph is readable but must be saved in the editor before node writes.
+
+**Example tasks:** *"Why does this Behavior Tree never reach the chase branch?"* · *"Add a HasLineOfSight key and guard the attack sequence with it"* · *"What tests does this environment query run, and which are disabled?"*
 
 </details>
 
@@ -626,6 +645,7 @@ void FMyDomainModule::StartupModule()
 | **CortexEditor** | CortexCore | `LevelEditor` · `Slate` · `SlateCore` · `EnhancedInput` · `ImageWrapper` · `RenderCore` · `PythonScriptPlugin` |
 | **CortexQA** | CortexCore · CortexEditor | `NavigationSystem` · `AIModule` · `GameplayTags` |
 | **CortexStateTree** | CortexCore | `CoreUObject` · `Engine` · `Json` · `JsonUtilities` · `AssetRegistry` · `AssetTools` · `UnrealEd` · `GameplayTags` · `StateTreeModule` · `StateTreeEditorModule` · `AIModule` · `BlueprintGraph` · `Kismet` |
+| **CortexAI** | CortexCore | `CoreUObject` · `Engine` · `Json` · `UnrealEd` · `AssetRegistry` · `AIModule` · `AIGraph` · `BehaviorTreeEditor` · `BlueprintGraph` |
 | **CortexLevel** | CortexCore | `LevelEditor` · `DataLayerEditor` |
 | **CortexUMG** | CortexCore | `UMG` · `UMGEditor` · `Slate` · `SlateCore` · `MovieScene` |
 | **CortexReflect** | CortexCore | `AssetRegistry` · `BlueprintGraph` · `Kismet` · `UMG` |
@@ -644,7 +664,7 @@ Domain modules depend only on CortexCore (and shared infrastructure: CortexGraph
 
 ### Cook and Packaging Safety
 
-All 22 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
+All 23 modules declare `"Type": "Editor"` in `UnrealCortex.uplugin`. Because `Type: Editor` modules are not loaded in non-editor targets (cook, server, game), the `PostEngineInit` load phase is only relevant in the editor. The plugin is never included in cooked or packaged builds.
 
 ### Generic Serialization
 

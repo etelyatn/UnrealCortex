@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 138,
-  "VersionName": "0.4.117",
+  "Version": 139,
+  "VersionName": "0.4.118",
   "FriendlyName": "Unreal Cortex",
   "Description": "Modular MCP plugin for AI-powered Unreal Engine development",
   "Category": "Developer Tools",
@@ -159,6 +159,11 @@
     },
     {
       "Name": "CortexAutomation",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "CortexAI",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit"
     },
