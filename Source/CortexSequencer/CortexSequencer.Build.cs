@@ -22,6 +22,7 @@ public class CortexSequencer : ModuleRules
 			"JsonUtilities",
 			"Kismet",
 			"LevelSequence",
+			"LevelSequenceEditor",
 			"MovieScene",
 			"MovieSceneTools",
 			"MovieSceneTracks",

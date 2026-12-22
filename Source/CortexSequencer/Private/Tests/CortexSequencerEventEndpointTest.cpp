@@ -122,6 +122,7 @@ bool FCortexSequencerEventEndpointFailureTest::RunTest(const FString& Parameters
 		EventSection,
 		EventValue,
 		BadFunction,
+		{},
 		DirectorFunction,
 		EndpointError);
 	TestFalse(TEXT("an incompatible call node fails endpoint creation"), bCreated);

@@ -6,12 +6,22 @@
 #include "MovieScene.h"
 #include "MovieSceneSequence.h"
 #include "Operations/CortexSequencerAsset.h"
+#include "Operations/CortexSequencerEventEndpoint.h"
+#include "Operations/CortexSequencerTrackOps.h"
 #include "Operations/CortexSequencerTypes.h"
+#include "UObject/UnrealType.h"
 
 namespace
 {
 constexpr int32 DefaultFindingLimit = 200;
 constexpr int32 MaxFindingLimit = 1000;
+
+/** The path comes from a section that already references the object, so it is loaded. */
+bool SubSequenceReachesOwner(const FString& SubSequencePath, const UMovieSceneSequence* Owner)
+{
+	return FCortexSequencerTrackOps::SequenceReaches(
+		FindObject<UMovieSceneSequence>(nullptr, *SubSequencePath), Owner);
+}
 
 struct FSequencerFinding
 {
@@ -294,14 +304,29 @@ void CheckEventTargets(
 					TEXT("event")));
 				continue;
 			}
-			if (Function->NumParms != 0 || Function->GetReturnProperty() != nullptr)
+			if (!FCortexSequencerEventEndpoint::IsCallableTarget(Function))
 			{
 				Sink.Add(MakeFinding(
 					TEXT("EVENT_FUNCTION_INVALID"),
 					TEXT("error"),
-					FString::Printf(TEXT("Event target '%s' must take no parameters and return no value"), *FunctionName),
+					FString::Printf(TEXT("Event target '%s' must have no return value or out parameters"), *FunctionName),
 					Section,
 					TEXT("event")));
+				continue;
+			}
+			const TSharedPtr<FJsonObject>* Payload = nullptr;
+			Key->TryGetObjectField(TEXT("payload"), Payload);
+			for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+			{
+				if (Payload == nullptr || !(*Payload)->HasField(It->GetName()))
+				{
+					Sink.Add(MakeFinding(
+						TEXT("EVENT_PAYLOAD_INVALID"),
+						TEXT("error"),
+						FString::Printf(TEXT("Event target '%s' has no payload for parameter '%s'"), *FunctionName, *It->GetName()),
+						Section,
+						TEXT("event")));
+				}
 			}
 		}
 	}
@@ -457,7 +482,41 @@ FCortexCommandResult FCortexSequencerValidateOps::Validate(const TSharedPtr<FJso
 
 			FString TrackType;
 			Section->TryGetStringField(TEXT("track_type"), TrackType);
-			if (TrackType == TEXT("audio"))
+			if (TrackType == TEXT("subsequence") || TrackType == TEXT("shot"))
+			{
+				FString SubSequence;
+				Section->TryGetStringField(TEXT("sub_sequence"), SubSequence);
+				if (SubSequence.IsEmpty())
+				{
+					Sink.Add(MakeFinding(
+						TEXT("SUBSEQUENCE_MISSING"),
+						TEXT("error"),
+						TEXT("Sub-sequence section references no sequence"),
+						Section));
+				}
+				else if (SubSequenceReachesOwner(SubSequence, Asset.Sequence))
+				{
+					Sink.Add(MakeFinding(
+						TEXT("SUBSEQUENCE_CYCLE"),
+						TEXT("error"),
+						TEXT("Sub-sequence section plays this sequence inside itself"),
+						Section));
+				}
+			}
+			else if (TrackType == TEXT("animation"))
+			{
+				FString Animation;
+				Section->TryGetStringField(TEXT("animation_asset"), Animation);
+				if (Animation.IsEmpty())
+				{
+					Sink.Add(MakeFinding(
+						TEXT("ANIMATION_MISSING"),
+						TEXT("error"),
+						TEXT("Animation section has no animation assigned"),
+						Section));
+				}
+			}
+			else if (TrackType == TEXT("audio"))
 			{
 				FString SoundAsset;
 				Section->TryGetStringField(TEXT("sound_asset"), SoundAsset);

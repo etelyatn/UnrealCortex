@@ -19,6 +19,8 @@ namespace CortexSequencerErrorCodes
 	static const FString TimeNotRepresentable = TEXT("TIME_NOT_REPRESENTABLE");
 	static const FString EventFunctionNotFound = TEXT("EVENT_FUNCTION_NOT_FOUND");
 	static const FString EventEndpointCompileFailed = TEXT("EVENT_ENDPOINT_COMPILE_FAILED");
+	static const FString SequenceNotOpen = TEXT("SEQUENCE_NOT_OPEN");
+	static const FString MarkedFrameNotFound = TEXT("MARKED_FRAME_NOT_FOUND");
 }
 
 enum class ECortexSequencerTrackType : uint8
@@ -30,6 +32,11 @@ enum class ECortexSequencerTrackType : uint8
 	Audio,
 	Spawn,
 	CameraCut,
+	SubSequence,
+	Shot,
+	Material,
+	Particle,
+	Animation,
 	Other
 };
 

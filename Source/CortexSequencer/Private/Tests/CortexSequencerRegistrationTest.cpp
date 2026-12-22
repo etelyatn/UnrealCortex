@@ -52,7 +52,7 @@ bool FCortexSequencerCapabilitiesTest::RunTest(const FString& Parameters)
 	const FCortexSequencerCommandHandler Handler;
 	const TArray<FCortexCommandInfo> Commands = Handler.GetSupportedCommands();
 
-	TestEqual(TEXT("the sequencer domain exposes nine commands"), Commands.Num(), 9);
+	TestEqual(TEXT("the sequencer domain exposes sixteen commands"), Commands.Num(), 16);
 
 	const FCortexCommandInfo* Create = FindCommand(Commands, TEXT("create"));
 	if (TestNotNull(TEXT("create is declared"), Create))
@@ -161,6 +161,13 @@ bool FCortexSequencerCapabilitiesTest::RunTest(const FString& Parameters)
 		TEXT("add_event_key"),
 		TEXT("set_range"),
 		TEXT("validate"),
+		TEXT("add_marked_frame"),
+		TEXT("remove_marked_frame"),
+		TEXT("open"),
+		TEXT("play"),
+		TEXT("pause"),
+		TEXT("set_playback_time"),
+		TEXT("get_playback_state"),
 	};
 	for (const FCortexCommandInfo& Command : Commands)
 	{
