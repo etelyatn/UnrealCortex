@@ -14863,7 +14863,7 @@
               "name": "expected_fingerprint",
               "type": "object",
               "required": false,
-              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
             },
             {
               "name": "dry_run",
@@ -14941,7 +14941,7 @@
               "name": "expected_fingerprint",
               "type": "object",
               "required": false,
-              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
             },
             {
               "name": "dry_run",
@@ -14983,7 +14983,7 @@
               "name": "expected_fingerprint",
               "type": "object",
               "required": false,
-              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
             },
             {
               "name": "dry_run",
@@ -15043,7 +15043,7 @@
               "name": "expected_fingerprint",
               "type": "object",
               "required": false,
-              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
             },
             {
               "name": "dry_run",
@@ -15079,7 +15079,7 @@
               "name": "expected_fingerprint",
               "type": "object",
               "required": false,
-              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
             },
             {
               "name": "dry_run",
@@ -15127,7 +15127,7 @@
               "name": "expected_fingerprint",
               "type": "object",
               "required": false,
-              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
             },
             {
               "name": "dry_run",
@@ -15169,7 +15169,7 @@
               "name": "expected_fingerprint",
               "type": "object",
               "required": false,
-              "description": "Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
             },
             {
               "name": "dry_run",
@@ -15205,13 +15205,229 @@
         },
         {
           "name": "get_query",
-          "description": "Environment Query options: generator, tests (including disabled ones), scoring and contexts. Read-only.",
+          "description": "Environment Query options: generator, tests (including disabled ones), scoring, contexts, node ids and fingerprint. Read-only.",
           "params": [
             {
               "name": "asset_path",
               "type": "string",
               "required": true,
               "description": "Environment Query asset path"
+            }
+          ]
+        },
+        {
+          "name": "add_option",
+          "description": "Add an EQS option with a generator (native or Blueprint class).",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Environment Query asset path"
+            },
+            {
+              "name": "class",
+              "type": "string",
+              "required": true,
+              "description": "Generator class name, /Script/ path or Blueprint asset path"
+            },
+            {
+              "name": "index",
+              "type": "number",
+              "required": false,
+              "description": "Position among the options (default append)"
+            },
+            {
+              "name": "properties",
+              "type": "object",
+              "required": false,
+              "description": "Generator properties to set"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "remove_option",
+          "description": "Remove an EQS option with its generator and tests.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Environment Query asset path"
+            },
+            {
+              "name": "option",
+              "type": "string",
+              "required": true,
+              "description": "Option node id from get_query"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "add_test",
+          "description": "Add a test to an EQS option.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Environment Query asset path"
+            },
+            {
+              "name": "option",
+              "type": "string",
+              "required": true,
+              "description": "Option node id from get_query"
+            },
+            {
+              "name": "class",
+              "type": "string",
+              "required": true,
+              "description": "Test class name or /Script/ path"
+            },
+            {
+              "name": "index",
+              "type": "number",
+              "required": false,
+              "description": "Position among the option's tests, disabled ones included (default append)"
+            },
+            {
+              "name": "properties",
+              "type": "object",
+              "required": false,
+              "description": "Test properties to set, including scoring and filter"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "remove_test",
+          "description": "Remove a test from its EQS option.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Environment Query asset path"
+            },
+            {
+              "name": "test",
+              "type": "string",
+              "required": true,
+              "description": "Test node id from get_query"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
+            }
+          ]
+        },
+        {
+          "name": "set_query_node_properties",
+          "description": "Set editable properties of an EQS generator or test.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Environment Query asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": true,
+              "description": "Test node id, or option node id for its generator"
+            },
+            {
+              "name": "properties",
+              "type": "object",
+              "required": true,
+              "description": "Property name to value; contexts take a class name or path, provider values a literal"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": false,
+              "description": "Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate and preview without changing the asset"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the package after applying (default false)"
             }
           ]
         }

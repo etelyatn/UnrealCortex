@@ -75,19 +75,43 @@ bool FCortexAIQueryReadbackTest::RunTest(const FString& Parameters)
 		Graph->Schema = SchemaClass;
 		const FObjectProperty* GraphProperty = FindFProperty<FObjectProperty>(UEnvQuery::StaticClass(), TEXT("EdGraph"));
 		GraphProperty->SetObjectPropertyValue_InContainer(Query, Graph);
+		Graph->GetSchema()->CreateDefaultNodesForGraph(*Graph);
 		UAIGraphNode* OptionNode = NewObject<UAIGraphNode>(Graph, OptionNodeClass);
 		OptionNode->NodeInstance = Option;
+		OptionNode->CreateNewGuid();
+		OptionNode->AllocateDefaultPins();
 		Graph->Nodes.Add(OptionNode);
+		CastChecked<UAIGraphNode>(Graph->Nodes[0])->GetOutputPin()->MakeLinkTo(OptionNode->GetInputPin());
+		UAIGraphNode* EnabledNode = NewObject<UAIGraphNode>(Graph, TestNodeClass);
+		EnabledNode->NodeInstance = Distance;
+		EnabledNode->CreateNewGuid();
 		UAIGraphNode* DisabledNode = NewObject<UAIGraphNode>(Graph, TestNodeClass);
 		DisabledNode->NodeInstance = NewObject<UEnvQueryTest_Trace>(Query);
+		DisabledNode->CreateNewGuid();
 		FindFProperty<FBoolProperty>(TestNodeClass, TEXT("bTestEnabled"))->SetPropertyValue_InContainer(DisabledNode, false);
-		OptionNode->SubNodes.Add(DisabledNode);
+		OptionNode->SubNodes = { DisabledNode, EnabledNode };
 
 		const FCortexCommandResult WithGraph = Fixture.Run(TEXT("get_query"), AssetParams(Query->GetPathName()));
 		const TArray<TSharedPtr<FJsonObject>> GraphOptions = Objects(WithGraph.Data, TEXT("options"));
 		const TArray<TSharedPtr<FJsonObject>> Disabled = GraphOptions.Num() == 1
 			? Objects(GraphOptions[0], TEXT("disabled_tests")) : TArray<TSharedPtr<FJsonObject>>();
-		TestTrue(TEXT("disabled test reported"), Disabled.Num() == 1 && String(Disabled[0], TEXT("class")) == TEXT("EnvQueryTest_Trace"));
+		if (TestTrue(TEXT("disabled test reported"), Disabled.Num() == 1 && String(Disabled[0], TEXT("class")) == TEXT("EnvQueryTest_Trace")))
+		{
+			const TArray<TSharedPtr<FJsonObject>> Enabled = Objects(GraphOptions[0], TEXT("tests"));
+			TestTrue(TEXT("positions count disabled tests"), Int(Disabled[0], TEXT("index")) == 0
+				&& Enabled.Num() == 1 && Int(Enabled[0], TEXT("index")) == 1);
+
+			// A disabled test is editable and stays disabled.
+			TSharedPtr<FJsonObject> Edit = Fixture.WriteParams(Query);
+			TSharedPtr<FJsonObject> Properties = Params();
+			Properties->SetNumberField(TEXT("ItemHeightOffset"), 55);
+			Edit->SetStringField(TEXT("node"), String(Disabled[0], TEXT("node_id")));
+			Edit->SetObjectField(TEXT("properties"), Properties);
+			const FCortexCommandResult Edited = Fixture.Run(TEXT("set_query_node_properties"), Edit);
+			TestTrue(TEXT("disabled test edited: ") + Edited.ErrorMessage, Edited.bSuccess
+				&& CastChecked<UEnvQueryTest_Trace>(DisabledNode->NodeInstance)->ItemHeightOffset.DefaultValue == 55.0f);
+			TestTrue(TEXT("disabled test stays out of the runtime option"), Option->Tests.Num() == 1 && Option->Tests[0] == Distance);
+		}
 	}
 
 	// A composite generator holds its generators as subobjects; their contexts are the query's contexts.
