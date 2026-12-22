@@ -679,6 +679,11 @@ FCortexCommandResult FCortexSTInspectOps::DumpTree(const TSharedPtr<FJsonObject>
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("asset_path"), Context.AssetPath);
 	Data->SetArrayField(TEXT("states"), SerializedStates);
+	if (bIncludeNodes)
+	{
+		Data->SetArrayField(TEXT("evaluators"), CortexST::SerializeNodes(Context.EditorData->Evaluators, TEXT("Evaluator")));
+		Data->SetArrayField(TEXT("global_tasks"), CortexST::SerializeNodes(Context.EditorData->GlobalTasks, TEXT("GlobalTask")));
+	}
 	Data->SetObjectField(TEXT("validation"), CortexST::BuildValidationPayload(Context.StateTree));
 	Data->SetObjectField(TEXT("fingerprint"), CortexST::MakeFingerprint(Context.StateTree));
 	return FCortexCommandRouter::Success(Data);

@@ -137,7 +137,8 @@ def test_text_lists_required_params_after_the_command_name():
     text = build_payload(DOCUMENT, format="text")["text"]
 
     assert "\ncreate name path type parent_class\n" in text
-    assert "\nopen_asset asset_path\n" in text
+    # Adjacent commands with the same required params share a line.
+    assert "\nopen_asset|close_asset|reload_asset asset_path\n" in text
     assert "\nlist_dirty_packages\n" in text
     assert "  create name path type parent_class" not in text
 
@@ -200,7 +201,7 @@ def test_combined_fixture_and_anim_text_index_stays_within_budget():
     payload = build_payload(document, format="text")
     text = payload["text"]
 
-    assert payload["command_count"] == 477
+    assert payload["command_count"] == 480
     assert len(text) <= 16_000
     assert len(text) <= len(compact_json(document)) * 0.08
 

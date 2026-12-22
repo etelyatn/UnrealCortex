@@ -12,6 +12,7 @@ readable, and the payload reports which source produced it.
 
 from __future__ import annotations
 
+from itertools import groupby
 from typing import Any
 
 from ._fallback_generated import FALLBACK_COMMANDS
@@ -125,7 +126,10 @@ def render_text(
     domain: str | None = None,
     notes: dict[str, str] | None = None,
 ) -> str:
-    """The minimum-token map: one line per command with its required params, no descriptions."""
+    """The minimum-token map: command names with their required params, no descriptions.
+
+    Adjacent commands that require the same params share one ``a|b params`` line.
+    """
     lines = [_header(source, editor_available, plugin_version)]
     if not editor_available:
         lines.append("# editor unavailable: listed commands cannot run until it reconnects")
@@ -136,7 +140,7 @@ def render_text(
     lines.append(
         f"# {domain_count} {'domain' if domain_count == 1 else 'domains'}, "
         f"{command_count} {'command' if command_count == 1 else 'commands'}; "
-        "every command requires the live editor; required params follow each command"
+        "every command requires the live editor; required params follow each command (a|b share them)"
     )
     lines.append('# exact contracts: core.get_operation_schema {operation: "domain.command"}')
     if domain is None:
@@ -146,9 +150,12 @@ def render_text(
 
     for name, commands in projected.items():
         lines.append(f"{name}:")
-        for command in commands:
-            required = " ".join(command["required"])
-            lines.append(f"{command['name']} {required}".rstrip())
+        for required, group in groupby(commands, key=lambda command: " ".join(command["required"])):
+            names = [command["name"] for command in group]
+            if required:
+                lines.append(f"{'|'.join(names)} {required}")
+            else:
+                lines.extend(names)
     if notes:
         lines.append("# notes")
         for tool_name, note in notes.items():

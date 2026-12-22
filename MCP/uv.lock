@@ -153,7 +153,7 @@ wheels = [
 
 [[package]]
 name = "cortex-mcp"
-version = "0.2.109"
+version = "0.2.110"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },

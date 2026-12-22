@@ -240,6 +240,9 @@ struct FBindingInfo
 	bool bFunction = false;
 	bool bCompletion = false;
 	FString CompletionCondition;
+	/** The two bindable IDs of the property function this binding owns (instance and node struct); its inputs are bindings targeting them. */
+	FGuid FunctionNodeID;
+	FGuid FunctionNodeDefinitionID;
 };
 
 enum class EBindingSide : uint8
@@ -400,6 +403,11 @@ inline bool ReadEditorBinding(const UStateTreeEditorData& EditorData, const int3
 	Out.Index = BindingIndex;
 	Out.bOutput = Binding.IsOutputBinding();
 	Out.bFunction = Binding.GetPropertyFunctionNode().IsValid();
+	if (const FStateTreeEditorNode* FunctionNode = Binding.GetPropertyFunctionNode().GetPtr<const FStateTreeEditorNode>())
+	{
+		Out.FunctionNodeID = FunctionNode->ID;
+		Out.FunctionNodeDefinitionID = FunctionNode->GetNodeID();
+	}
 	if (const TOptional<UE::StateTree::ETaskCompletionCondition> Completion = Binding.GetCompletionBinding(); Completion.IsSet())
 	{
 		Out.bCompletion = true;
@@ -431,6 +439,24 @@ inline FBindableStructInfo DescribeBindableStruct(const UStateTreeEditorData& Ed
 	}
 #endif
 	return Info;
+}
+
+/** IDs of the structs a binding targeting TargetStructID may read from (the set the compiler checks, StateTreeCompiler.cpp:2887-2895). */
+inline TSet<FGuid> GetAccessibleStructIds(const UStateTreeEditorData& EditorData, const FGuid& TargetStructID)
+{
+	TSet<FGuid> Ids;
+#if !CORTEXST_HAS_NODE_BINDINGS
+	(void)EditorData;
+	(void)TargetStructID;
+#else
+	TArray<TInstancedStruct<FPropertyBindingBindableStructDescriptor>> Descriptors;
+	EditorData.GetBindableStructs(TargetStructID, Descriptors);
+	for (const TInstancedStruct<FPropertyBindingBindableStructDescriptor>& Descriptor : Descriptors)
+	{
+		Ids.Add(Descriptor.Get().ID);
+	}
+#endif
+	return Ids;
 }
 
 /** The schema context struct an unbound Context property would be bound to by the compiler (StateTreeCompiler.cpp:3162-3173). */
@@ -590,6 +616,56 @@ inline bool RestoreEditorBindings(UStateTreeEditorData& EditorData, const FEdito
 #endif
 }
 
+/** Deletes the stored bindings at these indices, keeping the order of the rest. */
+inline bool RemoveEditorBindings(UStateTreeEditorData& EditorData, const TSet<int32>& Indices)
+{
+#if !CORTEXST_HAS_NODE_BINDINGS
+	(void)EditorData;
+	(void)Indices;
+	return false;
+#else
+	FEditorBindingsJournal Kept;
+	const TConstArrayView<FStateTreePropertyPathBinding> Bindings = EditorData.EditorBindings.GetBindings();
+	for (int32 Index = 0; Index < Bindings.Num(); ++Index)
+	{
+		if (!Indices.Contains(Index))
+		{
+			Kept.Bindings.Add(Bindings[Index]);
+		}
+	}
+	return RestoreEditorBindings(EditorData, Kept);
+#endif
+}
+
+/** How many stored bindings the next compile's validation pass would delete (measured with that pass, then restored). */
+inline int32 CountBindingsValidationWouldDrop(UStateTreeEditorData& EditorData)
+{
+#if !CORTEXST_HAS_NODE_BINDINGS
+	(void)EditorData;
+	return 0;
+#else
+	FEditorBindingsJournal Journal;
+	CaptureEditorBindings(EditorData, Journal);
+	EditorData.RemoveInvalidBindings();
+	const int32 Dropped = Journal.Count - GetEditorBindingCount(EditorData);
+	if (Dropped != 0)
+	{
+		RestoreEditorBindings(EditorData, Journal);
+	}
+	return Dropped;
+#endif
+}
+
+/** Flags the compiled data as stale so PIE and cook recompile it (the engine's node adders do this through OnNodeAdded). */
+inline void MarkStateTreeModified(UStateTree* StateTree)
+{
+#if !CORTEXST_HAS_NODE_BINDINGS
+	(void)StateTree;
+#else
+	UStateTreeEditingSubsystem::MarkAsModified(StateTree);
+#endif
+}
+
 /** The name an editor node reports; SetNodeName exists from 5.8 (the older-engine branch never reaches apply). */
 inline bool SetEditorNodeName(FStateTreeEditorNode& Node, const FName NewName)
 {
@@ -670,6 +746,74 @@ inline void ReallocInstanceDataKeepingId(FStateTreeEditorNode& Node, UObject* Ou
 	if (Outer != nullptr)
 	{
 		Node.ReallocInstanceData(Outer);
+	}
+#endif
+}
+
+/** Utility considerations arrived with 5.5. */
+inline bool AllowsConsiderations(const UStateTreeSchema& Schema)
+{
+#if UE_VERSION_OLDER_THAN(5, 5, 0)
+	(void)Schema;
+	return false;
+#else
+	return Schema.AllowUtilityConsiderations();
+#endif
+}
+
+/** Re-instances the instanced subobjects a node struct holds, nested instanced structs included, under NewOuter. */
+inline void InstantiateNodeSubobjects(UObject* NewOuter, const UScriptStruct* Struct, void* Memory)
+{
+	if (Struct == nullptr || Memory == nullptr)
+	{
+		return;
+	}
+	for (TPropertyValueIterator<FProperty> It(Struct, Memory); It; ++It)
+	{
+		if (const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(It->Key))
+		{
+			if (ObjectProperty->HasAnyPropertyFlags(CPF_InstancedReference | CPF_PersistentInstance))
+			{
+				if (UObject* Object = ObjectProperty->GetObjectPropertyValue(It->Value))
+				{
+					ObjectProperty->SetObjectPropertyValue(const_cast<void*>(It->Value), DuplicateObject<UObject>(Object, NewOuter));
+				}
+			}
+		}
+		else if (const FStructProperty* StructProperty = CastField<FStructProperty>(It->Key))
+		{
+			if (StructProperty->Struct == TBaseStructure<FInstancedStruct>::Get())
+			{
+				FInstancedStruct& Inner = *static_cast<FInstancedStruct*>(const_cast<void*>(It->Value));
+				InstantiateNodeSubobjects(NewOuter, Inner.GetScriptStruct(), Inner.GetMutableMemory());
+			}
+		}
+	}
+}
+
+/**
+ * Gives a node copy that changes owner its own objects under the new owner (the engine's deep copy,
+ * StateTreeEditorNodeUtils.cpp ConditionalUpdateNodeInstanceData). The originals are left untouched for undo and rollback.
+ */
+inline void DuplicateNodeObjects(FStateTreeEditorNode& Node, UObject* NewOuter)
+{
+	InstantiateNodeSubobjects(NewOuter, Node.Node.GetScriptStruct(), Node.Node.GetMutableMemory());
+	if (Node.InstanceObject != nullptr)
+	{
+		Node.InstanceObject = DuplicateObject<UObject>(Node.InstanceObject, NewOuter);
+	}
+	else
+	{
+		InstantiateNodeSubobjects(NewOuter, Node.Instance.GetScriptStruct(), Node.Instance.GetMutableMemory());
+	}
+#if !UE_VERSION_OLDER_THAN(5, 7, 0)
+	if (Node.ExecutionRuntimeDataObject != nullptr)
+	{
+		Node.ExecutionRuntimeDataObject = DuplicateObject<UObject>(Node.ExecutionRuntimeDataObject, NewOuter);
+	}
+	else
+	{
+		InstantiateNodeSubobjects(NewOuter, Node.ExecutionRuntimeData.GetScriptStruct(), Node.ExecutionRuntimeData.GetMutableMemory());
 	}
 #endif
 }

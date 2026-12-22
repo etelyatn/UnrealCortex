@@ -5,6 +5,7 @@
 #include "Operations/CortexSTAssetOps.h"
 #include "Operations/CortexSTBindingOps.h"
 #include "Operations/CortexSTInspectOps.h"
+#include "Operations/CortexSTNodeEditOps.h"
 #include "Operations/CortexSTNodePropertyOps.h"
 #include "Operations/CortexSTReplaceNodeOps.h"
 #include "Operations/CortexSTRuntimeOps.h"
@@ -90,6 +91,18 @@ FCortexCommandResult FCortexStateTreeCommandHandler::Execute(
 	if (Command == TEXT("get_node_bindings"))
 	{
 		return FCortexSTBindingOps::GetNodeBindings(Params);
+	}
+	if (Command == TEXT("add_node"))
+	{
+		return FCortexSTNodeEditOps::AddNode(Params);
+	}
+	if (Command == TEXT("move_node"))
+	{
+		return FCortexSTNodeEditOps::MoveNode(Params);
+	}
+	if (Command == TEXT("remove_node"))
+	{
+		return FCortexSTNodeEditOps::RemoveNode(Params);
 	}
 	if (Command == TEXT("replace_node"))
 	{
@@ -243,6 +256,37 @@ TArray<FCortexCommandInfo> FCortexStateTreeCommandHandler::GetSupportedCommands(
 			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after applying; a failure restores the old values (default false)"))
 			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist the package after a successful apply/compile (default false)"))
 			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard")),
+		FCortexCommandInfo{ TEXT("add_node"), TEXT("Add a task, condition, consideration, evaluator or global task node; returns the new node_id (UE 5.8+)") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))
+			.Required(TEXT("slot"), TEXT("string"), TEXT("task, single_task, enter_condition, consideration, transition_condition, global_task or evaluator"))
+			.Required(TEXT("class"), TEXT("string"), TEXT("Native node struct path, or a Blueprint (_C) or native class deriving the slot's StateTree Blueprint base"))
+			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard"))
+			.Optional(TEXT("state_id"), TEXT("string"), TEXT("Owning state GUID (task, single_task, enter_condition, consideration)"))
+			.Optional(TEXT("state_path"), TEXT("string"), TEXT("Owning state path (task, single_task, enter_condition, consideration)"))
+			.Optional(TEXT("transition_id"), TEXT("string"), TEXT("Owning transition (slot transition_condition)"))
+			.Optional(TEXT("index"), TEXT("number"), TEXT("Insert position (default end; not for single_task)"))
+			.Optional(TEXT("name"), TEXT("string"), TEXT("Node display name (not for single_task, which takes the state name)"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and report the planned node without mutating (default false)"))
+			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after adding; a failure removes the node again (default false)"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist the package only on full success (default false)")),
+		FCortexCommandInfo{ TEXT("move_node"), TEXT("Reorder a StateTree node or move it to a compatible slot or owner, keeping its ID and bindings (UE 5.8+)") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))
+			.Required(TEXT("node_id"), TEXT("string"), TEXT("Editor node ID"))
+			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard"))
+			.Optional(TEXT("index"), TEXT("number"), TEXT("Final position in the destination (default end)"))
+			.Optional(TEXT("new_slot"), TEXT("string"), TEXT("Destination slot with the same node base (default: current slot)"))
+			.Optional(TEXT("new_state_id"), TEXT("string"), TEXT("Destination state GUID"))
+			.Optional(TEXT("new_state_path"), TEXT("string"), TEXT("Destination state path"))
+			.Optional(TEXT("new_transition_id"), TEXT("string"), TEXT("Destination transition (slot transition_condition)"))
+			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after moving; a failure restores the old place (default false)"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist the package only on full success (default false)")),
+		FCortexCommandInfo{ TEXT("remove_node"), TEXT("Remove a StateTree node and the bindings that read from or write into it, reporting them (UE 5.8+)") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))
+			.Required(TEXT("node_id"), TEXT("string"), TEXT("Editor node ID"))
+			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Report the node and the bindings that would be removed without mutating (default false)"))
+			.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after removing; a failure restores node and bindings (default false)"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Persist the package only on full success (default false)")),
 		FCortexCommandInfo{ TEXT("replace_node"), TEXT("Replace Blueprint StateTree nodes by native ones in place, keeping the editor node ID and every binding keyed by it") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset path"))
 			.Required(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Required stale-write guard"))

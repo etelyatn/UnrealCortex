@@ -35,6 +35,26 @@ public:
 #endif
 };
 
+/** Disallows multiple tasks and evaluators, so node authoring has to use single_task and refuse the rest. */
+UCLASS()
+class UCortexStateTreeRestrictedSchema : public UCortexStateTreeTestSchema
+{
+	GENERATED_BODY()
+
+public:
+#if WITH_EDITOR
+	virtual bool AllowMultipleTasks() const override
+	{
+		return false;
+	}
+
+	virtual bool AllowEvaluators() const override
+	{
+		return false;
+	}
+#endif
+};
+
 UCLASS(Abstract)
 class UCortexStateTreeAbstractSchema : public UCortexStateTreeTestSchema
 {

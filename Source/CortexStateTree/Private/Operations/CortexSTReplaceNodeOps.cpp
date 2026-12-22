@@ -10,6 +10,7 @@
 #include "CortexCommandRouter.h"
 #include "CortexSTCompat.h"
 #include "CortexSTNodeLocator.h"
+#include "CortexSTNodeTypes.h"
 #include "CortexSTTypes.h"
 #include "CortexStateTreeModule.h"
 #include "Dom/JsonObject.h"
@@ -69,46 +70,6 @@ TArray<TSharedPtr<FJsonValue>> RepNodeStringValues(const TArray<FString>& String
 		Values.Add(MakeShared<FJsonValueString>(String));
 	}
 	return Values;
-}
-
-const UScriptStruct* RepNodeSlotBaseStruct(const ECortexSTNodeSlot Slot)
-{
-	switch (Slot)
-	{
-	case ECortexSTNodeSlot::GlobalTask:
-	case ECortexSTNodeSlot::Task:
-	case ECortexSTNodeSlot::SingleTask:
-		return FStateTreeTaskBase::StaticStruct();
-	case ECortexSTNodeSlot::Evaluator:
-		return FStateTreeEvaluatorBase::StaticStruct();
-	case ECortexSTNodeSlot::EnterCondition:
-	case ECortexSTNodeSlot::TransitionCondition:
-		return FStateTreeConditionBase::StaticStruct();
-	case ECortexSTNodeSlot::Consideration:
-		return FStateTreeConsiderationBase::StaticStruct();
-	default:
-		return nullptr;
-	}
-}
-
-const UClass* RepNodeSlotBaseClass(const ECortexSTNodeSlot Slot)
-{
-	switch (Slot)
-	{
-	case ECortexSTNodeSlot::GlobalTask:
-	case ECortexSTNodeSlot::Task:
-	case ECortexSTNodeSlot::SingleTask:
-		return UStateTreeTaskBlueprintBase::StaticClass();
-	case ECortexSTNodeSlot::Evaluator:
-		return UStateTreeEvaluatorBlueprintBase::StaticClass();
-	case ECortexSTNodeSlot::EnterCondition:
-	case ECortexSTNodeSlot::TransitionCondition:
-		return UStateTreeConditionBlueprintBase::StaticClass();
-	case ECortexSTNodeSlot::Consideration:
-		return UStateTreeConsiderationBlueprintBase::StaticClass();
-	default:
-		return nullptr;
-	}
 }
 
 /** The classes that declare the node-level flags a Blueprint node exposes (bConsideredForCompletion, bShouldStateChangeOnReselect, ...). */
@@ -319,7 +280,7 @@ bool RepNodeBuildNodePlan(
 	// Slot kind: the new type must derive the slot's base.
 	if (Target.NodeStruct != nullptr)
 	{
-		const UScriptStruct* Base = RepNodeSlotBaseStruct(Location.Slot);
+		const UScriptStruct* Base = CortexST::GetSlotBaseStruct(Location.Slot);
 		if (Base == nullptr || !Target.NodeStruct->IsChildOf(Base))
 		{
 			TSharedPtr<FJsonObject> Details = RepNodeDetails(TEXT("node_id"), RepNodeGuidText(Node.ID));
@@ -336,7 +297,7 @@ bool RepNodeBuildNodePlan(
 	}
 	else
 	{
-		const UClass* Base = RepNodeSlotBaseClass(Location.Slot);
+		const UClass* Base = CortexST::GetSlotBaseClass(Location.Slot);
 		if (Base == nullptr || !Target.NodeClass->IsChildOf(Base))
 		{
 			TSharedPtr<FJsonObject> Details = RepNodeDetails(TEXT("node_id"), RepNodeGuidText(Node.ID));
@@ -764,24 +725,6 @@ bool RepNodeReadBoolParam(const TSharedPtr<FJsonObject>& Params, const TCHAR* Fi
 	return true;
 }
 
-UScriptStruct* RepNodeFindStruct(const FString& Path)
-{
-	if (UScriptStruct* Struct = LoadObject<UScriptStruct>(nullptr, *Path))
-	{
-		return Struct;
-	}
-	return FindFirstObject<UScriptStruct>(*Path, EFindFirstObjectOptions::NativeFirst);
-}
-
-UClass* RepNodeFindClass(const FString& Path)
-{
-	if (UClass* Class = LoadClass<UObject>(nullptr, *Path))
-	{
-		return Class;
-	}
-	return FindFirstObject<UClass>(*Path, EFindFirstObjectOptions::NativeFirst);
-}
-
 /** One replaced node's pre-call content: the whole editor node (Node, Instance, InstanceObject, execution runtime data, ID, expression fields) and where it lives. */
 struct FRepNodeJournalEntry
 {
@@ -804,57 +747,6 @@ TSet<FCortexSTReplaceNodeOps::EFaultPoint>& RepNodeFaultStorage()
 {
 	static TSet<FCortexSTReplaceNodeOps::EFaultPoint> Points;
 	return Points;
-}
-
-/** Full content equality between a live editor node and its journal copy: structs, values, flags and expression fields. */
-bool RepNodeContentMatches(const FRepNodeJournalEntry& Entry)
-{
-	const FStateTreeEditorNode& Live = *Entry.Location.Node;
-	const FStateTreeEditorNode& Copy = Entry.Copy;
-	if (Live.ID != Copy.ID || Live.ExpressionIndent != Copy.ExpressionIndent || Live.ExpressionOperand != Copy.ExpressionOperand)
-	{
-		return false;
-	}
-	if (Live.Node.GetScriptStruct() != Copy.Node.GetScriptStruct()
-		|| Live.Instance.GetScriptStruct() != Copy.Instance.GetScriptStruct()
-		|| !CortexSTCompat::EditorNodeRuntimeDataMatches(Live, Copy)
-		|| Live.InstanceObject != Copy.InstanceObject
-		|| Live.GetName() != Copy.GetName())
-	{
-		return false;
-	}
-
-	const auto ContentsMatch = [](const UStruct* Struct, const void* LiveMemory, const void* CopyMemory)
-	{
-		if (Struct == nullptr)
-		{
-			return true;
-		}
-		if (LiveMemory == nullptr || CopyMemory == nullptr)
-		{
-			return LiveMemory == CopyMemory;
-		}
-		for (const FProperty* Property : TFieldRange<FProperty>(Struct, EFieldIteratorFlags::IncludeSuper))
-		{
-			if (Property->HasAnyPropertyFlags(CPF_Transient))
-			{
-				continue;
-			}
-			if (!Property->Identical(
-				Property->ContainerPtrToValuePtr<void>(LiveMemory),
-				Property->ContainerPtrToValuePtr<void>(const_cast<void*>(CopyMemory)),
-				PPF_None))
-			{
-				return false;
-			}
-		}
-		return true;
-	};
-
-	return ContentsMatch(Copy.Node.GetScriptStruct(), Live.Node.GetMemory(), Copy.Node.GetMemory())
-		&& ContentsMatch(Copy.Instance.GetScriptStruct(), Live.Instance.GetMemory(), Copy.Instance.GetMemory())
-		&& (Copy.InstanceObject == nullptr
-			|| ContentsMatch(Copy.InstanceObject->GetClass(), Live.InstanceObject, Copy.InstanceObject));
 }
 
 bool RepNodeFault(const FCortexSTReplaceNodeOps::EFaultPoint Point)
@@ -897,30 +789,6 @@ FCortexSTNodeLocation LocateById(const TArray<FCortexSTNodeLocation>& Locations,
 	return FCortexSTNodeLocation();
 }
 
-/** Keeps the wrapper node struct and points it at the new native Blueprint-base class (TaskClass/ConditionClass/EvaluatorClass/ConsiderationClass). */
-bool RepNodeSetWrapperClass(FStateTreeEditorNode& Node, const UClass* NewClass)
-{
-	UScriptStruct* Wrapper = const_cast<UScriptStruct*>(Node.Node.GetScriptStruct());
-	if (Wrapper == nullptr || NewClass == nullptr)
-	{
-		return false;
-	}
-	const FClassProperty* ClassProperty = nullptr;
-	for (const TCHAR* Candidate : { TEXT("TaskClass"), TEXT("ConditionClass"), TEXT("EvaluatorClass"), TEXT("ConsiderationClass") })
-	{
-		ClassProperty = FindFProperty<FClassProperty>(Wrapper, FName(Candidate));
-		if (ClassProperty != nullptr)
-		{
-			break;
-		}
-	}
-	if (ClassProperty == nullptr || ClassProperty->MetaClass == nullptr || !NewClass->IsChildOf(ClassProperty->MetaClass))
-	{
-		return false;
-	}
-	ClassProperty->SetObjectPropertyValue_InContainer(Node.Node.GetMutableMemory(), const_cast<UClass*>(NewClass));
-	return true;
-}
 }
 
 bool FCortexSTReplacePlan::HasMismatches() const
@@ -1151,7 +1019,7 @@ FCortexCommandResult FCortexSTReplaceNodeOps::ReplaceNode(const TSharedPtr<FJson
 	// ── The new type: native only ──
 	if (bHasNewStruct)
 	{
-		const UScriptStruct* Struct = RepNodeFindStruct(NewStructText);
+		const UScriptStruct* Struct = CortexST::FindNodeStruct(NewStructText);
 		if (Struct == nullptr || !Struct->IsChildOf(FStateTreeNodeBase::StaticStruct()))
 		{
 			return FCortexCommandRouter::Error(
@@ -1159,10 +1027,7 @@ FCortexCommandResult FCortexSTReplaceNodeOps::ReplaceNode(const TSharedPtr<FJson
 				FString::Printf(TEXT("new_node_struct '%s' is not a StateTree node struct"), *NewStructText),
 				RepNodeDetails(TEXT("new_node_struct"), NewStructText));
 		}
-		if (Struct->IsChildOf(FStateTreeBlueprintTaskWrapper::StaticStruct())
-			|| Struct->IsChildOf(FStateTreeBlueprintEvaluatorWrapper::StaticStruct())
-			|| Struct->IsChildOf(FStateTreeBlueprintConditionWrapper::StaticStruct())
-			|| Struct->IsChildOf(FStateTreeBlueprintConsiderationWrapper::StaticStruct()))
+		if (CortexST::IsBlueprintWrapperStruct(Struct))
 		{
 			return FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidField,
@@ -1173,7 +1038,7 @@ FCortexCommandResult FCortexSTReplaceNodeOps::ReplaceNode(const TSharedPtr<FJson
 	}
 	else
 	{
-		const UClass* Class = RepNodeFindClass(NewClassText);
+		const UClass* Class = CortexST::FindNodeClass(NewClassText);
 		if (Class == nullptr)
 		{
 			return FCortexCommandRouter::Error(
@@ -1235,7 +1100,7 @@ FCortexCommandResult FCortexSTReplaceNodeOps::ReplaceNode(const TSharedPtr<FJson
 	}
 	else
 	{
-		const UClass* BlueprintClass = RepNodeFindClass(BlueprintClassText);
+		const UClass* BlueprintClass = CortexST::FindNodeClass(BlueprintClassText);
 		CortexST::FindEditorNodesByBlueprintClass(Context, BlueprintClass, BlueprintClassText, Locations);
 		if (Locations.IsEmpty())
 		{
@@ -1336,7 +1201,7 @@ FCortexCommandResult FCortexSTReplaceNodeOps::ReplaceNode(const TSharedPtr<FJson
 			// Node.Node.InitializeAs, not FStateTreeEditorNode::InitializeAs: the editor node ID is what every binding is keyed by.
 			CortexSTCompat::InitializeNodeAs(Node, Request.Target.NodeStruct);
 		}
-		else if (!RepNodeSetWrapperClass(Node, Request.Target.NodeClass))
+		else if (!CortexST::SetWrapperClass(Node, Request.Target.NodeClass))
 		{
 			return FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidField,
@@ -1481,7 +1346,7 @@ FCortexCommandResult FCortexSTReplaceNodeOps::ReplaceNode(const TSharedPtr<FJson
 		bool bNodesEqual = true;
 		for (const FRepNodeJournalEntry& Entry : Journal.Entries)
 		{
-			if (Entry.Location.Node != nullptr && !RepNodeContentMatches(Entry))
+			if (Entry.Location.Node != nullptr && !CortexST::EditorNodeContentMatches(*Entry.Location.Node, Entry.Copy))
 			{
 				bNodesEqual = false;
 				Problems.Add(FString::Printf(TEXT("node %s differs from its journal copy"), *RepNodeGuidText(Entry.Copy.ID)));
