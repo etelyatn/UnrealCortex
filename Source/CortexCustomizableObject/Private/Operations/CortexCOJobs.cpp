@@ -291,6 +291,11 @@ namespace CortexCO
 				Result->SetNumberField(TEXT("diagnostics_total"), Job.Diagnostics.Num());
 				Result->SetBoolField(TEXT("diagnostics_preview_truncated"), Job.Diagnostics.Num() > Preview.Num());
 			}
+			if (Job.Options.IsValid() && Job.Kind != ECortexCOJobKind::Update)
+			{
+				Result->SetObjectField(
+					Job.Kind == ECortexCOJobKind::Compile ? TEXT("compile_options") : TEXT("bake_options"), Job.Options);
+			}
 			Result->SetNumberField(TEXT("saved_packages_total"), FMath::Max(Job.SavedPackagesTotal, Job.SavedPackages.Num()));
 			Result->SetNumberField(TEXT("applied_total"), Job.Applied.Num());
 			Result->SetNumberField(TEXT("ignored_total"), Job.Ignored.Num());

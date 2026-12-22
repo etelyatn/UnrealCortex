@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
+#include "Operations/CortexCOOptions.h"
 
 class UCustomizableObject;
 
@@ -16,7 +17,7 @@ namespace CortexCO
 	bool EnqueueCompileForJob(
 		UCustomizableObject* Root,
 		const TSharedPtr<FCortexCOJob>& Job,
-		bool bHighQualityTextureCompression,
+		const FCompileOverrides& Overrides,
 		FString& OutErrorCode,
 		FString& OutError);
 }

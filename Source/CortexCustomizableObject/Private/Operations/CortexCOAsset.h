@@ -89,7 +89,14 @@ namespace CortexCO
 
 		FScopedTransaction* Transaction = nullptr;
 		TArray<TPair<TWeakObjectPtr<UPackage>, bool>> DirtyFlags;
-		TMap<TWeakObjectPtr<UObject>, TMap<FGuid, FName>> PinNamesByNode;
+		/** Name and type casing of a pin before the mutation. */
+		struct FPinNaming
+		{
+			FName Name;
+			FName Category;
+			FName SubCategory;
+		};
+		TMap<TWeakObjectPtr<UObject>, TMap<FGuid, FPinNaming>> PinNamesByNode;
 		bool bClosed = false;
 	};
 }

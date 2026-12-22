@@ -1,5 +1,5 @@
 {
-  "plugin_version": "0.4.114",
+  "plugin_version": "0.4.116",
   "domains": {
     "core": {
       "name": "Cortex Core",
@@ -13226,7 +13226,7 @@
         },
         {
           "name": "set_parameter",
-          "description": "Validate and write one instance parameter with readback. Invalid options are refused with INVALID_OPTION (and the rejected attempt is reported by the next update_instance). Mutating; save defaults to false.",
+          "description": "Validate and write one instance parameter with readback (bool, enum, float, color, texture, skeletal mesh, material, transform {location,rotation,scale}, projector {position,direction,up,scale,angle,type?}, instanced_struct {struct fields as a JSON object; omitted fields keep their stored value, unknown fields are refused}). Invalid options are refused with INVALID_OPTION (and the rejected attempt is reported by the next update_instance); multidimensional parameters are refused with UNSUPPORTED_OPERATION. Mutating; save defaults to false.",
           "params": [
             {
               "name": "instance",
@@ -13280,7 +13280,7 @@
         },
         {
           "name": "bake",
-          "description": "Bake an instance to real assets asynchronously and return a job_id. save must be literally true unless dry_run is true; packages written are reported by get_job.",
+          "description": "Bake an instance to real assets asynchronously and return a job_id. save must be literally true unless dry_run is true; packages written are reported by get_job. Skeletal-mesh output only (UE 5.8 has no static-mesh bake).",
           "params": [
             {
               "name": "instance",
@@ -13293,6 +13293,12 @@
               "type": "string",
               "required": true,
               "description": "Writable long package folder, e.g. /Game/Baked/Character"
+            },
+            {
+              "name": "options",
+              "type": "object",
+              "required": false,
+              "description": "{generate_constant_material_instances?, replace_restricted_characters?, prefixes?: {skeletal_mesh, skeleton, physics_asset, texture, material, material_instance, material_dynamic_instance, material_constant_instance}} each prefix [A-Za-z0-9_]+; effective values are reported as bake_options"
             },
             {
               "name": "save",
@@ -13388,7 +13394,7 @@
         },
         {
           "name": "add_node",
-          "description": "Add one self-initializing node by class to a graph, optionally wiring its Object output into an Object Group; guarded by expected_fingerprint. dry_run validates without mutating; save defaults to false.",
+          "description": "Add one node to a graph by node_type (a configured editor-menu entry from list_node_types) or by class (self-initializing classes only), optionally wiring its Object output into an Object Group; guarded by expected_fingerprint. Exactly one of class/node_type. dry_run validates without mutating; save defaults to false.",
           "params": [
             {
               "name": "asset_path",
@@ -13399,8 +13405,14 @@
             {
               "name": "class",
               "type": "string",
-              "required": true,
-              "description": "Short class name or /Script/Module.Class of a non-abstract CustomizableObject node"
+              "required": false,
+              "description": "Short class name or /Script/Module.Class of a non-abstract CustomizableObject node that needs no configuration"
+            },
+            {
+              "name": "node_type",
+              "type": "string",
+              "required": false,
+              "description": "Menu id returned by list_node_types; instantiates the engine's configured template"
             },
             {
               "name": "expected_fingerprint",
@@ -13532,13 +13544,253 @@
         },
         {
           "name": "compile",
-          "description": "Enqueue an asynchronous compile of a CustomizableObject (or its owning root) and return a job_id immediately; poll get_job for status and diagnostics. Mutating (compiled data).",
+          "description": "Enqueue an asynchronous compile of a CustomizableObject (or its owning root) and return a job_id immediately; poll get_job for status and diagnostics. Optional options override the object's compilation settings; the applied values are reported as compile_options. Mutating (compiled data).",
           "params": [
             {
               "name": "asset_path",
               "type": "string",
               "required": true,
               "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "options",
+              "type": "object",
+              "required": false,
+              "description": "{optimization_level 0..2, texture_compression none|fast|high_quality, embedded_data_bytes_limit, min_disk_mips 0..16, gather_references (also writes ReferencedObjects on the asset)}"
+            }
+          ]
+        },
+        {
+          "name": "create_object",
+          "description": "Create a CustomizableObject with its factory graph (base Object node). Refuses existing or non-writable targets. Not undoable; save defaults to false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "New asset long package path, e.g. /Game/Characters/CO_Hero"
+            },
+            {
+              "name": "root_object_name",
+              "type": "string",
+              "required": false,
+              "description": "Name of the base Object node (the root object's exposed name)"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the new package; default false"
+            }
+          ]
+        },
+        {
+          "name": "create_instance",
+          "description": "Create a CustomizableObjectInstance owned by an existing CustomizableObject; parameters resolve once the object is compiled. Not undoable; save defaults to false and requires the owning object to be saved.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "New asset long package path, e.g. /Game/Characters/CO_Hero_Inst"
+            },
+            {
+              "name": "customizable_object",
+              "type": "string",
+              "required": true,
+              "description": "Owning CustomizableObject asset path"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the new package; default false"
+            }
+          ]
+        },
+        {
+          "name": "list_node_types",
+          "description": "List the node types the editor menu offers for a graph, including configured variants (for example one Switch per pin type), with a native limit/offset page. Use node_type with add_node. recommended_only:false also lists concrete classes that have no menu entry. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "recommended_only",
+              "type": "boolean",
+              "required": false,
+              "description": "Only editor-menu entries; default true"
+            },
+            {
+              "name": "search",
+              "type": "string",
+              "required": false,
+              "description": "Case-insensitive substring of class, title, category or node_type"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Page size 1..200; default 50"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "required": false,
+              "description": "Page offset; default 0"
+            }
+          ]
+        },
+        {
+          "name": "remove_node",
+          "description": "Remove one node and every link to it using the editor's delete sequence; guarded by expected_fingerprint and undoable. Also edits other nodes that refer to it: Import nodes of a removed Export are cleared (removed.cleared_imports) and a removed mesh section's tag is dropped from modifiers' RequiredTags (removed.cleared_tags; kept and reported in removed.kept_tags for modifiers that require all their tags). Refuses the base Object node and nodes other CustomizableObjects reference, including by modifier tag (CROSS_ASSET_EDIT). dry_run reports what would be removed; save defaults to false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": true,
+              "description": "NodeName from get_graph"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from get_graph"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the Customizable Object package; default false"
+            }
+          ]
+        },
+        {
+          "name": "move_node",
+          "description": "Set a node's graph position and/or re-link its Object output into an Object Group (parent); every other link on that output is broken and reported in unlinked. Refuses re-parenting the base Object node and cycles (its position can be moved). Guarded by expected_fingerprint; dry_run validates; save defaults to false.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "node",
+              "type": "string",
+              "required": true,
+              "description": "NodeName from get_graph"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from get_graph"
+            },
+            {
+              "name": "position",
+              "type": "array",
+              "required": false,
+              "description": "New [x, y] graph position"
+            },
+            {
+              "name": "parent",
+              "type": "string",
+              "required": false,
+              "description": "NodeName of an Object Group whose Objects pin receives the node's Object output"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Validate without mutating; default false"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the Customizable Object package; default false"
+            }
+          ]
+        },
+        {
+          "name": "list_parameters",
+          "description": "List the compiled parameters of a CustomizableObject: name, type, default, enum options, allowed asset class, multidimensional. OBJECT_NOT_COMPILED until compiled. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObject asset path"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": "Parameter page size 1..200; default 100"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "required": false,
+              "description": "Parameter page offset; default 0"
+            },
+            {
+              "name": "parameter",
+              "type": "string",
+              "required": false,
+              "description": "Select one parameter by name"
+            },
+            {
+              "name": "option_offset",
+              "type": "number",
+              "required": false,
+              "description": "Enum option page offset; default 0"
+            },
+            {
+              "name": "option_limit",
+              "type": "number",
+              "required": false,
+              "description": "Enum option page size 1..200; default 200"
+            }
+          ]
+        },
+        {
+          "name": "set_instance_state",
+          "description": "Set the CustomizableObject state an instance will be generated into; the state must exist in the compiled object (INVALID_VALUE lists allowed). Undoable; run update_instance afterwards. save defaults to false.",
+          "params": [
+            {
+              "name": "instance",
+              "type": "string",
+              "required": true,
+              "description": "CustomizableObjectInstance asset path"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "description": "State name"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the instance package after the write; default false"
             }
           ]
         },
@@ -13684,6 +13936,192 @@
           "name": "list_reports",
           "description": "List retained automation run summaries in this editor session, newest first. Read-only.",
           "params": []
+        }
+      ]
+    },
+    "nav": {
+      "name": "Cortex Navigation",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "get_info",
+          "description": "Report the navigation system: build state, supported agents, nav data with bounds and populated tile count, and nav bounds volumes with their bounds. Read-only; never builds.",
+          "params": [
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "project_point",
+          "description": "Project a location onto the navmesh. valid=false with reason no_nav_data or no_navmesh_at_point instead of an error. Read-only.",
+          "params": [
+            {
+              "name": "point",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] world location"
+            },
+            {
+              "name": "extent",
+              "type": "array",
+              "required": false,
+              "description": "[x, y, z] search extent, each > 0; default is the agent's default query extent"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "find_path",
+          "description": "Synchronous navmesh path between two locations (both projected first). reachable is true only for a complete path; partial paths return their points with partial=true. Read-only.",
+          "params": [
+            {
+              "name": "start",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] start location"
+            },
+            {
+              "name": "end",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] goal location"
+            },
+            {
+              "name": "extent",
+              "type": "array",
+              "required": false,
+              "description": "[x, y, z] projection extent for start/end, each > 0"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "random_point",
+          "description": "Random navigable point within a horizontal radius of an origin (reachable from the origin unless navigable_radius=true). Not seeded. Read-only.",
+          "params": [
+            {
+              "name": "origin",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] center location"
+            },
+            {
+              "name": "radius",
+              "type": "number",
+              "required": true,
+              "description": "Horizontal radius > 0"
+            },
+            {
+              "name": "navigable_radius",
+              "type": "boolean",
+              "required": false,
+              "description": "true: any navigable point in the radius; false (default): a point reachable from the origin"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "test_reachable",
+          "description": "Reachability and path length between two locations. radius accepts a partial path whose end is within radius of the goal. Read-only.",
+          "params": [
+            {
+              "name": "from",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] start location"
+            },
+            {
+              "name": "to",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] goal location"
+            },
+            {
+              "name": "radius",
+              "type": "number",
+              "required": false,
+              "description": "Acceptance radius >= 0 for partial paths; default 0"
+            },
+            {
+              "name": "extent",
+              "type": "array",
+              "required": false,
+              "description": "[x, y, z] projection extent for from/to, each > 0"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
         }
       ]
     }
