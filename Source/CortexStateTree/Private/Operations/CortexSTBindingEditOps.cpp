@@ -190,6 +190,12 @@ bool BindEditCheckSyntax(const TCHAR* Side, const FString& PathText, FCortexComm
 	return true;
 }
 
+bool BindEditIsStruct(const FProperty* Property, const UScriptStruct* Base)
+{
+	const FStructProperty* Struct = CastField<FStructProperty>(Property);
+	return Struct != nullptr && Struct->Struct != nullptr && Struct->Struct->IsChildOf(Base);
+}
+
 /**
  * True when the path indexes or continues past an FInstancedStructContainer. The engine's resolver asserts instead of failing on
  * such a path, so it is checked level by level before the whole path is resolved.
@@ -206,13 +212,20 @@ bool BindEditEntersStructContainer(const FPropertyBindingDataView View, const FP
 		const int32 ArrayIndex = Prefix.GetSegment(Count - 1).GetArrayIndex();
 		Prefix.GetMutableSegments()[Count - 1].SetArrayIndex(INDEX_NONE);
 		TArray<FPropertyBindingPathIndirection> Indirections;
-		if (!Prefix.ResolveIndirectionsWithValue(View, Indirections) || Indirections.IsEmpty())
+		// Redirects as in the real resolve: an old name may lead into a container.
+		if (!Prefix.ResolveIndirectionsWithValue(View, Indirections, /*OutError=*/nullptr, /*bHandleRedirects=*/true) || Indirections.IsEmpty())
 		{
 			return false;
 		}
-		const FStructProperty* Struct = CastField<FStructProperty>(Indirections.Last().GetProperty());
-		if (Struct != nullptr && Struct->Struct == FInstancedStructContainer::StaticStruct()
-			&& (Count < Path.NumSegments() || ArrayIndex != INDEX_NONE))
+		const FProperty* Property = Indirections.Last().GetProperty();
+		const bool bContinues = Count < Path.NumSegments();
+		if (BindEditIsStruct(Property, FInstancedStructContainer::StaticStruct()) && (bContinues || ArrayIndex != INDEX_NONE))
+		{
+			return true;
+		}
+		const FArrayProperty* Array = CastField<FArrayProperty>(Property);
+		if (Array != nullptr && bContinues && ArrayIndex != INDEX_NONE
+			&& BindEditIsStruct(Array->Inner, FInstancedStructContainer::StaticStruct()))
 		{
 			return true;
 		}
@@ -253,6 +266,13 @@ bool BindEditResolve(FBindEnd& End, const TCHAR* Side, const FString& PathText, 
 					FString::Printf(TEXT("'%s' is not an array"), *Property->GetName()));
 				return false;
 			}
+			// An unindexed static array resolves as element 0, another second path.
+			if (SegmentIndex < End.Path.NumSegments() - 1 && Segment.GetArrayIndex() == INDEX_NONE && Property->ArrayDim > 1)
+			{
+				OutError = BindEditSideError(CortexErrorCodes::InvalidPropertyPath, Side, PathText, End.StructId,
+					FString::Printf(TEXT("'%s' is a static array: name one element"), *Property->GetName()));
+				return false;
+			}
 			Segment.SetName(Property->GetFName());
 		}
 		PreviousSegment = SegmentIndex;
@@ -260,10 +280,10 @@ bool BindEditResolve(FBindEnd& End, const TCHAR* Side, const FString& PathText, 
 	return true;
 }
 
-/** Elements the copy of End moves: a static array is copied whole unless the path names one element. */
-int32 BindEditDimension(const FBindEnd& End)
+/** Struct, bool, name, object and promoted copies move a single element, so a whole static array is never bound. */
+bool BindEditIsWholeStaticArray(const FBindEnd& End)
 {
-	return End.Path.GetSegments().Last().GetArrayIndex() != INDEX_NONE ? 1 : End.Leaf()->ArrayDim;
+	return End.Leaf() != nullptr && End.Leaf()->ArrayDim > 1 && End.Path.GetSegments().Last().GetArrayIndex() == INDEX_NONE;
 }
 
 /** Sets End.Path from text. An empty path is left empty. */
@@ -408,12 +428,6 @@ bool BindEditResolveNode(
 	return true;
 }
 
-bool BindEditIsStruct(const FProperty* Property, const UScriptStruct* Base)
-{
-	const FStructProperty* Struct = CastField<FStructProperty>(Property);
-	return Struct != nullptr && Struct->Struct != nullptr && Struct->Struct->IsChildOf(Base);
-}
-
 bool BindEditIsListener(const FProperty* Property)
 {
 	return BindEditIsStruct(Property, FStateTreeDelegateListener::StaticStruct())
@@ -529,15 +543,18 @@ bool BindEditReadTarget(const FCortexSTAssetContext& Context, const TSharedPtr<F
 	{
 		return Refuse(TEXT("Input and Context properties bind only as a whole"));
 	}
-	for (const FPropertyBindingPathIndirection& Indirection : Out.End.Indirections)
+	for (int32 Index = 0; Index < Out.End.Indirections.Num(); ++Index)
 	{
+		const FPropertyBindingPathIndirection& Indirection = Out.End.Indirections[Index];
 		const FProperty* Property = Indirection.GetProperty();
+		// By position: a self-referencing class repeats one property along a path.
+		const bool bLeaf = Index == Out.End.Indirections.Num() - 1;
 		// An array element's inner property carries no edit flags of its own.
 		if (Property->GetOwner<UStruct>() != nullptr && !Property->HasAnyPropertyFlags(CPF_Edit))
 		{
 			return Refuse(TEXT("The property is not editable"));
 		}
-		if (Property != Leaf && (BindEditIsListener(Property)
+		if (!bLeaf && (BindEditIsListener(Property)
 			|| BindEditIsStruct(Property, FStateTreeDelegateDispatcher::StaticStruct())
 			|| BindEditIsStruct(Property, FStateTreePropertyRef::StaticStruct())))
 		{
@@ -545,7 +562,7 @@ bool BindEditReadTarget(const FCortexSTAssetContext& Context, const TSharedPtr<F
 		}
 		// The copy follows object pointers, so only an instanced object the node owns may be written into.
 		const FObjectPropertyBase* ObjectProperty = CastField<FObjectPropertyBase>(Property);
-		if (Property != Leaf && ObjectProperty != nullptr && (!Property->HasAnyPropertyFlags(CPF_InstancedReference)
+		if (!bLeaf && ObjectProperty != nullptr && (!Property->HasAnyPropertyFlags(CPF_InstancedReference)
 			|| ObjectProperty->GetObjectPropertyValue(Indirection.GetPropertyAddress()) == nullptr))
 		{
 			return Refuse(TEXT("Only members of a set, instanced object can be bound"));
@@ -743,6 +760,10 @@ FString BindEditIncompatibility(const FCortexSTAssetContext& Context, const FBin
 {
 	const FProperty* TargetProperty = Target.End.Leaf();
 	const FProperty* SourceProperty = Source.End.Leaf();
+	if (BindEditIsWholeStaticArray(Source.End) || BindEditIsWholeStaticArray(Target.End))
+	{
+		return TEXT("A static array binds one element at a time");
+	}
 	const bool bListener = BindEditIsListener(TargetProperty);
 	const bool bDispatcher = Source.Completion.IsSet() || BindEditIsStruct(SourceProperty, FStateTreeDelegateDispatcher::StaticStruct());
 	if (bListener || bDispatcher)
@@ -806,9 +827,7 @@ FString BindEditIncompatibility(const FCortexSTAssetContext& Context, const FBin
 			: SourceStruct->Struct.Get();
 		return TargetBase != nullptr && SourceBase != nullptr && SourceBase->IsChildOf(TargetBase) ? FString() : Mismatch;
 	}
-	// SameType ignores static array dimensions, and the copy size is the source's.
-	return BindEditDimension(Source.End) == BindEditDimension(Target.End)
-		&& UE::PropertyBinding::GetPropertyCompatibility(SourceProperty, TargetProperty) != UE::PropertyBinding::EPropertyCompatibility::Incompatible
+	return UE::PropertyBinding::GetPropertyCompatibility(SourceProperty, TargetProperty) != UE::PropertyBinding::EPropertyCompatibility::Incompatible
 		? FString() : Mismatch;
 }
 

@@ -513,9 +513,23 @@ bool FCortexStateTreeBindingGuardsTest::RunTest(const FString& Parameters)
 	BindRefused(*this, TEXT("trailing text"), FromNumber(TEXT("Samples[0]junk")), CortexErrorCodes::InvalidPropertyPath, TEXT("target"));
 	BindRefused(*this, TEXT("index on a scalar"), FromNumber(TEXT("Number[0]")), CortexErrorCodes::InvalidPropertyPath, TEXT("target"));
 	BindRefused(*this, TEXT("static array into a scalar"), Tree.Bind(BindTarget(Second, TEXT("Number")), BindNodeSource(First, TEXT("Samples"))), CortexErrorCodes::TypeMismatch);
+	BindRefused(*this, TEXT("whole static array"), Tree.Bind(BindTarget(Second, TEXT("Samples")), BindNodeSource(First, TEXT("Samples"))), CortexErrorCodes::TypeMismatch);
+	BindRefused(*this, TEXT("unindexed static array in a path"), FromNumber(TEXT("Points.X")), CortexErrorCodes::InvalidPropertyPath, TEXT("target"));
+
+	FCortexSTTestDelegateTaskInstanceData& Data = Tree.Node(Second)->Instance.GetMutable<FCortexSTTestDelegateTaskInstanceData>();
+	Data.Groups.SetNum(1);
+	Data.LinkedTree = Tree.Context.StateTree;
+	UCortexSTTestConfig* Config = NewObject<UCortexSTTestConfig>(Tree.State(TEXT("Root/A")), NAME_None, RF_Transactional);
+	Config->Fallback = NewObject<UCortexSTTestConfig>(Tree.State(TEXT("Root/A")), NAME_None, RF_Transactional);
+	Data.Config = Config;
+	BindRefused(*this, TEXT("array of struct containers"), FromNumber(TEXT("Groups[0].X")), CortexErrorCodes::InvalidPropertyPath, TEXT("target"));
+	BindRefused(*this, TEXT("redirected name into a container"), FromNumber(TEXT("LinkedTree.Items.X")), CortexErrorCodes::InvalidPropertyPath, TEXT("target"));
+	BindRefused(*this, TEXT("shared object behind a repeated property"),
+		Tree.Bind(BindTarget(Second, TEXT("Config.Fallback.Fallback")), BindNodeSource(First, TEXT("Config"))), CortexErrorCodes::InvalidOperation, TEXT("target"));
 	TestEqual(TEXT("no refusal stores a binding"), Tree.BindingCount(), 0);
 
 	BindOk(*this, TEXT("static array element"), Tree.Bind(BindTarget(Second, TEXT("Samples[1]")), BindNodeSource(First, TEXT("Samples[2]"))));
+	BindOk(*this, TEXT("member of a set instanced object"), Tree.Bind(BindTarget(Second, TEXT("Config.Level")), BindNodeSource(First, TEXT("Number"))));
 #endif
 	return true;
 }

@@ -479,6 +479,20 @@ struct FCortexSTTestHookTask : public FStateTreeTaskCommonBase
 #endif
 };
 
+/** An instanced object whose own reference to another one is shared. */
+UCLASS(EditInlineNew)
+class UCortexSTTestConfig : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	TObjectPtr<UCortexSTTestConfig> Fallback;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	int32 Level = 0;
+};
+
 USTRUCT()
 struct FCortexSTTestDelegateTaskInstanceData
 {
@@ -504,6 +518,19 @@ struct FCortexSTTestDelegateTaskInstanceData
 	/** The engine's path resolver asserts on a bad index into this container. */
 	UPROPERTY(EditAnywhere, Category = "Parameter")
 	FInstancedStructContainer Container;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	TArray<FInstancedStructContainer> Groups;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FVector Points[2] = {};
+
+	/** Its Items member redirects to the container Nodes (DefaultStateTree.ini). */
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	TObjectPtr<UStateTree> LinkedTree;
+
+	UPROPERTY(EditAnywhere, Instanced, Category = "Parameter")
+	TObjectPtr<UCortexSTTestConfig> Config;
 };
 
 /** One dispatcher and one listener: the two ends of a delegate binding. */
