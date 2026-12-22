@@ -41,7 +41,7 @@ namespace CortexNavInfoTests
 		int32 PendingBounds = 0;
 		int32 RemainingTasks = 0;
 		int32 RunningTasks = 0;
-		int32 Tiles = 0;
+		TArray<FIntVector> Tiles;
 		bool bWorldPackageDirty = false;
 		TArray<FString> DirtyPackages;
 	};
@@ -58,7 +58,7 @@ namespace CortexNavInfoTests
 			Snapshot.RemainingTasks = Fixture.NavSys->GetNumRemainingBuildTasks();
 			Snapshot.RunningTasks = Fixture.NavSys->GetNumRunningBuildTasks();
 		}
-		Snapshot.Tiles = Fixture.CountPopulatedTiles();
+		Snapshot.Tiles = Fixture.PopulatedTileSet();
 		Snapshot.bWorldPackageDirty = Fixture.World->GetPackage()->IsDirty();
 		for (const FCortexDirtyPackageEntry& Entry : FCortexDirtyPackageOps::CollectDirtyPackages())
 		{
@@ -221,13 +221,16 @@ bool FCortexNavReadOnlyTest::RunTest(const FString& Parameters)
 			return false;
 		}
 		const TCHAR* Label = Mode == FNavWorld::EMode::Built ? TEXT("built") : TEXT("nav system only");
+		const bool bBuilt = Mode == FNavWorld::EMode::Built;
 
 		// Spawning the fixture dirtied its package; the commands must not dirty anything further.
 		Fixture.World->GetPackage()->ClearDirtyFlag();
 		const CortexNavInfoTests::FNavSnapshot Before = CortexNavInfoTests::Snapshot(Fixture);
 		TestFalse(FString::Printf(TEXT("%s: baseline world package is clean"), Label), Before.bWorldPackageDirty);
 
-		FCortexNavInfoOps::GetInfo(*Fixture.World, CortexNavInfoTests::Editor, nullptr);
+		// Every command must actually succeed (an error would make the no-mutation comparison vacuous) and answer
+		// positively on the built navmesh.
+		TestTrue(FString::Printf(TEXT("%s: get_info succeeds"), Label), FCortexNavInfoOps::GetInfo(*Fixture.World, CortexNavInfoTests::Editor, nullptr).bSuccess);
 		for (int32 Pass = 0; Pass < 2; ++Pass)
 		{
 			TSharedPtr<FJsonObject> Project = CortexNavTest::Params();
@@ -236,22 +239,27 @@ bool FCortexNavReadOnlyTest::RunTest(const FString& Parameters)
 			{
 				Project->SetStringField(TEXT("query_filter"), TEXT("NavigationQueryFilter"));
 			}
-			FCortexNavQueryOps::ProjectPoint(*Fixture.World, CortexNavInfoTests::Editor, Project);
+			const FCortexCommandResult Projected = FCortexNavQueryOps::ProjectPoint(*Fixture.World, CortexNavInfoTests::Editor, Project);
+			TestTrue(FString::Printf(TEXT("%s: project succeeds"), Label), Projected.bSuccess);
+			TestEqual(FString::Printf(TEXT("%s: project valid"), Label), BoolField(Projected.Data, TEXT("valid")), bBuilt);
 
 			TSharedPtr<FJsonObject> Path = CortexNavTest::Params();
 			Path->SetField(TEXT("start"), Vec(-1000.0, 0.0, 10.0));
 			Path->SetField(TEXT("end"), Vec(1000.0, 0.0, 10.0));
-			FCortexNavQueryOps::FindPath(*Fixture.World, CortexNavInfoTests::Editor, Path);
+			const FCortexCommandResult Routed = FCortexNavQueryOps::FindPath(*Fixture.World, CortexNavInfoTests::Editor, Path);
+			TestTrue(FString::Printf(TEXT("%s: path succeeds"), Label), Routed.bSuccess);
+			TestEqual(FString::Printf(TEXT("%s: path reachable"), Label), BoolField(Routed.Data, TEXT("reachable")), bBuilt);
 
 			TSharedPtr<FJsonObject> Random = CortexNavTest::Params();
 			Random->SetField(TEXT("origin"), Vec(-1000.0, 500.0, 10.0));
 			Random->SetNumberField(TEXT("radius"), 500.0);
-			FCortexNavQueryOps::RandomPoint(*Fixture.World, CortexNavInfoTests::Editor, Random);
+			const FCortexCommandResult Sampled = FCortexNavQueryOps::RandomPoint(*Fixture.World, CortexNavInfoTests::Editor, Random);
+			TestTrue(FString::Printf(TEXT("%s: random succeeds"), Label), Sampled.bSuccess);
 
 			TSharedPtr<FJsonObject> Reach = CortexNavTest::Params();
 			Reach->SetField(TEXT("from"), Vec(-1000.0, 0.0, 10.0));
 			Reach->SetField(TEXT("to"), Vec(1500.0, -1500.0, 1010.0));
-			FCortexNavQueryOps::TestReachable(*Fixture.World, CortexNavInfoTests::Editor, Reach);
+			TestTrue(FString::Printf(TEXT("%s: reachable succeeds"), Label), FCortexNavQueryOps::TestReachable(*Fixture.World, CortexNavInfoTests::Editor, Reach).bSuccess);
 		}
 
 		const CortexNavInfoTests::FNavSnapshot After = CortexNavInfoTests::Snapshot(Fixture);
@@ -261,7 +269,7 @@ bool FCortexNavReadOnlyTest::RunTest(const FString& Parameters)
 		TestEqual(FString::Printf(TEXT("%s: pending bounds updates"), Label), After.PendingBounds, Before.PendingBounds);
 		TestEqual(FString::Printf(TEXT("%s: remaining build tasks"), Label), After.RemainingTasks, Before.RemainingTasks);
 		TestEqual(FString::Printf(TEXT("%s: running build tasks"), Label), After.RunningTasks, Before.RunningTasks);
-		TestEqual(FString::Printf(TEXT("%s: populated tiles"), Label), After.Tiles, Before.Tiles);
+		TestTrue(FString::Printf(TEXT("%s: populated tile set unchanged"), Label), After.Tiles == Before.Tiles);
 		TestFalse(FString::Printf(TEXT("%s: world package stays clean"), Label), After.bWorldPackageDirty);
 		TestTrue(FString::Printf(TEXT("%s: dirty package set unchanged"), Label), After.DirtyPackages == Before.DirtyPackages);
 	}

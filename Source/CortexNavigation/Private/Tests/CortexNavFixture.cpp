@@ -159,16 +159,16 @@ namespace CortexNavTest
 		Actor->SetActorScale3D(Scale);
 	}
 
-	int32 FNavWorld::CountPopulatedTiles() const
+	TArray<FIntVector> FNavWorld::PopulatedTileSet() const
 	{
+		TArray<FIntVector> Tiles;
 		const ARecastNavMesh* Recast = Cast<ARecastNavMesh>(NavData);
 		if (Recast == nullptr)
 		{
-			return 0;
+			return Tiles;
 		}
 		TArray<FNavTileRef> Refs;
 		Recast->GetAllNavMeshTiles(Refs);
-		int32 Count = 0;
 		for (const FNavTileRef& Ref : Refs)
 		{
 			int32 X = 0;
@@ -176,16 +176,25 @@ namespace CortexNavTest
 			int32 Layer = 0;
 			if (Recast->GetNavMeshTileXY(Ref, X, Y, Layer))
 			{
-				++Count;
+				Tiles.Add(FIntVector(X, Y, Layer));
 			}
 		}
-		return Count;
+		Tiles.Sort([](const FIntVector& A, const FIntVector& B)
+		{
+			return A.X != B.X ? A.X < B.X : (A.Y != B.Y ? A.Y < B.Y : A.Z < B.Z);
+		});
+		return Tiles;
 	}
 
 	void FNavWorld::Destroy()
 	{
 		if (World != nullptr)
 		{
+			// Spawning actors dirties the world's (never saved) package; do not leave it listed as unsaved work.
+			if (UPackage* WorldPackage = World->GetPackage())
+			{
+				WorldPackage->ClearDirtyFlag();
+			}
 			World->DestroyWorld(/*bInformEngineOfWorld=*/false);
 			World->RemoveFromRoot();
 			World = nullptr;

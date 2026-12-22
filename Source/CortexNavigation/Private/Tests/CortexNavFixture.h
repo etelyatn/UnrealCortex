@@ -47,8 +47,9 @@ namespace CortexNavTest
 		ANavMeshBoundsVolume* Volume = nullptr;
 		FString Error;
 
-		/** Populated tile count and package dirtiness helpers used by the no-mutation assertions. */
-		int32 CountPopulatedTiles() const;
+		/** Sorted (x, y, layer) of every populated tile; used by the no-mutation assertions. */
+		TArray<FIntVector> PopulatedTileSet() const;
+		int32 CountPopulatedTiles() const { return PopulatedTileSet().Num(); }
 
 	private:
 		void Create(EMode Mode);

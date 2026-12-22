@@ -14,7 +14,7 @@ namespace CortexNavParams
 			{
 				return false;
 			}
-			// Booleans/strings are refused: TryGetNumber accepts only JSON numbers and numeric strings.
+			// Only JSON numbers are accepted: TryGetNumber also converts numeric strings (and booleans), the type check refuses them.
 			if (Value->Type != EJson::Number)
 			{
 				return false;
@@ -77,11 +77,13 @@ namespace CortexNavParams
 			return true;
 		}
 		FVector Extent = FVector::ZeroVector;
-		if (!ReadVector(Params, Field, Extent) || Extent.X <= 0.0 || Extent.Y <= 0.0 || Extent.Z <= 0.0)
+		if (!ReadVector(Params, Field, Extent)
+			|| Extent.X <= 0.0 || Extent.Y <= 0.0 || Extent.Z <= 0.0
+			|| Extent.X > MaxQueryDistance || Extent.Y > MaxQueryDistance || Extent.Z > MaxQueryDistance)
 		{
 			OutError = FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidValue,
-				FString::Printf(TEXT("'%s' must be an array of three finite numbers > 0 [x, y, z]"), Field));
+				FString::Printf(TEXT("'%s' must be an array of three finite numbers in (0, %.0f] [x, y, z]"), Field, MaxQueryDistance));
 			return false;
 		}
 		OutExtent = Extent;
@@ -93,7 +95,8 @@ namespace CortexNavParams
 		const TCHAR* Field,
 		bool bMustBePositive,
 		double& OutValue,
-		FCortexCommandResult& OutError)
+		FCortexCommandResult& OutError,
+		double MaxValue)
 	{
 		if (!Params.IsValid() || !Params->HasField(Field))
 		{
@@ -103,14 +106,15 @@ namespace CortexNavParams
 			return false;
 		}
 		double Number = 0.0;
-		if (!ReadFiniteNumber(Params->TryGetField(Field), Number) || (bMustBePositive ? Number <= 0.0 : Number < 0.0))
+		if (!ReadFiniteNumber(Params->TryGetField(Field), Number) || (bMustBePositive ? Number <= 0.0 : Number < 0.0) || Number > MaxValue)
 		{
 			OutError = FCortexCommandRouter::Error(
 				CortexErrorCodes::InvalidValue,
 				FString::Printf(
-					TEXT("'%s' must be a finite number %s"),
+					TEXT("'%s' must be a finite number %s%s"),
 					Field,
-					bMustBePositive ? TEXT("> 0") : TEXT(">= 0")));
+					bMustBePositive ? TEXT("> 0") : TEXT(">= 0"),
+					MaxValue < TNumericLimits<double>::Max() ? *FString::Printf(TEXT(" and <= %.0f"), MaxValue) : TEXT("")));
 			return false;
 		}
 		OutValue = Number;

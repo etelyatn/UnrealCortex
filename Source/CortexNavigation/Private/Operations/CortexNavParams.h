@@ -11,6 +11,11 @@ namespace CortexNavParams
 	constexpr int32 MaxPathPoints = 512;
 	/** Maximum number of nav bounds volumes listed by get_info. */
 	constexpr int32 MaxBoundsVolumes = 100;
+	/**
+	 * Upper bound (cm) for every extent component and for random_point radius. The engine scans every tile coordinate in
+	 * the query box, so an unbounded box would hold the game thread for minutes.
+	 */
+	constexpr double MaxQueryDistance = 100000.0;
 
 	/** Required [x, y, z] array of finite numbers. */
 	bool ParseRequiredVector(
@@ -19,20 +24,21 @@ namespace CortexNavParams
 		FVector& OutVector,
 		FCortexCommandResult& OutError);
 
-	/** Optional [x, y, z] extent; every component must be finite and > 0 (a zero extent would silently become the engine default). */
+	/** Optional [x, y, z] extent; every component must be finite, > 0 (a zero extent would silently become the engine default) and <= MaxQueryDistance. */
 	bool ParseOptionalExtent(
 		const TSharedPtr<FJsonObject>& Params,
 		const TCHAR* Field,
 		TOptional<FVector>& OutExtent,
 		FCortexCommandResult& OutError);
 
-	/** Required finite number. bMustBePositive: > 0, otherwise >= 0. */
+	/** Required finite number. bMustBePositive: > 0, otherwise >= 0. Values above MaxValue are refused. */
 	bool ParseRequiredNumber(
 		const TSharedPtr<FJsonObject>& Params,
 		const TCHAR* Field,
 		bool bMustBePositive,
 		double& OutValue,
-		FCortexCommandResult& OutError);
+		FCortexCommandResult& OutError,
+		double MaxValue = TNumericLimits<double>::Max());
 
 	/** Optional finite number >= 0 with a default. */
 	bool ParseOptionalNonNegativeNumber(

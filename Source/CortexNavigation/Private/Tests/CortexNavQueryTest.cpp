@@ -108,6 +108,18 @@ bool FCortexNavProjectPointTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("wide extent finds the floor"), BoolField(WideResult.Data, TEXT("valid")));
 	}
 
+	// A wide extent still snaps locally (the projection grows toward it instead of scanning one huge box).
+	TSharedPtr<FJsonObject> Huge = CortexNavQueryTests::PointParams(FVector(-1000.0, 500.0, 40.0));
+	Huge->SetField(TEXT("extent"), Vec(50000.0, 50000.0, 500.0));
+	const FCortexCommandResult HugeResult = CortexNavQueryTests::Project(Fixture, Huge);
+	if (TestTrue(TEXT("huge extent query succeeds"), HugeResult.bSuccess))
+	{
+		TestTrue(TEXT("huge extent stays valid"), BoolField(HugeResult.Data, TEXT("valid")));
+		TestTrue(TEXT("huge extent snaps locally"), NumberField(HugeResult.Data, TEXT("distance")) < 40.0);
+	}
+	Huge->SetField(TEXT("extent"), Vec(100001.0, 10.0, 10.0));
+	TestEqual(TEXT("extent above the cap"), CortexNavQueryTests::Project(Fixture, Huge).ErrorCode, CortexErrorCodes::InvalidValue);
+
 	// Agent by configured name and the native base filter class.
 	TSharedPtr<FJsonObject> Named = CortexNavQueryTests::PointParams(FVector(-1000.0, 500.0, 40.0));
 	Named->SetStringField(TEXT("agent"), Fixture.NavData->GetConfig().Name.ToString());
@@ -117,6 +129,10 @@ bool FCortexNavProjectPointTest::RunTest(const FString& Parameters)
 	{
 		TestTrue(TEXT("named agent + filter valid"), BoolField(NamedResult.Data, TEXT("valid")));
 	}
+	Named->SetStringField(TEXT("query_filter"), TEXT("/Script/NavigationSystem.NavigationQueryFilter"));
+	TestTrue(TEXT("/Script filter path resolves"), BoolField(CortexNavQueryTests::Project(Fixture, Named).Data, TEXT("valid")));
+	Named->SetStringField(TEXT("query_filter"), TEXT("/Game/DoesNotExist/NavFilter.NavFilter_C"));
+	TestEqual(TEXT("missing Blueprint filter package"), CortexNavQueryTests::Project(Fixture, Named).ErrorCode, CortexErrorCodes::InvalidValue);
 
 	// Refusals are errors with the right code.
 	TSharedPtr<FJsonObject> NoPoint = CortexNavTest::Params();
@@ -384,6 +400,27 @@ bool FCortexNavRandomPointTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(FString::Printf(TEXT("navigable_radius=%d produced samples (%d/10)"), bNavigableRadius ? 1 : 0, Valid), Valid >= 9);
 	}
+
+	// A radius far smaller than a navmesh polygon: the engine's reachable sampler often finds nothing, the fallback must.
+	int32 TinyValid = 0;
+	for (int32 Attempt = 0; Attempt < 10; ++Attempt)
+	{
+		TSharedPtr<FJsonObject> Tiny = CortexNavTest::Params();
+		Tiny->SetField(TEXT("origin"), Vec(Origin.X, Origin.Y, Origin.Z));
+		Tiny->SetNumberField(TEXT("radius"), 20.0);
+		const FCortexCommandResult TinyResult = FCortexNavQueryOps::RandomPoint(*Fixture.World, CortexNavQueryTests::Editor, Tiny);
+		if (TestTrue(TEXT("tiny-radius query succeeds"), TinyResult.bSuccess) && BoolField(TinyResult.Data, TEXT("valid")))
+		{
+			++TinyValid;
+			TestTrue(TEXT("tiny-radius sample is within the radius"), FVector::DistXY(ReadVec(TinyResult.Data, TEXT("point")), Origin) <= 21.0);
+		}
+	}
+	TestTrue(FString::Printf(TEXT("tiny radius produced samples (%d/10)"), TinyValid), TinyValid >= 9);
+
+	TSharedPtr<FJsonObject> HugeRadius = CortexNavTest::Params();
+	HugeRadius->SetField(TEXT("origin"), Vec(0.0, 0.0, 0.0));
+	HugeRadius->SetNumberField(TEXT("radius"), 100001.0);
+	TestEqual(TEXT("radius above the cap"), FCortexNavQueryOps::RandomPoint(*Fixture.World, CortexNavQueryTests::Editor, HugeRadius).ErrorCode, CortexErrorCodes::InvalidValue);
 
 	TSharedPtr<FJsonObject> OffMesh = CortexNavTest::Params();
 	OffMesh->SetField(TEXT("origin"), Vec(-1000.0, 500.0, 5000.0));

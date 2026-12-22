@@ -88,7 +88,8 @@ TOOL_GUIDES: dict[str, str] = {
         points (path_truncated) and the exact path_length; test_reachable adds radius to accept
         a partial path ending within radius of the goal (reason within_radius). random_point
         samples reachable points by default and any navigable point with navigable_radius true.
-        Invalid arguments (bad vector, unknown agent or query_filter) are errors."""
+        Invalid arguments (bad vector, extent/radius above 100000, unknown agent or query_filter)
+        are errors."""
     ),
     "gen_cmd": _guide(
         """\

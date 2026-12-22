@@ -107,7 +107,7 @@ short machine `reason`; an *invalid call* is an error:
  supported_agents: [{name, radius, height, step_height, can_fly, default_query_extent:[x,y,z], nav_data_class}],
  nav_data: [{name, class, agent, is_default, bounds:{min:[...],max:[...]}|null, tile_count?, is_pie}],
  build_locked, needs_rebuild,                      // IsNavigationBuildingLocked(), IsNavigationDirty()
- bounds_volumes: [{actor, label, bounds:{min,max}, supported_agents:[names]|"all"}],
+ bounds_volumes: [{actor, label, bounds:{min,max}, supported_agents:[names]}],
  bounds_volume_count, bounds_volumes_truncated}
 ```
 
@@ -147,7 +147,12 @@ sampler: false = `GetRandomReachablePointInRadius` (connected to `origin`); true
 `GetRandomPointInNavigableRadius` (any navigable location in the radius). The origin is projected first;
 failure gives `reason:"no_navmesh_at_point"`. Each sampler is retried up to 16 times and a sample is accepted
 only when its XY distance to the projected origin is <= `radius` (the engine samplers try few polygons and the
-navigable one can return a point on another floor); exhausting the attempts gives `reason:"sampling_failed"`.
+navigable one can return a point on another floor). When the reachable sampler is exhausted (small radius on open
+floor), up to 16 navigable samples are tried and the first one joined to the origin by a complete path is returned;
+exhausting everything gives `reason:"sampling_failed"`. `radius` and every `extent` component are capped at
+100000 cm (the engine scans every tile coordinate in the query box).
+Projection starts at the agent's default extent and grows 4x per retry up to the requested extent: the engine keeps
+only 128 candidate polygons per query and a large box silently overflows into a far snap.
 Reply `{valid, point?, reason?, is_building, world, agent}`. The result is random by definition and is
 not seeded by Cortex.
 

@@ -43,7 +43,7 @@ namespace
 		}
 		if (Name.StartsWith(TEXT("/")))
 		{
-			// Blueprint generated class path. Guard the load so a missing package never emits SkipPackage warnings.
+			// Blueprint generated class path. Guard the load so an absent package never reaches StaticLoadClass (SkipPackage warnings).
 			const FString PackageName = FPackageName::ObjectPathToPackageName(Name);
 			if (!FPackageName::DoesPackageExist(PackageName) && FindPackage(nullptr, *PackageName) == nullptr)
 			{
