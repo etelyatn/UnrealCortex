@@ -83,7 +83,9 @@ Combinations the editor cannot produce are refused when requested or resulting f
 
 - `FilterType` other than `Match` on a bool test, or `Match` on a float test; a non-`Constant`
   `ScoringEquation` on a bool test. These two are applied last because `TestMode` switches the mode.
-- A composite holding an async generator: `VerifyItemTypes` asserts on it and would crash the editor.
+- A composite holding an async generator: `VerifyItemTypes` asserts on it and would crash the editor. The
+  details panel can still leave one in an existing query; then every write is refused except the ones
+  that remove that option or replace its generators.
 - A composite whose generators produce different item types: the engine generates no items for it. The
   engine verifies only the outermost composite, so nested ones are verified here, innermost first.
 - A trace channel the project does not define: the engine would store an invalid one.

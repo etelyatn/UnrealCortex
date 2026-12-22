@@ -512,6 +512,14 @@ bool ApplyQueryProperties(UEnvQueryNode* Node, const FJsonObject& Properties, FC
 	return true;
 }
 
+/** Whether compiling this generator fails a check in the engine. The details panel lets a user get there. */
+bool AssertsOnCompile(const UEnvQueryNode* Node)
+{
+	const UEnvQueryGenerator_Composite* Composite = Cast<UEnvQueryGenerator_Composite>(Node);
+	return Composite && !Composite->bAllowDifferentItemTypes && Composite->Generators.ContainsByPredicate(
+		[](const UEnvQueryGenerator* Generator) { return Generator && Generator->CanRunAsync(); });
+}
+
 /** An addressed graph node. Option is the node itself or the option holding the test. */
 struct FQueryRef
 {
@@ -607,6 +615,22 @@ struct FQueryWrite
 		OutError = CortexAI::Fail(CortexErrorCodes::NodeNotFound, FString::Printf(TEXT("No %s with id: %s"),
 			bOptions && bTests ? TEXT("option or test") : bOptions ? TEXT("option") : TEXT("test"), *Id));
 		return false;
+	}
+
+	/** Refuses while an option would crash the compile. Repaired is the option this write removes or fixes, if any. */
+	bool CheckCompiles(const UAIGraphNode* Repaired, FCortexCommandResult& OutError) const
+	{
+		for (const UAIGraphNode* Option : QueryOptionNodes(Graph))
+		{
+			if (Option != Repaired && AssertsOnCompile(QueryNodeInstance(Option)))
+			{
+				OutError = CortexAI::Fail(CortexErrorCodes::InvalidOperation, FString::Printf(
+					TEXT("The composite generator of option %s holds an async generator, which the engine cannot compile; replace its Generators or remove the option first"),
+					*QueryNodeId(Option)));
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -777,7 +801,8 @@ FCortexCommandResult RemoveQueryNode(const TSharedPtr<FJsonObject>& Params, bool
 	FQueryWrite Write;
 	FQueryRef Target;
 	if (!Write.Open(Params, Error)
-		|| !Write.Find(Params, bOption ? TEXT("option") : TEXT("test"), bOption, !bOption, Target, Error))
+		|| !Write.Find(Params, bOption ? TEXT("option") : TEXT("test"), bOption, !bOption, Target, Error)
+		|| !Write.CheckCompiles(bOption ? Target.Node : nullptr, Error))
 	{
 		return Error;
 	}
@@ -862,7 +887,8 @@ FCortexCommandResult FCortexAIQueryOps::AddOption(const TSharedPtr<FJsonObject>&
 	FQueryWrite Write;
 	FQueryAddition Addition;
 	if (!Write.Open(Params, Error)
-		|| !Addition.Read(Params, UEnvQueryGenerator::StaticClass(), QueryOptionNodes(Write.Graph).Num(), Error))
+		|| !Addition.Read(Params, UEnvQueryGenerator::StaticClass(), QueryOptionNodes(Write.Graph).Num(), Error)
+		|| !Write.CheckCompiles(nullptr, Error))
 	{
 		return Error;
 	}
@@ -927,7 +953,8 @@ FCortexCommandResult FCortexAIQueryOps::AddTest(const TSharedPtr<FJsonObject>& P
 	FQueryRef Target;
 	FQueryAddition Addition;
 	if (!Write.Open(Params, Error) || !Write.Find(Params, TEXT("option"), true, false, Target, Error)
-		|| !Addition.Read(Params, UEnvQueryTest::StaticClass(), Target.Option->SubNodes.Num(), Error))
+		|| !Addition.Read(Params, UEnvQueryTest::StaticClass(), Target.Option->SubNodes.Num(), Error)
+		|| !Write.CheckCompiles(nullptr, Error))
 	{
 		return Error;
 	}
@@ -985,8 +1012,9 @@ FCortexCommandResult FCortexAIQueryOps::SetNodeProperties(const TSharedPtr<FJson
 	}
 	UEnvQueryNode* Scratch = DuplicateObject<UEnvQueryNode>(Instance, GetTransientPackage());
 	const bool bAccepted = ApplyQueryProperties(Scratch, **Properties, Error);
+	const bool bRepaired = Target.Node == Target.Option && !AssertsOnCompile(Scratch);
 	Scratch->MarkAsGarbage();
-	if (!bAccepted)
+	if (!bAccepted || !Write.CheckCompiles(bRepaired ? Target.Node : nullptr, Error))
 	{
 		return Error;
 	}

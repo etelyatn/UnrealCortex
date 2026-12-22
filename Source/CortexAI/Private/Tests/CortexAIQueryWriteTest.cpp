@@ -418,6 +418,22 @@ bool FCortexAIQueryNestedTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("nested readback is writable: ") + Result.ErrorMessage, Result.bSuccess);
 	}
 	TestEqual(TEXT("writing the readback changes nothing"), OptionsText(Fixture, Query->GetPathName()), Before);
+
+	// The details panel can leave an async child in a composite; compiling that asserts in the engine.
+	auto SetAsync = [Query]()
+	{
+		UEnvQueryGenerator* Child = CastChecked<UEnvQueryGenerator_Composite>(Query->GetOptions()[1]->Generator)->Generators[0];
+		FindFProperty<FBoolProperty>(Child->GetClass(), TEXT("bCanRunAsync"))->SetPropertyValue_InContainer(Child, true);
+	};
+	SetAsync();
+	TestEqual(TEXT("unrelated option refused"), Write(Fixture, Query, TEXT("add_option"),
+		TEXT(R"({"class": "EnvQueryGenerator_SimpleGrid"})")).ErrorCode, CortexErrorCodes::InvalidOperation);
+	TestEqual(TEXT("unrelated property refused"), Write(Fixture, Query, TEXT("set_query_node_properties"),
+		FString::Printf(TEXT(R"({"node": "%s", "properties": {"OptionName": "X"}})"), *Arc)).ErrorCode, CortexErrorCodes::InvalidOperation);
+	Apply(*this, Fixture, Query, TEXT("set_query_node_properties"), FString::Printf(
+		TEXT(R"({"node": "%s", "properties": {"Generators": [{"_class": "EnvQueryGenerator_Donut"}]}})"), *Arc));
+	SetAsync();
+	Apply(*this, Fixture, Query, TEXT("remove_option"), FString::Printf(TEXT(R"({"option": "%s"})"), *Arc));
 	return true;
 }
 
