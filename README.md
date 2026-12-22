@@ -275,7 +275,7 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 **Inspection:** Dump full StateTree structure, read individual states by GUID or path, and run read-only structure checks for missing editor data, ambiguous paths, duplicate IDs, and dangling transitions.
 
-**Authoring:** Add, remove, rename, move, and configure states. Add and update simple transitions with trigger, priority, target, and Gameplay Tag validation.
+**Authoring:** Add, remove, rename, move, and configure states. Add and update transitions: trigger, priority, enabled, Gameplay Tag, target kind (goto, succeeded, failed, parent, next state), delay, required event payload and consume flag, `OnDelegate` listener, reactivation (UE 5.8+) and payloads (UE 5.9+). Refused input writes nothing, and a change that would break a stored binding is refused.
 
 **Node authoring:** `statetree.add_node`, `move_node` and `remove_node` create, reorder, reparent and delete tasks, enter conditions, transition conditions, considerations, evaluators and global tasks, from native node structs or Blueprint classes. Each call is one undo step; schema restrictions are enforced; `compile:true` rolls back on failure; a removal reports every binding it deletes and a move that would break a binding is refused (UE 5.8+).
 
@@ -287,7 +287,7 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 **Node migration:** `statetree.get_node_bindings` reports every stored property binding per node (source and target, with resolved paths and property GUIDs); `statetree.replace_node` swaps a Blueprint task, condition, evaluator or consideration for a native one in place, keeping the editor node ID so every binding survives, and refuses rather than drops a binding (UE 5.8+, `NOT_AVAILABLE` below). `statetree.get_runtime_state` reports the running components of the PIE world.
 
-**Current boundary:** Editing parameter bags, output and property-function bindings and transition depth is not exposed. `statetree_compose` does not roll back committed steps in update mode. A node replacement swaps data and bindings, never logic.
+**Current boundary:** Editing parameter bags and output and property-function bindings is not exposed. `statetree_compose` does not roll back committed steps in update mode. A node replacement swaps data and bindings, never logic.
 
 **Example tasks:** *"Create ST_Guard with Patrol and Chase states and a SawTarget transition"* · *"Add BP_PatrolTask to Root/Patrol and set its radius"* · *"Add a distance condition to the Patrol → Chase transition"* · *"Review all StateTrees for dangling transitions and invalid tags"* · *"Compile ST_BossBehavior and summarize diagnostics"*
 

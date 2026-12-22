@@ -8,8 +8,11 @@
 #include "Logging/TokenizedMessage.h"
 #include "Misc/PackageName.h"
 #include "Operations/CortexSTAssetOps.h"
+#include "Operations/CortexSTBindingEditOps.h"
+#include "Operations/CortexSTTransitionPatch.h"
 #include "Operations/CortexSTValidationOps.h"
 #include "ScopedTransaction.h"
+#include "UObject/Package.h"
 #include "StateTree.h"
 #include "StateTreeCompilerLog.h"
 #include "StateTreeEditorData.h"
@@ -25,151 +28,6 @@ struct FCortexSTTransitionRef
 	FStateTreeTransition* Transition = nullptr;
 	FCortexSTStateRef SourceStateRef;
 };
-
-TArray<FString> GetAllowedTransitionFields()
-{
-	return {
-		TEXT("trigger"),
-		TEXT("event_tag"),
-		TEXT("priority"),
-		TEXT("enabled"),
-		TEXT("target_state_id"),
-		TEXT("target_state_path"),
-	};
-}
-
-TSharedPtr<FJsonObject> MakeTransitionAllowedFieldsDetails(const TArray<FString>& AllowedFields)
-{
-	TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-
-	TArray<TSharedPtr<FJsonValue>> AllowedFieldValues;
-	AllowedFieldValues.Reserve(AllowedFields.Num());
-	for (const FString& AllowedField : AllowedFields)
-	{
-		AllowedFieldValues.Add(MakeShared<FJsonValueString>(AllowedField));
-	}
-
-	Details->SetArrayField(TEXT("allowed_fields"), AllowedFieldValues);
-	return Details;
-}
-
-TSharedPtr<FJsonObject> MakeTransitionAllowedValuesDetails(const TArray<FString>& AllowedValues)
-{
-	TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-
-	TArray<TSharedPtr<FJsonValue>> AllowedValueFields;
-	AllowedValueFields.Reserve(AllowedValues.Num());
-	for (const FString& AllowedValue : AllowedValues)
-	{
-		AllowedValueFields.Add(MakeShared<FJsonValueString>(AllowedValue));
-	}
-
-	Details->SetArrayField(TEXT("allowed_values"), AllowedValueFields);
-	return Details;
-}
-
-FCortexCommandResult MakeTransitionInvalidFieldError(const FString& Message, const TArray<FString>& AllowedFields = {})
-{
-	const TSharedPtr<FJsonObject> Details = AllowedFields.Num() > 0
-		? MakeTransitionAllowedFieldsDetails(AllowedFields)
-		: nullptr;
-
-	return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, Message, Details);
-}
-
-bool ResolveTransitionStateBySelector(
-	const FCortexSTAssetContext& Context,
-	const TSharedPtr<FJsonObject>& Params,
-	const TCHAR* IdField,
-	const TCHAR* PathField,
-	const bool bDefaultToRoot,
-	FCortexSTStateRef& OutState,
-	FCortexCommandResult& OutError)
-{
-	FString StateId;
-	FString StatePath;
-	const bool bHasStateId = Params.IsValid() && Params->TryGetStringField(IdField, StateId) && !StateId.IsEmpty();
-	const bool bHasStatePath = Params.IsValid() && Params->TryGetStringField(PathField, StatePath) && !StatePath.IsEmpty();
-
-	if (bHasStateId && bHasStatePath)
-	{
-		OutError = MakeTransitionInvalidFieldError(
-			FString::Printf(TEXT("Specify exactly one of %s or %s"), IdField, PathField),
-			{ FString(IdField), FString(PathField) });
-		return false;
-	}
-
-	TArray<FCortexSTStateRef> States;
-	CortexST::CollectAllStates(Context, States);
-	if (!bHasStateId && !bHasStatePath)
-	{
-		if (bDefaultToRoot && States.Num() > 0)
-		{
-			OutState = States[0];
-			return true;
-		}
-
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::StateTreeStateNotFound,
-			FString::Printf(TEXT("StateTree state not found in asset: %s"), *Context.AssetPath));
-		return false;
-	}
-
-	if (bHasStateId)
-	{
-		for (const FCortexSTStateRef& StateRef : States)
-		{
-			if (StateRef.Id == StateId)
-			{
-				OutState = StateRef;
-				return true;
-			}
-		}
-
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::StateTreeStateNotFound,
-			FString::Printf(TEXT("StateTree state not found: %s"), *StateId));
-		return false;
-	}
-
-	TArray<FCortexSTStateRef> Matches;
-	for (const FCortexSTStateRef& StateRef : States)
-	{
-		if (StateRef.Path == StatePath)
-		{
-			Matches.Add(StateRef);
-		}
-	}
-
-	if (Matches.Num() == 1)
-	{
-		OutState = Matches[0];
-		return true;
-	}
-
-	if (Matches.Num() > 1)
-	{
-		TArray<TSharedPtr<FJsonValue>> MatchingIds;
-		MatchingIds.Reserve(Matches.Num());
-		for (const FCortexSTStateRef& Match : Matches)
-		{
-			MatchingIds.Add(MakeShared<FJsonValueString>(Match.Id));
-		}
-
-		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-		Details->SetArrayField(TEXT("matching_state_ids"), MatchingIds);
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::AmbiguousStatePath,
-			FString::Printf(TEXT("State path resolves to multiple states: %s"), *StatePath),
-			Details);
-		return false;
-	}
-
-	OutError = FCortexCommandRouter::Error(
-		CortexErrorCodes::StateTreeStateNotFound,
-		FString::Printf(TEXT("StateTree state path not found: %s"), *StatePath));
-	return false;
-}
 
 FString MakeTransitionLocalToken(const FString& OwnerStateId, const int32 TransitionIndex)
 {
@@ -211,130 +69,6 @@ bool TryParseTransitionToken(const FString& TransitionId, FString& OutOwnerState
 	return true;
 }
 
-template<typename TEnum>
-TArray<FString> GetEnumAliases()
-{
-	TArray<FString> Aliases;
-
-	const UEnum* Enum = StaticEnum<TEnum>();
-	if (Enum == nullptr)
-	{
-		return Aliases;
-	}
-
-	for (int32 EnumIndex = 0; EnumIndex < Enum->NumEnums() - 1; ++EnumIndex)
-	{
-		const int64 Value = Enum->GetValueByIndex(EnumIndex);
-		if (Value == INDEX_NONE || Enum->HasMetaData(TEXT("Hidden"), EnumIndex))
-		{
-			continue;
-		}
-
-		Aliases.AddUnique(Enum->GetNameStringByIndex(EnumIndex));
-		Aliases.AddUnique(Enum->GetAuthoredNameStringByIndex(EnumIndex));
-		Aliases.AddUnique(FString::Printf(TEXT("%s::%s"), *Enum->GetName(), *Enum->GetNameStringByIndex(EnumIndex)));
-
-		const FString DisplayName = Enum->GetDisplayNameTextByIndex(EnumIndex).ToString();
-		if (!DisplayName.IsEmpty())
-		{
-			Aliases.AddUnique(DisplayName);
-		}
-	}
-
-	return Aliases;
-}
-
-template<typename TEnum>
-bool TryParseTransitionEnumValue(
-	const FString& RawValue,
-	const TCHAR* FieldName,
-	TEnum& OutValue,
-	FCortexCommandResult& OutError)
-{
-	const UEnum* Enum = StaticEnum<TEnum>();
-	if (Enum == nullptr)
-	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidOperation,
-			FString::Printf(TEXT("Missing enum metadata for %s"), FieldName));
-		return false;
-	}
-
-	int64 ResolvedValue = Enum->GetValueByNameString(RawValue);
-	if (ResolvedValue == INDEX_NONE)
-	{
-		ResolvedValue = Enum->GetValueByName(FName(*RawValue));
-	}
-	if (ResolvedValue == INDEX_NONE && !RawValue.Contains(TEXT("::")))
-	{
-		ResolvedValue = Enum->GetValueByNameString(FString::Printf(TEXT("%s::%s"), *Enum->GetName(), *RawValue));
-	}
-
-	if (ResolvedValue == INDEX_NONE)
-	{
-		for (int32 EnumIndex = 0; EnumIndex < Enum->NumEnums() - 1; ++EnumIndex)
-		{
-			if (Enum->HasMetaData(TEXT("Hidden"), EnumIndex))
-			{
-				continue;
-			}
-
-			const FString DisplayName = Enum->GetDisplayNameTextByIndex(EnumIndex).ToString();
-			const FString AuthoredName = Enum->GetAuthoredNameStringByIndex(EnumIndex);
-			if (DisplayName == RawValue || AuthoredName == RawValue)
-			{
-				ResolvedValue = Enum->GetValueByIndex(EnumIndex);
-				break;
-			}
-		}
-	}
-
-	if (ResolvedValue == INDEX_NONE)
-	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::InvalidField,
-			FString::Printf(TEXT("Invalid %s value: %s"), FieldName, *RawValue),
-			MakeTransitionAllowedValuesDetails(GetEnumAliases<TEnum>()));
-		return false;
-	}
-
-	OutValue = static_cast<TEnum>(ResolvedValue);
-	return true;
-}
-
-bool ResolveTargetStateFromParams(
-	const FCortexSTAssetContext& Context,
-	const TSharedPtr<FJsonObject>& Params,
-	const TCHAR* IdField,
-	const TCHAR* PathField,
-	const bool bRequired,
-	FCortexSTStateRef& OutTargetStateRef,
-	FCortexCommandResult& OutError)
-{
-	const bool bHasTargetId = Params.IsValid() && Params->HasField(IdField);
-	const bool bHasTargetPath = Params.IsValid() && Params->HasField(PathField);
-
-	if (!bHasTargetId && !bHasTargetPath)
-	{
-		if (bRequired)
-		{
-			OutError = MakeTransitionInvalidFieldError(
-				FString::Printf(TEXT("Specify exactly one of %s or %s"), IdField, PathField),
-				{ FString(IdField), FString(PathField) });
-			return false;
-		}
-
-		return true;
-	}
-
-	if (!ResolveTransitionStateBySelector(Context, Params, IdField, PathField, false, OutTargetStateRef, OutError))
-	{
-		return false;
-	}
-
-	return true;
-}
-
 bool ResolveTransition(
 	const FCortexSTAssetContext& Context,
 	const TSharedPtr<FJsonObject>& Params,
@@ -358,7 +92,7 @@ bool ResolveTransition(
 
 	if (bHasOwnerSelector)
 	{
-		if (!ResolveTransitionStateBySelector(Context, Params, TEXT("state_id"), TEXT("state_path"), false, SourceStateRef, OutError))
+		if (!CortexSTTransition::ResolveStateBySelector(Context, Params, TEXT("state_id"), TEXT("state_path"), false, SourceStateRef, OutError))
 		{
 			return false;
 		}
@@ -575,6 +309,8 @@ FCortexCommandResult FinalizeTransitionMutation(
 	}
 
 	Context.StateTree->MarkPackageDirty();
+	// PIE has to know the compiled data is stale, as after an edit in the StateTree editor.
+	CortexSTCompat::MarkStateTreeModified(Context.StateTree);
 
 	TSharedPtr<FJsonObject> Validation;
 	TSharedPtr<FJsonObject> Fingerprint;
@@ -651,119 +387,80 @@ FCortexCommandResult FinalizeTransitionMutation(
 	return FCortexCommandRouter::Success(Data);
 }
 
-bool ApplyTransitionPropertiesPatch(
+/** The binding_ids whose source and target both resolve. */
+TSet<FString> ResolvedBindingIds(const UStateTreeEditorData& EditorData)
+{
+	TSet<FString> Ids;
+	const int32 Count = CortexSTCompat::GetEditorBindingCount(EditorData);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		CortexSTCompat::FBindingInfo Info;
+		if (CortexSTCompat::ReadEditorBinding(EditorData, Index, Info) && Info.Source.bResolved && Info.Target.bResolved)
+		{
+			Ids.Add(FString::Printf(TEXT("%s:%s"), *Info.Target.StructID.ToString(EGuidFormats::DigitsWithHyphens), *Info.Target.Path));
+		}
+	}
+	return Ids;
+}
+
+/**
+ * Writes Draft over the stored transition, wires `delegate`, and refuses a change that would leave a stored binding
+ * unresolved (the engine's validation pass only looks at targets). The caller restores the transition on failure;
+ * the bindings are restored here.
+ */
+bool CommitTransition(
 	const FCortexSTAssetContext& Context,
 	FStateTreeTransition& Transition,
-	const TSharedPtr<FJsonObject>& Properties,
+	const FStateTreeTransition& Draft,
+	const TSharedPtr<FJsonObject>& Patch,
 	FCortexCommandResult& OutError)
 {
-	if (!Properties.IsValid())
-	{
-		OutError = MakeTransitionInvalidFieldError(TEXT("properties must be an object"), GetAllowedTransitionFields());
-		return false;
-	}
+	const TSet<FString> ResolvedBefore = ResolvedBindingIds(*Context.EditorData);
+	CortexSTCompat::FEditorBindingsJournal Journal;
+	CortexSTCompat::CaptureEditorBindings(*Context.EditorData, Journal);
 
-	const TArray<FString> AllowedFields = GetAllowedTransitionFields();
-	TSet<FString> AllowedFieldSet(AllowedFields);
+	Transition = Draft;
 
-	for (const auto& Entry : Properties->Values)
-	{
-		const FString FieldName = CortexEngineCompat::JsonKeyToString(Entry.Key);
-		if (!AllowedFieldSet.Contains(FieldName))
-		{
-			OutError = MakeTransitionInvalidFieldError(
-				FString::Printf(TEXT("Unsupported transition property: %s"), *FieldName),
-				AllowedFields);
-			return false;
-		}
-	}
-
-	if (Properties->HasField(TEXT("trigger")))
-	{
-		FString RawTrigger;
-		if (!Properties->TryGetStringField(TEXT("trigger"), RawTrigger))
-		{
-			OutError = MakeTransitionInvalidFieldError(TEXT("trigger must be a string"));
-			return false;
-		}
-
-		EStateTreeTransitionTrigger Trigger = EStateTreeTransitionTrigger::OnStateCompleted;
-		if (!TryParseTransitionEnumValue(RawTrigger, TEXT("trigger"), Trigger, OutError))
-		{
-			return false;
-		}
-
-		Transition.Trigger = Trigger;
-	}
-
-	if (Properties->HasField(TEXT("priority")))
-	{
-		FString RawPriority;
-		if (!Properties->TryGetStringField(TEXT("priority"), RawPriority))
-		{
-			OutError = MakeTransitionInvalidFieldError(TEXT("priority must be a string"));
-			return false;
-		}
-
-		EStateTreeTransitionPriority Priority = EStateTreeTransitionPriority::Normal;
-		if (!TryParseTransitionEnumValue(RawPriority, TEXT("priority"), Priority, OutError))
-		{
-			return false;
-		}
-
-		Transition.Priority = Priority;
-	}
-
-	if (Properties->HasField(TEXT("enabled")))
-	{
-		bool bEnabled = false;
-		if (!Properties->TryGetBoolField(TEXT("enabled"), bEnabled))
-		{
-			OutError = MakeTransitionInvalidFieldError(TEXT("enabled must be a boolean"));
-			return false;
-		}
-
-		Transition.bTransitionEnabled = bEnabled;
-	}
-
-	if (Properties->HasField(TEXT("event_tag")))
-	{
-		FString EventTagString;
-		if (!Properties->TryGetStringField(TEXT("event_tag"), EventTagString))
-		{
-			OutError = MakeTransitionInvalidFieldError(TEXT("event_tag must be a string"));
-			return false;
-		}
-
-		FGameplayTag EventTag;
-		if (!CortexST::ValidateGameplayTagString(EventTagString, EventTag, OutError))
-		{
-			return false;
-		}
-
-		CortexSTCompat::SetTransitionEventTag(Transition, EventTag);
-	}
-
-	FCortexSTStateRef TargetStateRef;
-	if (!ResolveTargetStateFromParams(
-			Context,
-			Properties,
-			TEXT("target_state_id"),
-			TEXT("target_state_path"),
-			false,
-			TargetStateRef,
-			OutError))
+	const TSharedPtr<FJsonObject>* Delegate = nullptr;
+	if (Patch->TryGetObjectField(TEXT("delegate"), Delegate)
+		&& !FCortexSTBindingEditOps::BindTransitionListener(Context, Transition.ID, *Delegate, OutError))
 	{
 		return false;
 	}
 
-	if (TargetStateRef.State != nullptr)
+	const TSet<FString> ResolvedAfter = ResolvedBindingIds(*Context.EditorData);
+	TArray<TSharedPtr<FJsonValue>> Broken;
+	for (const FString& Id : ResolvedBefore)
 	{
-		Transition.State = TargetStateRef.State->GetLinkToState();
-		Transition.State.LinkType = EStateTreeTransitionType::GotoState;
+		if (!ResolvedAfter.Contains(Id))
+		{
+			Broken.Add(MakeShared<FJsonValueString>(Id));
+		}
 	}
-
+	if (!Broken.IsEmpty())
+	{
+		CortexSTCompat::RestoreEditorBindings(*Context.EditorData, Journal);
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		Details->SetArrayField(TEXT("broken_bindings"), Broken);
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			TEXT("The change would break stored bindings; remove them first (statetree.remove_binding)"),
+			Details);
+		return false;
+	}
 	return true;
+}
+
+/** The reply's `transition`: the dump_tree row of the written transition, conditions included. */
+void AddTransitionReadback(const FCortexSTTransitionRef& TransitionRef, const FCortexCommandResult& Result)
+{
+	const TSharedPtr<FJsonObject> State = CortexST::SerializeState(TransitionRef.SourceStateRef, true, true);
+	const TArray<TSharedPtr<FJsonValue>>* Transitions = nullptr;
+	if (Result.bSuccess && State->TryGetArrayField(TEXT("transitions"), Transitions)
+		&& Transitions->IsValidIndex(TransitionRef.Index))
+	{
+		Result.Data->SetObjectField(TEXT("transition"), (*Transitions)[TransitionRef.Index]->AsObject());
+	}
 }
 }
 
@@ -792,101 +489,60 @@ FCortexCommandResult FCortexSTTransitionOps::AddTransition(const TSharedPtr<FJso
 	}
 
 	FCortexSTStateRef SourceStateRef;
-	if (!ResolveTransitionStateBySelector(Context, Params, TEXT("source_state_id"), TEXT("source_state_path"), true, SourceStateRef, Error))
+	if (!CortexSTTransition::ResolveStateBySelector(Context, Params, TEXT("source_state_id"), TEXT("source_state_path"), true, SourceStateRef, Error))
 	{
 		return Error;
 	}
 
-	FCortexSTStateRef TargetStateRef;
-	if (!ResolveTargetStateFromParams(
-			Context,
-			Params,
-			TEXT("target_state_id"),
-			TEXT("target_state_path"),
-			true,
-			TargetStateRef,
-			Error))
+	if (!Params->HasField(TEXT("target")) && !Params->HasField(TEXT("target_state_id")) && !Params->HasField(TEXT("target_state_path")))
+	{
+		return CortexSTTransition::InvalidField(
+			TEXT("Specify target, target_state_id or target_state_path"),
+			{ TEXT("target"), TEXT("target_state_id"), TEXT("target_state_path") });
+	}
+
+	FStateTreeTransition Draft;
+	Draft.ID = FGuid::NewGuid();
+	if (!CortexSTTransition::Apply(Context, Params, false, Draft, Error))
 	{
 		return Error;
 	}
 
-	EStateTreeTransitionTrigger Trigger = EStateTreeTransitionTrigger::OnStateCompleted;
-	if (Params.IsValid() && Params->HasField(TEXT("trigger")))
-	{
-		FString RawTrigger;
-		if (!Params->TryGetStringField(TEXT("trigger"), RawTrigger))
-		{
-			return MakeTransitionInvalidFieldError(TEXT("trigger must be a string"));
-		}
-
-		if (!TryParseTransitionEnumValue(RawTrigger, TEXT("trigger"), Trigger, Error))
-		{
-			return Error;
-		}
-	}
-
-	EStateTreeTransitionPriority Priority = EStateTreeTransitionPriority::Normal;
-	if (Params.IsValid() && Params->HasField(TEXT("priority")))
-	{
-		FString RawPriority;
-		if (!Params->TryGetStringField(TEXT("priority"), RawPriority))
-		{
-			return MakeTransitionInvalidFieldError(TEXT("priority must be a string"));
-		}
-
-		if (!TryParseTransitionEnumValue(RawPriority, TEXT("priority"), Priority, Error))
-		{
-			return Error;
-		}
-	}
-
-	FGameplayTag EventTag;
-	if (Params.IsValid() && Params->HasField(TEXT("event_tag")))
-	{
-		FString EventTagString;
-		if (!Params->TryGetStringField(TEXT("event_tag"), EventTagString))
-		{
-			return MakeTransitionInvalidFieldError(TEXT("event_tag must be a string"));
-		}
-
-		if (!CortexST::ValidateGameplayTagString(EventTagString, EventTag, Error))
-		{
-			return Error;
-		}
-	}
-
-	FScopedTransaction Transaction(FText::FromString(
-		FString::Printf(TEXT("Cortex: Add StateTree transition %s -> %s"), *SourceStateRef.Path, *TargetStateRef.Path)));
-
-	Context.StateTree->Modify();
-	Context.EditorData->Modify();
-	SourceStateRef.State->Modify();
-
-	FStateTreeTransition& Transition = CortexSTCompat::AddTransition(
-		*SourceStateRef.State,
-		Trigger,
-		EStateTreeTransitionType::GotoState,
-		TargetStateRef.State,
-		EventTag);
-	Transition.Priority = Priority;
-	Transition.bTransitionEnabled = true;
-	Transition.State = TargetStateRef.State->GetLinkToState();
-	Transition.State.LinkType = EStateTreeTransitionType::GotoState;
-
+	UPackage* Package = Context.StateTree->GetOutermost();
+	const bool bWasDirty = Package->IsDirty();
 	FCortexSTTransitionRef TransitionRef;
-	TransitionRef.Id = GetTransitionIdentifier(SourceStateRef, Transition, SourceStateRef.State->Transitions.Num() - 1);
-	TransitionRef.Index = SourceStateRef.State->Transitions.Num() - 1;
-	TransitionRef.Transition = &Transition;
-	TransitionRef.SourceStateRef = SourceStateRef;
+	{
+		FScopedTransaction Transaction(FText::FromString(
+			FString::Printf(TEXT("Cortex: Add StateTree transition from %s"), *SourceStateRef.Path)));
 
-	UE_LOG(
-		LogCortexStateTree,
-		Log,
-		TEXT("Added StateTree transition %s to %s"),
-		*TransitionRef.Id,
-		*Context.AssetPath);
+		Context.StateTree->Modify();
+		Context.EditorData->Modify();
+		SourceStateRef.State->Modify();
 
-	return FinalizeTransitionMutation(Context, Params, TransitionRef);
+		TransitionRef.Index = SourceStateRef.State->Transitions.AddDefaulted();
+		TransitionRef.Transition = &SourceStateRef.State->Transitions[TransitionRef.Index];
+		TransitionRef.SourceStateRef = SourceStateRef;
+		if (!CommitTransition(Context, *TransitionRef.Transition, Draft, Params, Error))
+		{
+			// Cancel only drops the undo record; removing the transition is what reverts the content.
+			SourceStateRef.State->Transitions.RemoveAt(TransitionRef.Index);
+			Transaction.Cancel();
+			Package->SetDirtyFlag(bWasDirty);
+			return Error;
+		}
+		TransitionRef.Id = GetTransitionIdentifier(SourceStateRef, *TransitionRef.Transition, TransitionRef.Index);
+
+		UE_LOG(
+			LogCortexStateTree,
+			Log,
+			TEXT("Added StateTree transition %s to %s"),
+			*TransitionRef.Id,
+			*Context.AssetPath);
+	}
+
+	const FCortexCommandResult Result = FinalizeTransitionMutation(Context, Params, TransitionRef);
+	AddTransitionReadback(TransitionRef, Result);
+	return Result;
 }
 
 bool FCortexSTTransitionOps::FindTransition(
@@ -979,7 +635,18 @@ FCortexCommandResult FCortexSTTransitionOps::SetTransitionProperties(const TShar
 
 	if (!Params.IsValid() || !Params->HasTypedField<EJson::Object>(TEXT("properties")))
 	{
-		return MakeTransitionInvalidFieldError(TEXT("properties must be an object"), GetAllowedTransitionFields());
+		return CortexSTTransition::InvalidField(TEXT("properties must be an object"), CortexSTTransition::PatchFields());
+	}
+	const TSharedPtr<FJsonObject> Properties = Params->GetObjectField(TEXT("properties"));
+	for (const auto& Entry : Properties->Values)
+	{
+		const FString FieldName = CortexEngineCompat::JsonKeyToString(Entry.Key);
+		if (!CortexSTTransition::PatchFields().Contains(FieldName))
+		{
+			return CortexSTTransition::InvalidField(
+				FString::Printf(TEXT("Unsupported transition property: %s"), *FieldName),
+				CortexSTTransition::PatchFields());
+		}
 	}
 
 	FCortexSTAssetContext Context;
@@ -999,24 +666,45 @@ FCortexCommandResult FCortexSTTransitionOps::SetTransitionProperties(const TShar
 		return Error;
 	}
 
-	FScopedTransaction Transaction(FText::FromString(
-		FString::Printf(TEXT("Cortex: Set StateTree transition properties %s"), *TransitionRef.Id)));
-
-	Context.StateTree->Modify();
-	Context.EditorData->Modify();
-	TransitionRef.SourceStateRef.State->Modify();
-
-	if (!ApplyTransitionPropertiesPatch(Context, *TransitionRef.Transition, Params->GetObjectField(TEXT("properties")), Error))
+	const FStateTreeTransition Original = *TransitionRef.Transition;
+	FStateTreeTransition Draft = Original;
+	if (!CortexSTTransition::Apply(
+			Context,
+			Properties,
+			CortexSTTransition::HasStoredListener(*Context.EditorData, Original.ID),
+			Draft,
+			Error))
 	{
 		return Error;
 	}
 
-	UE_LOG(
-		LogCortexStateTree,
-		Log,
-		TEXT("Updated StateTree transition %s in %s"),
-		*TransitionRef.Id,
-		*Context.AssetPath);
+	UPackage* Package = Context.StateTree->GetOutermost();
+	const bool bWasDirty = Package->IsDirty();
+	{
+		FScopedTransaction Transaction(FText::FromString(
+			FString::Printf(TEXT("Cortex: Set StateTree transition properties %s"), *TransitionRef.Id)));
 
-	return FinalizeTransitionMutation(Context, Params, TransitionRef);
+		Context.StateTree->Modify();
+		Context.EditorData->Modify();
+		TransitionRef.SourceStateRef.State->Modify();
+
+		if (!CommitTransition(Context, *TransitionRef.Transition, Draft, Properties, Error))
+		{
+			*TransitionRef.Transition = Original;
+			Transaction.Cancel();
+			Package->SetDirtyFlag(bWasDirty);
+			return Error;
+		}
+
+		UE_LOG(
+			LogCortexStateTree,
+			Log,
+			TEXT("Updated StateTree transition %s in %s"),
+			*TransitionRef.Id,
+			*Context.AssetPath);
+	}
+
+	const FCortexCommandResult Result = FinalizeTransitionMutation(Context, Params, TransitionRef);
+	AddTransitionReadback(TransitionRef, Result);
+	return Result;
 }

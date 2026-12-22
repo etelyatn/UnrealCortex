@@ -906,6 +906,30 @@ void BindEditSetCommonFields(const FCortexSTAssetContext& Context, FJsonObject& 
 	Data.SetBoolField(TEXT("instance_data_reallocation"), false);
 }
 
+/** The source must be visible to the target and fit it. */
+bool BindEditCheckPair(const FCortexSTAssetContext& Context, const FBindTarget& Target, const FBindSource& Source, FCortexCommandResult& OutError)
+{
+	const FString SourcePath = BindEditPathText(Source.End.Path);
+	if (!CortexSTCompat::GetAccessibleStructIds(*Context.EditorData, Target.End.StructId).Contains(Source.End.StructId))
+	{
+		OutError = BindEditSideError(CortexErrorCodes::InvalidOperation, TEXT("source"), SourcePath, Source.End.StructId,
+			TEXT("The source is not accessible to the target (it is not updated before it in every execution path)"));
+		return false;
+	}
+	if (const FString Reason = BindEditIncompatibility(Context, Target, Source); !Reason.IsEmpty())
+	{
+		OutError = BindEditSideError(CortexErrorCodes::TypeMismatch, TEXT("source"), SourcePath, Source.End.StructId, Reason);
+		return false;
+	}
+	if (BindEditIsListener(Target.End.Leaf()) && Source.Kind != TEXT("node"))
+	{
+		OutError = BindEditSideError(CortexErrorCodes::InvalidOperation, TEXT("source"), SourcePath, Source.End.StructId,
+			TEXT("The compiler takes delegate dispatchers from nodes only"));
+		return false;
+	}
+	return true;
+}
+
 int32 BindEditCountNodes(const FCortexSTAssetContext& Context)
 {
 	TArray<FCortexSTNodeLocation> Nodes;
@@ -951,19 +975,9 @@ FCortexCommandResult FCortexSTBindingEditOps::AddBinding(const TSharedPtr<FJsonO
 	UStateTreeEditorData& EditorData = *Context.EditorData;
 	const FString TargetPath = BindEditPathText(Target.End.Path);
 	const FString SourcePath = BindEditPathText(Source.End.Path);
-	if (!CortexSTCompat::GetAccessibleStructIds(EditorData, Target.End.StructId).Contains(Source.End.StructId))
+	if (!BindEditCheckPair(Context, Target, Source, Error))
 	{
-		return BindEditSideError(CortexErrorCodes::InvalidOperation, TEXT("source"), SourcePath, Source.End.StructId,
-			TEXT("The source is not accessible to the target (it is not updated before it in every execution path)"));
-	}
-	if (const FString Reason = BindEditIncompatibility(Context, Target, Source); !Reason.IsEmpty())
-	{
-		return BindEditSideError(CortexErrorCodes::TypeMismatch, TEXT("source"), SourcePath, Source.End.StructId, Reason);
-	}
-	if (BindEditIsListener(Target.End.Leaf()) && Source.Kind != TEXT("node"))
-	{
-		return BindEditSideError(CortexErrorCodes::InvalidOperation, TEXT("source"), SourcePath, Source.End.StructId,
-			TEXT("The compiler takes delegate dispatchers from nodes only"));
+		return Error;
 	}
 
 	// One binding per exact target; a nested target would make the engine delete one of the two on load.
@@ -1050,6 +1064,53 @@ FCortexCommandResult FCortexSTBindingEditOps::AddBinding(const TSharedPtr<FJsonO
 		UE_LOG(LogCortexStateTree, Log, TEXT("Added StateTree binding %s in %s"), *BindingId, *Context.AssetPath);
 	}
 	return Result;
+#endif
+}
+
+bool FCortexSTBindingEditOps::BindTransitionListener(
+	const FCortexSTAssetContext& Context,
+	const FGuid& TransitionId,
+	const TSharedPtr<FJsonObject>& SourceObject,
+	FCortexCommandResult& OutError)
+{
+#if !CORTEXST_HAS_NODE_BINDINGS
+	OutError = FCortexCommandRouter::Error(CortexErrorCodes::NotAvailable, TEXT("StateTree binding authoring needs Unreal Engine 5.8 or newer"));
+	return false;
+#else
+	TSharedPtr<FJsonObject> TargetObject = MakeShared<FJsonObject>();
+	TargetObject->SetStringField(TEXT("transition_id"), BindEditGuid(TransitionId));
+	TargetObject->SetStringField(TEXT("property_path"), TEXT("DelegateListener"));
+	FBindTarget Target;
+	FBindSource Source;
+	if (!BindEditReadTarget(Context, TargetObject, Target, OutError)
+		|| !BindEditReadSource(Context, SourceObject, Source, OutError)
+		|| !BindEditCheckPair(Context, Target, Source, OutError))
+	{
+		return false;
+	}
+
+	UStateTreeEditorData& EditorData = *Context.EditorData;
+	const TConstArrayView<FStateTreePropertyPathBinding> Stored = EditorData.EditorBindings.GetBindings();
+	TSet<int32> Replaced;
+	for (int32 Index = 0; Index < Stored.Num(); ++Index)
+	{
+		if (Stored[Index].GetTargetPath().GetStructID() == TransitionId)
+		{
+			Replaced.Add(Index);
+		}
+	}
+	if (!Replaced.IsEmpty())
+	{
+		CortexSTCompat::RemoveEditorBindings(EditorData, Replaced);
+	}
+	FStateTreePropertyPathBinding Binding(Source.End.Path, Target.End.Path, /*bInIsOutputBinding=*/false);
+	if (Source.Completion.IsSet())
+	{
+		Binding.SetCompletionBinding(Source.Completion.GetValue());
+	}
+	EditorData.EditorBindings.AddStateTreeBinding(MoveTemp(Binding));
+	BindEditNotify(EditorData, nullptr, Source.End.Path, Target.End.Path);
+	return true;
 #endif
 }
 

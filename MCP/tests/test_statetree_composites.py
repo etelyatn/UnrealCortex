@@ -680,3 +680,116 @@ def test_scalar_names_cased_kinds_and_whole_float_indexes_stay_accepted():
     )
 
     assert result["success"] is True, result
+
+
+# --- transition depth (issue 453) ----------------------------------------------------------------
+
+TRANSITION_ID = "44444444-4444-4444-4444-444444444444"
+
+
+def _dump_with_transition(delegate=None):
+    return {"states": [{
+        "id": ROOT_ID, "path": "Root", "name": "Root", "type": "State", "children": [],
+        "nodes": [{"id": NODE_ID, "kind": "Task"}],
+        "transitions": [{"id": TRANSITION_ID, "delegate": delegate}],
+    }]}
+
+
+def test_target_kinds_need_a_state_only_for_goto():
+    editor = _FakeEditor()
+    result = _compose(editor, transitions=[
+        {"trigger": "OnTick", "target": {"kind": "succeeded"}},
+        {"trigger": "OnTick", "target": {"kind": "goto", "state_path": "Root"}},
+    ])
+    assert result["success"] is True, result
+
+
+@pytest.mark.parametrize("target, message", [
+    ({"kind": "goto"}, "target"),
+    ({"kind": "goto", "state_path": "Root/Gone"}, "Root/Gone"),
+    ({"kind": "failed", "state_path": "Root"}, "goto"),
+])
+def test_bad_target_is_refused_before_anything_is_written(target, message):
+    editor = _FakeEditor()
+    result = _compose(editor, transitions=[{"trigger": "OnTick", "target": target}])
+
+    assert result["success"] is False
+    assert message in result["_message"]
+    assert editor.mutations() == []
+
+
+def test_listener_from_a_node_of_the_same_call_is_wired_after_the_node_exists():
+    editor = _FakeEditor()
+    result = _compose(
+        editor,
+        transitions=[{"alias": "Heard", "trigger": "OnDelegate", "target_state_path": "Root",
+                      "delay": {"duration": 1}}],
+        nodes=[{"alias": "Wait", "slot": "task", "class": TASK, "owner_ref": "Root"}],
+        bindings=[{"from_ref": "Wait", "from_path": "Count", "to_ref": "Heard", "to_path": "DelegateListener"}],
+    )
+
+    assert result["success"] is True, result
+    assert editor.mutations()[1:4] == [
+        "statetree.add_transition", "statetree.add_node", "statetree.set_transition_properties"]
+    added = editor.params("statetree.add_transition")[0]
+    # A disabled OnTick transition accepts every other field and stays inert until the listener exists.
+    assert added["trigger"] == "OnTick" and added["enabled"] is False and added["delay"] == {"duration": 1}
+    wired = editor.params("statetree.set_transition_properties")[0]
+    assert wired["transition_id"] == result["aliases"]["Heard"]
+    assert wired["properties"] == {"trigger": "OnDelegate", "enabled": True, "delegate": {
+        "kind": "node", "node_id": result["aliases"]["Wait"], "property_path": "Count"}}
+
+
+@pytest.mark.parametrize("stored, written, final", [
+    (False, {}, False),
+    (True, {}, True),
+    (True, {"enabled": False}, False),
+])
+def test_deferred_switch_of_an_existing_transition_restores_enabled_and_keeps_the_step_flags(stored, written, final):
+    dump = _dump_with_transition()
+    dump["states"][0]["transitions"][0]["enabled"] = stored
+    editor = _FakeEditor(dump=dump)
+    result = _compose(editor, mode="update", save=False, validate=False, compile=False, operations=[
+        {"command": "set_transition_properties", "params": {
+            "transition_id": TRANSITION_ID, "properties": {"trigger": "OnDelegate", **written}}},
+        {"command": "add_binding", "params": {
+            "save": True,
+            "target": {"transition_id": TRANSITION_ID, "property_path": "DelegateListener"},
+            "source": {"kind": "node", "node_id": NODE_ID, "property_path": "Count"}}},
+    ])
+
+    assert result["success"] is True, result
+    placeholder, wired = editor.params("statetree.set_transition_properties")
+    assert placeholder["properties"]["enabled"] is False
+    assert wired["properties"]["enabled"] is final
+    assert wired["save"] is True and result["saved"] is True
+
+
+@pytest.mark.parametrize("spec", [
+    {"transitions": [{"trigger": "OnDelegate", "target_state_path": "Root"}]},
+    {"operations": [{"command": "set_transition_properties", "params": {
+        "transition_id": TRANSITION_ID, "properties": {"trigger": "EStateTreeTransitionTrigger::OnDelegate"}}}]},
+    {"operations": [{"command": "set_transition_properties", "params": {
+        "transition_id": TRANSITION_ID,
+        "properties": {"trigger": "OnDelegate", "delegate": {"kind": "node", "node_id": "Ghost"}}}}]},
+])
+def test_on_delegate_without_a_usable_listener_is_refused_before_anything_is_written(spec):
+    editor = _FakeEditor(dump=_dump_with_transition())
+    result = _compose(editor, mode="update", **spec)
+
+    assert result["success"] is False
+    assert editor.mutations() == []
+
+
+def test_inline_listener_on_an_existing_node_and_a_stored_listener_are_accepted():
+    source = {"kind": "node", "node_id": NODE_ID, "property_path": "Count"}
+    inline = _FakeEditor(dump=_dump_with_transition())
+    result = _compose(inline, mode="update", operations=[{"command": "set_transition_properties", "params": {
+        "transition_id": TRANSITION_ID, "properties": {"trigger": "OnDelegate", "delegate": source}}}])
+    assert result["success"] is True, result
+    assert inline.params("statetree.dump_tree")[0]["include_nodes"] is True
+
+    stored = _FakeEditor(dump=_dump_with_transition(delegate={"source_path": "Count"}))
+    result = _compose(stored, mode="update", operations=[{"command": "set_transition_properties", "params": {
+        "transition_id": TRANSITION_ID, "properties": {"trigger": "OnDelegate"}}}])
+    assert result["success"] is True, result
