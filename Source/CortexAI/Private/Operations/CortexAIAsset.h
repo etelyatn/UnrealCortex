@@ -22,6 +22,12 @@ namespace CortexAI
 	/** Assets of a class under path_filter, sorted by object path, honoring limit. */
 	FCortexCommandResult ListAssets(const TSharedPtr<FJsonObject>& Params, const UClass* AssetClass, const TCHAR* Field);
 
+	/**
+	 * A concrete class of the Base family by class name, /Script/ path, Blueprint asset path or generated class
+	 * path. Null when missing, abstract, deprecated or of another family.
+	 */
+	UClass* ResolveClass(const FString& Name, const UClass* Base);
+
 	/** Object fingerprint plus a hash over the persistent state of the asset and its subobjects. */
 	TSharedPtr<FJsonObject> MakeFingerprint(UObject* Asset);
 

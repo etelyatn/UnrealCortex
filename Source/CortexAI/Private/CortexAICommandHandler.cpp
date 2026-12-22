@@ -13,7 +13,7 @@ namespace
 FCortexCommandInfo& AddWriteParams(FCortexCommandInfo& Command)
 {
 	return Command
-		.Optional(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Fingerprint from get_tree/get_blackboard or a preview; required unless dry_run"))
+		.Optional(TEXT("expected_fingerprint"), TEXT("object"), TEXT("Fingerprint from get_tree/get_blackboard/get_query or a preview; required unless dry_run"))
 		.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and preview without changing the asset"))
 		.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the package after applying (default false)"));
 }
@@ -51,6 +51,11 @@ FCortexCommandResult FCortexAICommandHandler::Execute(
 		{ TEXT("set_node_properties"), &FCortexAITreeWriteOps::SetNodeProperties },
 		{ TEXT("list_queries"), &FCortexAIQueryOps::List },
 		{ TEXT("get_query"), &FCortexAIQueryOps::Get },
+		{ TEXT("add_option"), &FCortexAIQueryOps::AddOption },
+		{ TEXT("remove_option"), &FCortexAIQueryOps::RemoveOption },
+		{ TEXT("add_test"), &FCortexAIQueryOps::AddTest },
+		{ TEXT("remove_test"), &FCortexAIQueryOps::RemoveTest },
+		{ TEXT("set_query_node_properties"), &FCortexAIQueryOps::SetNodeProperties },
 	};
 
 	if (const FOp* Op = Ops.Find(Command))
@@ -67,6 +72,8 @@ TArray<FCortexCommandInfo> FCortexAICommandHandler::GetSupportedCommands() const
 	const FString TreeDescription = TEXT("Behavior Tree asset path");
 	const FString BlackboardDescription = TEXT("Blackboard asset path");
 	const FString NodeDescription = TEXT("Node id from get_tree");
+	const FString QueryDescription = TEXT("Environment Query asset path");
+	const FString OptionDescription = TEXT("Option node id from get_query");
 
 	TArray<FCortexCommandInfo> Commands;
 
@@ -151,8 +158,45 @@ TArray<FCortexCommandInfo> FCortexAICommandHandler::GetSupportedCommands() const
 		.Optional(TEXT("path_filter"), TEXT("string"), TEXT("Content path prefix (default /Game)"))
 		.Optional(TEXT("limit"), TEXT("number"), TEXT("Maximum entries (default 200, 0 = all)"));
 
-	Read(TEXT("get_query"), TEXT("Environment Query options: generator, tests (including disabled ones), scoring and contexts. Read-only."))
-		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Environment Query asset path"));
+	Read(TEXT("get_query"), TEXT("Environment Query options: generator, tests (including disabled ones), scoring, contexts, node ids and fingerprint. Read-only."))
+		.Required(TEXT("asset_path"), TEXT("string"), QueryDescription);
+
+	{
+		FCortexCommandInfo& Command = Read(TEXT("add_option"), TEXT("Add an EQS option with a generator (native or Blueprint class)."))
+			.Required(TEXT("asset_path"), TEXT("string"), QueryDescription)
+			.Required(TEXT("class"), TEXT("string"), TEXT("Generator class name, /Script/ path or Blueprint asset path"))
+			.Optional(TEXT("index"), TEXT("number"), TEXT("Position among the options (default append)"))
+			.Optional(TEXT("properties"), TEXT("object"), TEXT("Generator properties to set"));
+		AddWriteParams(Command);
+	}
+	{
+		FCortexCommandInfo& Command = Read(TEXT("remove_option"), TEXT("Remove an EQS option with its generator and tests."))
+			.Required(TEXT("asset_path"), TEXT("string"), QueryDescription)
+			.Required(TEXT("option"), TEXT("string"), OptionDescription);
+		AddWriteParams(Command);
+	}
+	{
+		FCortexCommandInfo& Command = Read(TEXT("add_test"), TEXT("Add a test to an EQS option."))
+			.Required(TEXT("asset_path"), TEXT("string"), QueryDescription)
+			.Required(TEXT("option"), TEXT("string"), OptionDescription)
+			.Required(TEXT("class"), TEXT("string"), TEXT("Test class name or /Script/ path"))
+			.Optional(TEXT("index"), TEXT("number"), TEXT("Position among the option's tests, disabled ones included (default append)"))
+			.Optional(TEXT("properties"), TEXT("object"), TEXT("Test properties to set, including scoring and filter"));
+		AddWriteParams(Command);
+	}
+	{
+		FCortexCommandInfo& Command = Read(TEXT("remove_test"), TEXT("Remove a test from its EQS option."))
+			.Required(TEXT("asset_path"), TEXT("string"), QueryDescription)
+			.Required(TEXT("test"), TEXT("string"), TEXT("Test node id from get_query"));
+		AddWriteParams(Command);
+	}
+	{
+		FCortexCommandInfo& Command = Read(TEXT("set_query_node_properties"), TEXT("Set editable properties of an EQS generator or test."))
+			.Required(TEXT("asset_path"), TEXT("string"), QueryDescription)
+			.Required(TEXT("node"), TEXT("string"), TEXT("Test node id, or option node id for its generator"))
+			.Required(TEXT("properties"), TEXT("object"), TEXT("Property name to value; contexts take a class name or path, provider values a literal"));
+		AddWriteParams(Command);
+	}
 
 	return Commands;
 }

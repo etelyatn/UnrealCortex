@@ -13,11 +13,13 @@
 #include "CortexSerializer.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
+#include "Engine/Blueprint.h"
 #include "Misc/PackageName.h"
 #include "Serialization/ArchiveObjectCrc32.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#include "UObject/UObjectHash.h"
 
 namespace
 {
@@ -109,6 +111,49 @@ FCortexCommandResult CortexAI::ListAssets(const TSharedPtr<FJsonObject>& Params,
 	Data->SetNumberField(TEXT("total"), Assets.Num());
 	Data->SetStringField(TEXT("path_filter"), PathFilter);
 	return FCortexCommandRouter::Success(Data);
+}
+
+UClass* CortexAI::ResolveClass(const FString& Name, const UClass* Base)
+{
+	UClass* Found = nullptr;
+	if (Name.StartsWith(TEXT("/Script/")))
+	{
+		Found = LoadObject<UClass>(nullptr, *Name, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+	else if (Name.StartsWith(TEXT("/")))
+	{
+		FString BlueprintPath = Name;
+		if (BlueprintPath.Contains(TEXT(".")))
+		{
+			BlueprintPath.RemoveFromEnd(TEXT("_C"), ESearchCase::CaseSensitive);
+		}
+		UObject* Blueprint = nullptr;
+		FString ResolvedPath;
+		if (FCortexEditorUtils::FindAssetObject(BlueprintPath, UBlueprint::StaticClass(), Blueprint, ResolvedPath)
+			== FCortexEditorUtils::EAssetPathStatus::Found)
+		{
+			Found = CastChecked<UBlueprint>(Blueprint)->GeneratedClass;
+		}
+	}
+	else
+	{
+		TArray<UClass*> Classes;
+		GetDerivedClasses(Base, Classes);
+		Classes.Add(const_cast<UClass*>(Base));
+		for (UClass* Class : Classes)
+		{
+			if (Class->GetName() == Name || Class->GetName() == Name + TEXT("_C"))
+			{
+				Found = Class;
+				break;
+			}
+		}
+	}
+
+	const bool bUsable = Found && Found->IsChildOf(Base)
+		&& !Found->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)
+		&& !Found->GetName().StartsWith(TEXT("SKEL_")) && !Found->GetName().StartsWith(TEXT("REINST_"));
+	return bUsable ? Found : nullptr;
 }
 
 TSharedPtr<FJsonObject> CortexAI::MakeFingerprint(UObject* Asset)

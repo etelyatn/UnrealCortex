@@ -27,13 +27,11 @@
 #include "Dom/JsonObject.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_BehaviorTree.h"
-#include "Engine/Blueprint.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Operations/CortexAIAsset.h"
 #include "Operations/CortexAIKeyRefs.h"
 #include "Operations/CortexAITreeModel.h"
 #include "ScopedTransaction.h"
-#include "UObject/UObjectHash.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -179,44 +177,10 @@ void Place(const UBehaviorTreeGraphNode* Parent, UBehaviorTreeGraphNode* Node, c
 
 UClass* ResolveNodeClass(const FString& Name, ECortexAINodeKind Kind)
 {
-	UClass* Base = Kind == ECortexAINodeKind::Composite ? UBTCompositeNode::StaticClass()
+	return CortexAI::ResolveClass(Name, Kind == ECortexAINodeKind::Composite ? UBTCompositeNode::StaticClass()
 		: Kind == ECortexAINodeKind::Task ? UBTTaskNode::StaticClass()
 		: Kind == ECortexAINodeKind::Decorator ? UBTDecorator::StaticClass()
-		: UBTService::StaticClass();
-
-	UClass* Found = nullptr;
-	if (Name.StartsWith(TEXT("/Script/")))
-	{
-		Found = LoadObject<UClass>(nullptr, *Name, nullptr, LOAD_NoWarn | LOAD_Quiet);
-	}
-	else if (Name.StartsWith(TEXT("/")))
-	{
-		UObject* Blueprint = nullptr;
-		FString ResolvedPath;
-		if (FCortexEditorUtils::FindAssetObject(Name, UBlueprint::StaticClass(), Blueprint, ResolvedPath)
-			== FCortexEditorUtils::EAssetPathStatus::Found)
-		{
-			Found = CastChecked<UBlueprint>(Blueprint)->GeneratedClass;
-		}
-	}
-	else
-	{
-		TArray<UClass*> Classes;
-		GetDerivedClasses(Base, Classes);
-		for (UClass* Class : Classes)
-		{
-			if (Class->GetName() == Name || Class->GetName() == Name + TEXT("_C"))
-			{
-				Found = Class;
-				break;
-			}
-		}
-	}
-
-	const bool bUsable = Found && Found->IsChildOf(Base)
-		&& !Found->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)
-		&& !Found->GetName().StartsWith(TEXT("SKEL_")) && !Found->GetName().StartsWith(TEXT("REINST_"));
-	return bUsable ? Found : nullptr;
+		: UBTService::StaticClass());
 }
 
 UClass* GraphNodeClass(const UClass* InstanceClass, ECortexAINodeKind Kind)
