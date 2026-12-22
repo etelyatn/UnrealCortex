@@ -17,7 +17,6 @@ namespace CortexCO
 		FString ClassName;
 		FString Title;
 		FString Category;
-		FString Tooltip;
 		UCustomizableObjectNode* Template = nullptr;
 	};
 

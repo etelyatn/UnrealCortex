@@ -22,6 +22,12 @@ namespace CortexCO
 			{
 				const double A = Supplied->AsNumber();
 				const double B = Actual->AsNumber();
+				// A whole number must round-trip exactly (an integer field must not be rounded);
+				// fractional values only need float precision.
+				if (A == FMath::FloorToDouble(A))
+				{
+					return A == B;
+				}
 				return FMath::IsNearlyEqual(A, B, 1e-4 * FMath::Max(1.0, FMath::Abs(A)));
 			}
 			case EJson::Object:

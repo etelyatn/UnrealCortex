@@ -76,7 +76,7 @@ TOOL_GUIDES: dict[str, str] = {
         polled with get_job; pass field to page diagnostics, saved_packages, applied, ignored or
         components, and read the applied options from the job result. bake requires save:true unless
         dry_run:true. list_parameters reads a compiled object's parameters; set_parameter writes
-        bool, enum, float, color, assets, transform and projector values and refuses invalid
+        bool, enum, float, color, assets, transform, projector and instanced_struct values and refuses invalid
         options; set_instance_state picks a compiled state. The next update_instance reports
         recorded rejections and invalid supplied values in ignored."""
     ),

@@ -59,6 +59,10 @@ bool FCortexCOTransformJsonTest::RunTest(const FString& Parameters)
 	Text->SetField(TEXT("scale"), MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{
 		MakeShared<FJsonValueString>(TEXT("1")), MakeShared<FJsonValueNumber>(1), MakeShared<FJsonValueNumber>(1) }));
 	TestFalse(TEXT("a numeric string component is refused"), CortexCO::TryParseTransformJson(MakeShared<FJsonValueObject>(Text), Transform));
+	TSharedRef<FJsonObject> Misspelt = MakeShared<FJsonObject>(*Obj);
+	Misspelt->SetField(TEXT("locaton"), CortexCOVec(1, 1, 1));
+	TestFalse(TEXT("an unknown transform key is refused rather than ignored"),
+		CortexCO::TryParseTransformJson(MakeShared<FJsonValueObject>(Misspelt), Transform));
 	TestFalse(TEXT("a non-object is refused"), CortexCO::TryParseTransformJson(MakeShared<FJsonValueString>(TEXT("x")), Transform));
 	TestFalse(TEXT("null is refused"), CortexCO::TryParseTransformJson(nullptr, Transform));
 	return true;
@@ -110,6 +114,19 @@ bool FCortexCOProjectorJsonTest::RunTest(const FString& Parameters)
 		TestFalse(*FString::Printf(TEXT("projector without %s is refused"), Missing),
 			CortexCO::TryParseProjectorJson(MakeShared<FJsonValueObject>(Partial), ECustomizableObjectProjectorType::Planar, Projector, bMismatch));
 	}
+	TSharedRef<FJsonObject> Misspelt = CortexCOProjectorObject();
+	Misspelt->SetNumberField(TEXT("angel"), 1.0);
+	TestFalse(TEXT("an unknown projector key is refused rather than ignored"),
+		CortexCO::TryParseProjectorJson(MakeShared<FJsonValueObject>(Misspelt), ECustomizableObjectProjectorType::Planar, Projector, bMismatch));
+	// 1e39 is finite as a double but overflows the projector's single precision.
+	TSharedRef<FJsonObject> Overflow = CortexCOProjectorObject();
+	Overflow->SetField(TEXT("scale"), CortexCOVec(1e39, 1, 1));
+	TestFalse(TEXT("a value that overflows single precision is refused"),
+		CortexCO::TryParseProjectorJson(MakeShared<FJsonValueObject>(Overflow), ECustomizableObjectProjectorType::Planar, Projector, bMismatch));
+	TSharedRef<FJsonObject> AngleOverflow = CortexCOProjectorObject();
+	AngleOverflow->SetNumberField(TEXT("angle"), 1e39);
+	TestFalse(TEXT("an angle that overflows single precision is refused"),
+		CortexCO::TryParseProjectorJson(MakeShared<FJsonValueObject>(AngleOverflow), ECustomizableObjectProjectorType::Planar, Projector, bMismatch));
 	TSharedRef<FJsonObject> BadAngle = CortexCOProjectorObject();
 	BadAngle->SetStringField(TEXT("angle"), TEXT("wide"));
 	TestFalse(TEXT("a non-numeric angle is refused"),

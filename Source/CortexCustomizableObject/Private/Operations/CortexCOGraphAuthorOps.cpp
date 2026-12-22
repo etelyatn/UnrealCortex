@@ -1840,11 +1840,45 @@ namespace CortexCO
 			return Values;
 		}
 
-		/** Node classes other CustomizableObjects can refer to by node guid. */
+		/** Mesh section nodes: modifiers select them by an internal tag built from the node guid. */
+		bool IsTaggableSection(const UEdGraphNode* Node)
+		{
+			const FString ClassName = GetNodeClassShortName(Node);
+			return ClassName == TEXT("CONodeSkeletalMeshSection") || ClassName == TEXT("CONodeModifierExtendSkeletalMeshSection");
+		}
+
+		/** Node classes other CustomizableObjects can refer to by node guid or internal tag. */
 		bool IsCrossAssetReferenceTarget(const UEdGraphNode* Node)
 		{
 			const FString ClassName = GetNodeClassShortName(Node);
-			return ClassName == TEXT("CustomizableObjectNodeObjectGroup") || ClassName == TEXT("CustomizableObjectNodeExposePin");
+			return ClassName == TEXT("CustomizableObjectNodeObjectGroup") || ClassName == TEXT("CustomizableObjectNodeExposePin")
+				|| IsTaggableSection(Node);
+		}
+
+		/** The modifier tag list (`RequiredTags`) of a node, or null when the node has none. */
+		const FArrayProperty* FindRequiredTagsProperty(const UEdGraphNode* Node)
+		{
+			const FArrayProperty* Property = FindFProperty<FArrayProperty>(Node->GetClass(), TEXT("RequiredTags"));
+			return Property != nullptr && CastField<FStrProperty>(Property->Inner) != nullptr ? Property : nullptr;
+		}
+
+		bool HasRequiredTag(const UEdGraphNode* Node, const FString& Tag)
+		{
+			const FArrayProperty* Property = FindRequiredTagsProperty(Node);
+			if (Property == nullptr)
+			{
+				return false;
+			}
+			const TArray<FString>& Tags = *Property->ContainerPtrToValuePtr<TArray<FString>>(Node);
+			return Tags.Contains(Tag);
+		}
+
+		void RemoveRequiredTag(UEdGraphNode* Node, const FString& Tag)
+		{
+			if (const FArrayProperty* Property = FindRequiredTagsProperty(Node))
+			{
+				Property->ContainerPtrToValuePtr<TArray<FString>>(Node)->Remove(Tag);
+			}
 		}
 
 		bool ReadGuidProperty(const UObject* Object, const TCHAR* Name, FGuid& OutGuid)
@@ -1870,7 +1904,7 @@ namespace CortexCO
 		}
 
 		/** Other CustomizableObjects (loaded or registered referencers) that refer to the node by guid. */
-		TArray<FString> FindCrossAssetReferencers(UCustomizableObject* Object, const FGuid& NodeGuid)
+		TArray<FString> FindCrossAssetReferencers(UCustomizableObject* Object, const FGuid& NodeGuid, const FString& InternalTag)
 		{
 			TSet<UCustomizableObject*> Candidates;
 			for (TObjectIterator<UCustomizableObject> It; It; ++It)
@@ -1912,7 +1946,8 @@ namespace CortexCO
 				{
 					if (Node != nullptr
 						&& (PointsAt(Node, TEXT("ParentObject"), TEXT("ParentObjectGroupId"), Object, NodeGuid)
-							|| PointsAt(Node, TEXT("ExternalObject"), TEXT("ExternalObjectNodeId"), Object, NodeGuid)))
+							|| PointsAt(Node, TEXT("ExternalObject"), TEXT("ExternalObjectNodeId"), Object, NodeGuid)
+							|| (!InternalTag.IsEmpty() && HasRequiredTag(Node, InternalTag))))
 					{
 						Referencers.AddUnique(Candidate->GetPathName());
 						break;
@@ -2026,7 +2061,9 @@ namespace CortexCO
 
 		if (IsCrossAssetReferenceTarget(Node))
 		{
-			const TArray<FString> Referencers = FindCrossAssetReferencers(Object, Node->NodeGuid);
+			const UCustomizableObjectNode* CONode = Cast<UCustomizableObjectNode>(Node);
+			const FString InternalTag = (IsTaggableSection(Node) && CONode != nullptr) ? CONode->GetInternalTag() : FString();
+			const TArray<FString> Referencers = FindCrossAssetReferencers(Object, Node->NodeGuid, InternalTag);
 			if (Referencers.Num() > 0)
 			{
 				TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
@@ -2061,6 +2098,24 @@ namespace CortexCO
 			}
 		}
 
+		// Modifiers of this graph that select the removed mesh section by its internal tag.
+		TArray<UEdGraphNode*> TagHolders;
+		FString SectionTag;
+		if (IsTaggableSection(Node))
+		{
+			if (const UCustomizableObjectNode* CONode = Cast<UCustomizableObjectNode>(Node))
+			{
+				SectionTag = CONode->GetInternalTag();
+				for (UEdGraphNode* Other : Graph->Nodes)
+				{
+					if (Other != nullptr && Other != Node && HasRequiredTag(Other, SectionTag))
+					{
+						TagHolders.Add(Other);
+					}
+				}
+			}
+		}
+
 		const FString RemovedName = Node->GetName();
 		TSharedPtr<FJsonObject> Removed = MakeShared<FJsonObject>();
 		Removed->SetStringField(TEXT("node"), RemovedName);
@@ -2072,6 +2127,12 @@ namespace CortexCO
 			ClearedImports.Add(MakeShared<FJsonValueString>(Importer->GetName()));
 		}
 		Removed->SetArrayField(TEXT("cleared_imports"), ClearedImports);
+		TArray<TSharedPtr<FJsonValue>> ClearedTags;
+		for (const UEdGraphNode* Holder : TagHolders)
+		{
+			ClearedTags.Add(MakeShared<FJsonValueString>(Holder->GetName()));
+		}
+		Removed->SetArrayField(TEXT("cleared_tags"), ClearedTags);
 
 		if (bDryRun)
 		{
@@ -2084,8 +2145,22 @@ namespace CortexCO
 		}
 
 		FCortexCOTransaction Transaction(TEXT("Cortex: Remove CustomizableObject Node"), { Object });
+		// Neighbours may rebuild their pins when a link breaks, so every node is recorded up front
+		// (as link does) and a rollback restores all of them.
+		Graph->SetFlags(RF_Transactional);
 		Graph->Modify();
-		Node->Modify();
+		for (UEdGraphNode* GraphNode : Graph->Nodes)
+		{
+			if (GraphNode != nullptr)
+			{
+				GraphNode->SetFlags(RF_Transactional);
+				GraphNode->Modify();
+			}
+		}
+		for (UEdGraphNode* Holder : TagHolders)
+		{
+			RemoveRequiredTag(Holder, SectionTag);
+		}
 		for (UEdGraphNode* Importer : Importers)
 		{
 			Importer->Modify();
@@ -2338,8 +2413,16 @@ namespace CortexCO
 
 		FCortexCOTransaction Transaction(TEXT("Cortex: Move CustomizableObject Node"), { Object });
 		FPinRemapCapture RemapCapture(Graph);
+		Graph->SetFlags(RF_Transactional);
 		Graph->Modify();
-		Node->Modify();
+		for (UEdGraphNode* GraphNode : Graph->Nodes)
+		{
+			if (GraphNode != nullptr)
+			{
+				GraphNode->SetFlags(RF_Transactional);
+				GraphNode->Modify();
+			}
+		}
 		if (bPositionChange)
 		{
 			Node->NodePosX = FMath::RoundToInt(NewPosition.X);

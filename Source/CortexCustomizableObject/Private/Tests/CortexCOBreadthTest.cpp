@@ -6,6 +6,7 @@
 #include "Editor.h"
 #include "MuCO/CustomizableObject.h"
 #include "MuCO/CustomizableObjectInstance.h"
+#include "MuCO/CustomizableObjectPrivate.h"
 #include "Tests/CortexCOTestUtils.h"
 
 namespace
@@ -282,6 +283,14 @@ bool FCortexCOBreadthEndToEndTest::RunTest(const FString& Parameters)
 			{
 				AddError(CortexCOTest::Serialize(Summary));
 				return;
+			}
+			// The job's compile_options are Cortex's own record; the compiled model proves the compiler received them
+			// (a default compile has full optimization and streaming enabled).
+			const UModelResources* Resources = Context->Object->GetPrivate() != nullptr ? Context->Object->GetPrivate()->GetModelResources() : nullptr;
+			if (TestNotNull(TEXT("the compile produced model resources"), Resources))
+			{
+				TestFalse(TEXT("optimization_level 0 reached the compiler"), Resources->bIsCompiledWithOptimization);
+				TestTrue(TEXT("optimization_level 0 disables texture streaming in the compiled model"), Resources->bIsTextureStreamingDisabled);
 			}
 			const TSharedPtr<FJsonObject>* Result = nullptr;
 			if (TestTrue(TEXT("compile job has a result"), Summary->TryGetObjectField(TEXT("result"), Result) && Result != nullptr))

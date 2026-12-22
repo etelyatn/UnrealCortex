@@ -202,7 +202,7 @@ TArray<FCortexCommandInfo> FCortexCustomizableObjectCommandHandler::GetSupported
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("set_parameter"),
-			TEXT("Validate and write one instance parameter with readback (bool, enum, float, color, texture, skeletal mesh, material, transform {location,rotation,scale}, projector {position,direction,up,scale,angle,type?}). Invalid options are refused with INVALID_OPTION (and the rejected attempt is reported by the next update_instance); multidimensional and instanced_struct parameters are refused with UNSUPPORTED_OPERATION. Mutating; save defaults to false.")
+			TEXT("Validate and write one instance parameter with readback (bool, enum, float, color, texture, skeletal mesh, material, transform {location,rotation,scale}, projector {position,direction,up,scale,angle,type?}, instanced_struct {struct fields as a JSON object; omitted fields keep their stored value, unknown fields are refused}). Invalid options are refused with INVALID_OPTION (and the rejected attempt is reported by the next update_instance); multidimensional parameters are refused with UNSUPPORTED_OPERATION. Mutating; save defaults to false.")
 		}
 			.Required(TEXT("instance"), TEXT("string"), TEXT("CustomizableObjectInstance asset path"))
 			.Required(TEXT("name"), TEXT("string"), TEXT("Parameter name"))
@@ -362,7 +362,7 @@ TArray<FCortexCommandInfo> FCortexCustomizableObjectCommandHandler::GetSupported
 	Commands.Add(
 		FCortexCommandInfo{
 			TEXT("move_node"),
-			TEXT("Set a node's graph position and/or re-link its Object output into an Object Group (parent); every other link on that output is broken and reported in unlinked. Refuses the base Object node and cycles. Guarded by expected_fingerprint; dry_run validates; save defaults to false.")
+			TEXT("Set a node's graph position and/or re-link its Object output into an Object Group (parent); every other link on that output is broken and reported in unlinked. Refuses re-parenting the base Object node and cycles (its position can be moved). Guarded by expected_fingerprint; dry_run validates; save defaults to false.")
 		}
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("CustomizableObject asset path"))
 			.Required(TEXT("node"), TEXT("string"), TEXT("NodeName from get_graph"))

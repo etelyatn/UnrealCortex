@@ -1,5 +1,6 @@
 #include "Operations/CortexCOParameterJson.h"
 
+#include "CortexEngineCompat.h"
 #include "Dom/JsonObject.h"
 #include "UObject/Class.h"
 
@@ -28,6 +29,25 @@ namespace CortexCO
 			return true;
 		}
 
+		/** Does the object carry only the listed keys? A misspelt key must not be silently ignored. */
+		bool HasOnlyKeys(const TSharedPtr<FJsonObject>& Obj, std::initializer_list<const TCHAR*> Allowed)
+		{
+			for (const auto& Pair : Obj->Values)
+			{
+				const FString Key = CortexEngineCompat::JsonKeyToString(Pair.Key);
+				bool bKnown = false;
+				for (const TCHAR* Name : Allowed)
+				{
+					bKnown = bKnown || Key == Name;
+				}
+				if (!bKnown)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
 		bool TryReadFiniteNumber(const TSharedPtr<FJsonObject>& Obj, const TCHAR* Field, double& OutNumber)
 		{
 			const TSharedPtr<FJsonValue> Value = Obj.IsValid() ? Obj->TryGetField(Field) : nullptr;
@@ -42,6 +62,7 @@ namespace CortexCO
 		FVector Rotation;
 		FVector Scale;
 		if (!JsonValue.IsValid() || JsonValue->Type != EJson::Object || !JsonValue->TryGetObject(Obj) || Obj == nullptr
+			|| !HasOnlyKeys(*Obj, { TEXT("location"), TEXT("rotation"), TEXT("scale") })
 			|| !TryReadVector3(*Obj, TEXT("location"), Location)
 			|| !TryReadVector3(*Obj, TEXT("rotation"), Rotation)
 			|| !TryReadVector3(*Obj, TEXT("scale"), Scale))
@@ -66,6 +87,7 @@ namespace CortexCO
 		FVector Scale;
 		double Angle = 0.0;
 		if (!JsonValue.IsValid() || JsonValue->Type != EJson::Object || !JsonValue->TryGetObject(Obj) || Obj == nullptr
+			|| !HasOnlyKeys(*Obj, { TEXT("position"), TEXT("direction"), TEXT("up"), TEXT("scale"), TEXT("angle"), TEXT("type") })
 			|| !TryReadVector3(*Obj, TEXT("position"), Position)
 			|| !TryReadVector3(*Obj, TEXT("direction"), Direction)
 			|| !TryReadVector3(*Obj, TEXT("up"), Up)
@@ -97,6 +119,16 @@ namespace CortexCO
 		OutProjector.Scale = FVector3f(Scale);
 		OutProjector.Angle = static_cast<float>(Angle);
 		OutProjector.ProjectionType = Type;
-		return true;
+
+		// The projector stores single precision: a value finite as a double can still overflow here.
+		const FVector3f* Vectors[] = { &OutProjector.Position, &OutProjector.Direction, &OutProjector.Up, &OutProjector.Scale };
+		for (const FVector3f* Vector : Vectors)
+		{
+			if (!FMath::IsFinite(Vector->X) || !FMath::IsFinite(Vector->Y) || !FMath::IsFinite(Vector->Z))
+			{
+				return false;
+			}
+		}
+		return FMath::IsFinite(OutProjector.Angle);
 	}
 }

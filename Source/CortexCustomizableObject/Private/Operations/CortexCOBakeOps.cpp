@@ -133,7 +133,15 @@ namespace CortexCO
 				return;
 			}
 
-			FBakingConfiguration Config = Job->BakeConfig.IsValid() ? *Job->BakeConfig : FBakingConfiguration();
+			if (!Job->BakeConfig.IsValid())
+			{
+				if (Registry.IsValid())
+				{
+					Registry->MarkTerminal(Job, false, TEXT("Bake job has no baking configuration"));
+				}
+				return;
+			}
+			FBakingConfiguration Config = *Job->BakeConfig;
 
 			TMap<UPackage*, const FResourceBakingData> SavedPackages;
 			bool bBakeOk = BakeCustomizableObjectInstance(*Clone, Config, true, SavedPackages);
@@ -506,9 +514,6 @@ namespace CortexCO
 		Job->RootObject.Reset(Root);
 		Job->InstanceObject.Reset(Instance);
 		Job->CloneObject.Reset(Clone);
-		Job->BakeOutputPath = OutputPath;
-		Job->BakeBaseName = BaseName;
-		Job->bBakeExportAll = bExportAll;
 		Job->BakeConfig = MakeShared<FBakingConfiguration>(BakeConfig);
 		Job->Options = BakeOptionsJson;
 		Registry.RegisterJob(Job);

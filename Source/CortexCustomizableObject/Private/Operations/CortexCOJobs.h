@@ -59,9 +59,6 @@ namespace CortexCO
 
 		// Bake phase.
 		bool bBakeSucceeded = false;
-		FString BakeOutputPath;
-		FString BakeBaseName;
-		bool bBakeExportAll = false;
 		/** The configuration handed to the engine bake, set at job creation. */
 		TSharedPtr<FBakingConfiguration> BakeConfig;
 		int32 SavedPackagesTotal = 0;

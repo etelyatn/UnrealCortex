@@ -17,6 +17,28 @@ namespace CortexCO
 {
 	namespace
 	{
+		/** Same class and same reflected configuration, ignoring the engine graph node identity (guid, position). */
+		bool TemplatesIdentical(const UCustomizableObjectNode* A, const UCustomizableObjectNode* B)
+		{
+			if (A == nullptr || B == nullptr || A->GetClass() != B->GetClass())
+			{
+				return false;
+			}
+			for (TFieldIterator<FProperty> It(A->GetClass()); It; ++It)
+			{
+				const UClass* Owner = It->GetOwnerClass();
+				if (Owner == UEdGraphNode::StaticClass() || Owner == UObject::StaticClass())
+				{
+					continue;
+				}
+				if (!It->Identical_InContainer(A, B))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
 		const TCHAR* GPasteActionTypeId = TEXT("FCustomizableObjectSchemaAction_Paste");
 		const TCHAR* GNewNodeStructName = TEXT("CustomizableObjectSchemaAction_NewNode");
 
@@ -177,13 +199,15 @@ namespace CortexCO
 			Entry.ClassName = GetNodeClassShortName(Template);
 			Entry.Title = Action->GetMenuDescription().ToString();
 			Entry.Category = Action->GetCategory().ToString();
-			Entry.Tooltip = Action->GetTooltipDescription().ToString();
 			Entry.Template = Template;
 
+			// The schema can offer the same template twice; two entries that only look alike (same
+			// class, title and category but a different configuration) both stay listed (`#k`).
 			bool bDuplicate = false;
 			for (const FMenuNodeType& Existing : Raw)
 			{
-				if (Existing.ClassName == Entry.ClassName && Existing.Title == Entry.Title && Existing.Category == Entry.Category)
+				if (Existing.ClassName == Entry.ClassName && Existing.Title == Entry.Title && Existing.Category == Entry.Category
+					&& TemplatesIdentical(Existing.Template, Entry.Template))
 				{
 					bDuplicate = true;
 					break;
@@ -284,7 +308,6 @@ namespace CortexCO
 			Row.ClassPath = Row.Class->GetPathName();
 			Row.Title = Entry.Title;
 			Row.Category = Entry.Category;
-			Row.Tooltip = Entry.Tooltip;
 			Row.bMenu = true;
 			Row.Template = Entry.Template;
 			MenuClasses.Add(Row.Class);
@@ -347,6 +370,8 @@ namespace CortexCO
 				ConstructNodeTemplate(Row.Template, bEntryRequires, Reason);
 				PinSource = Row.Template;
 			}
+			// The editor's menu actions carry no tooltip; the node's own tooltip is only reliable once its pins exist.
+			Row.Tooltip = PinSource->GetTooltipText().ToString();
 
 			TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
 			if (Row.bMenu)

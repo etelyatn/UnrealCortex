@@ -5,6 +5,7 @@
 #include "CortexTypes.h"
 #include "Editor.h"
 #include "MuCO/CustomizableObject.h"
+#include "MuCOE/Nodes/CustomizableObjectNode.h"
 #include "Operations/CortexCOGraphAuthorOps.h"
 #include "Tests/CortexCOTestUtils.h"
 
@@ -92,6 +93,32 @@ namespace
 		return -1;
 	}
 
+	/**
+	 * Nodes, pins and links of a graph read, lower-cased and without the fingerprint: the engine restores
+	 * an FName pin category through the name table, so "enum" can read back as "Enum" with identical content.
+	 */
+	FString CortexCOGraphContent(const TSharedPtr<FJsonObject>& Graph)
+	{
+		TSharedPtr<FJsonObject> Content = CortexCOTest::MakeJson();
+		for (const TCHAR* Field : { TEXT("nodes"), TEXT("links") })
+		{
+			const TArray<TSharedPtr<FJsonValue>>* Values = CortexCOTest::ArrayField(Graph, Field);
+			if (Values != nullptr)
+			{
+				Content->SetArrayField(Field, *Values);
+			}
+		}
+		return CortexCOTest::Serialize(Content).ToLower();
+	}
+
+	/** Number of links on a node's output pin of the given category (Object group -> base: "object"). */
+	int32 CortexCOOutputLinkCount(const TSharedPtr<FJsonObject>& Graph, const FString& NodeName, const TCHAR* Category)
+	{
+		const TSharedPtr<FJsonObject> Pin = CortexCOTest::FindPin(CortexCOTest::FindNodeByName(Graph, NodeName), TEXT("output"), Category);
+		const TArray<TSharedPtr<FJsonValue>>* Links = Pin.IsValid() ? CortexCOTest::ArrayField(Pin, TEXT("links")) : nullptr;
+		return Links != nullptr ? Links->Num() : -1;
+	}
+
 	bool CortexCOHasNode(const TSharedPtr<FJsonObject>& Graph, const FString& Name)
 	{
 		return CortexCOTest::FindNodeByName(Graph, Name).IsValid();
@@ -130,7 +157,12 @@ bool FCortexCORemoveNodeTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("dry_run flag echoed"), Dry.Data->GetBoolField(TEXT("dry_run")));
 		TestEqual(TEXT("dry_run changes nothing"), static_cast<int32>(Dry.Data->GetNumberField(TEXT("changed"))), 0);
 		const TSharedPtr<FJsonObject>* Removed = nullptr;
-		TestTrue(TEXT("dry_run names the node that would be removed"), Dry.Data->TryGetObjectField(TEXT("removed"), Removed) && Removed != nullptr);
+		if (TestTrue(TEXT("dry_run reports the removal"), Dry.Data->TryGetObjectField(TEXT("removed"), Removed) && Removed != nullptr))
+		{
+			TestEqual(TEXT("dry_run names the node that would be removed"), (*Removed)->GetStringField(TEXT("node")), Fixture.Child);
+			const TArray<TSharedPtr<FJsonValue>>* WouldBreak = CortexCOTest::ArrayField(*Removed, TEXT("links"));
+			TestTrue(TEXT("dry_run lists the link that would break"), WouldBreak != nullptr && WouldBreak->Num() == 1);
+		}
 	}
 	TestEqual(TEXT("dry_run leaves the fingerprint unchanged"),
 		CortexCOTest::Serialize(CortexCOTest::FingerprintOf(CortexCOTest::ReadGraph(*this, Handler, AssetPath))),
@@ -156,7 +188,8 @@ bool FCortexCORemoveNodeTest::RunTest(const FString& Parameters)
 	const TSharedPtr<FJsonObject> After = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
 	TestFalse(TEXT("node is gone from the graph"), CortexCOHasNode(After, Fixture.Child));
 	TestEqual(TEXT("no dangling link remains on group A"), CortexCOObjectsLinkCount(After, Fixture.GroupA), 0);
-	TestEqual(TEXT("sibling group link to base is intact"), CortexCOObjectsLinkCount(After, Fixture.GroupB), 0);
+	TestEqual(TEXT("sibling group link to base is intact"), CortexCOOutputLinkCount(After, Fixture.GroupB, TEXT("object")), 1);
+	TestEqual(TEXT("group A link to base is intact"), CortexCOOutputLinkCount(After, Fixture.GroupA, TEXT("object")), 1);
 	const TArray<TSharedPtr<FJsonValue>>* AfterLinks = CortexCOTest::ArrayField(After, TEXT("links"));
 	if (AfterLinks != nullptr)
 	{
@@ -391,6 +424,207 @@ bool FCortexCORemoveNodeReferencesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the refused removal leaves the fingerprint"),
 		CortexCOTest::Serialize(CortexCOTest::FingerprintOf(CortexCOTest::ReadGraph(*this, Handler, AssetPath))),
 		CortexCOTest::Serialize(CortexCOTest::FingerprintOf(Current)));
+	return true;
+}
+
+namespace
+{
+	TArray<FString>* CortexCORequiredTags(UEdGraphNode* Node)
+	{
+		FArrayProperty* Property = FindFProperty<FArrayProperty>(Node->GetClass(), TEXT("RequiredTags"));
+		return Property != nullptr ? Property->ContainerPtrToValuePtr<TArray<FString>>(Node) : nullptr;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexCORemoveSectionTagsTest,
+	"Cortex.CustomizableObject.NodeEdit.RemoveMeshSectionClearsModifierTags",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexCORemoveSectionTagsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FString Folder = CortexCOTest::MakeFolder();
+	CortexCOTest::FScope Scope(Folder);
+	FCortexCustomizableObjectCommandHandler Handler;
+	FCortexCONodeEditFixture Fixture;
+	if (!CortexCOBuildNodeEditFixture(*this, Scope, Handler, Folder, Fixture))
+	{
+		return false;
+	}
+	const FString& AssetPath = Fixture.AssetPath;
+
+	const FString SectionName = CortexCOAddNodeType(*this, Handler, AssetPath,
+		CortexCOFirstNodeTypeOfClass(*this, Handler, AssetPath, TEXT("CONodeSkeletalMeshSection")));
+	const FString ModifierName = CortexCOAddNodeType(*this, Handler, AssetPath,
+		CortexCOFirstNodeTypeOfClass(*this, Handler, AssetPath, TEXT("CONodeModifierExtendSkeletalMeshSection")));
+	UEdGraphNode* Section = CortexCOFindGraphNode(Fixture.Object, SectionName);
+	UEdGraphNode* Modifier = CortexCOFindGraphNode(Fixture.Object, ModifierName);
+	UCustomizableObjectNode* SectionNode = Cast<UCustomizableObjectNode>(Section);
+	TArray<FString>* Tags = Modifier != nullptr ? CortexCORequiredTags(Modifier) : nullptr;
+	if (!TestTrue(TEXT("section and modifier exist and the modifier has RequiredTags"), SectionNode != nullptr && Tags != nullptr))
+	{
+		return false;
+	}
+	const FString SectionTag = SectionNode->GetInternalTag();
+	const FString OtherTag = TEXT("UserTag");
+	*Tags = { OtherTag, SectionTag };
+
+	const TSharedPtr<FJsonObject> Graph = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
+	TSharedPtr<FJsonObject> Dry = CortexCONodeEditParams(AssetPath, SectionName, CortexCOTest::FingerprintOf(Graph));
+	Dry->SetBoolField(TEXT("dry_run"), true);
+	const FCortexCommandResult Preview = CortexCOTest::Run(Handler, TEXT("remove_node"), Dry);
+	if (TestTrue(*FString::Printf(TEXT("dry_run succeeds: %s"), *Preview.ErrorMessage), Preview.bSuccess))
+	{
+		const TSharedPtr<FJsonObject>* Removed = nullptr;
+		Preview.Data->TryGetObjectField(TEXT("removed"), Removed);
+		const TArray<TSharedPtr<FJsonValue>>* Cleared = Removed != nullptr ? CortexCOTest::ArrayField(*Removed, TEXT("cleared_tags")) : nullptr;
+		TestTrue(TEXT("dry_run names the modifier whose tag would be cleared"),
+			Cleared != nullptr && Cleared->Num() == 1 && (*Cleared)[0]->AsString() == ModifierName);
+	}
+	TestTrue(TEXT("dry_run leaves the tag"), CortexCORequiredTags(Modifier)->Contains(SectionTag));
+
+	// A late fault rolls the tag cleanup back with the rest of the removal.
+	CortexCO::SetGraphAuthorFaultPointForTest(CortexCO::ECortexCOFaultPoint::AfterRemoveNode);
+	const FCortexCommandResult Fault = CortexCOTest::Run(Handler, TEXT("remove_node"),
+		CortexCONodeEditParams(AssetPath, SectionName, CortexCOTest::FingerprintOf(Graph)));
+	CortexCO::SetGraphAuthorFaultPointForTest(CortexCO::ECortexCOFaultPoint::None);
+	TestEqual(TEXT("faulted remove reports READBACK_MISMATCH"), Fault.ErrorCode, CortexErrorCodes::ReadbackMismatch);
+	Modifier = CortexCOFindGraphNode(Fixture.Object, ModifierName);
+	TestNotNull(TEXT("rollback restores the section"), CortexCOFindGraphNode(Fixture.Object, SectionName));
+	if (TestNotNull(TEXT("rollback keeps the modifier"), Modifier))
+	{
+		TestTrue(TEXT("rollback restores the section tag"), CortexCORequiredTags(Modifier)->Contains(SectionTag));
+	}
+
+	const FCortexCommandResult Removed = CortexCOTest::Run(Handler, TEXT("remove_node"),
+		CortexCONodeEditParams(AssetPath, SectionName, CortexCOTest::FingerprintOf(CortexCOTest::ReadGraph(*this, Handler, AssetPath))));
+	TestTrue(*FString::Printf(TEXT("removing the section succeeds: %s"), *Removed.ErrorMessage), Removed.bSuccess);
+	Modifier = CortexCOFindGraphNode(Fixture.Object, ModifierName);
+	if (TestNotNull(TEXT("the modifier survives"), Modifier))
+	{
+		const TArray<FString>& After = *CortexCORequiredTags(Modifier);
+		TestFalse(TEXT("the removed section's tag is cleared"), After.Contains(SectionTag));
+		TestTrue(TEXT("unrelated user tags are kept"), After.Contains(OtherTag));
+	}
+	TestTrue(TEXT("undo succeeds"), GEditor != nullptr && GEditor->UndoTransaction());
+	Modifier = CortexCOFindGraphNode(Fixture.Object, ModifierName);
+	if (TestNotNull(TEXT("the modifier survives undo"), Modifier))
+	{
+		TestTrue(TEXT("undo restores the section tag"), CortexCORequiredTags(Modifier)->Contains(SectionTag));
+	}
+
+	// Cross-asset: a child object's modifier selects the section by tag, so the removal is refused.
+	UCustomizableObject* Child = CortexCOTest::CreateCustomizableObject(Scope, Folder, TEXT("CO_TagChild"));
+	if (!TestTrue(TEXT("child is created and parented"),
+		Child != nullptr && CortexCOTest::SetParentObjectViaReflection(Child, Fixture.Object)))
+	{
+		return false;
+	}
+	const FString ChildAssetPath = Folder / TEXT("CO_TagChild");
+	const FString ChildModifierName = CortexCOAddNodeType(*this, Handler, ChildAssetPath,
+		CortexCOFirstNodeTypeOfClass(*this, Handler, ChildAssetPath, TEXT("CONodeModifierExtendSkeletalMeshSection")));
+	UEdGraphNode* ChildModifier = CortexCOFindGraphNode(Child, ChildModifierName);
+	TArray<FString>* ChildTags = ChildModifier != nullptr ? CortexCORequiredTags(ChildModifier) : nullptr;
+	if (!TestNotNull(TEXT("the child modifier has RequiredTags"), ChildTags))
+	{
+		return false;
+	}
+	*ChildTags = { SectionTag };
+	const FCortexCommandResult CrossAsset = CortexCOTest::Run(Handler, TEXT("remove_node"),
+		CortexCONodeEditParams(AssetPath, SectionName, CortexCOTest::FingerprintOf(CortexCOTest::ReadGraph(*this, Handler, AssetPath))));
+	TestFalse(TEXT("removing a section a child modifier selects is refused"), CrossAsset.bSuccess);
+	TestEqual(TEXT("cross-asset tag reference is CROSS_ASSET_EDIT"), CrossAsset.ErrorCode, CortexCustomizableObjectErrorCodes::CrossAssetEdit);
+	TestNotNull(TEXT("the refused removal keeps the section"), CortexCOFindGraphNode(Fixture.Object, SectionName));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexCORemoveEnumParameterRollbackTest,
+	"Cortex.CustomizableObject.NodeEdit.RemoveEnumParameterRollsBackSwitchPins",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexCORemoveEnumParameterRollbackTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FString Folder = CortexCOTest::MakeFolder();
+	CortexCOTest::FScope Scope(Folder);
+	FCortexCustomizableObjectCommandHandler Handler;
+	FCortexCONodeEditFixture Fixture;
+	if (!CortexCOBuildNodeEditFixture(*this, Scope, Handler, Folder, Fixture))
+	{
+		return false;
+	}
+	const FString& AssetPath = Fixture.AssetPath;
+
+	// An Enum parameter drives a Switch; removing it makes the Switch rebuild its pins.
+	const FString EnumName = CortexCOTest::AddNode(*this, Handler, AssetPath, TEXT("CustomizableObjectNodeEnumParameter"));
+	const FString SwitchName = CortexCOAddNodeType(*this, Handler, AssetPath,
+		CortexCOFirstNodeTypeOfClass(*this, Handler, AssetPath, TEXT("CONodeSwitch")));
+	if (EnumName.IsEmpty() || SwitchName.IsEmpty()
+		|| !CortexCOTest::LinkByCategory(*this, Handler, AssetPath, EnumName, TEXT("enum"), SwitchName, TEXT("enum")))
+	{
+		return false;
+	}
+
+	const TSharedPtr<FJsonObject> Before = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
+	const FString BeforeContent = CortexCOGraphContent(Before);
+	TestEqual(TEXT("fixture links the enum into the switch"), CortexCOOutputLinkCount(Before, EnumName, TEXT("enum")), 1);
+
+	CortexCO::SetGraphAuthorFaultPointForTest(CortexCO::ECortexCOFaultPoint::AfterRemoveNode);
+	const FCortexCommandResult Fault = CortexCOTest::Run(Handler, TEXT("remove_node"),
+		CortexCONodeEditParams(AssetPath, EnumName, CortexCOTest::FingerprintOf(Before)));
+	CortexCO::SetGraphAuthorFaultPointForTest(CortexCO::ECortexCOFaultPoint::None);
+	TestEqual(TEXT("faulted remove reports READBACK_MISMATCH"), Fault.ErrorCode, CortexErrorCodes::ReadbackMismatch);
+	const TSharedPtr<FJsonObject> AfterFault = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
+	TestEqual(TEXT("rollback restores the whole graph including the switch pins"), CortexCOGraphContent(AfterFault), BeforeContent);
+	TestEqual(TEXT("rollback restores the enum -> switch link"), CortexCOOutputLinkCount(AfterFault, EnumName, TEXT("enum")), 1);
+
+	const FCortexCommandResult Removed = CortexCOTest::Run(Handler, TEXT("remove_node"),
+		CortexCONodeEditParams(AssetPath, EnumName, CortexCOTest::FingerprintOf(AfterFault)));
+	TestTrue(*FString::Printf(TEXT("removing the enum parameter succeeds: %s"), *Removed.ErrorMessage), Removed.bSuccess);
+	TestTrue(TEXT("editor undo succeeds"), GEditor != nullptr && GEditor->UndoTransaction());
+	const TSharedPtr<FJsonObject> Undone = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
+	TestEqual(TEXT("undo restores the whole graph including the switch pins"), CortexCOGraphContent(Undone), BeforeContent);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexCOMoveNodeFaultTest,
+	"Cortex.CustomizableObject.NodeEdit.MoveNodeRollsBackOnFault",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexCOMoveNodeFaultTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FString Folder = CortexCOTest::MakeFolder();
+	CortexCOTest::FScope Scope(Folder);
+	FCortexCustomizableObjectCommandHandler Handler;
+	FCortexCONodeEditFixture Fixture;
+	if (!CortexCOBuildNodeEditFixture(*this, Scope, Handler, Folder, Fixture))
+	{
+		return false;
+	}
+	const FString& AssetPath = Fixture.AssetPath;
+
+	Fixture.Object->GetOutermost()->SetDirtyFlag(false);
+	const TSharedPtr<FJsonObject> Before = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
+	TSharedPtr<FJsonObject> Params = CortexCONodeEditParams(AssetPath, Fixture.Child, CortexCOTest::FingerprintOf(Before));
+	Params->SetStringField(TEXT("parent"), Fixture.GroupB);
+	Params->SetArrayField(TEXT("position"), { MakeShared<FJsonValueNumber>(90), MakeShared<FJsonValueNumber>(91) });
+	CortexCO::SetGraphAuthorFaultPointForTest(CortexCO::ECortexCOFaultPoint::AfterMoveNode);
+	const FCortexCommandResult Fault = CortexCOTest::Run(Handler, TEXT("move_node"), Params);
+	CortexCO::SetGraphAuthorFaultPointForTest(CortexCO::ECortexCOFaultPoint::None);
+	TestEqual(TEXT("faulted move reports READBACK_MISMATCH"), Fault.ErrorCode, CortexErrorCodes::ReadbackMismatch);
+	const TSharedPtr<FJsonObject> After = CortexCOTest::ReadGraph(*this, Handler, AssetPath);
+	TestEqual(TEXT("rollback restores the fingerprint (position and links)"),
+		CortexCOTest::Serialize(CortexCOTest::FingerprintOf(After)), CortexCOTest::Serialize(CortexCOTest::FingerprintOf(Before)));
+	TestEqual(TEXT("rollback keeps the child under group A"), CortexCOObjectsLinkCount(After, Fixture.GroupA), 1);
+	TestEqual(TEXT("rollback leaves group B empty"), CortexCOObjectsLinkCount(After, Fixture.GroupB), 0);
+	TestFalse(TEXT("rollback restores the clean package flag"), Fixture.Object->GetOutermost()->IsDirty());
 	return true;
 }
 
