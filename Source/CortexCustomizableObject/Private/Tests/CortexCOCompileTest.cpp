@@ -5,6 +5,11 @@
 #include "CortexTypes.h"
 #include "Operations/CortexCOAsset.h"
 #include "Tests/CortexCOTestUtils.h"
+#if !UE_VERSION_OLDER_THAN(5, 9, 0)
+#include "EdGraph/EdGraph.h"
+#include "MuCOE/EdGraphSchema_CustomizableObject.h"
+#include "UObject/UnrealType.h"
+#endif
 
 namespace
 {
@@ -156,6 +161,7 @@ bool FCortexCOCompileRealErrorTest::RunTest(const FString& Parameters)
 		AddError(TEXT("Base Object node not found"));
 		return false;
 	}
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 	const FString ComponentName = CortexCOTest::AddNode(*this, *Handler, AssetPath, TEXT("CONodeComponentSkeletalMesh"));
 	const FString MakeName = CortexCOTest::AddNode(*this, *Handler, AssetPath, TEXT("CONodeSkeletalMeshObjectMake"));
 	if (ComponentName.IsEmpty() || MakeName.IsEmpty())
@@ -164,13 +170,39 @@ bool FCortexCOCompileRealErrorTest::RunTest(const FString& Parameters)
 	}
 	// No ReferenceSkeletalMesh on the component; Mutable's real compiler logs the missing
 	// reference mesh as an error when the Object Make node is generated.
-	AddExpectedError(TEXT("Missing reference Skeletal Mesh"), EAutomationExpectedErrorFlags::Contains, 1);
-	AddExpectedError(TEXT("CO_RealError finished compiling with 0 warnings and 1 error"), EAutomationExpectedErrorFlags::Contains, 1);
+	const TCHAR* ExpectedDiagnostic = TEXT("Missing reference Skeletal Mesh");
 	if (!CortexCOTest::LinkByCategory(*this, *Handler, AssetPath, ComponentName, TEXT("component"), BaseName, TEXT("component"))
 		|| !CortexCOTest::LinkByCategory(*this, *Handler, AssetPath, MakeName, TEXT("passThroughSkeletalMesh"), ComponentName, TEXT("passThroughSkeletalMesh")))
 	{
 		return false;
 	}
+#else
+	// 5.9 dropped the missing-reference-mesh error. A Component conditional without a
+	// Condition input is still a compiler error.
+	const FString ConditionalName = CortexCOTest::AddNode(*this, *Handler, AssetPath, TEXT("CONodeConditional"));
+	UEdGraph* Graph = CortexCO::GetSourceGraph(Object);
+	const TObjectPtr<UEdGraphNode>* Conditional = Graph == nullptr ? nullptr : Graph->Nodes.FindByPredicate(
+		[&ConditionalName](const UEdGraphNode* Node) { return Node->GetName() == ConditionalName; });
+	if (!TestNotNull(TEXT("conditional node exists"), Conditional))
+	{
+		return false;
+	}
+	// The conditional node is generic; its pin category must be set before its pins are typed.
+	const FNameProperty* PinType = FindFProperty<FNameProperty>((*Conditional)->GetClass(), TEXT("PinType"));
+	if (!TestNotNull(TEXT("conditional PinType property exists"), PinType))
+	{
+		return false;
+	}
+	PinType->SetPropertyValue_InContainer(Conditional->Get(), UEdGraphSchema_CustomizableObject::PC_Component);
+	(*Conditional)->ReconstructNode();
+	const TCHAR* ExpectedDiagnostic = TEXT("Required Conditional connection not found");
+	if (!CortexCOTest::LinkByCategory(*this, *Handler, AssetPath, ConditionalName, TEXT("component"), BaseName, TEXT("component")))
+	{
+		return false;
+	}
+#endif
+	AddExpectedError(ExpectedDiagnostic, EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedError(TEXT("CO_RealError finished compiling with 0 warnings and 1 error"), EAutomationExpectedErrorFlags::Contains, 1);
 
 	const TSharedPtr<FJsonObject> CompileData = CortexCOTest::StartCompile(*this, *Handler, AssetPath);
 	if (!TestNotNull(TEXT("compile starts"), CompileData.Get()))
@@ -179,7 +211,7 @@ bool FCortexCOCompileRealErrorTest::RunTest(const FString& Parameters)
 	}
 	const FString JobId = CompileData->GetStringField(TEXT("job_id"));
 	CortexCOTest::AddJobWait(*this, Handler, JobId, 240.0,
-		[this, Scope, Handler](const TSharedPtr<FJsonObject>& Summary)
+		[this, Scope, Handler, ExpectedDiagnostic](const TSharedPtr<FJsonObject>& Summary)
 		{
 			FString Status;
 			Summary->TryGetStringField(TEXT("status"), Status);
@@ -191,8 +223,8 @@ bool FCortexCOCompileRealErrorTest::RunTest(const FString& Parameters)
 				TestEqual(TEXT("compile_result is errors"),
 					(*Result)->GetStringField(TEXT("compile_result")), FString(TEXT("errors")));
 				const FString Diagnostics = CortexCOCollectDiagnostics(*Result);
-				TestTrue(*FString::Printf(TEXT("real diagnostics report missing reference mesh: %s"), *Diagnostics),
-					Diagnostics.Contains(TEXT("Missing reference Skeletal Mesh")));
+				TestTrue(*FString::Printf(TEXT("real diagnostics report the compiler error: %s"), *Diagnostics),
+					Diagnostics.Contains(ExpectedDiagnostic));
 			}
 		});
 	return true;

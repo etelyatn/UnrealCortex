@@ -562,7 +562,8 @@ bool FCortexUMGAnimationBindingReloadAndCompileTest::RunTest(const FString& Para
     // Release test-owned references before reload
     const FString PackagePath = Fixture.PackageName;
     const FString AssetPath = Fixture.Blueprint->GetPathName();
-    UWidgetBlueprint* OldBP = Fixture.Blueprint.Get();
+    // Weak, not raw: the reloaded object may be allocated at the freed address.
+    const TWeakObjectPtr<UWidgetBlueprint> OldBP = Fixture.Blueprint.Get();
     UPackage* Package = Fixture.Blueprint->GetPackage();
     Fixture.Blueprint.Reset();
 
@@ -582,7 +583,7 @@ bool FCortexUMGAnimationBindingReloadAndCompileTest::RunTest(const FString& Para
     {
         return false;
     }
-    TestTrue(TEXT("Reloaded BP is a fresh object instance"), ReloadedBP != OldBP);
+    TestFalse(TEXT("Reloaded BP is a fresh object instance"), OldBP.IsValid());
     // Re-anchor to fixture so destructor cleans it up
     Fixture.Blueprint = TStrongObjectPtr<UWidgetBlueprint>(ReloadedBP);
 

@@ -20,8 +20,11 @@
 #include "Misc/EngineVersionComparison.h"
 #include "MovieScene.h"
 #include "Operations/CortexSequencerMutation.h"
-#include "Particles/Emitter.h"
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 #include "Particles/ParticleSystemComponent.h"
+#else
+#include "FXSystemComponent.h"
+#endif
 #include "Sections/MovieSceneAudioSection.h"
 #include "Sections/MovieSceneComponentMaterialParameterSection.h"
 #include "Sections/MovieSceneParticleSection.h"
@@ -36,6 +39,17 @@ namespace
 FCortexCommandResult SequencerTrackOpsError(const FString& Code, const FString& Message)
 {
 	return FCortexCommandRouter::Error(Code, Message);
+}
+
+/** AEmitter, resolved by path: UE 5.9 moved it into the Cascade plugin, which this module does not depend on. */
+bool IsEmitterClass(const UClass* Class)
+{
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+	const UClass* Emitter = FindObject<UClass>(nullptr, TEXT("/Script/Engine.Emitter"));
+#else
+	const UClass* Emitter = FindObject<UClass>(nullptr, TEXT("/Script/CascadeRuntime.Emitter"));
+#endif
+	return Emitter != nullptr && Class->IsChildOf(Emitter);
 }
 
 bool SequencerTryReadOptionalNumber(
@@ -218,7 +232,7 @@ bool FCortexSequencerTrackOps::CheckBindingTrack(
 	if (Type == ECortexSequencerTrackType::Particle)
 	{
 		return BoundClass != nullptr
-			&& (BoundClass->IsChildOf<AEmitter>() || BoundClass->IsChildOf<UFXSystemComponent>())
+			&& (IsEmitterClass(BoundClass) || BoundClass->IsChildOf<UFXSystemComponent>())
 			? true
 			: Refuse(TEXT("an Emitter or a particle/FX component"));
 	}

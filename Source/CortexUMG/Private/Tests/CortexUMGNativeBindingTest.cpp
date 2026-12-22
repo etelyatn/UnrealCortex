@@ -2,6 +2,7 @@
 // base against a Widget Blueprint's designer tree and animations, using the engine's own predicates.
 
 #include "Misc/AutomationTest.h"
+#include "Misc/EngineVersionComparison.h"
 #include "CortexCommandRouter.h"
 #include "CortexTypes.h"
 #include "CortexUMGCommandHandler.h"
@@ -251,7 +252,9 @@ bool FCortexUMGCheckNativeBindingsParentWidgetsTest::RunTest(const FString& Para
 {
 	(void)Parameters;
 	// Fixture creation compiles a Blueprint that does not yet bind every required member.
+#if UE_VERSION_OLDER_THAN(5, 9, 0) // 5.9 logs this compiler message at Verbose.
 	AddExpectedMessagePlain(TEXT("A required widget binding"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+#endif
 	TStrongObjectPtr<UWidgetBlueprint> Parent(NewBindingFixture(UCortexUMGRenameBindWidgetBase::StaticClass(), TEXT("WBP_BindingParent")));
 	if (!TestNotNull(TEXT("parent Widget Blueprint created"), Parent.Get())) return false;
 	AddVariableWidget<UButton>(Parent.Get(), TEXT("NativeButton"));
@@ -289,7 +292,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FCortexUMGCheckNativeBindingsBlueprintVisibleTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
+#if UE_VERSION_OLDER_THAN(5, 9, 0) // 5.9 logs this compiler message at Verbose.
 	AddExpectedMessagePlain(TEXT("A required widget binding"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+#endif
 	TStrongObjectPtr<UWidgetBlueprint> Blueprint(NewBindingFixture(UCortexUMGBindWidgetVisibilityBase::StaticClass(), TEXT("WBP_BindingVisibility")));
 	if (!TestNotNull(TEXT("Widget Blueprint created"), Blueprint.Get())) return false;
 	AddVariableWidget<UImage>(Blueprint.Get(), TEXT("HiddenImage"));

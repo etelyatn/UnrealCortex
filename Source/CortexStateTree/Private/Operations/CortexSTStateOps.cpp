@@ -228,6 +228,16 @@ bool IsDescendantOf(const UStateTreeState* CandidateParent, const UStateTreeStat
 	return false;
 }
 
+/** The outer the engine gives a child state: its parent up to 5.8, the editor data from 5.9 (ReparentStates). */
+UObject* GetChildStateOuter(const FCortexSTAssetContext& Context, UStateTreeState* Parent)
+{
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+	return Parent;
+#else
+	return Context.EditorData;
+#endif
+}
+
 void ReouterStateSubtree(UStateTreeState* State, UObject* NewOuter)
 {
 	if (State == nullptr || NewOuter == nullptr)
@@ -720,7 +730,8 @@ FCortexCommandResult FCortexSTStateOps::AddState(const TSharedPtr<FJsonObject>& 
 	Context.EditorData->Modify();
 	ParentStateRef.State->Modify();
 
-	UStateTreeState* NewState = NewObject<UStateTreeState>(ParentStateRef.State, FName(), RF_Transactional);
+	UStateTreeState* NewState = NewObject<UStateTreeState>(
+		GetChildStateOuter(Context, ParentStateRef.State), FName(), RF_Transactional);
 	if (NewState == nullptr)
 	{
 		return FCortexCommandRouter::Error(
@@ -1028,7 +1039,7 @@ FCortexCommandResult FCortexSTStateOps::MoveState(const TSharedPtr<FJsonObject>&
 
 	TargetArray.Insert(SourceStateRef.State, InsertIndex);
 	SourceStateRef.State->Parent = TargetParentStateRef.State;
-	ReouterStateSubtree(SourceStateRef.State, TargetParentStateRef.State);
+	ReouterStateSubtree(SourceStateRef.State, GetChildStateOuter(Context, TargetParentStateRef.State));
 
 	const FString StatePath = CortexSTCompat::GetStatePath(SourceStateRef.State);
 	UE_LOG(LogCortexStateTree, Log, TEXT("Moved StateTree state %s to %s"), *SourceStateRef.Id, *StatePath);

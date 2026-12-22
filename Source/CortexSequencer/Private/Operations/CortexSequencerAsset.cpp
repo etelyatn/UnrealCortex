@@ -754,7 +754,13 @@ void AppendSequenceContentForCrc(FString& Out, UMovieSceneSequence* Sequence)
 
 	for (const FMovieSceneMarkedFrame& Frame : MovieScene->GetMarkedFrames())
 	{
-		Out.Appendf(TEXT("mark:%d:%s:"), Frame.FrameNumber.Value, *Frame.Label);
+		Out.Appendf(TEXT("mark:%d:%s:"), GetMarkStartFrame(Frame).Value, *Frame.Label);
+#if !UE_VERSION_OLDER_THAN(5, 9, 0)
+		if (Frame.IsRange())
+		{
+			Out.Appendf(TEXT("end:%d:"), Frame.GetEndFrame().Value);
+		}
+#endif
 #if WITH_EDITORONLY_DATA
 		Out.Append(Frame.Comment);
 #endif
@@ -1151,7 +1157,7 @@ TSharedPtr<FJsonObject> FCortexSequencerAsset::BuildModel(UMovieSceneSequence* S
 		FrameJson->SetStringField(TEXT("comment"), Frame.Comment);
 #endif
 		FCortexSequencerTime::WriteFrame(
-			FrameJson, TEXT("time"), TOptional<FFrameNumber>(Frame.FrameNumber), DisplayRate, TickRate);
+			FrameJson, TEXT("time"), TOptional<FFrameNumber>(GetMarkStartFrame(Frame)), DisplayRate, TickRate);
 		MarkedFrames.Add(MakeShared<FJsonValueObject>(FrameJson));
 	}
 

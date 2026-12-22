@@ -11,7 +11,12 @@
 #include "CortexSerializer.h"
 #include "WidgetBlueprint.h"
 #include "WidgetBlueprintEditorUtils.h"
+#include "Misc/EngineVersionComparison.h"
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 #include "WidgetBlueprintOperationUtils.h"
+#else
+#include "WidgetBlueprintEditorSubsystem.h"
+#endif
 #include "Editor.h"
 #include "Editor/Transactor.h"
 #include "Blueprint/UserWidget.h"
@@ -98,6 +103,26 @@ static const TArray<FCuratedWidgetEntry>& GetCuratedWidgetEntries()
         { TEXT("ComboBoxString"), TEXT("Input"), false, TEXT("Dropdown string selector"), &UComboBoxString::StaticClass },
     };
     return Entries;
+}
+
+// UE 5.9 moved the engine's widget rename from FWidgetBlueprintOperationUtils to an editor subsystem.
+static bool VerifyEngineWidgetRename(UWidgetBlueprint* WidgetBlueprint, UWidget* Widget, const FString& NewName, FText& OutError)
+{
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+    return FWidgetBlueprintOperationUtils::VerifyWidgetRename(WidgetBlueprint, Widget, FText::FromString(NewName), OutError);
+#else
+    return UWidgetBlueprintEditorSubsystem::VerifyWidgetRename(WidgetBlueprint, Widget, FText::FromString(NewName), OutError);
+#endif
+}
+
+static bool RenameWidgetInEngine(UWidgetBlueprint* WidgetBlueprint, UWidget* Widget, const FString& NewName)
+{
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+    return FWidgetBlueprintOperationUtils::RenameWidget(WidgetBlueprint, Widget, NewName);
+#else
+    UWidgetBlueprintEditorSubsystem* Subsystem = UWidgetBlueprintEditorSubsystem::Get();
+    return Subsystem != nullptr && static_cast<bool>(Subsystem->RenameWidget(WidgetBlueprint, Widget, NewName));
+#endif
 }
 
 static FCortexAssetFingerprint MakeWidgetBlueprintFingerprint(const UWidgetBlueprint* WidgetBlueprint)
@@ -1921,7 +1946,7 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RenameWidget(const TSharedPtr<FJso
         return FCortexCommandRouter::Error(CortexErrorCodes::WidgetNotFound, TEXT("Exact widget name to rename was not found"));
     const FString OldName = Widget->GetName();
     const bool bChanged = !OldName.Equals(NewName, ESearchCase::CaseSensitive);
-    // The engine rename (FWidgetBlueprintOperationUtils::RenameWidget) always sets the display label to the new
+    // The engine rename always sets the display label to the new
     // name, replacing any custom hierarchy label; the label is editor data that no fingerprint hashes, so it is
     // reported explicitly.
     const FString DisplayLabelBefore = Widget->GetDisplayLabel();
@@ -2007,7 +2032,7 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RenameWidget(const TSharedPtr<FJso
         // Case-only names cannot reliably change object identity through FName.
         FText Error;
         if (Widget->GetFName() == FName(*NewName)
-            || !FWidgetBlueprintOperationUtils::VerifyWidgetRename(WBP, Widget, FText::FromString(NewName), Error)
+            || !VerifyEngineWidgetRename(WBP, Widget, NewName, Error)
             || !Widget->Rename(*NewName, nullptr, REN_Test))
         {
             return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
@@ -2183,7 +2208,7 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RenameWidget(const TSharedPtr<FJso
             }
         }
 
-        if (!FWidgetBlueprintOperationUtils::RenameWidget(WBP, Widget, NewName))
+        if (!RenameWidgetInEngine(WBP, Widget, NewName))
         {
             // Only Modify() calls ran so far; inside a batch the outer transaction must stay open.
             if (bOwnsTransaction)
@@ -2193,7 +2218,7 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::RenameWidget(const TSharedPtr<FJso
             return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Unreal widget rename failed"));
         }
 
-        // FWidgetBlueprintOperationUtils::RenameWidget prematurely breaks on the first slot
+        // The engine rename prematurely breaks on the first slot
         // binding encountered in an animation, leaving subsequent bindings for the same widget
         // stale. Ensure every remaining binding and MovieScene possessable for OldName is updated.
         for (UWidgetAnimation* WidgetAnimation : WBP->Animations)

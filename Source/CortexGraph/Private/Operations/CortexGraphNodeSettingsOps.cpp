@@ -944,7 +944,7 @@ FCortexCommandResult FCortexGraphNodeSettingsOps::SetNodeSettings(const TSharedP
 				FEditPropertyChain Chain;
 				BuildEditChain(EditedMember, Leaf, Chain);
 				FPropertyChangedEvent Event(Leaf.Chain.Last(), EPropertyChangeType::ValueSet);
-				const TArray<TMap<FString, int32>> IndicesPerObject = { Leaf.ArrayIndices };
+				const auto IndicesPerObject = CortexEngineCompat::MakeArrayIndicesPerObject(Leaf.ArrayIndices);
 				Event.SetArrayIndexPerObject(IndicesPerObject);
 				Event.ObjectIteratorIndex = 0;
 				FPropertyChangedChainEvent ChainEvent(Chain, Event);

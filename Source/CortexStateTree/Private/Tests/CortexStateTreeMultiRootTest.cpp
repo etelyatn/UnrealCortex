@@ -325,7 +325,13 @@ bool FCortexStateTreeMultiRootStateMutationsTest::RunTest(const FString& Paramet
 	MoveParams->SetStringField(TEXT("new_parent_state_path"), TEXT("First/Child"));
 	CheckSuccess(*this, Handler.Execute(TEXT("move_state"), MoveParams), TEXT("move later-root source by GUID succeeds"));
 	TestEqual(TEXT("move updates stored parent"), Fixture.LaterChild->Parent.Get(), Fixture.FirstChild);
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 	TestEqual(TEXT("move reouters stored child"), Fixture.LaterChild->GetOuter(), static_cast<UObject*>(Fixture.FirstChild));
+#else
+	// From 5.9 the engine keeps every state directly under the editor data.
+	TestEqual(TEXT("move keeps the engine's state outer"), Fixture.LaterChild->GetOuter(),
+		static_cast<UObject*>(Fixture.FirstChild->GetTypedOuter<UStateTreeEditorData>()));
+#endif
 	TestTrue(TEXT("destination contains the exact moved state"), Fixture.FirstChild->Children.Contains(Fixture.LaterChild));
 	TestFalse(TEXT("old root no longer contains moved state"), Fixture.LaterRoot->Children.Contains(Fixture.LaterChild));
 

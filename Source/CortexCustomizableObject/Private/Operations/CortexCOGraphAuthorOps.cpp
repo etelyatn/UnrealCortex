@@ -1586,13 +1586,7 @@ namespace CortexCO
 			LeafProperty->CopyCompleteValue(Fresh.ValuePtr, Staged.Scratch.GetData());
 
 			FPropertyChangedEvent Event(const_cast<FProperty*>(LeafProperty), EPropertyChangeType::ValueSet);
-			TMap<FString, int32> ArrayIndices;
-			for (const TPair<FString, int32>& Pair : Fresh.ArrayIndices)
-			{
-				ArrayIndices.Add(Pair.Key, Pair.Value);
-			}
-			TArray<TMap<FString, int32>> IndicesPerObject;
-			IndicesPerObject.Add(ArrayIndices);
+			const auto IndicesPerObject = CortexEngineCompat::MakeArrayIndicesPerObject(Fresh.ArrayIndices);
 			Event.SetArrayIndexPerObject(IndicesPerObject);
 			Event.ObjectIteratorIndex = 0;
 			FPropertyChangedChainEvent ChainEvent(Chain, Event);

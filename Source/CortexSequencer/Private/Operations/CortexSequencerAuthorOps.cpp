@@ -24,6 +24,7 @@
 #include "Operations/CortexSequencerEventEndpoint.h"
 #include "Operations/CortexSequencerTypes.h"
 #include "ScopedTransaction.h"
+#include "UObject/CoreRedirects.h"
 #include "Sections/MovieScene3DTransformSection.h"
 #include "Sections/MovieSceneAudioSection.h"
 #include "Sections/MovieSceneBoolSection.h"
@@ -219,7 +220,11 @@ bool ResolveSpawnableSource(const FString& Selector, UObject*& OutObject, FCorte
 		return false;
 	}
 
-	if (UClass* Class = LoadObject<UClass>(nullptr, *Selector))
+	// Native classes move between modules across engine versions
+	// (5.9: /Script/Engine.Emitter -> /Script/CascadeRuntime.Emitter).
+	const FString ClassPath = FCoreRedirects::GetRedirectedName(
+		ECoreRedirectFlags::Type_Class, FCoreRedirectObjectName(Selector)).ToString();
+	if (UClass* Class = LoadObject<UClass>(nullptr, *ClassPath))
 	{
 		OutObject = Class;
 		return true;
