@@ -400,7 +400,7 @@
         },
         {
           "name": "batch_query",
-          "description": "Alias for batch — execute multiple commands in a single transaction with optional graph rollback",
+          "description": "Alias for batch \u2014 execute multiple commands in a single transaction with optional graph rollback",
           "params": [
             {
               "name": "label",
@@ -9206,7 +9206,7 @@
               "name": "pattern",
               "type": "string",
               "required": true,
-              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal — this is not a regex"
+              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal \u2014 this is not a regex"
             },
             {
               "name": "include_components",
@@ -12005,6 +12005,12 @@
               "description": "Editor-world actor label, name or object path; exactly one of actor or spawnable"
             },
             {
+              "name": "component",
+              "type": "string",
+              "required": false,
+              "description": "Component name on actor; binds that component under the actor (for material, particle and animation tracks)"
+            },
+            {
               "name": "spawnable",
               "type": "string",
               "required": false,
@@ -12026,7 +12032,7 @@
         },
         {
           "name": "add_track",
-          "description": "Add or return the idempotent track for a binding or master track. track_type is transform, float, bool, event, audio or camera_cut. A spawnable binding reserves track index 0 for the engine's spawn track, so user tracks start at 1; use the returned track_index. Mutating; pass the current fingerprint.",
+          "description": "Add or return the idempotent track for a binding or master track. A spawnable binding reserves track index 0 for the engine's spawn track, so user tracks start at 1; use the returned track_index. Mutating; pass the current fingerprint.",
           "params": [
             {
               "name": "asset_path",
@@ -12044,13 +12050,19 @@
               "name": "track_type",
               "type": "string",
               "required": true,
-              "description": "transform | float | bool | event | audio | camera_cut"
+              "description": "transform | float | bool | event | audio | camera_cut | subsequence | shot | material | particle | animation"
             },
             {
               "name": "binding",
               "type": "string",
               "required": false,
-              "description": "Binding GUID or unique name; required for transform/float/bool/event, rejected for audio/camera_cut"
+              "description": "Binding GUID or unique name; required for transform/float/bool/event/material/particle/animation, rejected for master tracks (audio/camera_cut/subsequence/shot)"
+            },
+            {
+              "name": "material_slot",
+              "type": "number",
+              "required": false,
+              "description": "material track only: material slot of the bound component; default 0"
             },
             {
               "name": "property",
@@ -12068,7 +12080,7 @@
         },
         {
           "name": "add_section",
-          "description": "Add a half-open [start, end) section to a transform, float, bool, event, audio or camera_cut track; spawn and other tracks are refused. A spawnable binding's track 0 is its spawn track, so pass the track_index returned by add_track. start/end are in the required time_unit. Mutating; pass the current fingerprint.",
+          "description": "Add a half-open [start, end) section to a track created by add_track; spawn and other tracks are refused. A spawnable binding's track 0 is its spawn track, so pass the track_index returned by add_track. start/end and durations are in the required time_unit. Mutating; pass the current fingerprint.",
           "params": [
             {
               "name": "asset_path",
@@ -12125,6 +12137,72 @@
               "description": "Existing binding GUID or name for a camera-cut section"
             },
             {
+              "name": "sub_sequence",
+              "type": "string",
+              "required": false,
+              "description": "LevelSequence path; required for subsequence/shot sections"
+            },
+            {
+              "name": "start_offset",
+              "type": "number",
+              "required": false,
+              "description": "subsequence/shot: offset into the INNER sequence, in time_unit of the inner sequence"
+            },
+            {
+              "name": "time_scale",
+              "type": "number",
+              "required": false,
+              "description": "subsequence/shot: positive play rate of the inner sequence"
+            },
+            {
+              "name": "loop",
+              "type": "boolean",
+              "required": false,
+              "description": "subsequence/shot: loop the inner sequence"
+            },
+            {
+              "name": "hierarchical_bias",
+              "type": "number",
+              "required": false,
+              "description": "subsequence/shot: evaluation priority"
+            },
+            {
+              "name": "volume",
+              "type": "number",
+              "required": false,
+              "description": "audio: volume multiplier, >= 0"
+            },
+            {
+              "name": "fade_in",
+              "type": "number",
+              "required": false,
+              "description": "audio: fade-in duration in time_unit"
+            },
+            {
+              "name": "fade_out",
+              "type": "number",
+              "required": false,
+              "description": "audio: fade-out duration in time_unit; fade_in + fade_out <= length"
+            },
+            {
+              "name": "attenuation",
+              "type": "string",
+              "required": false,
+              "description": "audio: SoundAttenuation asset path; enables the override"
+            },
+            {
+              "name": "animation",
+              "type": "string",
+              "required": false,
+              "description": "animation: AnimSequence path; required, skeleton must be compatible"
+            },
+            {
+              "name": "play_rate",
+              "type": "number",
+              "required": false,
+              "description": "animation: positive play rate"
+            },
+            {
               "name": "save",
               "type": "boolean",
               "required": false,
@@ -12134,7 +12212,7 @@
         },
         {
           "name": "set_keys",
-          "description": "Replace the touched channels' keys on a float, bool or transform section; spawn, event, audio and camera_cut tracks are refused. A spawnable binding's track 0 is its spawn track, so pass the track_index returned by add_track. Mutating; pass the current fingerprint.",
+          "description": "Replace the touched channels' keys on a float, bool, transform, material or particle section; other tracks are refused. A spawnable binding's track 0 is its spawn track, so pass the track_index returned by add_track. Mutating; pass the current fingerprint.",
           "params": [
             {
               "name": "asset_path",
@@ -12170,7 +12248,13 @@
               "name": "keys",
               "type": "array",
               "required": true,
-              "description": "float: {time,value,interp?}; bool: {time,value}; transform: {time,location?,rotation?,scale?,interp?}"
+              "description": "float: {time,value,interp?}; bool: {time,value}; transform: {time,location?,rotation?,scale?,interp?}; material: {time,value: number or [r,g,b,a],interp?}; particle: {time,value: activate|deactivate|trigger}"
+            },
+            {
+              "name": "parameter",
+              "type": "string",
+              "required": false,
+              "description": "material: scalar or vector parameter name; required for material sections"
             },
             {
               "name": "binding",
@@ -12188,7 +12272,7 @@
         },
         {
           "name": "add_event_key",
-          "description": "Add an event key that calls an existing zero-parameter UFUNCTION on the bound object through a generated director endpoint. Only event tracks are accepted; pass the track_index returned by add_track. Mutating; requires an existing event section.",
+          "description": "Add an event key that calls an existing UFUNCTION on the bound object through a generated director endpoint, passing payload values for its parameters. Only event tracks are accepted; pass the track_index returned by add_track. Mutating; requires an existing event section.",
           "params": [
             {
               "name": "asset_path",
@@ -12230,7 +12314,13 @@
               "name": "function",
               "type": "string",
               "required": true,
-              "description": "Existing zero-parameter UFUNCTION name on the bound class"
+              "description": "Existing UFUNCTION on the bound class with no return value or out parameters"
+            },
+            {
+              "name": "payload",
+              "type": "object",
+              "required": false,
+              "description": "{ParamName: value} for every parameter; bool/number/string, asset path for object refs, export text for structs (\"1,2,3\" vector/rotator)"
             },
             {
               "name": "binding",
@@ -12285,6 +12375,174 @@
               "type": "boolean",
               "required": false,
               "description": "Save the mutated package; defaults false"
+            }
+          ]
+        },
+        {
+          "name": "add_marked_frame",
+          "description": "Add a marked frame; a duplicate time or label is refused. Read them with get (marked_frames). Mutating; pass the current fingerprint.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from sequencer.get"
+            },
+            {
+              "name": "time",
+              "type": "number",
+              "required": true,
+              "description": "Frame in time_unit"
+            },
+            {
+              "name": "time_unit",
+              "type": "string",
+              "required": true,
+              "description": "tick or display; never silently converted"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "required": false,
+              "description": "Unique label; the engine assigns one when omitted"
+            },
+            {
+              "name": "comment",
+              "type": "string",
+              "required": false,
+              "description": "Editor-only note"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; defaults false"
+            }
+          ]
+        },
+        {
+          "name": "remove_marked_frame",
+          "description": "Remove one marked frame selected by exactly one of label or time. Mutating; pass the current fingerprint.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            },
+            {
+              "name": "expected_fingerprint",
+              "type": "object",
+              "required": true,
+              "description": "Fingerprint object from sequencer.get"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "required": false,
+              "description": "Label of the frame to remove"
+            },
+            {
+              "name": "time",
+              "type": "number",
+              "required": false,
+              "description": "Frame to remove, in time_unit"
+            },
+            {
+              "name": "time_unit",
+              "type": "string",
+              "required": false,
+              "description": "Required with time: tick or display"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the mutated package; defaults false"
+            }
+          ]
+        },
+        {
+          "name": "open",
+          "description": "Open the Sequencer editor for a Level Sequence and return its playback state. Does not mutate the asset.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "LevelSequence asset path"
+            }
+          ]
+        },
+        {
+          "name": "play",
+          "description": "Play the open Sequencer (SEQUENCE_NOT_OPEN otherwise). Editor preview only; never mutates the asset.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": false,
+              "description": "LevelSequence asset path; default the current Sequencer"
+            },
+            {
+              "name": "speed",
+              "type": "number",
+              "required": false,
+              "description": "Non-zero play rate; negative plays backwards"
+            }
+          ]
+        },
+        {
+          "name": "pause",
+          "description": "Pause the open Sequencer (SEQUENCE_NOT_OPEN otherwise).",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": false,
+              "description": "LevelSequence asset path; default the current Sequencer"
+            }
+          ]
+        },
+        {
+          "name": "set_playback_time",
+          "description": "Move the open Sequencer's playhead and evaluate. Works while playing. Never mutates the asset.",
+          "params": [
+            {
+              "name": "time",
+              "type": "number",
+              "required": true,
+              "description": "Root sequence frame in time_unit"
+            },
+            {
+              "name": "time_unit",
+              "type": "string",
+              "required": true,
+              "description": "tick or display; never silently converted"
+            },
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": false,
+              "description": "LevelSequence asset path; default the current Sequencer"
+            }
+          ]
+        },
+        {
+          "name": "get_playback_state",
+          "description": "Read is_open, is_playing, current time (tick, display, subframe), speed and playback range. Read-only.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": false,
+              "description": "LevelSequence asset path; default the current Sequencer"
             }
           ]
         },

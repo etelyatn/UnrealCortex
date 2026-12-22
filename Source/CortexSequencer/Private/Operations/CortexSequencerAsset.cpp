@@ -30,8 +30,18 @@
 #include "Sections/MovieSceneDoubleSection.h"
 #include "Sections/MovieSceneEventTriggerSection.h"
 #include "Sections/MovieSceneFloatSection.h"
+#include "Animation/AnimSequenceBase.h"
+#include "Channels/MovieSceneChannelProxy.h"
+#include "MovieSceneMarkedFrame.h"
+#include "Operations/CortexSequencerTrackOps.h"
+#include "Sections/MovieSceneComponentMaterialParameterSection.h"
+#include "Sections/MovieSceneParticleSection.h"
+#include "Sections/MovieSceneSkeletalAnimationSection.h"
+#include "Sections/MovieSceneSubSection.h"
+#include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "Tracks/MovieSceneCameraCutTrack.h"
+#include "Tracks/MovieSceneMaterialTrack.h"
 #include "Tracks/MovieScenePropertyTrack.h"
 #include "ScopedTransaction.h"
 #include "UObject/Package.h"
@@ -242,10 +252,95 @@ void AddEventChannel(
 		Key->SetStringField(TEXT("function"), Function);
 		Key->SetStringField(TEXT("director_function"), DirectorFunction);
 		Key->SetBoolField(TEXT("valid"), bValid);
+		TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+		for (const TPair<FString, FString>& Entry : FCortexSequencerEventEndpoint::ReadPayload(Values[Index]))
+		{
+			Payload->SetStringField(Entry.Key, Entry.Value);
+		}
+		Key->SetObjectField(TEXT("payload"), Payload);
 		Keys.Add(MakeShared<FJsonValueObject>(Key));
 	}
 	ChannelJson->SetArrayField(TEXT("keys"), Keys);
 	Channels.Add(MakeShared<FJsonValueObject>(ChannelJson));
+}
+
+void AddParticleChannel(
+	TArray<TSharedPtr<FJsonValue>>& Channels,
+	UMovieSceneParticleSection* Section,
+	int32 KeyLimit,
+	const FFrameRate& DisplayRate,
+	const FFrameRate& TickRate)
+{
+	const auto Data = Section->ParticleKeys.GetData();
+	const auto Times = Data.GetTimes();
+	const auto Values = Data.GetValues();
+	if (Times.Num() == 0)
+	{
+		return;
+	}
+
+	TSharedPtr<FJsonObject> ChannelJson = MakeChannelJson(TEXT("particle"));
+	ChannelJson->SetNumberField(TEXT("key_count"), Times.Num());
+	ChannelJson->SetBoolField(TEXT("truncated"), Times.Num() > KeyLimit);
+
+	TArray<TSharedPtr<FJsonValue>> Keys;
+	const int32 Count = FMath::Min(Times.Num(), KeyLimit);
+	Keys.Reserve(Count);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		TSharedPtr<FJsonObject> Key = MakeShared<FJsonObject>();
+		WriteKeyTime(Key, Times[Index], DisplayRate, TickRate);
+		Key->SetStringField(TEXT("value"), FCortexSequencerTrackOps::ParticleKeyToString(Values[Index]));
+		Keys.Add(MakeShared<FJsonValueObject>(Key));
+	}
+	ChannelJson->SetArrayField(TEXT("keys"), Keys);
+	Channels.Add(MakeShared<FJsonValueObject>(ChannelJson));
+}
+
+/** Every material parameter curve with its channel name. */
+void ForEachMaterialChannel(
+	UMovieSceneComponentMaterialParameterSection* Section,
+	TFunctionRef<void(FMovieSceneFloatChannel&, const FString&)> Visit)
+{
+	for (FScalarMaterialParameterInfoAndCurve& Curve : Section->ScalarParameterInfosAndCurves)
+	{
+		Visit(Curve.ParameterCurve, Curve.ParameterInfo.Name.ToString());
+	}
+	for (FColorMaterialParameterInfoAndCurves& Curves : Section->ColorParameterInfosAndCurves)
+	{
+		const FString Name = Curves.ParameterInfo.Name.ToString();
+		Visit(Curves.RedCurve, Name + TEXT(".R"));
+		Visit(Curves.GreenCurve, Name + TEXT(".G"));
+		Visit(Curves.BlueCurve, Name + TEXT(".B"));
+		Visit(Curves.AlphaCurve, Name + TEXT(".A"));
+	}
+}
+
+FMovieSceneFloatChannel* AudioVolumeChannel(UMovieSceneAudioSection* Section)
+{
+	return Section->GetChannelProxy().GetChannelByName<FMovieSceneFloatChannel>(FName(TEXT("Volume"))).Get();
+}
+
+/** A constant rate reads as a number; any other time warp as null, since converting it asserts. */
+void WriteTimeWarp(
+	const TSharedPtr<FJsonObject>& Object,
+	const TCHAR* Field,
+	const FMovieSceneTimeWarpVariant& Warp)
+{
+	if (Warp.GetType() == EMovieSceneTimeWarpType::FixedPlayRate)
+	{
+		Object->SetNumberField(Field, Warp.AsFixedPlayRate());
+		return;
+	}
+	Object->SetField(Field, MakeShared<FJsonValueNull>());
+	Object->SetStringField(TEXT("time_warp_type"), UEnum::GetValueAsString(Warp.GetType()));
+}
+
+FString TimeWarpText(const FMovieSceneTimeWarpVariant& Warp)
+{
+	FString Text;
+	FMovieSceneTimeWarpVariant::StaticStruct()->ExportText(Text, &Warp, nullptr, nullptr, PPF_None, nullptr);
+	return Text;
 }
 
 TSharedPtr<FJsonObject> MakeTrackSummary(UMovieSceneTrack* Track, int32 TrackIndex)
@@ -264,6 +359,10 @@ TSharedPtr<FJsonObject> MakeTrackSummary(UMovieSceneTrack* Track, int32 TrackInd
 	}
 	Summary->SetStringField(TEXT("property_name"), PropertyName);
 	Summary->SetStringField(TEXT("property_path"), PropertyPath);
+	if (const UMovieSceneComponentMaterialTrack* MaterialTrack = Cast<UMovieSceneComponentMaterialTrack>(Track))
+	{
+		Summary->SetNumberField(TEXT("material_slot"), MaterialTrack->GetMaterialInfo().MaterialSlotIndex);
+	}
 	return Summary;
 }
 
@@ -338,6 +437,49 @@ void AddTrackSections(
 			{
 				SectionJson->SetStringField(TEXT("sound_asset"), Sound->GetPathName());
 			}
+			if (FMovieSceneFloatChannel* Volume = AudioVolumeChannel(AudioSection))
+			{
+				if (const TOptional<float> Default = Volume->GetDefault())
+				{
+					SectionJson->SetNumberField(TEXT("volume"), *Default);
+				}
+				AddFloatChannel(Channels, Volume, TEXT("volume"), KeyLimit, DisplayRate, TickRate);
+			}
+			SectionJson->SetNumberField(TEXT("fade_in_tick"), AudioSection->Easing.GetEaseInDuration());
+			SectionJson->SetNumberField(TEXT("fade_out_tick"), AudioSection->Easing.GetEaseOutDuration());
+			if (AudioSection->GetOverrideAttenuation() && AudioSection->GetAttenuationSettings() != nullptr)
+			{
+				SectionJson->SetStringField(
+					TEXT("attenuation_asset"), AudioSection->GetAttenuationSettings()->GetPathName());
+			}
+		}
+		else if (UMovieSceneSubSection* SubSection = Cast<UMovieSceneSubSection>(Section))
+		{
+			const UMovieSceneSequence* Inner = SubSection->GetSequence();
+			SectionJson->SetStringField(TEXT("sub_sequence"), Inner != nullptr ? Inner->GetPathName() : FString());
+			SectionJson->SetNumberField(TEXT("start_offset_tick"), SubSection->Parameters.StartFrameOffset.Value);
+			WriteTimeWarp(SectionJson, TEXT("time_scale"), SubSection->Parameters.TimeScale);
+			SectionJson->SetBoolField(TEXT("loop"), SubSection->Parameters.bCanLoop);
+			SectionJson->SetNumberField(TEXT("hierarchical_bias"), SubSection->Parameters.HierarchicalBias);
+			SectionJson->SetNumberField(TEXT("row_index"), SubSection->GetRowIndex());
+		}
+		else if (UMovieSceneSkeletalAnimationSection* AnimationSection = Cast<UMovieSceneSkeletalAnimationSection>(Section))
+		{
+			const UAnimSequenceBase* Animation = AnimationSection->Params.Animation;
+			SectionJson->SetStringField(TEXT("animation_asset"), Animation != nullptr ? Animation->GetPathName() : FString());
+			WriteTimeWarp(SectionJson, TEXT("play_rate"), AnimationSection->Params.PlayRate);
+		}
+		else if (UMovieSceneComponentMaterialParameterSection* MaterialSection =
+			Cast<UMovieSceneComponentMaterialParameterSection>(Section))
+		{
+			ForEachMaterialChannel(MaterialSection, [&](FMovieSceneFloatChannel& Channel, const FString& Name)
+			{
+				AddFloatChannel(Channels, &Channel, *Name, KeyLimit, DisplayRate, TickRate);
+			});
+		}
+		else if (UMovieSceneParticleSection* ParticleSection = Cast<UMovieSceneParticleSection>(Section))
+		{
+			AddParticleChannel(Channels, ParticleSection, KeyLimit, DisplayRate, TickRate);
 		}
 		else if (UMovieSceneCameraCutSection* CameraSection = Cast<UMovieSceneCameraCutSection>(Section))
 		{
@@ -435,6 +577,12 @@ void AppendSequenceContentForCrc(FString& Out, UMovieSceneSequence* Sequence)
 			PropertyPath = PropertyTrack->GetPropertyPath().ToString();
 		}
 		Out.Appendf(TEXT("track:%s:%s:%s|"), FCortexSequencerTrack::ToString(TrackType), *PropertyName, *PropertyPath);
+		if (const UMovieSceneComponentMaterialTrack* MaterialTrack = Cast<UMovieSceneComponentMaterialTrack>(Track))
+		{
+			const FComponentMaterialInfo& Info = MaterialTrack->GetMaterialInfo();
+			Out.Appendf(TEXT("material:%d:%d:%s|"),
+				static_cast<int32>(Info.MaterialType), Info.MaterialSlotIndex, *Info.MaterialSlotName.ToString());
+		}
 
 		for (UMovieSceneSection* Section : Track->GetAllSections())
 		{
@@ -504,12 +652,74 @@ void AppendSequenceContentForCrc(FString& Out, UMovieSceneSequence* Sequence)
 					bool bValid = false;
 					FCortexSequencerEventEndpoint::ReadEvent(Values[Index], Function, DirectorFunction, bValid);
 					Out.Appendf(TEXT("%s:%d,"), *Function, bValid ? 1 : 0);
+					TMap<FString, FString> Payload = FCortexSequencerEventEndpoint::ReadPayload(Values[Index]);
+					Payload.KeySort(TLess<FString>());
+					for (const TPair<FString, FString>& Entry : Payload)
+					{
+						Out.Appendf(TEXT("%s=%s;"), *Entry.Key, *Entry.Value);
+					}
 				});
 			}
 			else if (UMovieSceneAudioSection* AudioSection = Cast<UMovieSceneAudioSection>(Section))
 			{
 				const USoundBase* Sound = AudioSection->GetSound();
 				Out.Appendf(TEXT("sound:%s|"), Sound != nullptr ? *Sound->GetPathName() : TEXT(""));
+				if (const FMovieSceneFloatChannel* Volume = AudioVolumeChannel(AudioSection))
+				{
+					Out.Appendf(TEXT("volume:%.9g|"), Volume->GetDefault().Get(1.0f));
+					const auto Times = Volume->GetTimes();
+					const auto Values = Volume->GetValues();
+					AppendChannelCrc(Out, TEXT("volume"), Times, Values.Num(), [&Values, &Out](int32 Index)
+					{
+						Out.Appendf(TEXT("%.9g:%d,"), Values[Index].Value, static_cast<int32>(Values[Index].InterpMode.GetValue()));
+					});
+				}
+				const USoundAttenuation* Attenuation = AudioSection->GetAttenuationSettings();
+				Out.Appendf(TEXT("fade:%d:%d|attenuation:%d:%s|"),
+					AudioSection->Easing.GetEaseInDuration(),
+					AudioSection->Easing.GetEaseOutDuration(),
+					AudioSection->GetOverrideAttenuation() ? 1 : 0,
+					Attenuation != nullptr ? *Attenuation->GetPathName() : TEXT(""));
+			}
+			else if (UMovieSceneSubSection* SubSection = Cast<UMovieSceneSubSection>(Section))
+			{
+				const UMovieSceneSequence* Inner = SubSection->GetSequence();
+				Out.Appendf(TEXT("sub:%s:%d:%s:%d:%d:%d|"),
+					Inner != nullptr ? *Inner->GetPathName() : TEXT(""),
+					SubSection->Parameters.StartFrameOffset.Value,
+					*TimeWarpText(SubSection->Parameters.TimeScale),
+					SubSection->Parameters.bCanLoop ? 1 : 0,
+					SubSection->Parameters.HierarchicalBias,
+					SubSection->GetRowIndex());
+			}
+			else if (UMovieSceneSkeletalAnimationSection* AnimationSection = Cast<UMovieSceneSkeletalAnimationSection>(Section))
+			{
+				const UAnimSequenceBase* Animation = AnimationSection->Params.Animation;
+				Out.Appendf(TEXT("anim:%s:%s|"),
+					Animation != nullptr ? *Animation->GetPathName() : TEXT(""),
+					*TimeWarpText(AnimationSection->Params.PlayRate));
+			}
+			else if (UMovieSceneComponentMaterialParameterSection* MaterialSection =
+				Cast<UMovieSceneComponentMaterialParameterSection>(Section))
+			{
+				ForEachMaterialChannel(MaterialSection, [&Out](FMovieSceneFloatChannel& Channel, const FString& Name)
+				{
+					const auto Data = Channel.GetData();
+					const auto Values = Data.GetValues();
+					AppendChannelCrc(Out, *Name, Data.GetTimes(), Values.Num(), [&Values, &Out](int32 Index)
+					{
+						Out.Appendf(TEXT("%.9g:%d,"), Values[Index].Value, static_cast<int32>(Values[Index].InterpMode.GetValue()));
+					});
+				});
+			}
+			else if (UMovieSceneParticleSection* ParticleSection = Cast<UMovieSceneParticleSection>(Section))
+			{
+				const auto Data = ParticleSection->ParticleKeys.GetData();
+				const auto Values = Data.GetValues();
+				AppendChannelCrc(Out, TEXT("particle"), Data.GetTimes(), Values.Num(), [&Values, &Out](int32 Index)
+				{
+					Out.Appendf(TEXT("%d,"), Values[Index]);
+				});
 			}
 			else if (UMovieSceneCameraCutSection* CameraSection = Cast<UMovieSceneCameraCutSection>(Section))
 			{
@@ -540,6 +750,15 @@ void AppendSequenceContentForCrc(FString& Out, UMovieSceneSequence* Sequence)
 	for (UMovieSceneTrack* Track : MovieScene->GetTracks())
 	{
 		AppendTrack(Track);
+	}
+
+	for (const FMovieSceneMarkedFrame& Frame : MovieScene->GetMarkedFrames())
+	{
+		Out.Appendf(TEXT("mark:%d:%s:"), Frame.FrameNumber.Value, *Frame.Label);
+#if WITH_EDITORONLY_DATA
+		Out.Append(Frame.Comment);
+#endif
+		Out.Append(TEXT("|"));
 	}
 }
 
@@ -923,9 +1142,23 @@ TSharedPtr<FJsonObject> FCortexSequencerAsset::BuildModel(UMovieSceneSequence* S
 			TickRate);
 	}
 
+	TArray<TSharedPtr<FJsonValue>> MarkedFrames;
+	for (const FMovieSceneMarkedFrame& Frame : MovieScene->GetMarkedFrames())
+	{
+		TSharedPtr<FJsonObject> FrameJson = MakeShared<FJsonObject>();
+		FrameJson->SetStringField(TEXT("label"), Frame.Label);
+#if WITH_EDITORONLY_DATA
+		FrameJson->SetStringField(TEXT("comment"), Frame.Comment);
+#endif
+		FCortexSequencerTime::WriteFrame(
+			FrameJson, TEXT("time"), TOptional<FFrameNumber>(Frame.FrameNumber), DisplayRate, TickRate);
+		MarkedFrames.Add(MakeShared<FJsonValueObject>(FrameJson));
+	}
+
 	Model->SetArrayField(TEXT("bindings"), Bindings);
 	Model->SetArrayField(TEXT("tracks"), MasterTracks);
 	Model->SetArrayField(TEXT("sections"), Sections);
+	Model->SetArrayField(TEXT("marked_frames"), MarkedFrames);
 	Model->SetObjectField(TEXT("fingerprint"), MakeFingerprint(Sequence));
 	return Model;
 }

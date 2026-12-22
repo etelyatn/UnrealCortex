@@ -18,6 +18,7 @@
 #include "MovieSceneBinding.h"
 #include "MovieScenePossessable.h"
 #include "MovieSceneSpawnable.h"
+#include "MovieSceneSpawnableAnnotation.h"
 #include "MovieSceneTrack.h"
 #include "Operations/CortexSequencerAsset.h"
 #include "Operations/CortexSequencerEventEndpoint.h"
@@ -30,6 +31,15 @@
 #include "Sections/MovieSceneEventTriggerSection.h"
 #include "Sections/MovieSceneFloatSection.h"
 #include "Sound/SoundBase.h"
+#include "Operations/CortexSequencerMutation.h"
+#include "Operations/CortexSequencerTrackOps.h"
+#include "Sections/MovieSceneComponentMaterialParameterSection.h"
+#include "Sections/MovieSceneParticleSection.h"
+#include "Tracks/MovieSceneCinematicShotTrack.h"
+#include "Tracks/MovieSceneMaterialTrack.h"
+#include "Tracks/MovieSceneParticleTrack.h"
+#include "Tracks/MovieSceneSkeletalAnimationTrack.h"
+#include "Tracks/MovieSceneSubTrack.h"
 #include "Tracks/MovieScene3DTransformTrack.h"
 #include "Tracks/MovieSceneAudioTrack.h"
 #include "Tracks/MovieSceneBoolTrack.h"
@@ -63,19 +73,6 @@ FCortexCommandResult SequencerAuthorSectionNotFound(const FString& Message)
 	return FCortexCommandRouter::Error(CortexSequencerErrorCodes::SectionNotFound, Message);
 }
 
-ERichCurveInterpMode ParseInterp(const FString& Value)
-{
-	if (Value == TEXT("constant"))
-	{
-		return RCIM_Constant;
-	}
-	if (Value == TEXT("cubic"))
-	{
-		return RCIM_Cubic;
-	}
-	return RCIM_Linear;
-}
-
 bool TryReadRequiredBool(
 	const TSharedPtr<FJsonObject>& KeyObject,
 	const TCHAR* FieldName,
@@ -88,25 +85,6 @@ bool TryReadRequiredBool(
 		return false;
 	}
 	return FCortexSequencerJson::TryReadBool(KeyObject, FieldName, false, OutValue, OutError);
-}
-
-bool TryReadInterp(
-	const TSharedPtr<FJsonObject>& KeyObject,
-	ERichCurveInterpMode& OutInterp,
-	FCortexCommandResult& OutError)
-{
-	FString Value = TEXT("linear");
-	if (!FCortexSequencerJson::TryReadString(KeyObject, TEXT("interp"), false, Value, OutError))
-	{
-		return false;
-	}
-	if (Value != TEXT("linear") && Value != TEXT("constant") && Value != TEXT("cubic"))
-	{
-		OutError = SequencerAuthorInvalidValue(TEXT("interp must be linear, constant or cubic"));
-		return false;
-	}
-	OutInterp = ParseInterp(Value);
-	return true;
 }
 
 bool TryReadFrameArray3(
@@ -151,44 +129,6 @@ bool TryReadFrameArray3(
 		OutValues[Index] = Values[Index]->AsNumber();
 	}
 	return true;
-}
-
-bool PrepareMutation(
-	const TSharedPtr<FJsonObject>& Params,
-	FCortexSequencerResolvedAsset& OutAsset,
-	bool& bOutSave,
-	FCortexCommandResult& OutError)
-{
-	if (!FCortexSequencerAsset::Resolve(Params, OutAsset, OutError))
-	{
-		return false;
-	}
-	if (!FCortexSequencerAsset::CheckFingerprint(Params, OutAsset.Sequence, OutError))
-	{
-		return false;
-	}
-	if (!FCortexSequencerJson::TryReadBool(Params, TEXT("save"), false, bOutSave, OutError))
-	{
-		return false;
-	}
-	return true;
-}
-
-FCortexCommandResult FinishMutation(
-	UMovieSceneSequence* Sequence,
-	bool bSave,
-	const TSharedPtr<FJsonObject>& Data,
-	FCortexCommandResult& SaveError)
-{
-	if (!FCortexSequencerAsset::SaveIfRequested(Cast<ULevelSequence>(Sequence), bSave, SaveError))
-	{
-		return SaveError;
-	}
-	if (Data.IsValid())
-	{
-		Data->SetObjectField(TEXT("fingerprint"), FCortexSequencerAsset::MakeFingerprint(Sequence));
-	}
-	return FCortexCommandRouter::Success(Data);
 }
 
 bool TryReadOptionalString(
@@ -258,39 +198,6 @@ bool ResolveActor(const FString& Selector, AActor*& OutActor, FCortexCommandResu
 		CortexErrorCodes::ActorNotFound,
 		FString::Printf(TEXT("Actor not found: %s"), *Selector));
 	return false;
-}
-
-bool LoadObjectByPath(const FString& Path, UObject*& OutObject, FCortexCommandResult& OutError)
-{
-	OutObject = nullptr;
-	const FString PackageName = FPackageName::ObjectPathToPackageName(Path);
-	if (PackageName.IsEmpty())
-	{
-		OutError = SequencerAuthorInvalidField(TEXT("Object path is empty or invalid"));
-		return false;
-	}
-	if (FindPackage(nullptr, *PackageName) == nullptr && !FPackageName::DoesPackageExist(PackageName))
-	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::AssetNotFound,
-			FString::Printf(TEXT("Object not found: %s"), *Path));
-		return false;
-	}
-
-	OutObject = LoadObject<UObject>(nullptr, *Path);
-	if (OutObject == nullptr)
-	{
-		const FString AssetName = FPackageName::GetShortName(PackageName);
-		OutObject = LoadObject<UObject>(nullptr, *FString::Printf(TEXT("%s.%s"), *PackageName, *AssetName));
-	}
-	if (OutObject == nullptr)
-	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::AssetNotFound,
-			FString::Printf(TEXT("Object not found: %s"), *Path));
-		return false;
-	}
-	return true;
 }
 
 bool ResolveSpawnableSource(const FString& Selector, UObject*& OutObject, FCortexCommandResult& OutError)
@@ -464,7 +371,10 @@ bool RefusesKeys(ECortexSequencerTrackType Type)
 	return Type == ECortexSequencerTrackType::Spawn
 		|| Type == ECortexSequencerTrackType::Event
 		|| Type == ECortexSequencerTrackType::Audio
-		|| Type == ECortexSequencerTrackType::CameraCut;
+		|| Type == ECortexSequencerTrackType::CameraCut
+		|| Type == ECortexSequencerTrackType::SubSequence
+		|| Type == ECortexSequencerTrackType::Shot
+		|| Type == ECortexSequencerTrackType::Animation;
 }
 
 /** Whether set_keys can write this track: fade and slomo read as "float" but hold no channel it writes. */
@@ -484,7 +394,9 @@ bool AcceptsKeys(const UMovieSceneTrack* Track)
 	{
 		return Section->IsA<UMovieSceneFloatSection>()
 			|| Section->IsA<UMovieSceneBoolSection>()
-			|| Section->IsA<UMovieScene3DTransformSection>();
+			|| Section->IsA<UMovieScene3DTransformSection>()
+			|| Section->IsA<UMovieSceneComponentMaterialParameterSection>()
+			|| Section->IsA<UMovieSceneParticleSection>();
 	});
 }
 
@@ -635,7 +547,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddBinding(const TSharedPtr<FJso
 	FCortexSequencerResolvedAsset Asset;
 	bool bSave = false;
 	FCortexCommandResult Error;
-	if (!PrepareMutation(Params, Asset, bSave, Error))
+	if (!FCortexSequencerMutation::Prepare(Params, Asset, bSave, Error))
 	{
 		return Error;
 	}
@@ -672,32 +584,126 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddBinding(const TSharedPtr<FJso
 		}
 	}
 
+	bool bHasComponent = false;
+	FString ComponentName;
+	if (!TryReadOptionalString(Params, TEXT("component"), bHasComponent, ComponentName, Error))
+	{
+		return Error;
+	}
+	UActorComponent* Component = nullptr;
+	if (bHasComponent)
+	{
+		if (Actor == nullptr)
+		{
+			return SequencerAuthorInvalidField(TEXT("component is only supported together with actor"));
+		}
+		for (UActorComponent* Candidate : Actor->GetComponents())
+		{
+			if (Candidate != nullptr && Candidate->GetName() == ComponentName)
+			{
+				Component = Candidate;
+				break;
+			}
+		}
+		if (Component == nullptr)
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::ComponentNotFound,
+				FString::Printf(TEXT("Actor '%s' has no component '%s'"), *ActorSelector, *ComponentName));
+		}
+	}
+
 	FString RequestedName;
 	if (!FCortexSequencerJson::TryReadString(Params, TEXT("name"), false, RequestedName, Error))
 	{
 		return Error;
 	}
+
+	// Find what is already bound and check names before the first write.
+	FGuid ActorId = Actor != nullptr
+		? Asset.Sequence->FindPossessableObjectId(*Actor, Actor->GetWorld())
+		: FGuid();
+	if (Actor != nullptr)
+	{
+		// An actor this sequence spawned stands for its spawnable binding.
+		const TOptional<FMovieSceneSpawnableAnnotation> Spawned = FMovieSceneSpawnableAnnotation::Find(Actor);
+		if (Spawned.IsSet() && Spawned->OriginatingSequence.Get() == Asset.Sequence)
+		{
+			if (Component != nullptr)
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidOperation,
+					TEXT("This actor is spawned by the sequence; component bindings under spawnables are not supported"));
+			}
+			ActorId = Spawned->ObjectBindingID;
+		}
+	}
+	const FGuid ExistingTargetId = Component == nullptr
+		? ActorId
+		: (ActorId.IsValid() ? Asset.Sequence->FindPossessableObjectId(*Component, Actor) : FGuid());
+	const UMovieScene* ConstMovieScene = Asset.MovieScene;
+	if (!RequestedName.IsEmpty())
+	{
+		if (ExistingTargetId.IsValid())
+		{
+			const FString CurrentName = FCortexSequencerBinding::GetName(Asset.MovieScene, ExistingTargetId);
+			if (CurrentName != RequestedName)
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::NameCollision,
+					FString::Printf(
+						TEXT("The object is already bound as '%s'; use that name or omit name to keep it unchanged"),
+						*CurrentName));
+			}
+		}
+		for (const FMovieSceneBinding& Binding : ConstMovieScene->GetBindings())
+		{
+			if (Binding.GetObjectGuid() != ExistingTargetId
+				&& FCortexSequencerBinding::GetName(Asset.MovieScene, Binding.GetObjectGuid()) == RequestedName)
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::NameCollision,
+					FString::Printf(TEXT("A binding named '%s' already exists"), *RequestedName));
+			}
+		}
+	}
+
 	FScopedTransaction Transaction(FText::FromString(TEXT("Cortex: Add Sequence Binding")));
 	Asset.MovieScene->Modify();
 
 	TSet<FGuid> ExistingBindings;
-	const UMovieScene* ConstMovieScene = Asset.MovieScene;
 	for (const FMovieSceneBinding& Binding : ConstMovieScene->GetBindings())
 	{
 		ExistingBindings.Add(Binding.GetObjectGuid());
 	}
 
 	FGuid BindingId;
+	FGuid ParentId;
 	bool bChanged = true;
-	if (bHasActor)
+	UMovieSceneSequence* BaseSequence = Asset.Sequence;
+	if (Component != nullptr)
 	{
-		BindingId = static_cast<UMovieSceneSequence*>(Asset.Sequence)->CreatePossessable(Actor);
+		ParentId = ActorId.IsValid() ? ActorId : BaseSequence->CreatePossessable(Actor);
+		BindingId = ExistingTargetId;
+		bChanged = !BindingId.IsValid();
+		if (bChanged && ParentId.IsValid())
+		{
+			BindingId = Asset.MovieScene->AddPossessable(Component->GetName(), Component->GetClass());
+			if (FMovieScenePossessable* Child = Asset.MovieScene->FindPossessable(BindingId))
+			{
+				Child->SetParent(ParentId, Asset.MovieScene);
+			}
+			BaseSequence->BindPossessableObject(BindingId, *Component, Actor);
+		}
+	}
+	else if (bHasActor)
+	{
+		BindingId = ActorId.IsValid() ? ActorId : BaseSequence->CreatePossessable(Actor);
 		bChanged = !ExistingBindings.Contains(BindingId);
 	}
 	else
 	{
-		BindingId = static_cast<UMovieSceneSequence*>(Asset.Sequence)->CreateSpawnable(SourceObject);
-		bChanged = true;
+		BindingId = BaseSequence->CreateSpawnable(SourceObject);
 	}
 
 	if (!BindingId.IsValid())
@@ -705,31 +711,12 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddBinding(const TSharedPtr<FJso
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidOperation,
 			bHasActor
-				? TEXT("The actor could not be bound to this sequence")
+				? TEXT("The object could not be bound to this sequence")
 				: TEXT("No spawnable binding type supports this object"));
 	}
 
 	if (!RequestedName.IsEmpty())
 	{
-		const FString CurrentName = FCortexSequencerBinding::GetName(Asset.MovieScene, BindingId);
-		if (!bChanged && CurrentName != RequestedName)
-		{
-			return FCortexCommandRouter::Error(
-				CortexErrorCodes::NameCollision,
-				FString::Printf(
-					TEXT("The object is already bound as '%s'; use that name or omit name to keep it unchanged"),
-					*CurrentName));
-		}
-
-		FGuid ExistingId;
-		if (FCortexSequencerBinding::TryResolve(Asset.MovieScene, RequestedName, ExistingId, Error)
-			&& ExistingId != BindingId)
-		{
-			return FCortexCommandRouter::Error(
-				CortexErrorCodes::NameCollision,
-				FString::Printf(TEXT("A binding named '%s' already exists"), *RequestedName));
-		}
-
 		if (FMovieScenePossessable* Possessable = Asset.MovieScene->FindPossessable(BindingId))
 		{
 			Possessable->SetName(RequestedName);
@@ -749,7 +736,11 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddBinding(const TSharedPtr<FJso
 	Data->SetStringField(TEXT("name"), FCortexSequencerBinding::GetName(Asset.MovieScene, BindingId));
 	Data->SetStringField(TEXT("kind"), FCortexSequencerBinding::IsSpawnable(Asset.MovieScene, BindingId) ? TEXT("spawnable") : TEXT("possessable"));
 	Data->SetBoolField(TEXT("changed"), bChanged);
-	return FinishMutation(Asset.Sequence, bSave, Data, Error);
+	if (ParentId.IsValid())
+	{
+		Data->SetStringField(TEXT("parent_binding_id"), ParentId.ToString(EGuidFormats::DigitsWithHyphens));
+	}
+	return FCortexSequencerMutation::Finish(Asset.Sequence, bSave, Data);
 }
 
 FCortexCommandResult FCortexSequencerAuthorOps::AddTrack(const TSharedPtr<FJsonObject>& Params)
@@ -757,7 +748,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddTrack(const TSharedPtr<FJsonO
 	FCortexSequencerResolvedAsset Asset;
 	bool bSave = false;
 	FCortexCommandResult Error;
-	if (!PrepareMutation(Params, Asset, bSave, Error))
+	if (!FCortexSequencerMutation::Prepare(Params, Asset, bSave, Error))
 	{
 		return Error;
 	}
@@ -785,7 +776,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddTrack(const TSharedPtr<FJsonO
 	}
 	if (FCortexSequencerTrack::IsMasterType(TrackType) && bHasBinding)
 	{
-		return SequencerAuthorInvalidField(TEXT("audio and camera_cut are master tracks; omit binding"));
+		return SequencerAuthorInvalidField(TEXT("audio, camera_cut, subsequence and shot are master tracks; omit binding"));
 	}
 
 	FString Property;
@@ -850,15 +841,28 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddTrack(const TSharedPtr<FJsonO
 		return SequencerAuthorInvalidField(TEXT("property is only supported for float and bool tracks"));
 	}
 
+	FComponentMaterialInfo MaterialInfo;
+	if (!FCortexSequencerTrackOps::CheckBindingTrack(TrackType, Params, Asset, BindingId, MaterialInfo, Error))
+	{
+		return Error;
+	}
+
 	FScopedTransaction Transaction(FText::FromString(TEXT("Cortex: Add Sequence Track")));
 	Asset.MovieScene->Modify();
 
 	UMovieSceneTrack* ExistingTrack = nullptr;
-	auto TrackMatches = [TrackType, PropertyName, &PropertyPath](UMovieSceneTrack* Candidate)
+	auto TrackMatches = [TrackType, PropertyName, &PropertyPath, &MaterialInfo](UMovieSceneTrack* Candidate)
 	{
 		if (Candidate == nullptr || FCortexSequencerTrack::FromTrack(Candidate) != TrackType)
 		{
 			return false;
+		}
+		if (TrackType == ECortexSequencerTrackType::Material)
+		{
+			const FComponentMaterialInfo& Other =
+				CastChecked<UMovieSceneComponentMaterialTrack>(Candidate)->GetMaterialInfo();
+			return Other.MaterialSlotIndex == MaterialInfo.MaterialSlotIndex
+				&& Other.MaterialType == MaterialInfo.MaterialType;
 		}
 		if (TrackType == ECortexSequencerTrackType::Float)
 		{
@@ -915,7 +919,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddTrack(const TSharedPtr<FJsonO
 		Data->SetStringField(TEXT("property_name"), PropertyName.ToString());
 		Data->SetStringField(TEXT("property_path"), PropertyPath);
 		Data->SetBoolField(TEXT("changed"), false);
-		return FinishMutation(Asset.Sequence, bSave, Data, Error);
+		return FCortexSequencerMutation::Finish(Asset.Sequence, bSave, Data);
 	}
 
 	UMovieSceneTrack* NewTrack = nullptr;
@@ -955,6 +959,29 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddTrack(const TSharedPtr<FJsonO
 	case ECortexSequencerTrackType::CameraCut:
 		NewTrack = Asset.MovieScene->AddCameraCutTrack(UMovieSceneCameraCutTrack::StaticClass());
 		break;
+	case ECortexSequencerTrackType::SubSequence:
+		NewTrack = Asset.MovieScene->AddTrack(UMovieSceneSubTrack::StaticClass());
+		break;
+	case ECortexSequencerTrackType::Shot:
+		NewTrack = Asset.MovieScene->AddTrack(UMovieSceneCinematicShotTrack::StaticClass());
+		break;
+	case ECortexSequencerTrackType::Material:
+	{
+		UMovieSceneComponentMaterialTrack* MaterialTrack = Cast<UMovieSceneComponentMaterialTrack>(
+			Asset.MovieScene->AddTrack(UMovieSceneComponentMaterialTrack::StaticClass(), BindingId));
+		if (MaterialTrack != nullptr)
+		{
+			MaterialTrack->SetMaterialInfo(MaterialInfo);
+		}
+		NewTrack = MaterialTrack;
+		break;
+	}
+	case ECortexSequencerTrackType::Particle:
+		NewTrack = Asset.MovieScene->AddTrack(UMovieSceneParticleTrack::StaticClass(), BindingId);
+		break;
+	case ECortexSequencerTrackType::Animation:
+		NewTrack = Asset.MovieScene->AddTrack(UMovieSceneSkeletalAnimationTrack::StaticClass(), BindingId);
+		break;
 	default:
 		break;
 	}
@@ -977,7 +1004,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddTrack(const TSharedPtr<FJsonO
 	Data->SetStringField(TEXT("property_name"), PropertyName.ToString());
 	Data->SetStringField(TEXT("property_path"), PropertyPath);
 	Data->SetBoolField(TEXT("changed"), true);
-	return FinishMutation(Asset.Sequence, bSave, Data, Error);
+	return FCortexSequencerMutation::Finish(Asset.Sequence, bSave, Data);
 }
 
 FCortexCommandResult FCortexSequencerAuthorOps::AddSection(const TSharedPtr<FJsonObject>& Params)
@@ -985,7 +1012,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddSection(const TSharedPtr<FJso
 	FCortexSequencerResolvedAsset Asset;
 	bool bSave = false;
 	FCortexCommandResult Error;
-	if (!PrepareMutation(Params, Asset, bSave, Error))
+	if (!FCortexSequencerMutation::Prepare(Params, Asset, bSave, Error))
 	{
 		return Error;
 	}
@@ -1067,11 +1094,24 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddSection(const TSharedPtr<FJso
 		return SequencerAuthorInvalidField(TEXT("sound_asset is only supported for audio track sections"));
 	}
 
+	FGuid SectionBindingId;
+	if (bHasBinding
+		&& !FCortexSequencerBinding::TryResolve(Asset.MovieScene, BindingSelector, SectionBindingId, Error))
+	{
+		return Error;
+	}
+	FCortexSequencerSectionFields Fields;
+	if (!FCortexSequencerTrackOps::ReadSectionFields(
+		Params, Asset, Track, SectionBindingId, TimeUnit, StartTick, EndTick, Fields, Error))
+	{
+		return Error;
+	}
+
 	USoundBase* Sound = nullptr;
 	if (bHasSound)
 	{
 		UObject* Loaded = nullptr;
-		if (!LoadObjectByPath(SoundPath, Loaded, Error))
+		if (!FCortexSequencerMutation::LoadAsset(SoundPath, Loaded, Error))
 		{
 			return Error;
 		}
@@ -1085,17 +1125,11 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddSection(const TSharedPtr<FJso
 	}
 
 	FScopedTransaction Transaction(FText::FromString(TEXT("Cortex: Add Sequence Section")));
-	Track->Modify();
-	UMovieSceneSection* Section = Track->CreateNewSection();
+	UMovieSceneSection* Section = FCortexSequencerTrackOps::CreateSection(Track, Fields, StartTick, EndTick);
 	if (Section == nullptr)
 	{
 		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("The track did not create a section"));
 	}
-
-	Track->AddSection(*Section);
-	Section->SetRange(TRange<FFrameNumber>(
-		TRangeBound<FFrameNumber>::Inclusive(StartTick),
-		TRangeBound<FFrameNumber>::Exclusive(EndTick)));
 
 	if (bHasSound)
 	{
@@ -1132,7 +1166,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddSection(const TSharedPtr<FJso
 	const TOptional<FFrameNumber> EndResult = FCortexSequencerSection::GetEndTick(Section);
 	FCortexSequencerTime::WriteFrame(Data, TEXT("start"), StartResult, DisplayRate, TickRate);
 	FCortexSequencerTime::WriteFrame(Data, TEXT("end"), EndResult, DisplayRate, TickRate);
-	return FinishMutation(Asset.Sequence, bSave, Data, Error);
+	return FCortexSequencerMutation::Finish(Asset.Sequence, bSave, Data);
 }
 
 FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonObject>& Params)
@@ -1140,7 +1174,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 	FCortexSequencerResolvedAsset Asset;
 	bool bSave = false;
 	FCortexCommandResult Error;
-	if (!PrepareMutation(Params, Asset, bSave, Error))
+	if (!FCortexSequencerMutation::Prepare(Params, Asset, bSave, Error))
 	{
 		return Error;
 	}
@@ -1175,6 +1209,20 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 	{
 		return Error;
 	}
+	// Channels store keys in insertion order and evaluate by binary search, so write them ascending.
+	// Malformed keys keep their place and are refused by the per-type parser.
+	TArray<TSharedPtr<FJsonValue>> SortedKeys = *Keys;
+	auto KeyTime = [](const TSharedPtr<FJsonValue>& Key)
+	{
+		const TSharedPtr<FJsonObject>* Object = nullptr;
+		double Time = 0.0;
+		return Key.IsValid() && Key->TryGetObject(Object) && (*Object)->TryGetNumberField(TEXT("time"), Time) ? Time : 0.0;
+	};
+	SortedKeys.StableSort([&KeyTime](const TSharedPtr<FJsonValue>& A, const TSharedPtr<FJsonValue>& B)
+	{
+		return KeyTime(A) < KeyTime(B);
+	});
+	Keys = &SortedKeys;
 
 	UMovieSceneTrack* Track = nullptr;
 	if (!SelectTrack(Asset.MovieScene, bHasBinding, BindingSelector, TrackIndex, Track, Error))
@@ -1201,10 +1249,40 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 	int32 ChannelCount = 0;
 	int32 KeyCount = 0;
 
-	FScopedTransaction Transaction(FText::FromString(TEXT("Cortex: Set Sequence Keys")));
-	Section->Modify();
+	// Opened only once every key is validated, so a refusal never dirties the asset.
+	TOptional<FScopedTransaction> Transaction;
+	auto BeginWrite = [&Transaction, Section]()
+	{
+		Transaction.Emplace(FText::FromString(TEXT("Cortex: Set Sequence Keys")));
+		Section->Modify();
+	};
 
-	if (UMovieSceneFloatSection* FloatSection = Cast<UMovieSceneFloatSection>(Section))
+	if (Params->HasField(TEXT("parameter")) && !Section->IsA<UMovieSceneComponentMaterialParameterSection>())
+	{
+		return SequencerAuthorInvalidField(TEXT("parameter is only supported for material sections"));
+	}
+
+	if (Section->IsA<UMovieSceneComponentMaterialParameterSection>())
+	{
+		FGuid MaterialBindingId;
+		if (!FCortexSequencerBinding::TryResolve(Asset.MovieScene, BindingSelector, MaterialBindingId, Error)
+			|| !FCortexSequencerTrackOps::SetMaterialKeys(
+				Params, Asset, MaterialBindingId, Track, Section, *Keys, TimeUnit, BeginWrite, ChannelCount, Error))
+		{
+			return Error;
+		}
+		KeyCount = Keys->Num();
+	}
+	else if (Section->IsA<UMovieSceneParticleSection>())
+	{
+		if (!FCortexSequencerTrackOps::SetParticleKeys(Asset, Section, *Keys, TimeUnit, BeginWrite, Error))
+		{
+			return Error;
+		}
+		ChannelCount = 1;
+		KeyCount = Keys->Num();
+	}
+	else if (UMovieSceneFloatSection* FloatSection = Cast<UMovieSceneFloatSection>(Section))
 	{
 		TArray<FFrameNumber> Times;
 		TArray<FMovieSceneFloatValue> Values;
@@ -1218,7 +1296,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 			ERichCurveInterpMode Interp = RCIM_Linear;
 			if (!TryReadKeyTime(KeyObject, TimeUnit, DisplayRate, TickRate, Time, Error)
 				|| !FCortexSequencerJson::TryReadNumber(KeyObject, TEXT("value"), true, Value, Error)
-				|| !TryReadInterp(KeyObject, Interp, Error))
+				|| !FCortexSequencerMutation::TryReadInterp(KeyObject, Interp, Error))
 			{
 				return Error;
 			}
@@ -1233,6 +1311,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 			Times.Add(Time);
 			Values.Add(FloatValue);
 		}
+		BeginWrite();
 		FloatSection->GetChannel().GetData().Reset();
 		FloatSection->GetChannel().AddKeys(Times, Values);
 		ChannelCount = 1;
@@ -1262,6 +1341,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 			Times.Add(Time);
 			Values.Add(Value);
 		}
+		BeginWrite();
 		BoolSection->GetChannel().GetData().Reset();
 		BoolSection->GetChannel().AddKeys(Times, Values);
 		ChannelCount = 1;
@@ -1288,7 +1368,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 			const TSharedPtr<FJsonObject> KeyObject = KeyValue.IsValid() ? KeyValue->AsObject() : nullptr;
 			FTransformKey Key;
 			if (!TryReadKeyTime(KeyObject, TimeUnit, DisplayRate, TickRate, Key.Time, Error)
-				|| !TryReadInterp(KeyObject, Key.Interp, Error)
+				|| !FCortexSequencerMutation::TryReadInterp(KeyObject, Key.Interp, Error)
 				|| !TryReadFrameArray3(KeyObject, TEXT("location"), false, Key.Location, Key.bLocation, Error)
 				|| !TryReadFrameArray3(KeyObject, TEXT("rotation"), false, Key.Rotation, Key.bRotation, Error)
 				|| !TryReadFrameArray3(KeyObject, TEXT("scale"), false, Key.Scale, Key.bScale, Error))
@@ -1307,6 +1387,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 			TransformKeys.Add(Key);
 		}
 
+		BeginWrite();
 		auto AddGroup = [&TransformSection, &TransformKeys](
 			const TCHAR* ChannelName,
 			bool (FTransformKey::*HasGroup),
@@ -1359,7 +1440,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetKeys(const TSharedPtr<FJsonOb
 	Data->SetStringField(TEXT("asset_path"), Asset.AssetPath);
 	Data->SetNumberField(TEXT("key_count"), KeyCount);
 	Data->SetNumberField(TEXT("channels_written"), ChannelCount);
-	return FinishMutation(Asset.Sequence, bSave, Data, Error);
+	return FCortexSequencerMutation::Finish(Asset.Sequence, bSave, Data);
 }
 
 FCortexCommandResult FCortexSequencerAuthorOps::AddEventKey(const TSharedPtr<FJsonObject>& Params)
@@ -1367,7 +1448,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddEventKey(const TSharedPtr<FJs
 	FCortexSequencerResolvedAsset Asset;
 	bool bSave = false;
 	FCortexCommandResult Error;
-	if (!PrepareMutation(Params, Asset, bSave, Error))
+	if (!FCortexSequencerMutation::Prepare(Params, Asset, bSave, Error))
 	{
 		return Error;
 	}
@@ -1450,15 +1531,20 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddEventKey(const TSharedPtr<FJs
 	{
 		return Error;
 	}
-
-	FScopedTransaction Transaction(FText::FromString(TEXT("Cortex: Add Sequence Event Key")));
-	EventSection->Modify();
+	TArray<FCortexSequencerPayload> Payload;
+	if (!FCortexSequencerEventEndpoint::TryReadPayload(Params, TargetFunction, Payload, Error))
+	{
+		return Error;
+	}
 
 	auto Data = EventSection->EventChannel.GetData();
 	if (Data.FindKey(TimeTick) != INDEX_NONE)
 	{
 		return SequencerAuthorInvalidValue(TEXT("An event key already exists at this time"));
 	}
+
+	FScopedTransaction Transaction(FText::FromString(TEXT("Cortex: Add Sequence Event Key")));
+	EventSection->Modify();
 
 	FMovieSceneEvent Event;
 	const int32 KeyIndex = Data.AddKey(TimeTick, Event);
@@ -1470,7 +1556,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddEventKey(const TSharedPtr<FJs
 
 	FString DirectorFunction;
 	if (!FCortexSequencerEventEndpoint::EnsureEndpoint(
-		Asset.Sequence, EventTrack, EventSection, EventValue, TargetFunction, DirectorFunction, Error))
+		Asset.Sequence, EventTrack, EventSection, EventValue, TargetFunction, Payload, DirectorFunction, Error))
 	{
 		TArray<FKeyHandle> KeysToDelete;
 		KeysToDelete.Add(Data.GetHandle(KeyIndex));
@@ -1485,7 +1571,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::AddEventKey(const TSharedPtr<FJs
 	Result->SetNumberField(TEXT("time_tick"), TimeTick.Value);
 	Result->SetStringField(TEXT("function"), FunctionName);
 	Result->SetStringField(TEXT("director_function"), DirectorFunction);
-	return FinishMutation(Asset.Sequence, bSave, Result, Error);
+	return FCortexSequencerMutation::Finish(Asset.Sequence, bSave, Result);
 }
 
 FCortexCommandResult FCortexSequencerAuthorOps::SetRange(const TSharedPtr<FJsonObject>& Params)
@@ -1493,7 +1579,7 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetRange(const TSharedPtr<FJsonO
 	FCortexSequencerResolvedAsset Asset;
 	bool bSave = false;
 	FCortexCommandResult Error;
-	if (!PrepareMutation(Params, Asset, bSave, Error))
+	if (!FCortexSequencerMutation::Prepare(Params, Asset, bSave, Error))
 	{
 		return Error;
 	}
@@ -1531,5 +1617,5 @@ FCortexCommandResult FCortexSequencerAuthorOps::SetRange(const TSharedPtr<FJsonO
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("asset_path"), Asset.AssetPath);
 	Data->SetObjectField(TEXT("playback_range"), Range);
-	return FinishMutation(Asset.Sequence, bSave, Data, Error);
+	return FCortexSequencerMutation::Finish(Asset.Sequence, bSave, Data);
 }

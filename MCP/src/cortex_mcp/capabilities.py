@@ -147,8 +147,8 @@ _ROUTER_SUMMARIES: dict[str, str] = {
         "use statetree_compose."
     ),
     "sequencer": (
-        "Level Sequences: bindings, tracks, sections, keys, event endpoints and ranges; "
-        "fingerprint-guarded; frame inputs need time_unit."
+        "Level Sequences: bindings, tracks, sections, keys, events, marked frames, ranges and "
+        "playback; fingerprint-guarded; frame inputs need time_unit."
     ),
     "niagara": (
         "Niagara systems, emitters, modules and compile state; fingerprint-guarded; save defaults "

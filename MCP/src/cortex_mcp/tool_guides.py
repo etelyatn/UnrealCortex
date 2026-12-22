@@ -37,8 +37,10 @@ TOOL_GUIDES: dict[str, str] = {
         """\
         Pass the fingerprint object from sequencer.get as expected_fingerprint. Every frame input
         requires time_unit (tick or display); conversions are exact and never rounded, and readback
-        reports both units with an exact flag. Event keys require an existing zero-parameter
-        UFUNCTION on the bound object. Run validate before saving."""
+        reports both units with an exact flag. Event keys call an existing UFUNCTION on the bound
+        object; pass payload with a value for every parameter. Material tracks need a component
+        binding (add_binding actor + component). play/pause/set_playback_time need sequencer.open
+        first and never edit the asset. Run validate before saving."""
     ),
     "metasound_cmd": _guide(
         """\

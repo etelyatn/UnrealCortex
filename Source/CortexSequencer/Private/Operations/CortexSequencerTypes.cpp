@@ -16,6 +16,11 @@
 #include "Tracks/MovieSceneEventTrack.h"
 #include "Tracks/MovieSceneFloatTrack.h"
 #include "Tracks/MovieSceneSpawnTrack.h"
+#include "Tracks/MovieSceneCinematicShotTrack.h"
+#include "Tracks/MovieSceneMaterialTrack.h"
+#include "Tracks/MovieSceneParticleTrack.h"
+#include "Tracks/MovieSceneSkeletalAnimationTrack.h"
+#include "Tracks/MovieSceneSubTrack.h"
 #include "MovieSceneTrack.h"
 #include "MovieSceneSequence.h"
 #include "MovieSceneSection.h"
@@ -679,6 +684,27 @@ ECortexSequencerTrackType FCortexSequencerTrack::FromTrack(const UMovieSceneTrac
 	{
 		return ECortexSequencerTrackType::CameraCut;
 	}
+	// The shot track derives from the sub track, so it is tested first.
+	if (Track->IsA<UMovieSceneCinematicShotTrack>())
+	{
+		return ECortexSequencerTrackType::Shot;
+	}
+	if (Track->GetClass() == UMovieSceneSubTrack::StaticClass())
+	{
+		return ECortexSequencerTrackType::SubSequence;
+	}
+	if (Track->IsA<UMovieSceneComponentMaterialTrack>())
+	{
+		return ECortexSequencerTrackType::Material;
+	}
+	if (Track->IsA<UMovieSceneParticleTrack>())
+	{
+		return ECortexSequencerTrackType::Particle;
+	}
+	if (Track->IsA<UMovieSceneSkeletalAnimationTrack>())
+	{
+		return ECortexSequencerTrackType::Animation;
+	}
 	return ECortexSequencerTrackType::Other;
 }
 
@@ -700,6 +726,16 @@ const TCHAR* FCortexSequencerTrack::ToString(ECortexSequencerTrackType Type)
 		return TEXT("spawn");
 	case ECortexSequencerTrackType::CameraCut:
 		return TEXT("camera_cut");
+	case ECortexSequencerTrackType::SubSequence:
+		return TEXT("subsequence");
+	case ECortexSequencerTrackType::Shot:
+		return TEXT("shot");
+	case ECortexSequencerTrackType::Material:
+		return TEXT("material");
+	case ECortexSequencerTrackType::Particle:
+		return TEXT("particle");
+	case ECortexSequencerTrackType::Animation:
+		return TEXT("animation");
 	default:
 		return TEXT("other");
 	}
@@ -710,13 +746,18 @@ bool FCortexSequencerTrack::IsBindingType(ECortexSequencerTrackType Type)
 	return Type == ECortexSequencerTrackType::Transform
 		|| Type == ECortexSequencerTrackType::Float
 		|| Type == ECortexSequencerTrackType::Bool
-		|| Type == ECortexSequencerTrackType::Event;
+		|| Type == ECortexSequencerTrackType::Event
+		|| Type == ECortexSequencerTrackType::Material
+		|| Type == ECortexSequencerTrackType::Particle
+		|| Type == ECortexSequencerTrackType::Animation;
 }
 
 bool FCortexSequencerTrack::IsMasterType(ECortexSequencerTrackType Type)
 {
 	return Type == ECortexSequencerTrackType::Audio
-		|| Type == ECortexSequencerTrackType::CameraCut;
+		|| Type == ECortexSequencerTrackType::CameraCut
+		|| Type == ECortexSequencerTrackType::SubSequence
+		|| Type == ECortexSequencerTrackType::Shot;
 }
 
 bool FCortexSequencerTrack::TryParse(
@@ -754,8 +795,22 @@ bool FCortexSequencerTrack::TryParse(
 		OutType = ECortexSequencerTrackType::CameraCut;
 		return true;
 	}
+	for (const ECortexSequencerTrackType Type : {
+		ECortexSequencerTrackType::SubSequence,
+		ECortexSequencerTrackType::Shot,
+		ECortexSequencerTrackType::Material,
+		ECortexSequencerTrackType::Particle,
+		ECortexSequencerTrackType::Animation})
+	{
+		if (Value == ToString(Type))
+		{
+			OutType = Type;
+			return true;
+		}
+	}
 
-	OutError = SequencerTypesInvalidField(TEXT("track_type must be transform, float, bool, event, audio or camera_cut"));
+	OutError = SequencerTypesInvalidField(TEXT(
+		"track_type must be transform, float, bool, event, audio, camera_cut, subsequence, shot, material, particle or animation"));
 	return false;
 }
 

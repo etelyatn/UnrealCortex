@@ -17,6 +17,13 @@ SEQUENCER_COMMANDS = {
     "add_event_key",
     "set_range",
     "validate",
+    "add_marked_frame",
+    "remove_marked_frame",
+    "open",
+    "play",
+    "pause",
+    "set_playback_time",
+    "get_playback_state",
 }
 
 
@@ -25,7 +32,7 @@ def test_sequencer_is_a_core_domain() -> None:
     assert "sequencer" in get_registered_domains(None)
 
 
-def test_sequencer_fallback_exposes_all_nine_commands() -> None:
+def test_sequencer_fallback_exposes_all_commands() -> None:
     commands = {command["name"] for command in FALLBACK_COMMANDS["sequencer"]}
     assert commands == SEQUENCER_COMMANDS
 
