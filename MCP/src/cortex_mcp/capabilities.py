@@ -177,7 +177,7 @@ _ROUTER_SUMMARIES: dict[str, str] = {
         "valid/reachable false plus a reason, not an error."
     ),
     "ai": (
-        "Behavior Trees, Blackboard keys, EQS readback: inspect, author, validate; writes need "
+        "Behavior Trees, Blackboard keys, EQS queries: inspect, author, validate; writes need "
         "expected_fingerprint, save defaults to false."
     ),
     "anim": (

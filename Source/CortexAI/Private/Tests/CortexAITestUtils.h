@@ -16,6 +16,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Editor.h"
+#include "EnvironmentQuery/EnvQuery.h"
 #include "GameFramework/Actor.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
@@ -164,10 +165,11 @@ namespace CortexAITest
 			AddKey<UBlackboardKeyType_Object>(Blackboard, Name)->BaseClass = AActor::StaticClass();
 		}
 
-		/** Fingerprint of a tree or blackboard as a caller would obtain it. */
+		/** Fingerprint of a tree, blackboard or query as a caller would obtain it. */
 		TSharedPtr<FJsonObject> Fingerprint(const UObject* Asset)
 		{
-			const TCHAR* Command = Asset->IsA<UBlackboardData>() ? TEXT("get_blackboard") : TEXT("get_tree");
+			const TCHAR* Command = Asset->IsA<UBlackboardData>() ? TEXT("get_blackboard")
+				: Asset->IsA<UEnvQuery>() ? TEXT("get_query") : TEXT("get_tree");
 			const FCortexCommandResult Result = Run(Command, AssetParams(Asset->GetPathName()));
 			return Object(Result.Data, TEXT("fingerprint"));
 		}

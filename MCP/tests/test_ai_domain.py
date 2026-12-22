@@ -16,6 +16,7 @@ READS = {"list_trees", "get_tree", "validate", "get_blackboard", "list_queries",
 WRITES = {
     "add_key", "update_key", "remove_key",
     "add_node", "remove_node", "move_node", "set_node_properties",
+    "add_option", "remove_option", "add_test", "remove_test", "set_query_node_properties",
 }
 
 
@@ -45,7 +46,7 @@ def test_every_ai_write_is_guarded_and_previewable() -> None:
 
 def test_ai_guide_covers_the_non_obvious_contracts() -> None:
     guide = TOOL_GUIDES["ai_cmd"]
-    for phrase in ("expected_fingerprint", "HAS_REFERENCES", "SimpleParallel", "include_properties", "read-only"):
+    for phrase in ("expected_fingerprint", "HAS_REFERENCES", "SimpleParallel", "include_properties", "add_option", "DataBinding"):
         assert phrase in guide, phrase
 
 

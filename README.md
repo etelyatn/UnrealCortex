@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.122 Beta — All 23 modules shipped and tested.
+> **Status:** v0.4.123 Beta — All 23 modules shipped and tested.
 
 ---
 
@@ -294,7 +294,7 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 </details>
 
 <details>
-<summary><strong>Behavior Trees, Blackboard and EQS — CortexAI</strong> &nbsp;·&nbsp; inspect, author nodes and keys, validate, query readback</summary>
+<summary><strong>Behavior Trees, Blackboard and EQS — CortexAI</strong> &nbsp;·&nbsp; inspect, author nodes, keys and queries, validate</summary>
 
 <br>
 
@@ -304,9 +304,9 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 **Guarded writes:** Every write needs `expected_fingerprint` from a read or a `dry_run` preview, is one undo step, and defaults `save` to false. Save is refused while a tree has broken key references, because the engine would silently rewrite them.
 
-**EQS:** `ai.list_queries` / `ai.get_query` read generators, tests (including disabled ones), scoring and contexts.
+**EQS:** `ai.list_queries` / `ai.get_query` read generators, tests (including disabled ones), scoring and contexts. `ai.add_option`, `remove_option`, `add_test`, `remove_test` and `set_query_node_properties` edit the query graph and rebuild the runtime options, including context classes, query-parameter bindings and nested generators.
 
-**Boundary:** EQS authoring, composite-decorator logic authoring, key rename and asset creation are not exposed. A tree with no editor graph is readable but must be saved in the editor before node writes.
+**Boundary:** Composite-decorator logic authoring, key rename, reordering existing EQS options or tests and asset creation are not exposed. A tree or query whose nodes have no editor graph is readable but must be saved in its editor before node writes.
 
 **Example tasks:** *"Why does this Behavior Tree never reach the chase branch?"* · *"Add a HasLineOfSight key and guard the attack sequence with it"* · *"What tests does this environment query run, and which are disabled?"*
 

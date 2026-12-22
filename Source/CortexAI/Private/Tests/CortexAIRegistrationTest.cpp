@@ -20,7 +20,9 @@ bool FCortexAIRegistrationTest::RunTest(const FString& Parameters)
 		TEXT("list_queries"), TEXT("get_query") };
 	const TCHAR* Writes[] = {
 		TEXT("add_key"), TEXT("update_key"), TEXT("remove_key"), TEXT("add_node"),
-		TEXT("remove_node"), TEXT("move_node"), TEXT("set_node_properties") };
+		TEXT("remove_node"), TEXT("move_node"), TEXT("set_node_properties"),
+		TEXT("add_option"), TEXT("remove_option"), TEXT("add_test"), TEXT("remove_test"),
+		TEXT("set_query_node_properties") };
 	TestEqual(TEXT("command count"), Commands.Num(), static_cast<int32>(UE_ARRAY_COUNT(Reads) + UE_ARRAY_COUNT(Writes)));
 
 	auto Check = [this, &Commands](const TCHAR* Name, bool bWrite)

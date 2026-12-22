@@ -94,9 +94,15 @@ TOOL_GUIDES: dict[str, str] = {
         (BTTask_MoveTo), /Script/ path or Blueprint path. A key selector property takes the key
         name; a value-or-key property takes a literal or {"Key": name}. remove_key and a breaking
         update_key refuse with HAS_REFERENCES unless force; names held by Blueprint graphs or C++
-        are not detected. save is refused while a tree has broken key references. Trees with no
-        editor graph are readable but must be saved in the editor before node writes. EQS is
-        read-only: get_query lists generator, tests, disabled_tests and contexts."""
+        are not detected. save is refused while a tree has broken key references. Existing nodes
+        or options without node ids (has_graph false) are readable but must be saved in the editor
+        before writes; an empty tree or query gets its graph on the first write. EQS:
+        get_query lists options (generator, tests, disabled_tests, contexts) with node ids and a
+        fingerprint; add_option, remove_option, add_test, remove_test and
+        set_query_node_properties edit them, an option id addressing its generator. A context
+        property takes a class name or path. A provider value takes a literal or
+        {"DefaultValue", "DataBinding": {"_class": "AIDataProvider_QueryParams", "properties":
+        {"ParamName": name}}}; nested Generators use the same _class form."""
     ),
     "nav_cmd": _guide(
         """\
