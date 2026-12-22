@@ -495,17 +495,22 @@ struct FTreeWrite
 			return;
 		}
 		UBlackboardData* Blackboard = Tree->BlackboardAsset;
-		// A new object's undo snapshot is taken at construction, so the Root node's would hold no blackboard
-		// and undo would unbind the tree through its PostEditUndo. Undo only has to drop Tree->BTGraph.
-		TGuardValue<ITransaction*> NotRecorded(GUndo, nullptr);
-		Tree->BTGraph = FBlueprintEditorUtils::CreateNewGraph(
-			Tree, TEXT("Behavior Tree"), UBehaviorTreeGraph::StaticClass(), UEdGraphSchema_BehaviorTree::StaticClass());
-		Graph = CastChecked<UBehaviorTreeGraph>(Tree->BTGraph);
-		Graph->GetSchema()->CreateDefaultNodesForGraph(*Graph);
-		// The new Root node picks an arbitrary blackboard on its own.
-		RootNode()->BlackboardAsset = Blackboard;
-		Tree->BlackboardAsset = Blackboard;
-		Graph->OnCreated();
+		{
+			// A new object's undo snapshot is taken at construction, so the Root node's would hold no blackboard
+			// and undo would unbind the tree through its PostEditUndo.
+			TGuardValue<ITransaction*> NotRecorded(GUndo, nullptr);
+			Tree->BTGraph = FBlueprintEditorUtils::CreateNewGraph(
+				Tree, TEXT("Behavior Tree"), UBehaviorTreeGraph::StaticClass(), UEdGraphSchema_BehaviorTree::StaticClass());
+			Graph = CastChecked<UBehaviorTreeGraph>(Tree->BTGraph);
+			Graph->GetSchema()->CreateDefaultNodesForGraph(*Graph);
+			// The new Root node picks an arbitrary blackboard on its own.
+			RootNode()->BlackboardAsset = Blackboard;
+			Tree->BlackboardAsset = Blackboard;
+			Graph->OnCreated();
+		}
+		// Recorded once complete: undoing the write must take its nodes out of Graph->Nodes too, or a
+		// collection before redo leaves a dead entry there.
+		Graph->Modify();
 	}
 
 	bool Find(const TSharedPtr<FJsonObject>& Params, const TCHAR* Field, FGraphRef& Out, FCortexCommandResult& OutError) const

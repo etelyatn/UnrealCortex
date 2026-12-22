@@ -674,7 +674,17 @@ bool FCortexAITreeUndoBlackboardTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("undo first write of a bound tree"), GEditor->UndoTransaction());
 	TestTrue(TEXT("undo keeps the existing blackboard"), Bound->BlackboardAsset == Blackboard);
 	TestNull(TEXT("undo removes the runtime root"), Bound->RootNode.Get());
+	// The editor collects garbage at any time; the undone node must not leave a dead entry in the graph.
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	TestTrue(TEXT("redo bound"), GEditor->RedoTransaction());
+	if (!TestTrue(TEXT("redo restores every graph node"),
+		Bound->BTGraph && Bound->BTGraph->Nodes.Num() == 2 && !Bound->BTGraph->Nodes.Contains(nullptr)))
+	{
+		return true;
+	}
+	const FString BoundRoot = String(Object(ReadTree(Fixture, Bound), TEXT("root")), TEXT("node_id"));
+	Add(*this, Fixture, Bound, BoundRoot, TEXT("task"), TEXT("BTTask_Wait"));
+	TestTrue(TEXT("tree stays writable after redo"), Bound->RootNode && Bound->RootNode->Children.Num() == 1);
 	TestTrue(TEXT("redo keeps the existing blackboard"), Bound->BlackboardAsset == Blackboard);
 	TestTrue(TEXT("redo restores the bound root"), Bound->RootNode && Bound->RootNode->IsA<UBTComposite_Selector>());
 
