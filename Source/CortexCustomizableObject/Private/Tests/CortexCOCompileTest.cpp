@@ -3,10 +3,12 @@
 #include "CortexCustomizableObjectCommandHandler.h"
 #include "CortexCustomizableObjectErrorCodes.h"
 #include "CortexTypes.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Operations/CortexCOAsset.h"
 #include "Tests/CortexCOTestUtils.h"
 #if !UE_VERSION_OLDER_THAN(5, 9, 0)
 #include "EdGraph/EdGraph.h"
+#include "EdGraph/EdGraphNode.h"
 #include "MuCOE/EdGraphSchema_CustomizableObject.h"
 #include "UObject/UnrealType.h"
 #endif
@@ -179,30 +181,35 @@ bool FCortexCOCompileRealErrorTest::RunTest(const FString& Parameters)
 #else
 	// 5.9 dropped the missing-reference-mesh error. A Component conditional without a
 	// Condition input is still a compiler error.
-	const FString ConditionalName = CortexCOTest::AddNode(*this, *Handler, AssetPath, TEXT("CONodeConditional"));
+	// add_node refuses the generic conditional node, so build it here: its pin category must be set
+	// before its pins are allocated.
 	UEdGraph* Graph = CortexCO::GetSourceGraph(Object);
-	const TObjectPtr<UEdGraphNode>* Conditional = Graph == nullptr ? nullptr : Graph->Nodes.FindByPredicate(
-		[&ConditionalName](const UEdGraphNode* Node) { return Node->GetName() == ConditionalName; });
-	if (!TestNotNull(TEXT("conditional node exists"), Conditional))
+	UClass* ConditionalClass = FindObject<UClass>(nullptr, TEXT("/Script/CustomizableObjectEditor.CONodeConditional"));
+	const FNameProperty* PinType = ConditionalClass == nullptr
+		? nullptr : FindFProperty<FNameProperty>(ConditionalClass, TEXT("PinType"));
+	if (!TestNotNull(TEXT("CO graph exists"), Graph) || !TestNotNull(TEXT("conditional PinType property exists"), PinType))
 	{
 		return false;
 	}
-	// The conditional node is generic; its pin category must be set before its pins are typed.
-	const FNameProperty* PinType = FindFProperty<FNameProperty>((*Conditional)->GetClass(), TEXT("PinType"));
-	if (!TestNotNull(TEXT("conditional PinType property exists"), PinType))
-	{
-		return false;
-	}
-	PinType->SetPropertyValue_InContainer(Conditional->Get(), UEdGraphSchema_CustomizableObject::PC_Component);
-	(*Conditional)->ReconstructNode();
+	UEdGraphNode* Conditional = NewObject<UEdGraphNode>(Graph, ConditionalClass);
+	PinType->SetPropertyValue_InContainer(Conditional, UEdGraphSchema_CustomizableObject::PC_Component);
+	Conditional->CreateNewGuid();
+	Graph->AddNode(Conditional, false, false);
+	Conditional->AllocateDefaultPins();
 	const TCHAR* ExpectedDiagnostic = TEXT("Required Conditional connection not found");
-	if (!CortexCOTest::LinkByCategory(*this, *Handler, AssetPath, ConditionalName, TEXT("component"), BaseName, TEXT("component")))
+	if (!CortexCOTest::LinkByCategory(*this, *Handler, AssetPath, Conditional->GetName(), TEXT("component"), BaseName, TEXT("component")))
 	{
 		return false;
 	}
 #endif
 	AddExpectedError(ExpectedDiagnostic, EAutomationExpectedErrorFlags::Contains, 1);
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 	AddExpectedError(TEXT("CO_RealError finished compiling with 0 warnings and 1 error"), EAutomationExpectedErrorFlags::Contains, 1);
+#else
+	// The runtime model reports the same unconnected condition a second time.
+	AddExpectedError(TEXT("Required connection not found: Conditional Condition"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedError(TEXT("CO_RealError finished compiling with 0 warnings and 2 errors"), EAutomationExpectedErrorFlags::Contains, 1);
+#endif
 
 	const TSharedPtr<FJsonObject> CompileData = CortexCOTest::StartCompile(*this, *Handler, AssetPath);
 	if (!TestNotNull(TEXT("compile starts"), CompileData.Get()))

@@ -4,6 +4,8 @@
 #include "CortexCustomizableObjectCommandHandler.h"
 #include "CortexCommandRouter.h"
 #include "CortexTypes.h"
+#include "DirectoryWatcherModule.h"
+#include "IDirectoryWatcher.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "EdGraph/EdGraph.h"
@@ -13,6 +15,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
+#include "Modules/ModuleManager.h"
 #include "MuCO/CustomizableObject.h"
 #include "MuCO/CustomizableObjectInstance.h"
 #include "MuCOE/CustomizableObjectFactory.h"
@@ -116,6 +119,10 @@ namespace CortexCOTest
 				const FString Directory = FPackageName::LongPackageNameToFilename(Folder, TEXT(""));
 				if (!Directory.IsEmpty())
 				{
+					// Baked packages may have been saved just now: deliver their directory-watcher events while
+					// the files exist, or the asset registry later warns that it cannot open them.
+					FModuleManager::LoadModuleChecked<FDirectoryWatcherModule>(TEXT("DirectoryWatcher")).Get()->Tick(0.f);
+					IAssetRegistry::GetChecked().WaitForCompletion();
 					IFileManager::Get().DeleteDirectory(*Directory, false, true);
 				}
 				Folder.Reset();

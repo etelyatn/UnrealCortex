@@ -31,6 +31,7 @@ public class CortexCustomizableObject : ModuleRules
 			"AssetTools",
 			"CoreUObject",
 			"DerivedDataCache",
+			"DirectoryWatcher",
 			"Engine",
 			"Json",
 			"JsonUtilities",
