@@ -659,3 +659,95 @@ bool FCortexBPAdoptSCSUnexpectedLinkTest::RunTest(const FString& Parameters)
 	CortexAdoptSCSTest::ScsRetire(Fixture.Blueprint);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPAdoptSCSParentAndChildTest,
+	"Cortex.Blueprint.AdoptSCS.ParentAndChild",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPAdoptSCSParentAndChildTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAdoptTest;
+	using namespace CortexAdoptSCSTest;
+	using namespace CortexAdoptSCSApplyTestPrivate;
+	using CortexAdoptMemberTest::Explain;
+
+	AddExpectedErrorPlain(TEXT("Tried to create a property Native"), EAutomationExpectedErrorFlags::Contains, -1);
+	const FVector ChildLocation(1.0, 2.0, 3.0);
+
+	// Both SCS nodes have the names of the native components, with a third node below the child.
+	const auto MakeFixture = [&ChildLocation](const TCHAR* AssetName, const TCHAR* ChildName)
+	{
+		UBlueprint* Blueprint = MakeBlueprint(AssetName, ACortexBPAdoptAttachedParent::StaticClass());
+		USimpleConstructionScript* SCS = Blueprint->SimpleConstructionScript;
+		USCS_Node* Base = SCS->CreateNode(UStaticMeshComponent::StaticClass(), TEXT("BaseTemp"));
+		SCS->AddNode(Base);
+		USCS_Node* Child = SCS->CreateNode(UStaticMeshComponent::StaticClass(), TEXT("ChildTemp"));
+		Base->AddChildNode(Child);
+		USCS_Node* Leaf = SCS->CreateNode(UStaticMeshComponent::StaticClass(), TEXT("Leaf"));
+		Child->AddChildNode(Leaf);
+		Base->SetVariableName(TEXT("NativeBase"));
+		Child->SetVariableName(ChildName);
+		CastChecked<UStaticMeshComponent>(Child->ComponentTemplate)->SetRelativeLocation_Direct(ChildLocation);
+		FKismetEditorUtilities::CompileBlueprint(Blueprint);
+		return Blueprint;
+	};
+	const auto MakeParams = [](const UBlueprint* Blueprint, const TCHAR* First, const TCHAR* Second)
+	{
+		TSharedPtr<FJsonObject> Params = AdoptSCSParams(Blueprint, First, First);
+		TArray<TSharedPtr<FJsonValue>> Mappings = Params->GetArrayField(TEXT("mappings"));
+		Mappings.Add(MakeShared<FJsonValueObject>(SCSMapping(Second, Second)));
+		Params->SetArrayField(TEXT("mappings"), Mappings);
+		Params->SetBoolField(TEXT("remove_scs"), true);
+		return Params;
+	};
+
+	// The default copy set, in both orders of the mappings.
+	for (const bool bParentFirst : {true, false})
+	{
+		const FString Order = bParentFirst ? TEXT("parent first") : TEXT("child first");
+		UBlueprint* Blueprint = MakeFixture(bParentFirst ? TEXT("AdoptSCSParentFirst") : TEXT("AdoptSCSChildFirst"), TEXT("NativeAttached"));
+		const FCortexCommandResult Result = FCortexBPAdoptSCSOps::Execute(bParentFirst
+			? MakeParams(Blueprint, TEXT("NativeBase"), TEXT("NativeAttached")) : MakeParams(Blueprint, TEXT("NativeAttached"), TEXT("NativeBase")));
+		if (!Result.bSuccess)
+		{
+			AddInfo(Explain(Result));
+		}
+		if (TestTrue(FString::Printf(TEXT("The adoption succeeds (%s)"), *Order), Result.bSuccess) && Result.Data.IsValid())
+		{
+			TestEqual(TEXT("Only the node outside the call is re-attached"), ReadStrings(Result.Data, TEXT("reattached_children")), TArray<FString>{TEXT("Leaf")});
+			TestTrue(TEXT("compile clean"), ScsCompileClean(Result));
+		}
+		const USimpleConstructionScript* SCS = Blueprint->SimpleConstructionScript;
+		TestNull(TEXT("The parent node is removed"), SCS->FindSCSNode(TEXT("NativeBase")));
+		TestNull(TEXT("The child node is removed"), SCS->FindSCSNode(TEXT("NativeAttached")));
+		const USCS_Node* Leaf = SCS->FindSCSNode(TEXT("Leaf"));
+		TestTrue(TEXT("The leaf is attached to the adopted child"),
+			Leaf != nullptr && Leaf->bIsParentComponentNative && Leaf->ParentComponentOrVariableName == FName(TEXT("NativeAttached")));
+		const ACortexBPAdoptAttachedParent* Cdo = Cast<ACortexBPAdoptAttachedParent>(Blueprint->GeneratedClass->GetDefaultObject(false));
+		if (TestNotNull(TEXT("The class default object"), Cdo))
+		{
+			TestTrue(TEXT("The child is still attached to the parent"), Cdo->NativeAttached->GetAttachParent() == Cdo->NativeBase);
+			TestTrue(TEXT("The child's location is copied"), Cdo->NativeAttached->GetRelativeLocation().Equals(ChildLocation));
+		}
+		ScsRetire(Blueprint);
+	}
+
+	// A native component that is attached elsewhere changes the hierarchy, which the caller has to acknowledge.
+	{
+		UBlueprint* Blueprint = MakeFixture(TEXT("AdoptSCSOtherAttachment"), TEXT("NativeSibling"));
+		const TSharedPtr<FJsonObject> Params = MakeParams(Blueprint, TEXT("NativeBase"), TEXT("NativeSibling"));
+		const FCortexCommandResult Refused = FCortexBPAdoptSCSOps::Execute(Params);
+		TestFalse(TEXT("Another attachment is refused"), Refused.bSuccess);
+		TestEqual(TEXT("POTENTIAL_DATA_LOSS"), Refused.ErrorCode, CortexErrorCodes::PotentialDataLoss);
+		TestEqual(TEXT("The attachment is named"), ReadStrings(Refused.ErrorDetails, TEXT("required_acknowledgment")), TArray<FString>{TEXT("attachment:NativeSibling")});
+		SetStrings(Params, TEXT("acknowledged_losses"), {TEXT("attachment:NativeSibling")});
+		const FCortexCommandResult Accepted = FCortexBPAdoptSCSOps::Execute(Params);
+		if (!TestTrue(TEXT("The acknowledged adoption succeeds"), Accepted.bSuccess))
+		{
+			AddInfo(Explain(Accepted));
+		}
+		ScsRetire(Blueprint);
+	}
+	return true;
+}

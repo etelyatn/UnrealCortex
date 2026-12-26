@@ -58,6 +58,8 @@ public:
 		/** Every child SCS node of the source, whether or not it is re-attached (removing the node promotes them). */
 		TArray<FString> Children;
 		TArray<FString> ChildrenToReattach;
+		/** Children that another mapping of the same call adopts and removes: their inherited components keep their own attachment. */
+		TArray<FString> ChildrenAdopted;
 		TArray<FCortexMemberReference> Nodes;
 		TArray<FGuid> BoundEvents;
 		TArray<FCortexBPDependentHit> Dependents;

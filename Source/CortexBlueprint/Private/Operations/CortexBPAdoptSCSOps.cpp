@@ -147,6 +147,18 @@ namespace CortexAdoptSCSPrivate
 		return Out;
 	}
 
+	/** Whether the inherited component Child is attached to the inherited component ParentName. */
+	bool IsAttachedTo(const FResolvedTarget& Child, const FName ParentName)
+	{
+		if (Child.ParentNode != nullptr)
+		{
+			const USCS_Node* Parent = Child.ParentNode->GetSCS()->FindParentNode(Child.ParentNode);
+			return (Parent != nullptr ? Parent->GetVariableName() : Child.ParentNode->ParentComponentOrVariableName) == ParentName;
+		}
+		const USceneComponent* Scene = Cast<USceneComponent>(Child.Reading);
+		return Scene != nullptr && Scene->GetAttachParent() != nullptr && Scene->GetAttachParent()->GetFName() == ParentName;
+	}
+
 	UActorComponent* SourceTemplate(const USCS_Node* Node)
 	{
 		return Node != nullptr ? Node->ComponentTemplate.Get() : nullptr;
@@ -287,6 +299,7 @@ TSharedRef<FJsonObject> FCortexBPAdoptSCSOps::FMappingPlan::ToJson() const
 	Json->SetArrayField(TEXT("instanced_subobjects"), ToJsonStrings(InstancedKeys));
 	Json->SetArrayField(TEXT("dropped_properties"), ToJsonStrings(DroppedProperties));
 	Json->SetArrayField(TEXT("children_to_reattach"), ToJsonStrings(ChildrenToReattach));
+	Json->SetArrayField(TEXT("children_adopted"), ToJsonStrings(ChildrenAdopted));
 
 	TArray<TSharedPtr<FJsonValue>> NodeValues;
 	for (const FCortexMemberReference& Node : Nodes)
@@ -508,9 +521,24 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 		{
 			for (const USCS_Node* Child : Node->GetChildNodes())
 			{
-				if (Child != nullptr)
+				if (Child == nullptr)
 				{
-					Mapping.ChildrenToReattach.Add(Child->GetVariableName().ToString());
+					continue;
+				}
+				const FString ChildName = Child->GetVariableName().ToString();
+				const FMappingRequest* ChildRequest = bRemoveScs
+					? Mappings.FindByPredicate([&ChildName](const FMappingRequest& Other) { return Other.ScsNode == ChildName; }) : nullptr;
+				if (ChildRequest == nullptr)
+				{
+					Mapping.ChildrenToReattach.Add(ChildName);
+					continue;
+				}
+				// The child's node is removed by its own mapping; its inherited component is attached where the parent class says.
+				Mapping.ChildrenAdopted.Add(ChildName);
+				const FResolvedTarget ChildTarget = ResolveTarget(Blueprint, FName(*ChildRequest->NativeComponent), /*bCreateOverride=*/false);
+				if (ChildTarget.FailureCode.IsEmpty() && !IsAttachedTo(ChildTarget, NativeName))
+				{
+					Mapping.LossKeys.AddUnique(FString::Printf(TEXT("attachment:%s"), *ChildRequest->NativeComponent));
 				}
 			}
 			if (!Mapping.ChildrenToReattach.IsEmpty() && Cast<USceneComponent>(Resolved.Reading) == nullptr)
