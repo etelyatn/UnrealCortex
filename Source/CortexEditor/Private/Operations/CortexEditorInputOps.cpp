@@ -122,23 +122,25 @@ bool IsKeyboardFocusInsidePIEViewport()
 
 /**
  * Gives a key release to the game itself, past every widget, in each PIE viewport that still has the key down.
- * bAskPlayerInput also asks the player: a viewport that lost the focus forgets its keys, but the player can keep them.
+ * It also asks the player: a viewport that lost the focus forgets its keys, but the player can keep them.
+ * Returns whether a viewport got the release.
  */
-bool ReleaseKeyInPIEViewports(const FKeyEvent& KeyEvent, const bool bAskPlayerInput)
+bool ReleaseKeyInPIEViewports(const FKeyEvent& KeyEvent)
 {
-	bool bHandled = false;
+	bool bSent = false;
 	for (const UGameViewportClient* Client : GetPIEViewportClients())
 	{
 		const UWorld* World = Client->GetWorld();
 		const APlayerController* Controller = World != nullptr ? World->GetFirstPlayerController() : nullptr;
 		if ((Client->Viewport != nullptr && Client->Viewport->KeyState(KeyEvent.GetKey()))
-			|| (bAskPlayerInput && Controller != nullptr && Controller->IsInputKeyDown(KeyEvent.GetKey())))
+			|| (Controller != nullptr && Controller->IsInputKeyDown(KeyEvent.GetKey())))
 		{
 			const TSharedPtr<SViewport> Widget = Client->GetGameViewportWidget();
-			bHandled |= Widget->OnKeyUp(Widget->GetCachedGeometry(), KeyEvent).IsEventHandled();
+			Widget->OnKeyUp(Widget->GetCachedGeometry(), KeyEvent);
+			bSent = true;
 		}
 	}
-	return bHandled;
+	return bSent;
 }
 
 bool DispatchKeyEvent(const FKey& Key, EInputEvent EventType, bool bKeepFocus = false)
@@ -168,7 +170,7 @@ bool DispatchKeyEvent(const FKey& Key, EInputEvent EventType, bool bKeepFocus = 
 	{
 		// The focus can leave PIE between a press and its release. An editor widget must not get the key, but the
 		// game must get the release, or the key stays down there.
-		return EventType == IE_Released && ReleaseKeyInPIEViewports(KeyEvent, /*bAskPlayerInput=*/true);
+		return EventType == IE_Released && ReleaseKeyInPIEViewports(KeyEvent);
 	}
 
 	if (EventType == IE_Pressed)
@@ -1979,18 +1981,21 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 					{
 						*bCompleted = true;
 						// Release what earlier steps still hold, before the reply lets the caller send new input.
-						// keep does not take the focus back from where it is now.
+						// The game goes first, because a widget that took the focus after the press can consume the release.
+						// If the game does not have the key, a widget took the press, and keep leaves the focus where it is.
 						for (const TPair<FString, TSharedPtr<FJsonObject>>& Held : *HeldKeys)
 						{
+							FSlateApplication& Slate = FSlateApplication::Get();
+							const FKeyEvent KeyEvent(
+								FKey(*Held.Key), Slate.GetModifierKeys(), Slate.GetUserIndexForKeyboard(), false, 0, 0);
+							if (ReleaseKeyInPIEViewports(KeyEvent))
+							{
+								continue;
+							}
 							const TSharedPtr<FJsonObject> Release = MakeShared<FJsonObject>(*Held.Value);
 							Release->SetStringField(TEXT("action"), TEXT("release"));
 							Release->SetStringField(TEXT("focus"), TEXT("keep"));
 							FCortexEditorInputOps::InjectKey(ActivePIEState, Release);
-							// A widget that took the focus after the press can have consumed the release.
-							FSlateApplication& Slate = FSlateApplication::Get();
-							ReleaseKeyInPIEViewports(
-								FKeyEvent(FKey(*Held.Key), Slate.GetModifierKeys(), Slate.GetUserIndexForKeyboard(), false, 0, 0),
-								/*bAskPlayerInput=*/false);
 						}
 						HeldKeys->Empty();
 						ActivePIEState->CompletePendingInputCallback(CallbackId, StepResult);
