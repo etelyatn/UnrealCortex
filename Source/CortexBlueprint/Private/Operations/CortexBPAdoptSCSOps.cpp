@@ -152,6 +152,27 @@ namespace CortexAdoptSCSPrivate
 		return Node != nullptr ? Node->ComponentTemplate.Get() : nullptr;
 	}
 
+	/** The attach parent and socket of an SCS node, which the node stores instead of its template. */
+	void ReadNodeAttachment(USCS_Node* Node, FName& OutParent, FName& OutSocket)
+	{
+		const USCS_Node* ParentNode = Node->GetSCS()->FindParentNode(Node);
+		OutParent = ParentNode != nullptr ? ParentNode->GetVariableName() : Node->ParentComponentOrVariableName;
+		OutSocket = Node->AttachToName;
+	}
+
+	void ReadTargetAttachment(const FResolvedTarget& Target, FName& OutParent, FName& OutSocket)
+	{
+		if (Target.ParentNode != nullptr)
+		{
+			ReadNodeAttachment(Target.ParentNode, OutParent, OutSocket);
+		}
+		else if (const USceneComponent* Component = Cast<USceneComponent>(Target.Reading))
+		{
+			OutParent = Component->GetAttachParent() != nullptr ? Component->GetAttachParent()->GetFName() : NAME_None;
+			OutSocket = Component->GetAttachSocketName();
+		}
+	}
+
 	void AddRefusal(FOps::FAdoptPlan& Plan, const FString& Code, const FString& Message, const FString& ScsNode, const TSharedPtr<FJsonObject>& Extra = nullptr)
 	{
 		FOps::FRefusal& Refusal = Plan.Refusals.AddDefaulted_GetRef();
@@ -286,6 +307,10 @@ TSharedRef<FJsonObject> FCortexBPAdoptSCSOps::FMappingPlan::ToJson() const
 	Json->SetArrayField(TEXT("properties"), DiffArray(Properties));
 	Json->SetArrayField(TEXT("instanced_subobjects"), ToJsonStrings(InstancedKeys));
 	Json->SetArrayField(TEXT("dropped_properties"), ToJsonStrings(DroppedProperties));
+	Json->SetStringField(TEXT("attach_parent"), AttachParent.ToString());
+	Json->SetStringField(TEXT("attach_socket"), AttachSocket.ToString());
+	Json->SetStringField(TEXT("target_attach_parent"), TargetAttachParent.ToString());
+	Json->SetStringField(TEXT("target_attach_socket"), TargetAttachSocket.ToString());
 	Json->SetArrayField(TEXT("children_to_reattach"), ToJsonStrings(ChildrenToReattach));
 
 	TArray<TSharedPtr<FJsonValue>> NodeValues;
@@ -367,6 +392,8 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 	using CortexAdoptSCSPrivate::FindChildOverrides;
 	using CortexAdoptSCSPrivate::FResolvedTarget;
 	using CortexAdoptSCSPrivate::IsUpToDate;
+	using CortexAdoptSCSPrivate::ReadNodeAttachment;
+	using CortexAdoptSCSPrivate::ReadTargetAttachment;
 	using CortexAdoptSCSPrivate::ResolveTarget;
 	using CortexAdoptSCSPrivate::SourceTemplate;
 	FAdoptPlan Plan;
@@ -494,6 +521,14 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 				continue;
 			}
 			(Diff.bTransform ? Mapping.Transform : Mapping.Properties).Add(Diff);
+		}
+
+		// The inherited component keeps its own attachment, so another socket moves the component.
+		ReadNodeAttachment(Node, Mapping.AttachParent, Mapping.AttachSocket);
+		ReadTargetAttachment(Resolved, Mapping.TargetAttachParent, Mapping.TargetAttachSocket);
+		if (Mapping.AttachSocket != Mapping.TargetAttachSocket)
+		{
+			Mapping.LossKeys.AddUnique(FString::Printf(TEXT("attach_socket:%s"), *Mapping.ScsNode));
 		}
 
 		// Children that follow the component.

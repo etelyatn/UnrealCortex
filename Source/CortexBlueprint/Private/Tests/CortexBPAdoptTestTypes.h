@@ -126,6 +126,19 @@ public:
 	TObjectPtr<UCortexBPAdoptNativeComponent> NativeMirror;
 };
 
+/** Native default-subobject target that is attached to a socket. */
+UCLASS(Blueprintable)
+class ACortexBPAdoptSocketParent : public ACortexBPAdoptComponentParent
+{
+	GENERATED_BODY()
+
+public:
+	ACortexBPAdoptSocketParent();
+
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UCortexBPAdoptNativeComponent> SocketMirror;
+};
+
 /** Native interface whose value-returning event is implemented as an interface function graph. */
 UINTERFACE(Blueprintable, MinimalAPI)
 class UCortexBPAdoptInterface : public UInterface

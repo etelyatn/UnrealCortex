@@ -11,3 +11,9 @@ ACortexBPAdoptComponentParent::ACortexBPAdoptComponentParent()
 	NativeMirror = CreateDefaultSubobject<UCortexBPAdoptNativeComponent>(TEXT("NativeMirror"));
 	RootComponent = NativeMirror;
 }
+
+ACortexBPAdoptSocketParent::ACortexBPAdoptSocketParent()
+{
+	SocketMirror = CreateDefaultSubobject<UCortexBPAdoptNativeComponent>(TEXT("SocketMirror"));
+	SocketMirror->SetupAttachment(NativeMirror, TEXT("NativeSocket"));
+}

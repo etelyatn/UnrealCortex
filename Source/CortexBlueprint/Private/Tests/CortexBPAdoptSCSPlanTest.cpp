@@ -259,3 +259,92 @@ bool FCortexBPAdoptSCSPlanIchTest::RunTest(const FString& Parameters)
 	CortexAdoptSCSTest::ScsRetire(Fixture.Blueprint, Parent);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPAdoptSCSPlanAttachSocketTest,
+	"Cortex.Blueprint.AdoptSCS.PlanAttachSocket",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPAdoptSCSPlanAttachSocketTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAdoptTest;
+	using namespace CortexAdoptSCSTest;
+	using CortexAdoptMemberTest::Explain;
+	using CortexAdoptMemberTest::StringOf;
+	using CortexAdoptSCSPlanTestPrivate::DryRun;
+
+	const FString SocketKey = TEXT("attach_socket:MirrorBP");
+
+	// Route native_cdo: the native component is attached to a socket in its constructor.
+	{
+		FMirrorFixture Fixture = MakeMirror(TEXT("AdoptSCSSocketNative"), TEXT("MirrorBP"), false, false, false, ACortexBPAdoptSocketParent::StaticClass());
+		if (!TestNotNull(TEXT("Native fixture"), Fixture.Blueprint) || !TestNotNull(TEXT("Native fixture node"), Fixture.Mirror))
+		{
+			CortexAdoptSCSTest::ScsRetire(Fixture.Blueprint);
+			return false;
+		}
+		Fixture.Mirror->AttachToName = TEXT("ScsSocket");
+		const FCortexCommandResult Different = DryRun(Fixture.Blueprint, TEXT("MirrorBP"), TEXT("SocketMirror"));
+		if (TestTrue(TEXT("Dry run with different sockets"), Different.bSuccess) && Different.Data.IsValid())
+		{
+			const TSharedPtr<FJsonObject> Mapping = FirstMapping(Different);
+			TestEqual(TEXT("The node's socket"), StringOf(Mapping, TEXT("attach_socket")), FString(TEXT("ScsSocket")));
+			TestEqual(TEXT("The native component's parent"), StringOf(Mapping, TEXT("target_attach_parent")), FString(TEXT("NativeMirror")));
+			TestEqual(TEXT("The native component's socket"), StringOf(Mapping, TEXT("target_attach_socket")), FString(TEXT("NativeSocket")));
+			TestEqual(TEXT("The socket must be acknowledged"), ReadStrings(Different.Data, TEXT("required_acknowledgment")), TArray<FString>{SocketKey});
+		}
+
+		const FCortexCommandResult Refused = FCortexBPAdoptSCSOps::Execute(AdoptSCSParams(Fixture.Blueprint, TEXT("MirrorBP"), TEXT("SocketMirror")));
+		TestFalse(TEXT("The apply refuses the other socket"), Refused.bSuccess);
+		TestEqual(TEXT("POTENTIAL_DATA_LOSS"), Refused.ErrorCode, CortexErrorCodes::PotentialDataLoss);
+
+		Fixture.Mirror->AttachToName = TEXT("NativeSocket");
+		const FCortexCommandResult Same = DryRun(Fixture.Blueprint, TEXT("MirrorBP"), TEXT("SocketMirror"));
+		if (TestTrue(TEXT("Dry run with the same socket"), Same.bSuccess) && Same.Data.IsValid())
+		{
+			TestTrue(TEXT("Nothing to acknowledge"), ReadStrings(Same.Data, TEXT("required_acknowledgment")).IsEmpty());
+		}
+
+		Fixture.Mirror->AttachToName = TEXT("ScsSocket");
+		const TSharedPtr<FJsonObject> Params = AdoptSCSParams(Fixture.Blueprint, TEXT("MirrorBP"), TEXT("SocketMirror"));
+		SetStrings(Params, TEXT("acknowledged_losses"), {SocketKey});
+		const FCortexCommandResult Applied = FCortexBPAdoptSCSOps::Execute(Params);
+		if (!TestTrue(TEXT("The acknowledged adoption succeeds"), Applied.bSuccess))
+		{
+			AddInfo(Explain(Applied));
+		}
+		CortexAdoptSCSTest::ScsRetire(Fixture.Blueprint);
+	}
+
+	// Route ich: the socket is on the parent Blueprint's node.
+	{
+		FMirrorFixture Parent = MakeMirror(TEXT("AdoptSCSSocketParent"), TEXT("ParentMirror"), true, false);
+		if (!TestNotNull(TEXT("Parent fixture"), Parent.Blueprint) || !TestNotNull(TEXT("Parent child node"), Parent.Child))
+		{
+			CortexAdoptSCSTest::ScsRetire(Parent.Blueprint);
+			return false;
+		}
+		Parent.Child->AttachToName = TEXT("ParentSocket");
+		UBlueprint* Child = MakeBlueprint(TEXT("AdoptSCSSocketChild"), Parent.Blueprint->GeneratedClass);
+		USCS_Node* Node = Child->SimpleConstructionScript->CreateNode(UStaticMeshComponent::StaticClass(), TEXT("MirrorBP"));
+		Child->SimpleConstructionScript->AddNode(Node);
+		FKismetEditorUtilities::CompileBlueprint(Child);
+
+		const FCortexCommandResult Different = DryRun(Child, TEXT("MirrorBP"), TEXT("MirrorChild"));
+		if (!TestTrue(TEXT("Dry run against a parent Blueprint's node"), Different.bSuccess))
+		{
+			AddInfo(Explain(Different));
+		}
+		else if (Different.Data.IsValid())
+		{
+			const TSharedPtr<FJsonObject> Mapping = FirstMapping(Different);
+			TestEqual(TEXT("Route"), StringOf(Mapping, TEXT("route")), FString(TEXT("ich")));
+			TestEqual(TEXT("The node has no socket"), StringOf(Mapping, TEXT("attach_socket")), FString(TEXT("None")));
+			TestEqual(TEXT("The parent node's parent"), StringOf(Mapping, TEXT("target_attach_parent")), FString(TEXT("ParentMirror")));
+			TestEqual(TEXT("The parent node's socket"), StringOf(Mapping, TEXT("target_attach_socket")), FString(TEXT("ParentSocket")));
+			TestTrue(TEXT("The socket must be acknowledged"), ReadStrings(Different.Data, TEXT("required_acknowledgment")).Contains(SocketKey));
+		}
+		CortexAdoptSCSTest::ScsRetire(Child, Parent.Blueprint);
+	}
+	return true;
+}
