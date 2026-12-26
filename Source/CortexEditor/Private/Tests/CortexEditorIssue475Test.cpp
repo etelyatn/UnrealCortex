@@ -556,11 +556,15 @@ bool FCortexEditorIssue475KeepFocusReleasesOutsidePIETest::RunTest(const FString
 		}
 		TestTrue(TEXT("press succeeds"), Handler->Execute(TEXT("inject_key"), MakeKeepKey(TEXT("K"), TEXT("press"))).bSuccess);
 		const TSharedPtr<FJsonObject> Tap = MakeKeepKey(TEXT("L"), TEXT("tap"));
-		Tap->SetNumberField(TEXT("duration_ms"), 500.0);
+		Tap->SetNumberField(TEXT("duration_ms"), 300.0);
 		TestTrue(TEXT("tap succeeds"), Handler->Execute(TEXT("inject_key"), Tap).bSuccess);
+		// In the same frame, so that no tap release can run before the focus is outside PIE.
+		const FViewport* const Viewport = GEditor->PlayWorld->GetGameViewport()->Viewport;
+		TestTrue(TEXT("the viewport has the tapped key down"), Viewport != nullptr && Viewport->KeyState(EKeys::L));
+		MoveFocusOutOfPIE(*this, *State);
 		return true;
 	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.2f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitUntilCommand([State]() { return State->bSkipped || IsKeyDownInGame(EKeys::K); }, 5.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Handler]()
 	{
 		if (State->bSkipped)
@@ -568,13 +572,14 @@ bool FCortexEditorIssue475KeepFocusReleasesOutsidePIETest::RunTest(const FString
 			return true;
 		}
 		TestTrue(TEXT("the game sees the pressed key"), IsKeyDownInGame(EKeys::K));
-		TestTrue(TEXT("the game sees the tapped key"), IsKeyDownInGame(EKeys::L));
-		MoveFocusOutOfPIE(*this, *State);
 		TestTrue(TEXT("a release is accepted while the focus is outside PIE"),
 			Handler->Execute(TEXT("inject_key"), MakeKeepKey(TEXT("K"), TEXT("release"))).bSuccess);
 		return true;
 	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.6f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitUntilCommand([State]()
+	{
+		return State->bSkipped || (!IsKeyDownInGame(EKeys::K) && !IsKeyDownInGame(EKeys::L));
+	}, 5.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
 	{
 		if (!State->bSkipped)
@@ -624,8 +629,8 @@ bool FCortexEditorIssue475SequenceReleasesAfterRefusalTest::RunTest(const FStrin
 		};
 		TArray<TSharedPtr<FJsonValue>> Steps;
 		Steps.Add(MakeStep(MakeKeepKey(TEXT("K"), TEXT("press")), 0.0));
-		Steps.Add(MakeStep(MakeKeepKey(TEXT("L"), TEXT("tap")), 800.0));
-		Steps.Add(MakeStep(MakeKeepKey(TEXT("K"), TEXT("release")), 1000.0));
+		Steps.Add(MakeStep(MakeKeepKey(TEXT("L"), TEXT("tap")), 3000.0));
+		Steps.Add(MakeStep(MakeKeepKey(TEXT("K"), TEXT("release")), 20000.0));
 		const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 		Params->SetArrayField(TEXT("steps"), Steps);
 		const FCortexCommandResult Result = Handler->Execute(TEXT("inject_input_sequence"), Params,
@@ -633,7 +638,7 @@ bool FCortexEditorIssue475SequenceReleasesAfterRefusalTest::RunTest(const FStrin
 		TestTrue(TEXT("the sequence is accepted"), Result.bIsDeferred);
 		return true;
 	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.3f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitUntilCommand([State]() { return State->bSkipped || IsKeyDownInGame(EKeys::K); }, 2.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
 	{
 		if (!State->bSkipped)
@@ -643,7 +648,10 @@ bool FCortexEditorIssue475SequenceReleasesAfterRefusalTest::RunTest(const FStrin
 		}
 		return true;
 	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(1.2f));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitUntilCommand([State, ErrorCode]()
+	{
+		return State->bSkipped || (!ErrorCode->IsEmpty() && !IsKeyDownInGame(EKeys::K));
+	}, 10.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, ErrorCode]()
 	{
 		if (!State->bSkipped)
