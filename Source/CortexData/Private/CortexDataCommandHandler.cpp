@@ -425,7 +425,7 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the asset after setting the entry")),
         FCortexCommandInfo{ TEXT("update_string_table"), TEXT("Apply ordered StringTable batch mutations") }
             .Required(TEXT("string_table_path"), TEXT("string"), TEXT("StringTable asset path"))
-            .Required(TEXT("operations"), TEXT("array"), TEXT("Ordered mutation operations"))
+            .Required(TEXT("operations"), TEXT("array"), TEXT("Ordered mutations; each entry is an object with type and its fields, all required, e.g. {\"type\": \"set\", \"key\": \"Menu.Play\", \"source_string\": \"Play\"}. {type: set, key, source_string} adds or overwrites an entry; {type: rename, old_key, new_key}; {type: copy, old_key, new_key}; {type: delete, key}; {type: replace_all, old_prefix, new_prefix} renames every key that starts with old_prefix (ignores case). Only source_string and new_prefix may be empty. A rename, copy or replace_all onto another existing key fails; without allow_partial one failed entry blocks the whole batch. A malformed entry always rejects the whole request"))
             .Required(TEXT("dry_run"), TEXT("boolean"), TEXT("Preview without mutating; must be explicit"))
             .Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the asset after applying mutations"))
             .Optional(TEXT("verbose"), TEXT("boolean"), TEXT("Include full mutation arrays"))
