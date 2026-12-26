@@ -634,7 +634,14 @@ bool FCortexEditorIssue475SequenceReleasesAfterRefusalTest::RunTest(const FStrin
 		const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 		Params->SetArrayField(TEXT("steps"), Steps);
 		const FCortexCommandResult Result = Handler->Execute(TEXT("inject_input_sequence"), Params,
-			[ErrorCode](FCortexCommandResult Reply) { *ErrorCode = Reply.ErrorCode; });
+			[this, ErrorCode](FCortexCommandResult Reply)
+			{
+				*ErrorCode = Reply.ErrorCode;
+				const UWorld* const World = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+				const UGameViewportClient* const Client = World != nullptr ? World->GetGameViewport() : nullptr;
+				TestTrue(TEXT("the held key is released before the reply"),
+					Client != nullptr && Client->Viewport != nullptr && !Client->Viewport->KeyState(EKeys::K));
+			});
 		TestTrue(TEXT("the sequence is accepted"), Result.bIsDeferred);
 		return true;
 	}));

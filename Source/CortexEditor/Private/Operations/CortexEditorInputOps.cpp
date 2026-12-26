@@ -120,6 +120,27 @@ bool IsKeyboardFocusInsidePIEViewport()
 	return false;
 }
 
+/**
+ * Gives a key release to the game itself, past every widget, in each PIE viewport that still has the key down.
+ * bAskPlayerInput also asks the player: a viewport that lost the focus forgets its keys, but the player can keep them.
+ */
+bool ReleaseKeyInPIEViewports(const FKeyEvent& KeyEvent, const bool bAskPlayerInput)
+{
+	bool bHandled = false;
+	for (const UGameViewportClient* Client : GetPIEViewportClients())
+	{
+		const UWorld* World = Client->GetWorld();
+		const APlayerController* Controller = World != nullptr ? World->GetFirstPlayerController() : nullptr;
+		if ((Client->Viewport != nullptr && Client->Viewport->KeyState(KeyEvent.GetKey()))
+			|| (bAskPlayerInput && Controller != nullptr && Controller->IsInputKeyDown(KeyEvent.GetKey())))
+		{
+			const TSharedPtr<SViewport> Widget = Client->GetGameViewportWidget();
+			bHandled |= Widget->OnKeyUp(Widget->GetCachedGeometry(), KeyEvent).IsEventHandled();
+		}
+	}
+	return bHandled;
+}
+
 bool DispatchKeyEvent(const FKey& Key, EInputEvent EventType, bool bKeepFocus = false)
 {
 	if (!FSlateApplication::IsInitialized())
@@ -147,19 +168,7 @@ bool DispatchKeyEvent(const FKey& Key, EInputEvent EventType, bool bKeepFocus = 
 	{
 		// The focus can leave PIE between a press and its release. An editor widget must not get the key, but the
 		// game must get the release, or the key stays down there.
-		bool bHandled = false;
-		if (EventType == IE_Released)
-		{
-			for (const UGameViewportClient* Client : GetPIEViewportClients())
-			{
-				if (Client->Viewport != nullptr && Client->Viewport->KeyState(Key))
-				{
-					const TSharedPtr<SViewport> Widget = Client->GetGameViewportWidget();
-					bHandled |= Widget->OnKeyUp(Widget->GetCachedGeometry(), KeyEvent).IsEventHandled();
-				}
-			}
-		}
-		return bHandled;
+		return EventType == IE_Released && ReleaseKeyInPIEViewports(KeyEvent, /*bAskPlayerInput=*/true);
 	}
 
 	if (EventType == IE_Pressed)
@@ -1904,7 +1913,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 		ActivePIEState->CompletePendingInputCallback(CallbackId, Final);
 	};
 	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
-	/** Key name to the step that pressed it, for keys that no later step has released yet. */
+	/** Key name to the step that pressed it, for keys that no later step has released yet. A tap releases itself. */
 	const TSharedRef<TMap<FString, TSharedPtr<FJsonObject>>> HeldKeys = MakeShared<TMap<FString, TSharedPtr<FJsonObject>>>();
 
 	for (const FCortexValidatedSequenceStep& Step : ValidatedSteps)
@@ -1951,7 +1960,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 						{
 							HeldKeys->Add(StepObj->GetStringField(TEXT("key")), StepObj);
 						}
-						else if (StepResult.bSuccess)
+						else if (StepResult.bSuccess && KeyAction == TEXT("release"))
 						{
 							HeldKeys->Remove(StepObj->GetStringField(TEXT("key")));
 						}
@@ -1977,6 +1986,11 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 							Release->SetStringField(TEXT("action"), TEXT("release"));
 							Release->SetStringField(TEXT("focus"), TEXT("keep"));
 							FCortexEditorInputOps::InjectKey(ActivePIEState, Release);
+							// A widget that took the focus after the press can have consumed the release.
+							FSlateApplication& Slate = FSlateApplication::Get();
+							ReleaseKeyInPIEViewports(
+								FKeyEvent(FKey(*Held.Key), Slate.GetModifierKeys(), Slate.GetUserIndexForKeyboard(), false, 0, 0),
+								/*bAskPlayerInput=*/false);
 						}
 						HeldKeys->Empty();
 						ActivePIEState->CompletePendingInputCallback(CallbackId, StepResult);
