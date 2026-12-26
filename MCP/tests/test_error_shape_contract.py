@@ -476,6 +476,7 @@ def test_editor_start_pie_schema_declares_only_its_parameters():
     assert fallback["start_pie"]["params"] == [
         {"name": "mode", "required": False, "type": "string"},
         {"name": "disable_blueprint_breakpoints", "required": False, "type": "boolean"},
+        {"name": "allow_errored_blueprints", "required": False, "type": "array"},
     ]
 
     fixture = json.loads((_FIXTURES / "capabilities_cache_full.json").read_text(encoding="utf-8"))
@@ -485,6 +486,7 @@ def test_editor_start_pie_schema_declares_only_its_parameters():
     assert [param["name"] for param in published["start_pie"]["params"]] == [
         "mode",
         "disable_blueprint_breakpoints",
+        "allow_errored_blueprints",
     ]
 
 
