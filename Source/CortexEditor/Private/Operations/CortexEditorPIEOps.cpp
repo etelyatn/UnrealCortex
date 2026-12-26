@@ -8,6 +8,7 @@
 #include "Editor/EditorEngine.h"
 #include "Engine/Blueprint.h"
 #include "LevelEditor.h"
+#include "Misc/PackageName.h"
 #include "Containers/Ticker.h"
 #include "Settings/LevelEditorPlaySettings.h"
 #include "UObject/Package.h"
@@ -16,6 +17,8 @@
 
 namespace
 {
+const TCHAR* const AllowErroredBlueprintsParam = TEXT("allow_errored_blueprints");
+
 /** PIE transitions report their result only through the deferred callback; without one the caller could never learn it. */
 FCortexCommandResult MissingCallbackError(const TCHAR* Command)
 {
@@ -63,9 +66,44 @@ bool TryReadLaunchMode(const TSharedPtr<FJsonObject>& Params, ECortexPIELaunchMo
 	return false;
 }
 
+/** Reads `allow_errored_blueprints` as package names. Asset paths may be package or object paths. */
+bool TryReadAllowedErroredBlueprints(
+	const TSharedPtr<FJsonObject>& Params, TSet<FString>& OutPackageNames, FCortexCommandResult& OutError)
+{
+	OutPackageNames.Reset();
+	if (!Params.IsValid() || !Params->HasField(AllowErroredBlueprintsParam))
+	{
+		return true;
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* Paths = nullptr;
+	bool bValid = Params->TryGetArrayField(AllowErroredBlueprintsParam, Paths) && Paths != nullptr;
+	if (bValid)
+	{
+		for (const TSharedPtr<FJsonValue>& Value : *Paths)
+		{
+			// TryGetString would also turn numbers and booleans into text: only a JSON string counts.
+			if (!Value.IsValid() || Value->Type != EJson::String || !Value->AsString().StartsWith(TEXT("/")))
+			{
+				bValid = false;
+				break;
+			}
+			OutPackageNames.Add(FPackageName::ObjectPathToPackageName(Value->AsString()));
+		}
+	}
+	if (!bValid)
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			FString::Printf(TEXT("%s must be an array of Blueprint asset paths, for example [\"/Game/Folder/BP_Name\"]"), AllowErroredBlueprintsParam));
+	}
+	return bValid;
+}
+
 /** One loaded Blueprint that would stop Play in Editor at a modal engine prompt. */
 struct FPIEPreflightBlueprint
 {
+	TWeakObjectPtr<UBlueprint> Blueprint;
 	FString AssetPath;
 	FString Name;
 };
@@ -75,23 +113,25 @@ struct FPIEPreflightBlueprint
  * BS_Error (PlayLevel.cpp: ResolveDirtyBlueprints collects them, ShowCompilationErrorsDialog asks the user). A modal
  * dialog runs a nested message loop on the game thread, so the queued play session never reaches its callback and the
  * deferred response never arrives - the client times out and every later command stalls behind the same game thread.
- * Collecting them first lets start_pie refuse instead of entering that state.
+ * Collecting them first lets start_pie refuse instead of entering that state. As in the engine's own scan, a Blueprint
+ * whose errors were already accepted (bDisplayCompilePIEWarning cleared until its next compile) opens no prompt.
  */
 void CollectPIEPreflightBlueprints(TArray<FPIEPreflightBlueprint>& OutBlueprints)
 {
 	OutBlueprints.Reset();
 	for (TObjectIterator<UBlueprint> It; It; ++It)
 	{
-		const UBlueprint* Blueprint = *It;
+		UBlueprint* Blueprint = *It;
 		if (Blueprint == nullptr || !IsValid(Blueprint) || Blueprint->HasAnyFlags(RF_ClassDefaultObject))
 		{
 			continue;
 		}
-		if (Blueprint->Status != BS_Error)
+		if (Blueprint->Status != BS_Error || !Blueprint->bDisplayCompilePIEWarning)
 		{
 			continue;
 		}
 		FPIEPreflightBlueprint& Entry = OutBlueprints.AddDefaulted_GetRef();
+		Entry.Blueprint = Blueprint;
 		Entry.AssetPath = Blueprint->GetPathName();
 		Entry.Name = Blueprint->GetName();
 	}
@@ -127,6 +167,12 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 	bool bDisableBlueprintBreakpoints = false;
 	if (!FCortexEditorBlueprintDebuggerOps::TryReadBoolParam(
 			Params, TEXT("disable_blueprint_breakpoints"), false, bDisableBlueprintBreakpoints, ModeError))
+	{
+		return ModeError;
+	}
+
+	TSet<FString> AllowedErroredPackages;
+	if (!TryReadAllowedErroredBlueprints(Params, AllowedErroredPackages, ModeError))
 	{
 		return ModeError;
 	}
@@ -175,6 +221,16 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 	// compile-errors prompt inside PlayInEditor and never complete the deferred response.
 	TArray<FPIEPreflightBlueprint> ErroredBlueprints;
 	CollectPIEPreflightBlueprints(ErroredBlueprints);
+
+	TArray<FPIEPreflightBlueprint> AcceptedBlueprints;
+	for (int32 Index = ErroredBlueprints.Num() - 1; Index >= 0; --Index)
+	{
+		if (AllowedErroredPackages.Contains(FPackageName::ObjectPathToPackageName(ErroredBlueprints[Index].AssetPath)))
+		{
+			AcceptedBlueprints.Insert(ErroredBlueprints[Index], 0);
+			ErroredBlueprints.RemoveAt(Index);
+		}
+	}
 	if (ErroredBlueprints.Num() > 0)
 	{
 		constexpr int32 MaxNamedInMessage = 5;
@@ -201,11 +257,42 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::CompileFailed,
 			FString::Printf(
-				TEXT("%d loaded Blueprint(s) have compile errors, and Play in Editor would stop at the engine's modal compile-errors prompt: %s%s. Compile or fix them (blueprint.compile) before start_pie."),
+				TEXT("%d loaded Blueprint(s) have compile errors, and Play in Editor would stop at the engine's modal compile-errors prompt: %s%s. Compile or fix them (blueprint.compile) before start_pie, or accept the errors of Blueprints that do not matter for this session with %s."),
 				ErroredBlueprints.Num(),
 				*FString::Join(Named, TEXT(", ")),
-				ErroredBlueprints.Num() > MaxNamedInMessage ? TEXT(", ...") : TEXT("")),
+				ErroredBlueprints.Num() > MaxNamedInMessage ? TEXT(", ...") : TEXT(""),
+				AllowErroredBlueprintsParam),
 			Details);
+	}
+
+	// What the engine does when the user answers its prompt with yes: no warning again until the next compile.
+	TArray<FString> AcceptedPaths;
+	for (const FPIEPreflightBlueprint& Accepted : AcceptedBlueprints)
+	{
+		if (UBlueprint* const AcceptedBlueprint = Accepted.Blueprint.Get())
+		{
+			AcceptedBlueprint->bDisplayCompilePIEWarning = false;
+			AcceptedPaths.Add(Accepted.AssetPath);
+		}
+	}
+	if (AcceptedPaths.Num() > 0)
+	{
+		UE_LOG(LogCortexEditor, Log, TEXT("start_pie accepted the compile errors of %s"), *FString::Join(AcceptedPaths, TEXT(", ")));
+		DeferredCallback = [Reply = MoveTemp(DeferredCallback), AcceptedPaths](FCortexCommandResult Result)
+		{
+			if (Result.bSuccess && Result.Data.IsValid())
+			{
+				TArray<TSharedPtr<FJsonValue>> Values;
+				for (const FString& Path : AcceptedPaths)
+				{
+					Values.Add(MakeShared<FJsonValueString>(Path));
+				}
+				// The tracker answers every waiting callback with the same data object: extend a copy.
+				Result.Data = MakeShared<FJsonObject>(*Result.Data);
+				Result.Data->SetArrayField(TEXT("accepted_errored_blueprints"), Values);
+			}
+			Reply(MoveTemp(Result));
+		};
 	}
 
 	// ID unused: PIE lifecycle completes all general callbacks via broadcast
@@ -355,6 +442,12 @@ FCortexCommandResult FCortexEditorPIEOps::RestartPIE(
 	bool bDisableBlueprintBreakpoints = false;
 	if (!FCortexEditorBlueprintDebuggerOps::TryReadBoolParam(
 			Params, TEXT("disable_blueprint_breakpoints"), false, bDisableBlueprintBreakpoints, ModeError))
+	{
+		return ModeError;
+	}
+
+	TSet<FString> AllowedErroredPackages;
+	if (!TryReadAllowedErroredBlueprints(Params, AllowedErroredPackages, ModeError))
 	{
 		return ModeError;
 	}

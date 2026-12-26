@@ -328,3 +328,133 @@ bool FCortexEditorIssue341RestartPIERefusalTest::RunTest(const FString& Paramete
 	ADD_LATENT_AUTOMATION_COMMAND(FRestartAwaitForwardedRefusalCommand(this, Fixture));
 	return true;
 }
+
+/**
+ * Issue 476: one errored Blueprint that has nothing to do with the session blocked start_pie completely. The caller can
+ * accept named Blueprints, which does what answering the engine's prompt with yes does; every other one still refuses.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorIssue476StartPIEAllowsNamedBlueprintsTest,
+	"Cortex.Editor.Issue476.StartPIE.AllowsNamedErroredBlueprints",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexEditorIssue476StartPIEAllowsNamedBlueprintsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexEditorIssue341Test;
+
+	if (GEditor == nullptr || GEditor->PlayWorld != nullptr || GEditor->IsPlaySessionInProgress())
+	{
+		AddError(TEXT("the allow-list test requires an editor with no PIE session"));
+		return false;
+	}
+
+	FFixture Accepted;
+	FFixture Other;
+	if (!Build(*this, Accepted) || !Build(*this, Other))
+	{
+		Release(Accepted);
+		Release(Other);
+		return false;
+	}
+	TestTrue(TEXT("a compiled Blueprint warns before play"), Accepted.Errored->bDisplayCompilePIEWarning);
+
+	FCortexEditorPIEState State;
+	FCortexCommandResult Reply;
+	const auto Start = [&State, &Reply](const TArray<FString>& Allowed)
+	{
+		TArray<TSharedPtr<FJsonValue>> Values;
+		for (const FString& Path : Allowed)
+		{
+			Values.Add(MakeShared<FJsonValueString>(Path));
+		}
+		const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetArrayField(TEXT("allow_errored_blueprints"), Values);
+		return FCortexEditorPIEOps::StartPIE(State, Params, [&Reply](FCortexCommandResult Result) { Reply = Result; });
+	};
+
+	const FCortexCommandResult Refused = Start({ Accepted.Errored->GetPathName() });
+	TestEqual(TEXT("an errored Blueprint that is not listed still refuses"), Refused.ErrorCode, CortexErrorCodes::CompileFailed);
+	const TArray<FString> Listed = ListedAssetPaths(Refused);
+	TestTrue(TEXT("the refusal names the Blueprint that is not listed"), Listed.Contains(Other.Errored->GetPathName()));
+	TestFalse(TEXT("the refusal does not name the accepted Blueprint"), Listed.Contains(Accepted.Errored->GetPathName()));
+	TestTrue(TEXT("a refused request accepts nothing"), Accepted.Errored->bDisplayCompilePIEWarning);
+	TestFalse(TEXT("a refused request queues no session"), GEditor->IsPlaySessionRequestQueued());
+
+	// One object path and one package path: both name the asset.
+	const FCortexCommandResult Started = Start({ Accepted.Errored->GetPathName(), Other.ErroredPackage->GetName() });
+	TestTrue(FString::Printf(TEXT("start_pie is deferred once every errored Blueprint is listed: %s"), *Started.ErrorMessage), Started.bIsDeferred);
+	TestTrue(TEXT("the play session is queued"), GEditor->IsPlaySessionRequestQueued());
+	TestFalse(TEXT("the engine will not prompt for the first"), Accepted.Errored->bDisplayCompilePIEWarning);
+	TestFalse(TEXT("the engine will not prompt for the second"), Other.Errored->bDisplayCompilePIEWarning);
+	GEditor->CancelRequestPlaySession();
+
+	FCortexCommandResult Playing;
+	Playing.bSuccess = true;
+	Playing.Data = MakeShared<FJsonObject>();
+	Playing.Data->SetStringField(TEXT("state"), TEXT("playing"));
+	State.CompletePendingCallbacks(Playing);
+	const TArray<TSharedPtr<FJsonValue>>* AcceptedPaths = nullptr;
+	if (TestTrue(TEXT("the reply lists the accepted Blueprints"),
+		Reply.Data.IsValid() && Reply.Data->TryGetArrayField(TEXT("accepted_errored_blueprints"), AcceptedPaths)))
+	{
+		TestEqual(TEXT("both are listed"), AcceptedPaths->Num(), 2);
+		TestEqual(TEXT("the reply keeps the state"), Reply.Data->GetStringField(TEXT("state")), FString(TEXT("playing")));
+	}
+	TestFalse(TEXT("the shared result is not changed"), Playing.Data->HasField(TEXT("accepted_errored_blueprints")));
+
+	// Accepted errors, here or by a person in the engine's prompt, open no prompt until the next compile.
+	State.SetState(ECortexPIEState::Stopped);
+	const FCortexCommandResult Again = Start({});
+	TestTrue(FString::Printf(TEXT("already accepted errors do not refuse: %s"), *Again.ErrorMessage), Again.bIsDeferred);
+	GEditor->CancelRequestPlaySession();
+	State.CompletePendingCallbacks(Playing);
+	State.SetState(ECortexPIEState::Stopped);
+
+	Accepted.Errored->bDisplayCompilePIEWarning = true;
+	TestEqual(TEXT("a Blueprint that warns again refuses again"), Start({}).ErrorCode, CortexErrorCodes::CompileFailed);
+
+	Release(Accepted);
+	Release(Other);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorIssue476RejectsInvalidAllowListTest,
+	"Cortex.Editor.Issue476.RejectsInvalidAllowList",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexEditorIssue476RejectsInvalidAllowListTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	if (GEditor == nullptr || GEditor->PlayWorld != nullptr || GEditor->IsPlaySessionInProgress())
+	{
+		AddError(TEXT("the allow-list validation test requires an editor with no PIE session"));
+		return false;
+	}
+
+	const TSharedPtr<FJsonValue> InvalidValues[] = {
+		MakeShared<FJsonValueString>(TEXT("/Game/BP_Name")),
+		MakeShared<FJsonValueBoolean>(true),
+		MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{ MakeShared<FJsonValueNumber>(1) }),
+		MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{ MakeShared<FJsonValueString>(TEXT("BP_Name")) }),
+	};
+	for (const TSharedPtr<FJsonValue>& Invalid : InvalidValues)
+	{
+		const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetField(TEXT("allow_errored_blueprints"), Invalid);
+
+		FCortexEditorPIEState Stopped;
+		const FCortexCommandResult Start = FCortexEditorPIEOps::StartPIE(Stopped, Params, [](FCortexCommandResult) {});
+		TestEqual(TEXT("start_pie refuses an invalid list"), Start.ErrorCode, CortexErrorCodes::InvalidField);
+		TestTrue(TEXT("the refusal names the parameter"), Start.ErrorMessage.Contains(TEXT("allow_errored_blueprints")));
+
+		FCortexEditorPIEState Playing;
+		Playing.SetState(ECortexPIEState::Playing);
+		const FCortexCommandResult Restart = FCortexEditorPIEOps::RestartPIE(Playing, Params, [](FCortexCommandResult) {});
+		TestEqual(TEXT("restart_pie refuses it before PIE is stopped"), Restart.ErrorCode, CortexErrorCodes::InvalidField);
+		TestEqual(TEXT("the session keeps playing"), Playing.GetState(), ECortexPIEState::Playing);
+	}
+	TestFalse(TEXT("no session was queued"), GEditor->IsPlaySessionRequestQueued());
+	return true;
+}
