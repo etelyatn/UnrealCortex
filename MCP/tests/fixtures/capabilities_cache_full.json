@@ -6634,7 +6634,7 @@
               "name": "allow_errored_blueprints",
               "type": "array",
               "required": false,
-              "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. The success reply lists the accepted ones in accepted_errored_blueprints"
+              "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. While errors are accepted, a Blueprint with uncompiled changes refuses the request too, because compiling it before play can open the prompt again. The success reply lists the accepted ones in accepted_errored_blueprints"
             }
           ]
         },
@@ -6674,7 +6674,7 @@
               "name": "allow_errored_blueprints",
               "type": "array",
               "required": false,
-              "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. The success reply lists the accepted ones in accepted_errored_blueprints"
+              "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. While errors are accepted, a Blueprint with uncompiled changes refuses the request too, because compiling it before play can open the prompt again. The success reply lists the accepted ones in accepted_errored_blueprints"
             }
           ]
         },

@@ -6,11 +6,14 @@
 #include "CortexEditorPIEState.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
+#include "EdGraphSchema_K2.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "GameFramework/Actor.h"
+#include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Misc/ScopeExit.h"
 #include "Operations/CortexEditorPIEOps.h"
 #include "Tests/AutomationCommon.h"
 #include "UObject/Package.h"
@@ -351,10 +354,14 @@ bool FCortexEditorIssue476StartPIEAllowsNamedBlueprintsTest::RunTest(const FStri
 
 	FFixture Accepted;
 	FFixture Other;
-	if (!Build(*this, Accepted) || !Build(*this, Other))
+	ON_SCOPE_EXIT
 	{
+		GEditor->CancelRequestPlaySession();
 		Release(Accepted);
 		Release(Other);
+	};
+	if (!Build(*this, Accepted) || !Build(*this, Other))
+	{
 		return false;
 	}
 	TestTrue(TEXT("a compiled Blueprint warns before play"), Accepted.Errored->bDisplayCompilePIEWarning);
@@ -381,8 +388,12 @@ bool FCortexEditorIssue476StartPIEAllowsNamedBlueprintsTest::RunTest(const FStri
 	TestTrue(TEXT("a refused request accepts nothing"), Accepted.Errored->bDisplayCompilePIEWarning);
 	TestFalse(TEXT("a refused request queues no session"), GEditor->IsPlaySessionRequestQueued());
 
-	// One object path and one package path: both name the asset.
-	const FCortexCommandResult Started = Start({ Accepted.Errored->GetPathName(), Other.ErroredPackage->GetName() });
+	const FCortexCommandResult WrongPath = Start({ Accepted.Errored->GetPathName(), Other.ErroredPackage->GetName() + TEXT(".Unknown_C") });
+	TestEqual(TEXT("another object in the package does not name the Blueprint"), WrongPath.ErrorCode, CortexErrorCodes::CompileFailed);
+
+	// A copied reference and a package path: both name the asset.
+	const FString CopiedReference = FString::Printf(TEXT("/Script/Engine.Blueprint'%s'"), *Accepted.Errored->GetPathName());
+	const FCortexCommandResult Started = Start({ CopiedReference, Other.ErroredPackage->GetName() });
 	TestTrue(FString::Printf(TEXT("start_pie is deferred once every errored Blueprint is listed: %s"), *Started.ErrorMessage), Started.bIsDeferred);
 	TestTrue(TEXT("the play session is queued"), GEditor->IsPlaySessionRequestQueued());
 	TestFalse(TEXT("the engine will not prompt for the first"), Accepted.Errored->bDisplayCompilePIEWarning);
@@ -398,7 +409,14 @@ bool FCortexEditorIssue476StartPIEAllowsNamedBlueprintsTest::RunTest(const FStri
 	if (TestTrue(TEXT("the reply lists the accepted Blueprints"),
 		Reply.Data.IsValid() && Reply.Data->TryGetArrayField(TEXT("accepted_errored_blueprints"), AcceptedPaths)))
 	{
-		TestEqual(TEXT("both are listed"), AcceptedPaths->Num(), 2);
+		TArray<FString> Paths;
+		for (const TSharedPtr<FJsonValue>& Value : *AcceptedPaths)
+		{
+			Paths.Add(Value->AsString());
+		}
+		TestEqual(TEXT("both are listed"), Paths.Num(), 2);
+		TestTrue(TEXT("the first is listed by its asset path"), Paths.Contains(Accepted.Errored->GetPathName()));
+		TestTrue(TEXT("the second is listed by its asset path"), Paths.Contains(Other.Errored->GetPathName()));
 		TestEqual(TEXT("the reply keeps the state"), Reply.Data->GetStringField(TEXT("state")), FString(TEXT("playing")));
 	}
 	TestFalse(TEXT("the shared result is not changed"), Playing.Data->HasField(TEXT("accepted_errored_blueprints")));
@@ -414,8 +432,61 @@ bool FCortexEditorIssue476StartPIEAllowsNamedBlueprintsTest::RunTest(const FStri
 	Accepted.Errored->bDisplayCompilePIEWarning = true;
 	TestEqual(TEXT("a Blueprint that warns again refuses again"), Start({}).ErrorCode, CortexErrorCodes::CompileFailed);
 
-	Release(Accepted);
-	Release(Other);
+	// The engine can still cancel a queued session, for example when a PIE authorizer refuses it.
+	TestTrue(TEXT("the class path names the Blueprint"), Start({ Accepted.Errored->GetPathName() + TEXT("_C") }).bIsDeferred);
+	TestFalse(TEXT("the errors are accepted while the session is queued"), Accepted.Errored->bDisplayCompilePIEWarning);
+	GEditor->CancelRequestPlaySession();
+	State.CompletePendingCallbacks(FCortexCommandRouter::Error(CortexErrorCodes::PIETerminated, TEXT("cancelled")));
+	TestTrue(TEXT("a session that never started accepts nothing"), Accepted.Errored->bDisplayCompilePIEWarning);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorIssue476RefusesCompileBeforePlayTest,
+	"Cortex.Editor.Issue476.StartPIE.RefusesCompileBeforePlayWithAcceptedErrors",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexEditorIssue476RefusesCompileBeforePlayTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexEditorIssue341Test;
+
+	if (GEditor == nullptr || GEditor->PlayWorld != nullptr || GEditor->IsPlaySessionInProgress())
+	{
+		AddError(TEXT("the compile-before-play test requires an editor with no PIE session"));
+		return false;
+	}
+
+	FFixture Fixture;
+	ON_SCOPE_EXIT
+	{
+		GEditor->CancelRequestPlaySession();
+		Release(Fixture);
+	};
+	if (!Build(*this, Fixture))
+	{
+		return false;
+	}
+	// The engine compiles only Blueprints with content of their own; a variable makes this one not data-only.
+	FBlueprintEditorUtils::AddMemberVariable(Fixture.Clean, TEXT("Changed"), FEdGraphPinType(UEdGraphSchema_K2::PC_Boolean, NAME_None, nullptr, EPinContainerType::None, false, FEdGraphTerminalType()));
+	Fixture.Clean->Status = BS_Dirty;
+
+	const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetArrayField(TEXT("allow_errored_blueprints"), { MakeShared<FJsonValueString>(Fixture.Errored->GetPathName()) });
+	FCortexEditorPIEState State;
+	const FCortexCommandResult Refused = FCortexEditorPIEOps::StartPIE(State, Params, [](FCortexCommandResult) {});
+	TestEqual(TEXT("uncompiled changes refuse a start with accepted errors"), Refused.ErrorCode, CortexErrorCodes::CompileFailed);
+	TestTrue(TEXT("the refusal names the Blueprint to compile"), ListedAssetPaths(Refused).Contains(Fixture.Clean->GetPathName()));
+	TestTrue(TEXT("the refused request accepts nothing"), Fixture.Errored->bDisplayCompilePIEWarning);
+	TestFalse(TEXT("no session is queued"), GEditor->IsPlaySessionRequestQueued());
+
+	// Errors a person accepted in the engine's prompt are in the same danger.
+	Fixture.Errored->bDisplayCompilePIEWarning = false;
+	const FCortexCommandResult RefusedLater = FCortexEditorPIEOps::StartPIE(State, nullptr, [](FCortexCommandResult) {});
+	TestEqual(TEXT("so are errors accepted earlier"), RefusedLater.ErrorCode, CortexErrorCodes::CompileFailed);
+
+	Fixture.Clean->Status = BS_UpToDate;
+	TestTrue(TEXT("once everything is compiled the start goes on"), FCortexEditorPIEOps::StartPIE(State, Params, [](FCortexCommandResult) {}).bIsDeferred);
 	return true;
 }
 
