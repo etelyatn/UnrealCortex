@@ -24,6 +24,17 @@ public:
 	int32 ButtonClickCount = 0;
 
 	UPROPERTY()
+	int32 SecondButtonClickCount = 0;
+
+	UPROPERTY()
+	int32 KeyDownCount = 0;
+
+	UPROPERTY()
+	FString LastKeyDown;
+
+	bool bHandleKeyDown = false;
+
+	UPROPERTY()
 	int32 MouseDownCount = 0;
 
 	UPROPERTY()
@@ -53,6 +64,23 @@ public:
 	void HandleTestButtonClicked()
 	{
 		++ButtonClickCount;
+	}
+
+	UFUNCTION()
+	void HandleSecondButtonClicked()
+	{
+		++SecondButtonClickCount;
+	}
+
+	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override
+	{
+		++KeyDownCount;
+		LastKeyDown = InKeyEvent.GetKey().ToString();
+		if (bHandleKeyDown)
+		{
+			return FReply::Handled();
+		}
+		return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 	}
 
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override
