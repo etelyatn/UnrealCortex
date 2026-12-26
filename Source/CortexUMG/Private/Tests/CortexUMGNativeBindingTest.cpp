@@ -169,6 +169,15 @@ bool FCortexUMGCheckNativeBindingsTest::RunTest(const FString& Parameters)
 				TEXT("widget:OptionalImage=optional_missing;widget:WrongType=type_mismatch;")));
 	}
 
+	// The widget compiler binds by FName, so names that differ only in case match.
+	UWidget* MatchedImage = Blueprint->WidgetTree->FindWidget(TEXT("MatchedImage"));
+	MatchedImage->Rename(TEXT("matchedimage"), nullptr, REN_DontCreateRedirectors);
+	FadeIn->Rename(TEXT("fadein"), nullptr, REN_DontCreateRedirectors);
+	TestEqual(TEXT("the widget has the other case"), MatchedImage->GetName(), FString(TEXT("matchedimage")));
+	TestEqual(TEXT("the animation has the other case"), FadeIn->GetName(), FString(TEXT("fadein")));
+	TestEqual(TEXT("names that differ only in case match"),
+		JoinedBindingKeys(Router.Execute(TEXT("umg.check_native_bindings"), Params)), JoinedBindingKeys(Result));
+
 	// Without native_class the Blueprint's own parent class is checked.
 	Blueprint->ParentClass = UCortexUMGBindWidgetTestBase::StaticClass();
 	TSharedPtr<FJsonObject> DefaultParams = MakeShared<FJsonObject>();

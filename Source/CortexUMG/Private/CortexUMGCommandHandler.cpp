@@ -324,7 +324,7 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))
             .Required(TEXT("widget_name"), TEXT("string"), TEXT("Widget to modify"))
             .Required(TEXT("padding"), TEXT("object"), TEXT("Padding values: {left, top, right, bottom} or a uniform number"))
-            .Optional(TEXT("target"), TEXT("string"), TEXT("Padding target to update"))
+            .Optional(TEXT("target"), TEXT("string"), TEXT("padding (default): a Border's own content padding, for other widgets the slot; slot: always the slot"))
             .StrictParams(),
         FCortexCommandInfo{ TEXT("set_anchor"), TEXT("Set anchor preset or custom") }
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Widget Blueprint asset path"))

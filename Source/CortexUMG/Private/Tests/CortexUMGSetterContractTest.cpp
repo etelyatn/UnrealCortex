@@ -10,6 +10,7 @@
 #include "Components/Border.h"
 #include "Components/TextBlock.h"
 #include "Components/SizeBox.h"
+#include "Components/VerticalBoxSlot.h"
 #include "Dom/JsonObject.h"
 
 /**
@@ -172,6 +173,44 @@ bool FCortexUMGSetterContractTest::RunTest(const FString& Parameters)
             TestTrue(TEXT("padding should still apply with a router-owned key present"),
                 FMath::IsNearlyEqual(FormBox->GetPadding().Top, 8.0f));
         }
+    }
+
+    {
+        auto SetPadding = [&Router, &AssetPath](const TCHAR* WidgetName, const TCHAR* Target, const double Value)
+        {
+            TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+            Params->SetStringField(TEXT("asset_path"), AssetPath);
+            Params->SetStringField(TEXT("widget_name"), WidgetName);
+            Params->SetStringField(TEXT("target"), Target);
+            Params->SetNumberField(TEXT("padding"), Value);
+            return Router.Execute(TEXT("umg.set_padding"), Params);
+        };
+
+        TestTrue(TEXT("fixture border in a box slot should be created"),
+            AddWidget(TEXT("Border"), TEXT("ColumnBorder"), TEXT("Column")).bSuccess);
+        UBorder* ColumnBorder = Cast<UBorder>(WBP->WidgetTree->FindWidget(TEXT("ColumnBorder")));
+        UVerticalBoxSlot* BorderSlot = ColumnBorder ? Cast<UVerticalBoxSlot>(ColumnBorder->Slot) : nullptr;
+        if (TestNotNull(TEXT("ColumnBorder should be in a VerticalBox slot"), BorderSlot))
+        {
+            TestTrue(TEXT("padding target should succeed on a Border"),
+                SetPadding(TEXT("ColumnBorder"), TEXT("padding"), 3.0).bSuccess);
+            TestTrue(TEXT("slot target should succeed on a Border"),
+                SetPadding(TEXT("ColumnBorder"), TEXT("slot"), 12.0).bSuccess);
+            TestEqual(TEXT("slot target writes the Border's slot"), BorderSlot->GetPadding(), FMargin(12.0f));
+            TestEqual(TEXT("slot target leaves the Border's own padding"), ColumnBorder->GetPadding(), FMargin(3.0f));
+
+            const FCortexCommandResult Unknown = SetPadding(TEXT("ColumnBorder"), TEXT("margin"), 7.0);
+            TestFalse(TEXT("unknown padding target must be refused"), Unknown.bSuccess);
+            TestEqual(TEXT("unknown padding target should be INVALID_FIELD"),
+                Unknown.ErrorCode, CortexErrorCodes::InvalidField);
+            TestEqual(TEXT("refused target must not change the slot"), BorderSlot->GetPadding(), FMargin(12.0f));
+            TestEqual(TEXT("refused target must not change the Border"), ColumnBorder->GetPadding(), FMargin(3.0f));
+        }
+
+        const FCortexCommandResult NoPadding = SetPadding(TEXT("TitleLabel"), TEXT("slot"), 5.0);
+        TestFalse(TEXT("a CanvasPanel slot has no padding, so the call must be refused"), NoPadding.bSuccess);
+        TestEqual(TEXT("slot without padding should be INVALID_PROPERTY_VALUE"),
+            NoPadding.ErrorCode, CortexErrorCodes::InvalidPropertyValue);
     }
 
     // ---------------------------------------------------------------- set_anchor

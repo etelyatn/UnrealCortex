@@ -197,11 +197,12 @@ TArray<FString> CollectBoundAnimationNames(const UWidgetBlueprint* Blueprint)
     return Names;
 }
 
-bool ContainsExactName(const TArray<FString>& Names, const FString& Name)
+/** Whether a name is listed, ignoring case: the widget compiler binds by FName. */
+bool ContainsName(const TArray<FString>& Names, const FString& Name)
 {
     return Names.ContainsByPredicate([&Name](const FString& Candidate)
     {
-        return Candidate.Equals(Name, ESearchCase::CaseSensitive);
+        return Candidate.Equals(Name, ESearchCase::IgnoreCase);
     });
 }
 }
@@ -257,7 +258,7 @@ FCortexCommandResult FCortexUMGNativeBindingOps::CheckNativeBindings(const TShar
             const UWidget* Same = nullptr;
             for (const UWidget* Widget : Widgets)
             {
-                if (Widget && Widget->GetName().Equals(Record.Name, ESearchCase::CaseSensitive))
+                if (Widget && Widget->GetFName() == Property->GetFName())
                 {
                     Same = Widget;
                     break;
@@ -268,7 +269,7 @@ FCortexCommandResult FCortexUMGNativeBindingOps::CheckNativeBindings(const TShar
                 // The compiler also binds a member to the parent Widget Blueprint's own widget of the same name and type.
                 for (const UWidget* Widget : ParentWidgets)
                 {
-                    if (Widget && Widget->GetName().Equals(Record.Name, ESearchCase::CaseSensitive)
+                    if (Widget && Widget->GetFName() == Property->GetFName()
                         && Widget->IsA(Property->PropertyClass))
                     {
                         Same = Widget;
@@ -316,7 +317,7 @@ FCortexCommandResult FCortexUMGNativeBindingOps::CheckNativeBindings(const TShar
                 // The widget compiler rejects a BindWidgetAnim member that is not Transient.
                 Record.Status = NativeBindingStatus::NotTransient;
             }
-            else if (ContainsExactName(AnimationNames, Record.Name))
+            else if (ContainsName(AnimationNames, Record.Name))
             {
                 Record.Status = NativeBindingStatus::Matched;
             }
