@@ -231,7 +231,8 @@ bool FCortexGraphInterfaceGraphCapabilitiesDocTest::RunTest(const FString& Param
 		TEXT("connect"),
 		TEXT("disconnect"),
 		TEXT("set_pin_value"),
-		TEXT("auto_layout")
+		TEXT("auto_layout"),
+		TEXT("move_nodes")
 	};
 
 	for (const FString& CommandName : MutableCommands)
