@@ -2628,6 +2628,167 @@ FCortexCommandResult FCortexGraphNodeOps::RemoveNodes(const TSharedPtr<FJsonObje
 	return FCortexCommandRouter::Success(Data);
 }
 
+namespace
+{
+	/** Reads {node_id, position: {x, y}}. Coordinates are whole numbers that a node can store. */
+	bool ReadNodeMove(const TSharedPtr<FJsonValue>& Value, FString& OutNodeId, FIntPoint& OutPosition)
+	{
+		const TSharedPtr<FJsonObject>* Move = nullptr;
+		const TSharedPtr<FJsonObject>* Position = nullptr;
+		if (!Value.IsValid() || !Value->TryGetObject(Move) || Move == nullptr
+			|| !(*Move)->TryGetStringField(TEXT("node_id"), OutNodeId) || OutNodeId.IsEmpty()
+			|| !(*Move)->TryGetObjectField(TEXT("position"), Position) || Position == nullptr)
+		{
+			return false;
+		}
+		const auto ReadCoordinate = [Position](const TCHAR* Field, int32& OutCoordinate)
+		{
+			if (!(*Position)->HasTypedField<EJson::Number>(Field))
+			{
+				return false;
+			}
+			const double Number = (*Position)->GetNumberField(Field);
+			if (!(Number >= MIN_int32 && Number <= MAX_int32) || Number != FMath::FloorToDouble(Number))
+			{
+				return false;
+			}
+			OutCoordinate = static_cast<int32>(Number);
+			return true;
+		};
+		return ReadCoordinate(TEXT("x"), OutPosition.X) && ReadCoordinate(TEXT("y"), OutPosition.Y);
+	}
+
+	TSharedRef<FJsonObject> PositionToJson(const FIntPoint& Position)
+	{
+		TSharedRef<FJsonObject> Json = MakeShared<FJsonObject>();
+		Json->SetNumberField(TEXT("x"), Position.X);
+		Json->SetNumberField(TEXT("y"), Position.Y);
+		return Json;
+	}
+}
+
+FCortexCommandResult FCortexGraphNodeOps::MoveNodes(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (!Params.IsValid() || !Params->TryGetStringField(TEXT("asset_path"), AssetPath))
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: asset_path"));
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* MoveValues = nullptr;
+	if (!Params->TryGetArrayField(TEXT("nodes"), MoveValues) || MoveValues == nullptr || MoveValues->IsEmpty())
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+			TEXT("nodes must be a non-empty array of {node_id, position: {x, y}}"));
+	}
+
+	FCortexCommandResult LoadError;
+	if (!ValidateWritableGraphNodeBlueprintAssetPath(AssetPath, LoadError))
+	{
+		return LoadError;
+	}
+
+	UBlueprint* Blueprint = LoadBlueprint(AssetPath, LoadError);
+	if (Blueprint == nullptr)
+	{
+		return LoadError;
+	}
+
+	FString GraphName;
+	Params->TryGetStringField(TEXT("graph_name"), GraphName);
+	UEdGraph* Graph = nullptr;
+	if (!ResolveMutableNodeGraph(Blueprint, GraphName, Graph, LoadError))
+	{
+		return LoadError;
+	}
+
+	FString SubgraphPath;
+	Params->TryGetStringField(TEXT("subgraph_path"), SubgraphPath);
+	if (!SubgraphPath.IsEmpty())
+	{
+		Graph = ResolveSubgraph(Graph, SubgraphPath, LoadError);
+		if (Graph == nullptr)
+		{
+			return LoadError;
+		}
+	}
+
+	// Every move is read and resolved before the first node changes.
+	TMap<UEdGraphNode*, FIntPoint> Moves;
+	TArray<FString> Missing;
+	for (int32 Index = 0; Index < MoveValues->Num(); ++Index)
+	{
+		FString NodeId;
+		FIntPoint Position;
+		if (!ReadNodeMove((*MoveValues)[Index], NodeId, Position))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("nodes[%d] must be {node_id, position: {x, y}} with whole-number coordinates"), Index));
+		}
+		FGuid NodeGuid;
+		const bool bIsGuid = FGuid::Parse(NodeId, NodeGuid);
+		const TObjectPtr<UEdGraphNode>* Node = Graph->Nodes.FindByPredicate([&NodeId, &NodeGuid, bIsGuid](const UEdGraphNode* Candidate)
+		{
+			return Candidate != nullptr && (Candidate->GetName() == NodeId || (bIsGuid && Candidate->NodeGuid == NodeGuid));
+		});
+		if (Node == nullptr)
+		{
+			Missing.Add(NodeId);
+			continue;
+		}
+		if (Moves.Contains(*Node))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("nodes[%d] names the node '%s' a second time"), Index, *NodeId));
+		}
+		Moves.Add(*Node, Position);
+	}
+	if (!Missing.IsEmpty())
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::NodeNotFound,
+			FString::Printf(TEXT("Node(s) not found in the resolved graph: %s"), *FString::Join(Missing, TEXT(", "))));
+	}
+
+	TArray<TSharedPtr<FJsonValue>> NodesJson;
+	TArray<UEdGraphNode*> Changed;
+	for (const TPair<UEdGraphNode*, FIntPoint>& Move : Moves)
+	{
+		const FIntPoint Previous(Move.Key->NodePosX, Move.Key->NodePosY);
+		if (Previous != Move.Value)
+		{
+			Changed.Add(Move.Key);
+		}
+		const TSharedRef<FJsonObject> NodeJson = MakeShared<FJsonObject>();
+		NodeJson->SetStringField(TEXT("node_id"), Move.Key->GetName());
+		NodeJson->SetStringField(TEXT("node_guid"), Move.Key->NodeGuid.ToString());
+		NodeJson->SetObjectField(TEXT("position"), PositionToJson(Move.Value));
+		NodeJson->SetObjectField(TEXT("previous_position"), PositionToJson(Previous));
+		NodesJson.Add(MakeShared<FJsonValueObject>(NodeJson));
+	}
+
+	if (!Changed.IsEmpty())
+	{
+		const FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("Cortex: Move %d nodes"), Changed.Num())));
+		Graph->Modify();
+		for (UEdGraphNode* Node : Changed)
+		{
+			Node->Modify();
+			Node->NodePosX = Moves[Node].X;
+			Node->NodePosY = Moves[Node].Y;
+		}
+		Graph->NotifyGraphChanged();
+		FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
+	}
+
+	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+	Data->SetStringField(TEXT("asset_path"), AssetPath);
+	Data->SetStringField(TEXT("graph_name"), Graph->GetName());
+	Data->SetArrayField(TEXT("nodes"), NodesJson);
+	Data->SetNumberField(TEXT("changed_node_count"), Changed.Num());
+	Data->SetBoolField(TEXT("unchanged"), Changed.IsEmpty());
+	return FCortexCommandRouter::Success(Data);
+}
+
 FCortexCommandResult FCortexGraphNodeOps::SetPinValue(const TSharedPtr<FJsonObject>& Params)
 {
 	FString AssetPath;

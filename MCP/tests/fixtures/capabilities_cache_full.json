@@ -2641,6 +2641,36 @@
           ]
         },
         {
+          "name": "move_nodes",
+          "description": "Move existing nodes of a mutable graph to given positions in one transaction. Only positions change; a comment node moves without the nodes inside it. Every identifier must resolve or nothing is moved. Saving is explicit. Returns nodes [{node_id, node_guid, position, previous_position}], changed_node_count and unchanged; nodes that are already in place do not dirty the asset. Delegate graphs are readable but not mutable.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Full asset path to the Blueprint asset"
+            },
+            {
+              "name": "nodes",
+              "type": "array",
+              "required": true,
+              "description": "Non-empty array of {node_id, position: {x, y}}: node_id or node_guid of the node and its new position, whole numbers in graph pixels"
+            },
+            {
+              "name": "graph_name",
+              "type": "string",
+              "required": false,
+              "description": "Graph containing the nodes, defaults to EventGraph"
+            },
+            {
+              "name": "subgraph_path",
+              "type": "string",
+              "required": false,
+              "description": "Dot-separated composite subgraph path (e.g. 'BeginPlay.Inner')"
+            }
+          ]
+        },
+        {
           "name": "split_getter",
           "description": "Split a pure Variable Get node whose output feeds several distinct consumer nodes: the first consumer (by link order) keeps the original node and every other consumer gets its own get node (same variable reference and self/target wiring) placed left of that consumer. One transaction; dry_run previews. Impure variations (branch, validated_object) are refused with INVALID_OPERATION; a getter with fewer than two consumers is reported unchanged. Returns original_node_id, created [{node_id, node_guid, consumer_node_guid}] and consumer_count. Delegate graphs are readable but not mutable.",
           "params": [
@@ -6616,7 +6646,7 @@
       "commands": [
         {
           "name": "start_pie",
-          "description": "Start PIE session. Refuses with COMPILE_FAILED while a loaded Blueprint has compile errors, because the engine's pre-play compile-errors prompt is modal and would stall the deferred response",
+          "description": "Start PIE session. Compiles loaded Blueprints with uncompiled changes first, as Play does, without saving them, also when the request is then refused. Refuses with COMPILE_FAILED while a loaded Blueprint has compile errors, because the engine's pre-play compile-errors prompt is modal and would stall the deferred response. Blueprints listed in allow_errored_blueprints, and those whose errors a user already accepted in the editor, do not refuse it",
           "params": [
             {
               "name": "mode",
@@ -6629,6 +6659,12 @@
               "type": "boolean",
               "required": false,
               "description": "Disable every enabled Blueprint breakpoint before the play session is requested (default false). Breakpoints are saved per user and restored on load, so one left by a person in an earlier session pauses the game thread of an automated run (BLUEPRINT_BREAKPOINT_HIT); the change is persisted. editor.list_blueprint_breakpoints first to record what was enabled; editor.set_blueprint_breakpoints_enabled with node_paths restores them. Not applied when the request is refused"
+            },
+            {
+              "name": "allow_errored_blueprints",
+              "type": "array",
+              "required": false,
+              "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. A level Blueprint with errors cannot be accepted. The success reply lists the accepted ones in accepted_errored_blueprints"
             }
           ]
         },
@@ -6663,6 +6699,12 @@
               "type": "boolean",
               "required": false,
               "description": "Disable every enabled Blueprint breakpoint before the play session is requested (default false). Breakpoints are saved per user and restored on load, so one left by a person in an earlier session pauses the game thread of an automated run (BLUEPRINT_BREAKPOINT_HIT); the change is persisted. editor.list_blueprint_breakpoints first to record what was enabled; editor.set_blueprint_breakpoints_enabled with node_paths restores them. Not applied when the request is refused"
+            },
+            {
+              "name": "allow_errored_blueprints",
+              "type": "array",
+              "required": false,
+              "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. A level Blueprint with errors cannot be accepted. The success reply lists the accepted ones in accepted_errored_blueprints"
             }
           ]
         },

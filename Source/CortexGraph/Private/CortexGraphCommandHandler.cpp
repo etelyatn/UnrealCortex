@@ -474,6 +474,7 @@ FCortexCommandResult FCortexGraphCommandHandler::Execute(
 	}
 	if (Command == TEXT("add_node") || Command == TEXT("remove_node") || Command == TEXT("remove_nodes") || Command == TEXT("connect")
 		|| Command == TEXT("disconnect") || Command == TEXT("set_pin_value") || Command == TEXT("auto_layout")
+		|| Command == TEXT("move_nodes")
 		|| Command == TEXT("apply_patch") || Command == TEXT("set_node_settings") || Command == TEXT("split_getter"))
 	{
 		FCortexCommandResult GuardError;
@@ -554,6 +555,10 @@ FCortexCommandResult FCortexGraphCommandHandler::Execute(
 	if (Command == TEXT("remove_nodes"))
 	{
 		return FCortexGraphNodeOps::RemoveNodes(Params);
+	}
+	if (Command == TEXT("move_nodes"))
+	{
+		return FCortexGraphNodeOps::MoveNodes(Params);
 	}
 	if (Command == TEXT("split_getter"))
 	{
@@ -716,6 +721,11 @@ TArray<FCortexCommandInfo> FCortexGraphCommandHandler::GetSupportedCommands() co
 			.Optional(TEXT("subgraph_path"), TEXT("string"), TEXT("Dot-separated composite subgraph path (e.g. 'BeginPlay.Inner')"))
 			.Optional(TEXT("cascade_exec_chain"), TEXT("boolean"), TEXT("Add the exclusively owned downstream execution chain of every selected node (requires node_ids; strict boolean; default false)"))
 			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Preview only: report removed_node_ids, cascade_node_ids, kept and the counts without changing the graph (default: false)")),
+		FCortexCommandInfo{ TEXT("move_nodes"), TEXT("Move existing nodes of a mutable graph to given positions in one transaction. Only positions change; a comment node moves without the nodes inside it. Every identifier must resolve or nothing is moved. Saving is explicit. Returns nodes [{node_id, node_guid, position, previous_position}], changed_node_count and unchanged; nodes that are already in place do not dirty the asset. Delegate graphs are readable but not mutable.") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Full asset path to the Blueprint asset"))
+			.Required(TEXT("nodes"), TEXT("array"), TEXT("Non-empty array of {node_id, position: {x, y}}: node_id or node_guid of the node and its new position, whole numbers in graph pixels"))
+			.Optional(TEXT("graph_name"), TEXT("string"), TEXT("Graph containing the nodes, defaults to EventGraph"))
+			.Optional(TEXT("subgraph_path"), TEXT("string"), TEXT("Dot-separated composite subgraph path (e.g. 'BeginPlay.Inner')")),
 		FCortexCommandInfo{ TEXT("split_getter"), TEXT("Split a pure Variable Get node whose output feeds several distinct consumer nodes: the first consumer (by link order) keeps the original node and every other consumer gets its own get node (same variable reference and self/target wiring) placed left of that consumer. One transaction; dry_run previews. Impure variations (branch, validated_object) are refused with INVALID_OPERATION; a getter with fewer than two consumers is reported unchanged. Returns original_node_id, created [{node_id, node_guid, consumer_node_guid}] and consumer_count. Delegate graphs are readable but not mutable.") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Full asset path to the Blueprint asset"))
 			.Required(TEXT("node_id"), TEXT("string"), TEXT("Identifier (node_id or node_guid) of the Variable Get node to split"))

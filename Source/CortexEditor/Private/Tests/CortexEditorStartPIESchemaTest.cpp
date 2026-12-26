@@ -4,8 +4,8 @@
 #include "CortexTypes.h"
 
 /**
- * `editor.start_pie` declares what it accepts. It reads only `mode` and `disable_blueprint_breakpoints`, so
- * publishing `map_name` and `spawn_player` advertises parameters the command ignores.
+ * `editor.start_pie` declares what it accepts. It reads only `mode`, `disable_blueprint_breakpoints`
+ * and `allow_errored_blueprints`, so publishing `map_name` and `spawn_player` advertises parameters the command ignores.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexEditorStartPIESchemaTest,
@@ -35,9 +35,9 @@ bool FCortexEditorStartPIESchemaTest::RunTest(const FString& Parameters)
 
     DeclaredParams.Sort();
     TestEqual(
-        *FString::Printf(TEXT("start_pie must declare only mode and disable_blueprint_breakpoints (got: %s)"), *FString::Join(DeclaredParams, TEXT(", "))),
+        *FString::Printf(TEXT("start_pie must declare only the parameters it reads (got: %s)"), *FString::Join(DeclaredParams, TEXT(", "))),
         FString::Join(DeclaredParams, TEXT(",")),
-        FString(TEXT("disable_blueprint_breakpoints,mode")));
+        FString(TEXT("allow_errored_blueprints,disable_blueprint_breakpoints,mode")));
 
     // Both modes are listed in the published description, for start_pie and restart_pie alike, and both
     // commands publish the breakpoint option that start_pie applies.
@@ -62,6 +62,13 @@ bool FCortexEditorStartPIESchemaTest::RunTest(const FString& Parameters)
         {
             TestEqual(*FString::Printf(TEXT("%s declares the option as a boolean"), CommandName), Breakpoints->Type, FString(TEXT("boolean")));
             TestFalse(*FString::Printf(TEXT("%s does not require the option"), CommandName), Breakpoints->bRequired);
+        }
+        const FCortexParamInfo* Allowed = Command->Params.FindByPredicate(
+            [](const FCortexParamInfo& Param) { return Param.Name == TEXT("allow_errored_blueprints"); });
+        if (TestNotNull(*FString::Printf(TEXT("%s declares allow_errored_blueprints"), CommandName), Allowed))
+        {
+            TestEqual(*FString::Printf(TEXT("%s declares the list as an array"), CommandName), Allowed->Type, FString(TEXT("array")));
+            TestFalse(*FString::Printf(TEXT("%s does not require the list"), CommandName), Allowed->bRequired);
         }
     }
 
