@@ -7,18 +7,24 @@
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "EdGraphSchema_K2.h"
+#include "BlueprintEditorSettings.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "GameFramework/Actor.h"
+#include "HAL/FileManager.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_CustomEvent.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Operations/CortexEditorPIEOps.h"
 #include "Tests/AutomationCommon.h"
+#include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
+#include "UObject/SavePackage.h"
 
 /**
  * Issue 341 item 1: a loaded Blueprint in an error state makes the engine open its modal "Blueprints have
@@ -537,6 +543,67 @@ bool FCortexEditorIssue476CompilesBeforePlayTest::RunTest(const FString& Paramet
 	TestTrue(TEXT("the refusal names it"), ListedAssetPaths(Refused).Contains(ErroredPath));
 	TestFalse(TEXT("no session is queued"), GEditor->IsPlaySessionRequestQueued());
 	TestTrue(TEXT("it can be accepted again"), Start(LaterState, { ErroredPath }).bIsDeferred);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorIssue476CompilesWithoutSavingTest,
+	"Cortex.Editor.Issue476.StartPIE.IgnoresSaveOnCompile",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexEditorIssue476CompilesWithoutSavingTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexEditorIssue341Test;
+
+	if (GEditor == nullptr || GEditor->PlayWorld != nullptr || GEditor->IsPlaySessionInProgress())
+	{
+		AddError(TEXT("the save-on-compile test requires an editor with no PIE session"));
+		return false;
+	}
+
+	const FString Name = TEXT("BP_StartPIESaveOnCompile");
+	const FString PackageName = TEXT("/Game/Temp/CortexEditorTest_SaveOnCompile/") + Name;
+	const FString Filename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	UPackage* const Package = CreatePackage(*PackageName);
+	UBlueprint* const Blueprint = CreateBlueprint(Package, *Name);
+	int32 SaveEvents = 0;
+	const FDelegateHandle SaveHandle = UPackage::PackageSavedWithContextEvent.AddLambda(
+		[&SaveEvents](const FString&, UPackage*, FObjectPostSaveContext) { ++SaveEvents; });
+	ON_SCOPE_EXIT
+	{
+		CancelQueuedSession();
+		UPackage::PackageSavedWithContextEvent.Remove(SaveHandle);
+		IFileManager::Get().DeleteDirectory(*FPaths::GetPath(Filename), false, true);
+		if (Blueprint != nullptr)
+		{
+			Blueprint->ClearFlags(RF_Public | RF_Standalone);
+			Blueprint->MarkAsGarbage();
+		}
+		Package->SetDirtyFlag(false);
+		Package->MarkAsGarbage();
+	};
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Filename), true);
+	if (!TestNotNull(TEXT("fixture Blueprint created"), Blueprint)
+		|| !TestTrue(TEXT("fixture saved to disk"), UPackage::SavePackage(Package, Blueprint, *Filename, SaveArgs)))
+	{
+		return false;
+	}
+	FBlueprintEditorUtils::AddMemberVariable(Blueprint, TEXT("Changed"),
+		FEdGraphPinType(UEdGraphSchema_K2::PC_Boolean, NAME_None, nullptr, EPinContainerType::None, false, FEdGraphTerminalType()));
+	SaveEvents = 0;
+
+	UBlueprintEditorSettings* const Settings = GetMutableDefault<UBlueprintEditorSettings>();
+	const TGuardValue<TEnumAsByte<ESaveOnCompile>> SaveOnCompileGuard(Settings->SaveOnCompile, SoC_Always);
+	// Unattended runs cancel the engine's save prompt; the scripted route saves like an interactive editor.
+	const TGuardValue<bool> UnattendedScriptGuard(GIsRunningUnattendedScript, true);
+	FCortexEditorPIEState State;
+	FCortexEditorPIEOps::StartPIE(State, nullptr, [](FCortexCommandResult) {});
+	TestTrue(TEXT("the changed Blueprint is compiled"), Blueprint->IsUpToDate());
+	TestEqual(TEXT("nothing is saved"), SaveEvents, 0);
+	TestTrue(TEXT("the package stays dirty"), Package->IsDirty());
 	return true;
 }
 

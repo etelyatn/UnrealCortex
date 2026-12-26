@@ -156,6 +156,7 @@ void CollectPIEPreflightBlueprints(TArray<FPIEPreflightBlueprint>& OutBlueprints
 /**
  * Compiles what the engine would compile before play (PlayLevel.cpp: ResolveDirtyBlueprints). That pass prompts for every
  * Blueprint that fails in it, accepted before or not, so the failures have to be known before a session is queued.
+ * Nothing is saved: the Save on Compile preference could write packages for a refused request, or open a checkout prompt.
  */
 void CompileBlueprintsBeforePlay()
 {
@@ -173,8 +174,13 @@ void CompileBlueprintsBeforePlay()
 		if (Blueprint != nullptr && !Blueprint->IsUpToDate())
 		{
 			UE_LOG(LogCortexEditor, Log, TEXT("start_pie compiles %s before play"), *Entry.AssetPath);
-			FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipGarbageCollection);
+			FKismetEditorUtilities::CompileBlueprint(
+				Blueprint, EBlueprintCompileOptions::SkipSave | EBlueprintCompileOptions::SkipGarbageCollection);
 		}
+	}
+	if (Uncompiled.Num() > 0)
+	{
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	}
 }
 
