@@ -316,6 +316,21 @@ bool FCortexBPAdoptSCSPlanAttachSocketTest::RunTest(const FString& Parameters)
 		CortexAdoptSCSTest::ScsRetire(Fixture.Blueprint);
 	}
 
+	// A refused mapping reports what was read, and nothing in place of what was not.
+	{
+		FMirrorFixture Fixture = MakeMirror(TEXT("AdoptSCSSocketRefused"), TEXT("MirrorBP"), true, false);
+		if (TestNotNull(TEXT("Refused fixture"), Fixture.Blueprint) && TestNotNull(TEXT("Refused fixture child"), Fixture.Child))
+		{
+			Fixture.Child->AttachToName = TEXT("ScsSocket");
+			const TSharedPtr<FJsonObject> WrongClass = FirstMapping(DryRun(Fixture.Blueprint, TEXT("MirrorChild"), TEXT("NativeMirror")));
+			TestEqual(TEXT("The node's parent on a refused class"), StringOf(WrongClass, TEXT("attach_parent")), FString(TEXT("MirrorBP")));
+			TestEqual(TEXT("The node's socket on a refused class"), StringOf(WrongClass, TEXT("attach_socket")), FString(TEXT("ScsSocket")));
+			const TSharedPtr<FJsonObject> NoTarget = FirstMapping(DryRun(Fixture.Blueprint, TEXT("MirrorChild"), TEXT("NoSuchComponent")));
+			TestTrue(TEXT("No target attachment without a target"), NoTarget.IsValid() && !NoTarget->HasField(TEXT("target_attach_socket")));
+		}
+		CortexAdoptSCSTest::ScsRetire(Fixture.Blueprint);
+	}
+
 	// Route ich: the socket is on the parent Blueprint's node.
 	{
 		FMirrorFixture Parent = MakeMirror(TEXT("AdoptSCSSocketParent"), TEXT("ParentMirror"), true, false);
