@@ -133,6 +133,46 @@ namespace
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUpdateStringTableOperationsHelpTest,
+	"Cortex.Data.Localization.UpdateStringTable.OperationsHelp",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexUpdateStringTableOperationsHelpTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FString Help;
+	for (const FCortexCommandInfo& Command : FCortexDataCommandHandler().GetSupportedCommands())
+	{
+		if (Command.Name != TEXT("update_string_table"))
+		{
+			continue;
+		}
+		for (const FCortexParamInfo& Param : Command.Params)
+		{
+			if (Param.Name == TEXT("operations"))
+			{
+				Help = Param.Description;
+			}
+		}
+	}
+
+	const TArray<FString> ExpectedShapes = {
+		TEXT("{type: set, key, source_string}"),
+		TEXT("{type: rename, old_key, new_key}"),
+		TEXT("{type: copy, old_key, new_key}"),
+		TEXT("{type: delete, key}"),
+		TEXT("{type: replace_all, old_prefix, new_prefix}"),
+	};
+	for (const FString& Shape : ExpectedShapes)
+	{
+		TestTrue(FString::Printf(TEXT("operations help should document %s"), *Shape), Help.Contains(Shape));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexUpdateStringTableDryRunSafetyTest,
 	"Cortex.Data.Localization.UpdateStringTable.DryRunSafety",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter

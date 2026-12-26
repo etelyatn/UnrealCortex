@@ -139,6 +139,25 @@ public:
 	TObjectPtr<UCortexBPAdoptNativeComponent> SocketMirror;
 };
 
+/** Native parent with a component attached to another, and a third beside them. */
+UCLASS(Blueprintable)
+class ACortexBPAdoptAttachedParent : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ACortexBPAdoptAttachedParent();
+
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UStaticMeshComponent> InheritedBase;
+
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UStaticMeshComponent> InheritedAttached;
+
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UStaticMeshComponent> InheritedSibling;
+};
+
 /** Native interface whose value-returning event is implemented as an interface function graph. */
 UINTERFACE(Blueprintable, MinimalAPI)
 class UCortexBPAdoptInterface : public UInterface
