@@ -307,10 +307,16 @@ TSharedRef<FJsonObject> FCortexBPAdoptSCSOps::FMappingPlan::ToJson() const
 	Json->SetArrayField(TEXT("properties"), DiffArray(Properties));
 	Json->SetArrayField(TEXT("instanced_subobjects"), ToJsonStrings(InstancedKeys));
 	Json->SetArrayField(TEXT("dropped_properties"), ToJsonStrings(DroppedProperties));
-	Json->SetStringField(TEXT("attach_parent"), AttachParent.ToString());
-	Json->SetStringField(TEXT("attach_socket"), AttachSocket.ToString());
-	Json->SetStringField(TEXT("target_attach_parent"), TargetAttachParent.ToString());
-	Json->SetStringField(TEXT("target_attach_socket"), TargetAttachSocket.ToString());
+	if (!SourceClass.IsEmpty())
+	{
+		Json->SetStringField(TEXT("attach_parent"), AttachParent.ToString());
+		Json->SetStringField(TEXT("attach_socket"), AttachSocket.ToString());
+	}
+	if (bTargetAttachmentRead)
+	{
+		Json->SetStringField(TEXT("target_attach_parent"), TargetAttachParent.ToString());
+		Json->SetStringField(TEXT("target_attach_socket"), TargetAttachSocket.ToString());
+	}
 	Json->SetArrayField(TEXT("children_to_reattach"), ToJsonStrings(ChildrenToReattach));
 
 	TArray<TSharedPtr<FJsonValue>> NodeValues;
@@ -473,6 +479,7 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 			continue;
 		}
 		Mapping.SourceClass = Source->GetClass()->GetPathName();
+		ReadNodeAttachment(Node, Mapping.AttachParent, Mapping.AttachSocket);
 
 		const FResolvedTarget Resolved = ResolveTarget(Blueprint, NativeName, /*bCreateOverride=*/false);
 		Mapping.Route = Resolved.Route;
@@ -482,6 +489,8 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 			Refuse(Resolved.FailureCode, Resolved.FailureMessage);
 			continue;
 		}
+		ReadTargetAttachment(Resolved, Mapping.TargetAttachParent, Mapping.TargetAttachSocket);
+		Mapping.bTargetAttachmentRead = true;
 		if (!Source->GetClass()->IsChildOf(Resolved.Class))
 		{
 			const TSharedRef<FJsonObject> Extra = MakeShared<FJsonObject>();
@@ -528,8 +537,6 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 		}
 
 		// The inherited component keeps its own attachment, so another socket moves the component.
-		ReadNodeAttachment(Node, Mapping.AttachParent, Mapping.AttachSocket);
-		ReadTargetAttachment(Resolved, Mapping.TargetAttachParent, Mapping.TargetAttachSocket);
 		if (Mapping.AttachSocket != Mapping.TargetAttachSocket)
 		{
 			Mapping.LossKeys.AddUnique(FString::Printf(TEXT("attach_socket:%s"), *Mapping.ScsNode));

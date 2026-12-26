@@ -56,11 +56,12 @@ public:
 		TArray<FString> InstancedKeys;
 		/** Differing properties the target class does not declare (a Blueprint component class's own variables). */
 		TArray<FString> DroppedProperties;
-		/** What the SCS node and the inherited component are attached to. Reported, never copied. */
+		/** What the SCS node and the inherited component are attached to. Reported, never copied; left out when a refusal came before the read. */
 		FName AttachParent;
 		FName AttachSocket;
 		FName TargetAttachParent;
 		FName TargetAttachSocket;
+		bool bTargetAttachmentRead = false;
 		/** Every child SCS node of the source, whether or not it is re-attached (removing the node promotes them). */
 		TArray<FString> Children;
 		/** Without the children that another mapping of the same call adopts and removes. */
