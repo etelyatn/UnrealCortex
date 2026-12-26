@@ -62,20 +62,12 @@ int32 LevenshteinDistance(const FString& A, const FString& B)
 }
 
 /**
- * Suggested name for a missing member: a case-insensitive exact match first, otherwise the nearest
- * candidate within max(2, len / 4) edits; ties break alphabetically. Empty when none qualifies.
+ * Suggested name for a missing member: the nearest candidate within max(2, len / 4) edits; ties break
+ * alphabetically. Empty when none qualifies.
  */
 FString SuggestName(const FString& Missing, TArray<FString> Candidates)
 {
     Candidates.Sort([](const FString& A, const FString& B) { return A.Compare(B, ESearchCase::CaseSensitive) < 0; });
-    for (const FString& Candidate : Candidates)
-    {
-        if (Candidate.Equals(Missing, ESearchCase::IgnoreCase))
-        {
-            return Candidate;
-        }
-    }
-
     const int32 Limit = FMath::Max(2, Missing.Len() / 4);
     FString Best;
     int32 BestDistance = MAX_int32;
@@ -180,30 +172,21 @@ TMap<FName, int32> CountGraphMemberReferences(const UWidgetBlueprint* Blueprint)
 }
 
 /** Animation names across the Blueprint and its Widget Blueprint ancestors, as the compiler scans them. */
-TArray<FString> CollectBoundAnimationNames(const UWidgetBlueprint* Blueprint)
+TArray<FName> CollectBoundAnimationNames(const UWidgetBlueprint* Blueprint)
 {
-    TArray<FString> Names;
+    TArray<FName> Names;
     for (const UWidgetBlueprint* Scan = Blueprint; Scan; )
     {
         for (const UWidgetAnimation* Animation : Scan->Animations)
         {
             if (Animation)
             {
-                Names.Add(Animation->GetName());
+                Names.Add(Animation->GetFName());
             }
         }
         Scan = Scan->ParentClass ? Cast<UWidgetBlueprint>(Scan->ParentClass->ClassGeneratedBy) : nullptr;
     }
     return Names;
-}
-
-/** Whether a name is listed, ignoring case: the widget compiler binds by FName. */
-bool ContainsName(const TArray<FString>& Names, const FString& Name)
-{
-    return Names.ContainsByPredicate([&Name](const FString& Candidate)
-    {
-        return Candidate.Equals(Name, ESearchCase::IgnoreCase);
-    });
 }
 }
 
@@ -237,7 +220,7 @@ FCortexCommandResult FCortexUMGNativeBindingOps::CheckNativeBindings(const TShar
 
     const TArray<UWidget*> Widgets = CollectBoundWidgets(WBP);
     const TArray<UWidget*> ParentWidgets = CollectParentWidgets(WBP);
-    const TArray<FString> AnimationNames = CollectBoundAnimationNames(WBP);
+    const TArray<FName> AnimationNames = CollectBoundAnimationNames(WBP);
     const TMap<FName, int32> GraphReferences = CountGraphMemberReferences(WBP);
 
     TArray<FNativeBindingRecord> Records;
@@ -317,14 +300,19 @@ FCortexCommandResult FCortexUMGNativeBindingOps::CheckNativeBindings(const TShar
                 // The widget compiler rejects a BindWidgetAnim member that is not Transient.
                 Record.Status = NativeBindingStatus::NotTransient;
             }
-            else if (ContainsName(AnimationNames, Record.Name))
+            else if (AnimationNames.Contains(Property->GetFName()))
             {
                 Record.Status = NativeBindingStatus::Matched;
             }
             else
             {
                 Record.Status = bOptional ? NativeBindingStatus::OptionalMissing : NativeBindingStatus::Missing;
-                Record.NameSuggestion = SuggestName(Record.Name, AnimationNames);
+                TArray<FString> Candidates;
+                for (const FName AnimationName : AnimationNames)
+                {
+                    Candidates.Add(AnimationName.ToString());
+                }
+                Record.NameSuggestion = SuggestName(Record.Name, MoveTemp(Candidates));
             }
             Record.ReferencedByGraphs = GraphReferences.FindRef(FName(*Record.Name));
             Record.bBlueprintVisible = Property->HasAnyPropertyFlags(CPF_BlueprintVisible);
