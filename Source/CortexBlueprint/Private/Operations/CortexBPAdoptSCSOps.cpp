@@ -147,21 +147,30 @@ namespace CortexAdoptSCSPrivate
 		return Out;
 	}
 
-	/** Whether the inherited component Child is attached to the inherited component ParentName. */
-	bool IsAttachedTo(const FResolvedTarget& Child, const FName ParentName)
-	{
-		if (Child.ParentNode != nullptr)
-		{
-			const USCS_Node* Parent = Child.ParentNode->GetSCS()->FindParentNode(Child.ParentNode);
-			return (Parent != nullptr ? Parent->GetVariableName() : Child.ParentNode->ParentComponentOrVariableName) == ParentName;
-		}
-		const USceneComponent* Scene = Cast<USceneComponent>(Child.Reading);
-		return Scene != nullptr && Scene->GetAttachParent() != nullptr && Scene->GetAttachParent()->GetFName() == ParentName;
-	}
-
 	UActorComponent* SourceTemplate(const USCS_Node* Node)
 	{
 		return Node != nullptr ? Node->ComponentTemplate.Get() : nullptr;
+	}
+
+	/** The attach parent and socket of an SCS node, which the node stores instead of its template. */
+	void ReadNodeAttachment(USCS_Node* Node, FName& OutParent, FName& OutSocket)
+	{
+		const USCS_Node* ParentNode = Node->GetSCS()->FindParentNode(Node);
+		OutParent = ParentNode != nullptr ? ParentNode->GetVariableName() : Node->ParentComponentOrVariableName;
+		OutSocket = Node->AttachToName;
+	}
+
+	void ReadTargetAttachment(const FResolvedTarget& Target, FName& OutParent, FName& OutSocket)
+	{
+		if (Target.ParentNode != nullptr)
+		{
+			ReadNodeAttachment(Target.ParentNode, OutParent, OutSocket);
+		}
+		else if (const USceneComponent* Component = Cast<USceneComponent>(Target.Reading))
+		{
+			OutParent = Component->GetAttachParent() != nullptr ? Component->GetAttachParent()->GetFName() : NAME_None;
+			OutSocket = Component->GetAttachSocketName();
+		}
 	}
 
 	void AddRefusal(FOps::FAdoptPlan& Plan, const FString& Code, const FString& Message, const FString& ScsNode, const TSharedPtr<FJsonObject>& Extra = nullptr)
@@ -298,8 +307,11 @@ TSharedRef<FJsonObject> FCortexBPAdoptSCSOps::FMappingPlan::ToJson() const
 	Json->SetArrayField(TEXT("properties"), DiffArray(Properties));
 	Json->SetArrayField(TEXT("instanced_subobjects"), ToJsonStrings(InstancedKeys));
 	Json->SetArrayField(TEXT("dropped_properties"), ToJsonStrings(DroppedProperties));
+	Json->SetStringField(TEXT("attach_parent"), AttachParent.ToString());
+	Json->SetStringField(TEXT("attach_socket"), AttachSocket.ToString());
+	Json->SetStringField(TEXT("target_attach_parent"), TargetAttachParent.ToString());
+	Json->SetStringField(TEXT("target_attach_socket"), TargetAttachSocket.ToString());
 	Json->SetArrayField(TEXT("children_to_reattach"), ToJsonStrings(ChildrenToReattach));
-	Json->SetArrayField(TEXT("children_adopted"), ToJsonStrings(ChildrenAdopted));
 
 	TArray<TSharedPtr<FJsonValue>> NodeValues;
 	for (const FCortexMemberReference& Node : Nodes)
@@ -380,6 +392,8 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 	using CortexAdoptSCSPrivate::FindChildOverrides;
 	using CortexAdoptSCSPrivate::FResolvedTarget;
 	using CortexAdoptSCSPrivate::IsUpToDate;
+	using CortexAdoptSCSPrivate::ReadNodeAttachment;
+	using CortexAdoptSCSPrivate::ReadTargetAttachment;
 	using CortexAdoptSCSPrivate::ResolveTarget;
 	using CortexAdoptSCSPrivate::SourceTemplate;
 	FAdoptPlan Plan;
@@ -408,6 +422,10 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 		}
 	}
 
+	const auto FindRequest = [&Mappings](const FName ScsNode)
+	{
+		return Mappings.FindByPredicate([ScsNode](const FMappingRequest& Other) { return FName(*Other.ScsNode) == ScsNode; });
+	};
 	TSet<FString> SeenNodes;
 	TSet<FString> SeenTargets;
 	TArray<FString> AllKeys;
@@ -509,6 +527,20 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 			(Diff.bTransform ? Mapping.Transform : Mapping.Properties).Add(Diff);
 		}
 
+		// The inherited component keeps its own attachment, so another socket moves the component.
+		ReadNodeAttachment(Node, Mapping.AttachParent, Mapping.AttachSocket);
+		ReadTargetAttachment(Resolved, Mapping.TargetAttachParent, Mapping.TargetAttachSocket);
+		if (Mapping.AttachSocket != Mapping.TargetAttachSocket)
+		{
+			Mapping.LossKeys.AddUnique(FString::Printf(TEXT("attach_socket:%s"), *Mapping.ScsNode));
+		}
+		// With its parent adopted in the same call, the component must not end up below another one.
+		const FMappingRequest* ParentRequest = SCS->FindParentNode(Node) != nullptr ? FindRequest(Mapping.AttachParent) : nullptr;
+		if (Copy.bAttach && bRemoveScs && ParentRequest != nullptr && Mapping.TargetAttachParent != FName(*ParentRequest->NativeComponent))
+		{
+			Mapping.LossKeys.AddUnique(FString::Printf(TEXT("attach_parent:%s"), *Mapping.ScsNode));
+		}
+
 		// Children that follow the component.
 		for (const USCS_Node* Child : Node->GetChildNodes())
 		{
@@ -525,20 +557,10 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 				{
 					continue;
 				}
-				const FString ChildName = Child->GetVariableName().ToString();
-				const FMappingRequest* ChildRequest = bRemoveScs
-					? Mappings.FindByPredicate([&ChildName](const FMappingRequest& Other) { return Other.ScsNode == ChildName; }) : nullptr;
-				if (ChildRequest == nullptr)
+				const FName ChildName = Child->GetVariableName();
+				if (!bRemoveScs || FindRequest(ChildName) == nullptr)
 				{
-					Mapping.ChildrenToReattach.Add(ChildName);
-					continue;
-				}
-				// The child's node is removed by its own mapping; its inherited component is attached where the parent class says.
-				Mapping.ChildrenAdopted.Add(ChildName);
-				const FResolvedTarget ChildTarget = ResolveTarget(Blueprint, FName(*ChildRequest->NativeComponent), /*bCreateOverride=*/false);
-				if (ChildTarget.FailureCode.IsEmpty() && !IsAttachedTo(ChildTarget, NativeName))
-				{
-					Mapping.LossKeys.AddUnique(FString::Printf(TEXT("attachment:%s"), *ChildRequest->NativeComponent));
+					Mapping.ChildrenToReattach.Add(ChildName.ToString());
 				}
 			}
 			if (!Mapping.ChildrenToReattach.IsEmpty() && Cast<USceneComponent>(Resolved.Reading) == nullptr)
@@ -1046,6 +1068,17 @@ namespace CortexAdoptSCSPrivate
 							return false;
 						}
 					}
+				}
+
+				// The attachment of the inherited component is the one the plan reported.
+				FName AttachParent;
+				FName AttachSocket;
+				ReadTargetAttachment(Resolved, AttachParent, AttachSocket);
+				if (AttachParent != Mapping.TargetAttachParent || AttachSocket != Mapping.TargetAttachSocket)
+				{
+					OutError = FString::Printf(TEXT("'%s' is attached to '%s' (socket '%s') after the adoption, not to '%s' (socket '%s')"), *Mapping.NativeComponent,
+						*AttachParent.ToString(), *AttachSocket.ToString(), *Mapping.TargetAttachParent.ToString(), *Mapping.TargetAttachSocket.ToString());
+					return false;
 				}
 
 				// Children.

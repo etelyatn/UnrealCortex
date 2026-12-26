@@ -8,17 +8,23 @@ ACortexBPAdoptParent::ACortexBPAdoptParent()
 
 ACortexBPAdoptAttachedParent::ACortexBPAdoptAttachedParent()
 {
-	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("NativeRoot"));
-	NativeBase = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("NativeBase"));
-	NativeBase->SetupAttachment(RootComponent);
-	NativeAttached = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("NativeAttached"));
-	NativeAttached->SetupAttachment(NativeBase);
-	NativeSibling = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("NativeSibling"));
-	NativeSibling->SetupAttachment(RootComponent);
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("InheritedRoot"));
+	InheritedBase = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("InheritedBase"));
+	InheritedBase->SetupAttachment(RootComponent);
+	InheritedAttached = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("InheritedAttached"));
+	InheritedAttached->SetupAttachment(InheritedBase);
+	InheritedSibling = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("InheritedSibling"));
+	InheritedSibling->SetupAttachment(RootComponent);
 }
 
 ACortexBPAdoptComponentParent::ACortexBPAdoptComponentParent()
 {
 	NativeMirror = CreateDefaultSubobject<UCortexBPAdoptNativeComponent>(TEXT("NativeMirror"));
 	RootComponent = NativeMirror;
+}
+
+ACortexBPAdoptSocketParent::ACortexBPAdoptSocketParent()
+{
+	SocketMirror = CreateDefaultSubobject<UCortexBPAdoptNativeComponent>(TEXT("SocketMirror"));
+	SocketMirror->SetupAttachment(NativeMirror, TEXT("NativeSocket"));
 }

@@ -126,7 +126,20 @@ public:
 	TObjectPtr<UCortexBPAdoptNativeComponent> NativeMirror;
 };
 
-/** Native parent with two attached components, and one beside them. */
+/** Native default-subobject target that is attached to a socket. */
+UCLASS(Blueprintable)
+class ACortexBPAdoptSocketParent : public ACortexBPAdoptComponentParent
+{
+	GENERATED_BODY()
+
+public:
+	ACortexBPAdoptSocketParent();
+
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UCortexBPAdoptNativeComponent> SocketMirror;
+};
+
+/** Native parent with a component attached to another, and a third beside them. */
 UCLASS(Blueprintable)
 class ACortexBPAdoptAttachedParent : public AActor
 {
@@ -136,13 +149,13 @@ public:
 	ACortexBPAdoptAttachedParent();
 
 	UPROPERTY(VisibleAnywhere)
-	TObjectPtr<UStaticMeshComponent> NativeBase;
+	TObjectPtr<UStaticMeshComponent> InheritedBase;
 
 	UPROPERTY(VisibleAnywhere)
-	TObjectPtr<UStaticMeshComponent> NativeAttached;
+	TObjectPtr<UStaticMeshComponent> InheritedAttached;
 
 	UPROPERTY(VisibleAnywhere)
-	TObjectPtr<UStaticMeshComponent> NativeSibling;
+	TObjectPtr<UStaticMeshComponent> InheritedSibling;
 };
 
 /** Native interface whose value-returning event is implemented as an interface function graph. */
