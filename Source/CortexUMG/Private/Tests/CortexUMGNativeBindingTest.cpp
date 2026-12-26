@@ -290,10 +290,13 @@ bool FCortexUMGCheckNativeBindingsParentWidgetsTest::RunTest(const FString& Para
 
 	// A parent widget whose name differs only in case is bound as well.
 	UWidget* ParentImage = Parent->WidgetTree->FindWidget(TEXT("NativeImage"));
-	ParentImage->Rename(TEXT("nativeimage"), nullptr, REN_DontCreateRedirectors);
-	TestEqualSensitive(TEXT("the parent widget has the other case"), ParentImage->GetName(), FString(TEXT("nativeimage")));
-	TestEqual(TEXT("a parent widget matches when only the case differs"),
-		JoinedBindingKeys(Router.Execute(TEXT("umg.check_native_bindings"), Params)), JoinedBindingKeys(Result));
+	if (TestNotNull(TEXT("the parent has its image"), ParentImage))
+	{
+		ParentImage->Rename(TEXT("nativeimage"), nullptr, REN_DontCreateRedirectors);
+		TestEqualSensitive(TEXT("the parent widget has the other case"), ParentImage->GetName(), FString(TEXT("nativeimage")));
+		TestEqual(TEXT("a parent widget matches when only the case differs"),
+			JoinedBindingKeys(Router.Execute(TEXT("umg.check_native_bindings"), Params)), JoinedBindingKeys(Result));
+	}
 
 	DiscardBindingFixture(Child.Get());
 	DiscardBindingFixture(Parent.Get());

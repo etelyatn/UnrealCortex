@@ -659,7 +659,8 @@ FCortexCommandResult FCortexUMGWidgetPropertyOps::SetPadding(const TSharedPtr<FJ
     }
     Params->TryGetStringField(TEXT("target"), Target);
     const bool bSlotTarget = Target == TEXT("slot");
-    if (!bSlotTarget && Target != TEXT("padding"))
+    // FString compares only up to an embedded NUL, which JSON can carry.
+    if (Target.Len() != FCString::Strlen(*Target) || (!bSlotTarget && Target != TEXT("padding")))
     {
         return FCortexCommandRouter::Error(
             CortexErrorCodes::InvalidField,

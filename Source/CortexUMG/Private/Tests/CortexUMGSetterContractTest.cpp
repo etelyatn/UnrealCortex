@@ -177,7 +177,7 @@ bool FCortexUMGSetterContractTest::RunTest(const FString& Parameters)
     }
 
     {
-        auto SetPadding = [&Router, &AssetPath](const TCHAR* WidgetName, const TCHAR* Target, const double Value)
+        auto SetPadding = [&Router, &AssetPath](const TCHAR* WidgetName, const FString& Target, const double Value)
         {
             TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
             Params->SetStringField(TEXT("asset_path"), AssetPath);
@@ -207,6 +207,12 @@ bool FCortexUMGSetterContractTest::RunTest(const FString& Parameters)
             TestEqual(TEXT("refused target must not change the slot"), BorderSlot->GetPadding(), FMargin(12.0f));
             TestEqual(TEXT("refused target must not change the Border"), ColumnBorder->GetPadding(), FMargin(3.0f));
         }
+
+        FString TargetWithNul = TEXT("slot");
+        TargetWithNul.AppendChar(TEXT('x'));
+        TargetWithNul[4] = TEXT('\0');
+        TestEqual(TEXT("a target with an embedded NUL should be INVALID_FIELD"),
+            SetPadding(TEXT("ColumnBorder"), TargetWithNul, 7.0).ErrorCode, CortexErrorCodes::InvalidField);
 
         TSharedPtr<FJsonObject> ListTarget = MakeShared<FJsonObject>();
         ListTarget->SetStringField(TEXT("asset_path"), AssetPath);
