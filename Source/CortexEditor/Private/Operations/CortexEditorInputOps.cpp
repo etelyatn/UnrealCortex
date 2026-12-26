@@ -20,6 +20,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Containers/Ticker.h"
 #include "Misc/PackageName.h"
+#include "Types/ReflectionMetadata.h"
 #include "Widgets/SViewport.h"
 
 namespace
@@ -74,14 +75,54 @@ void EnsurePIEViewportFocus()
 	}
 }
 
-bool DispatchKeyEvent(const FKey& Key, EInputEvent EventType)
+bool IsKeyboardFocusInsidePIEViewport()
+{
+	if (!GEditor || !GEditor->PlayWorld || !GEngine || !FSlateApplication::IsInitialized())
+	{
+		return false;
+	}
+
+	const FSlateApplication& Slate = FSlateApplication::Get();
+	const TSharedPtr<SWidget> Focused = Slate.GetUserFocusedWidget(Slate.GetUserIndexForKeyboard());
+	if (!Focused.IsValid())
+	{
+		return false;
+	}
+
+	TArray<const SWidget*> PIEViewports;
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		if (Context.WorldType == EWorldType::PIE && Context.GameViewport != nullptr)
+		{
+			const TSharedPtr<SViewport> ViewportWidget = Context.GameViewport->GetGameViewportWidget();
+			if (ViewportWidget.IsValid())
+			{
+				PIEViewports.Add(ViewportWidget.Get());
+			}
+		}
+	}
+
+	for (const SWidget* Cursor = Focused.Get(); Cursor != nullptr; Cursor = Cursor->GetParentWidget().Get())
+	{
+		if (PIEViewports.Contains(Cursor))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool DispatchKeyEvent(const FKey& Key, EInputEvent EventType, bool bKeepFocus = false)
 {
 	if (!FSlateApplication::IsInitialized())
 	{
 		return false;
 	}
 
-	EnsurePIEViewportFocus();
+	if (!bKeepFocus)
+	{
+		EnsurePIEViewportFocus();
+	}
 
 	const uint32 CharCode = 0;
 	const uint32 KeyCode = 0;
@@ -104,6 +145,53 @@ bool DispatchKeyEvent(const FKey& Key, EInputEvent EventType)
 	}
 
 	return false;
+}
+
+TSharedPtr<FJsonValue> CaptureKeyboardFocusedWidgetJson()
+{
+	if (!FSlateApplication::IsInitialized())
+	{
+		return MakeShared<FJsonValueNull>();
+	}
+
+	const FSlateApplication& Slate = FSlateApplication::Get();
+	const TSharedPtr<SWidget> Focused = Slate.GetUserFocusedWidget(Slate.GetUserIndexForKeyboard());
+	if (!Focused.IsValid())
+	{
+		return MakeShared<FJsonValueNull>();
+	}
+
+	// Walk up to the nearest UMG reflection metadata (handles compound widgets like EditableTextBox
+	// whose internal SEditableText holds focus) without coupling CortexEditor to the UMG module.
+	TSharedPtr<FReflectionMetaData> MetaData;
+	for (const SWidget* Cursor = Focused.Get(); Cursor != nullptr; Cursor = Cursor->GetParentWidget().Get())
+	{
+		MetaData = Cursor->GetMetaData<FReflectionMetaData>();
+		if (MetaData.IsValid())
+		{
+			break;
+		}
+	}
+
+	TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+	if (MetaData.IsValid() && MetaData->Name != NAME_None)
+	{
+		Json->SetStringField(TEXT("name"), MetaData->Name.ToString());
+	}
+	else
+	{
+		Json->SetField(TEXT("name"), MakeShared<FJsonValueNull>());
+	}
+	if (MetaData.IsValid() && MetaData->Class.IsValid())
+	{
+		Json->SetStringField(TEXT("class"), MetaData->Class->GetName());
+	}
+	else
+	{
+		Json->SetField(TEXT("class"), MakeShared<FJsonValueNull>());
+	}
+	Json->SetStringField(TEXT("slate_type"), Focused->GetTypeAsString());
+	return MakeShared<FJsonValueObject>(Json);
 }
 
 FKey ResolveMouseButton(const FString& ButtonString)
@@ -643,6 +731,29 @@ bool TryGetStrictStringField(const TSharedPtr<FJsonObject>& Params, const TCHAR*
 	return true;
 }
 
+bool TryParseInjectKeyFocusMode(
+	const TSharedPtr<FJsonObject>& Params,
+	bool& bOutKeepFocus,
+	FString& OutError)
+{
+	bOutKeepFocus = false;
+	if (!Params.IsValid() || !Params->HasField(TEXT("focus")))
+	{
+		return true;
+	}
+
+	FString FocusMode;
+	if (!TryGetStrictStringField(Params, TEXT("focus"), FocusMode)
+		|| (FocusMode != TEXT("viewport") && FocusMode != TEXT("keep")))
+	{
+		OutError = TEXT("Invalid focus: expected viewport or keep");
+		return false;
+	}
+
+	bOutKeepFocus = (FocusMode == TEXT("keep"));
+	return true;
+}
+
 bool TryGetStrictNumberField(const TSharedPtr<FJsonObject>& Params, const TCHAR* FieldName, double& OutValue)
 {
 	const TSharedPtr<FJsonValue> FieldValue = Params.IsValid() ? Params->TryGetField(FieldName) : nullptr;
@@ -886,6 +997,13 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 			FString::Printf(TEXT("Invalid action: %s (expected press, release, or tap)"), *Action));
 	}
 
+	bool bKeepFocus = false;
+	FString FocusError;
+	if (!TryParseInjectKeyFocusMode(Params, bKeepFocus, FocusError))
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, FocusError);
+	}
+
 	if (!PIEState.IsValid())
 	{
 		return FCortexCommandRouter::Error(
@@ -913,6 +1031,13 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 				*KeyString, *EditorShortcut));
 	}
 
+	if (bKeepFocus && !IsKeyboardFocusInsidePIEViewport())
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			TEXT("Keyboard focus is outside the PIE viewport; use focus=viewport or focus a widget inside PIE first"));
+	}
+
 	double DurationMs = 100.0;
 	Params->TryGetNumberField(TEXT("duration_ms"), DurationMs);
 
@@ -920,25 +1045,32 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 	Data->SetStringField(TEXT("key"), KeyString);
 	Data->SetStringField(TEXT("action"), Action);
 
+	const TSharedPtr<FJsonValue> FocusedBefore = CaptureKeyboardFocusedWidgetJson();
+
 	if (Action == TEXT("press"))
 	{
-		Data->SetBoolField(TEXT("press_handled"), DispatchKeyEvent(Key, IE_Pressed));
+		Data->SetBoolField(TEXT("press_handled"), DispatchKeyEvent(Key, IE_Pressed, bKeepFocus));
+		Data->SetField(TEXT("focused_before"), FocusedBefore);
+		Data->SetField(TEXT("focused_after"), CaptureKeyboardFocusedWidgetJson());
 		return FCortexCommandRouter::Success(Data);
 	}
 
 	if (Action == TEXT("release"))
 	{
-		Data->SetBoolField(TEXT("release_handled"), DispatchKeyEvent(Key, IE_Released));
+		Data->SetBoolField(TEXT("release_handled"), DispatchKeyEvent(Key, IE_Released, bKeepFocus));
+		Data->SetField(TEXT("focused_before"), FocusedBefore);
+		Data->SetField(TEXT("focused_after"), CaptureKeyboardFocusedWidgetJson());
 		return FCortexCommandRouter::Success(Data);
 	}
 
-	const bool bPressDispatched = DispatchKeyEvent(Key, IE_Pressed);
+	const bool bPressDispatched = DispatchKeyEvent(Key, IE_Pressed, bKeepFocus);
+	const TSharedPtr<FJsonValue> FocusedAfter = CaptureKeyboardFocusedWidgetJson();
 
 	const float DelaySeconds = static_cast<float>(FMath::Max(0.0, DurationMs) / 1000.0);
 	TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
 	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
 	const FTSTicker::FDelegateHandle Handle = FTSTicker::GetCoreTicker().AddTicker(
-		FTickerDelegate::CreateLambda([Key, WeakPIE, CancelToken](float) -> bool
+		FTickerDelegate::CreateLambda([Key, bKeepFocus, WeakPIE, CancelToken](float) -> bool
 		{
 			if (*CancelToken)
 			{
@@ -946,9 +1078,10 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 			}
 
 			const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin();
-			if (PIE.IsValid() && PIE->IsActive() && FSlateApplication::IsInitialized())
+			if (PIE.IsValid() && PIE->IsActive() && FSlateApplication::IsInitialized()
+				&& (!bKeepFocus || IsKeyboardFocusInsidePIEViewport()))
 			{
-				DispatchKeyEvent(Key, IE_Released);
+				DispatchKeyEvent(Key, IE_Released, bKeepFocus);
 			}
 
 			return false;
@@ -958,6 +1091,8 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 
 	Data->SetBoolField(TEXT("press_handled"), bPressDispatched);
 	Data->SetNumberField(TEXT("duration_ms"), DurationMs);
+	Data->SetField(TEXT("focused_before"), FocusedBefore);
+	Data->SetField(TEXT("focused_after"), FocusedAfter);
 	return FCortexCommandRouter::Success(Data);
 }
 
@@ -1563,6 +1698,15 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 						CortexErrorCodes::InvalidField,
 						FString::Printf(TEXT("steps[%d].duration_ms must be numeric"), StepIndex));
 				}
+			}
+
+			bool bStepKeepFocus = false;
+			FString StepFocusError;
+			if (!TryParseInjectKeyFocusMode(StepObj, bStepKeepFocus, StepFocusError))
+			{
+				return FCortexCommandRouter::Error(
+					CortexErrorCodes::InvalidField,
+					FString::Printf(TEXT("steps[%d].%s"), StepIndex, *StepFocusError));
 			}
 
 			// Refuse a PlayWorld shortcut before any step runs, so an earlier press cannot leave a key held.

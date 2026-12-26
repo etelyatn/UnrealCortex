@@ -231,3 +231,67 @@ bool FCortexEditorInjectSequenceInvalidKindTest::RunTest(const FString& Paramete
 
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorInjectKeyInvalidFocusTest,
+	"Cortex.Editor.Input.InjectKey.ErrorWhenInvalidFocus",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorInjectKeyInvalidFocusTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FCortexEditorCommandHandler Handler;
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("key"), TEXT("Down"));
+		Params->SetStringField(TEXT("focus"), TEXT("invalid_focus"));
+
+		const FCortexCommandResult Result = Handler.Execute(TEXT("inject_key"), Params);
+		TestFalse(TEXT("inject_key should fail with invalid focus string"), Result.bSuccess);
+		TestEqual(TEXT("Error should be INVALID_FIELD"), Result.ErrorCode, TEXT("INVALID_FIELD"));
+	}
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("key"), TEXT("Down"));
+		Params->SetNumberField(TEXT("focus"), 1.0);
+
+		const FCortexCommandResult Result = Handler.Execute(TEXT("inject_key"), Params);
+		TestFalse(TEXT("inject_key should fail with non-string focus"), Result.bSuccess);
+		TestEqual(TEXT("Error should be INVALID_FIELD"), Result.ErrorCode, TEXT("INVALID_FIELD"));
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorInjectSequenceInvalidKeyFocusTest,
+	"Cortex.Editor.Input.InjectInputSequence.ErrorWhenInvalidKeyFocus",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorInjectSequenceInvalidKeyFocusTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FCortexEditorCommandHandler Handler;
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	TArray<TSharedPtr<FJsonValue>> Steps;
+	TSharedPtr<FJsonObject> StepObj = MakeShared<FJsonObject>();
+	StepObj->SetNumberField(TEXT("at_ms"), 0.0);
+	StepObj->SetStringField(TEXT("kind"), TEXT("key"));
+	StepObj->SetStringField(TEXT("key"), TEXT("Down"));
+	StepObj->SetStringField(TEXT("focus"), TEXT("invalid_focus"));
+	Steps.Add(MakeShared<FJsonValueObject>(StepObj));
+	Params->SetArrayField(TEXT("steps"), Steps);
+
+	FDeferredResponseCallback Callback = [](FCortexCommandResult) {};
+	const FCortexCommandResult Result = Handler.Execute(
+		TEXT("inject_input_sequence"), Params, MoveTemp(Callback));
+
+	TestFalse(TEXT("inject_input_sequence should fail with invalid key focus"), Result.bSuccess);
+	TestEqual(TEXT("Error should be INVALID_FIELD"), Result.ErrorCode, TEXT("INVALID_FIELD"));
+
+	return true;
+}

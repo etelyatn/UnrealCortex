@@ -10,8 +10,10 @@
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "CortexCommandRouter.h"
+#include "CortexCoreModule.h"
 #include "CortexTypes.h"
 #include "CortexUMGCommandHandler.h"
+#include "Modules/ModuleManager.h"
 #include "CortexUMGLiveInteractionTestTypes.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -1755,6 +1757,182 @@ bool FCortexUMGLiveInteractionStaleRefTest::RunTest(const FString& Parameters)
 		const FCortexCommandResult Unknown = RunUMG(
 			TEXT("umg.act"), ActParams(TEXT("click"), TEXT("uw-does-not-exist"), /*bDryRun=*/true));
 		TestEqual(TEXT("unknown ref error code"), Unknown.ErrorCode, CortexErrorCodes::WidgetRefStale);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionKeyboardNavigationTest,
+	"Cortex.UMG.LiveInteraction.KeyboardNavigationAndParentKeyDown",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionKeyboardNavigationTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = SpawnHost(*this, *State);
+		UCanvasPanel* Canvas = GetCanvas(*this, Host);
+		UButton* FirstButton = AddWidget<UButton>(*this, Canvas, TEXT("FirstButton"), FVector2D(100, 100), FVector2D(200, 60));
+		UButton* SecondButton = AddWidget<UButton>(*this, Canvas, TEXT("SecondButton"), FVector2D(100, 200), FVector2D(200, 60));
+		if (!TestNotNull(TEXT("FirstButton created"), FirstButton) || !TestNotNull(TEXT("SecondButton created"), SecondButton))
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		FirstButton->OnClicked.AddDynamic(Host, &UCortexUMGLiveInteractionHostWidget::HandleTestButtonClicked);
+		SecondButton->OnClicked.AddDynamic(Host, &UCortexUMGLiveInteractionHostWidget::HandleSecondButtonClicked);
+		Host->bHandleKeyDown = true;
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		UCanvasPanel* Canvas = Host != nullptr ? GetCanvas(*this, Host) : nullptr;
+		UButton* FirstButton = Canvas != nullptr ? Cast<UButton>(Canvas->GetChildAt(0)) : nullptr;
+		if (!TestNotNull(TEXT("FirstButton present"), FirstButton))
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		FirstButton->SetKeyboardFocus();
+
+		FCortexCommandRouter& Router =
+			FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore")).GetCommandRouter();
+
+		TSharedPtr<FJsonObject> DownParams = MakeShared<FJsonObject>();
+		DownParams->SetStringField(TEXT("key"), TEXT("Down"));
+		DownParams->SetStringField(TEXT("focus"), TEXT("keep"));
+		DownParams->SetNumberField(TEXT("duration_ms"), 30.0);
+		const FCortexCommandResult DownResult = Router.Execute(TEXT("editor.inject_key"), DownParams);
+		if (ExpectSuccess(*this, TEXT("editor.inject_key Down focus=keep"), DownResult))
+		{
+			const TSharedPtr<FJsonObject>* BeforeObj = nullptr;
+			const TSharedPtr<FJsonObject>* AfterObj = nullptr;
+			if (TestTrue(TEXT("focused_before is object"), DownResult.Data->TryGetObjectField(TEXT("focused_before"), BeforeObj)))
+			{
+				TestEqual(TEXT("focused_before names FirstButton"), (*BeforeObj)->GetStringField(TEXT("name")), FString(TEXT("FirstButton")));
+				TestEqual(TEXT("focused_before class is Button"), (*BeforeObj)->GetStringField(TEXT("class")), FString(TEXT("Button")));
+			}
+			if (TestTrue(TEXT("focused_after is object"), DownResult.Data->TryGetObjectField(TEXT("focused_after"), AfterObj)))
+			{
+				TestEqual(TEXT("focused_after names SecondButton"), (*AfterObj)->GetStringField(TEXT("name")), FString(TEXT("SecondButton")));
+				TestEqual(TEXT("focused_after class is Button"), (*AfterObj)->GetStringField(TEXT("class")), FString(TEXT("Button")));
+			}
+		}
+
+		const FCortexCommandResult TreeAfterDown = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (ExpectSuccess(*this, TEXT("live tree after Down"), TreeAfterDown))
+		{
+			const TSharedPtr<FJsonObject> FirstNode = FindNode(TreeAfterDown, TEXT("FirstButton"));
+			const TSharedPtr<FJsonObject> SecondNode = FindNode(TreeAfterDown, TEXT("SecondButton"));
+			if (TestNotNull(TEXT("FirstButton in tree"), FirstNode.Get()))
+			{
+				TestFalse(TEXT("FirstButton is unfocused"), FirstNode->GetBoolField(TEXT("focused")));
+			}
+			if (TestNotNull(TEXT("SecondButton in tree"), SecondNode.Get()))
+			{
+				TestTrue(TEXT("SecondButton is focused"), SecondNode->GetBoolField(TEXT("focused")));
+			}
+		}
+		return true;
+	}));
+	// Wait past the Down tap release (30ms), then press Enter on the focused SecondButton.
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.1f));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		FCortexCommandRouter& Router =
+			FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore")).GetCommandRouter();
+
+		TSharedPtr<FJsonObject> EnterParams = MakeShared<FJsonObject>();
+		EnterParams->SetStringField(TEXT("key"), TEXT("Enter"));
+		EnterParams->SetStringField(TEXT("focus"), TEXT("keep"));
+		EnterParams->SetNumberField(TEXT("duration_ms"), 10.0);
+		const FCortexCommandResult EnterResult = Router.Execute(TEXT("editor.inject_key"), EnterParams);
+		ExpectSuccess(*this, TEXT("editor.inject_key Enter focus=keep"), EnterResult);
+		return true;
+	}));
+	// Wait past the Enter tap release so SButton::OnKeyUp fires OnClicked.
+	const TSharedRef<double> EnterWaitStart = MakeShared<double>(0.0);
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, EnterWaitStart]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		if (*EnterWaitStart == 0.0)
+		{
+			*EnterWaitStart = FPlatformTime::Seconds();
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		return Host == nullptr || Host->SecondButtonClickCount >= 1
+			|| (FPlatformTime::Seconds() - *EnterWaitStart) > 2.0;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* Host = State->Widgets.Num() > 0
+			? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+		if (!TestNotNull(TEXT("Host widget valid"), Host))
+		{
+			return true;
+		}
+		TestEqual(TEXT("FirstButton click count"), Host->ButtonClickCount, 0);
+		TestEqual(TEXT("SecondButton clicked by Enter"), Host->SecondButtonClickCount, 1);
+
+		// Unhandled key by SecondButton bubbles up to Host::NativeOnKeyDown.
+		FCortexCommandRouter& Router =
+			FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore")).GetCommandRouter();
+		TSharedPtr<FJsonObject> KeyParams = MakeShared<FJsonObject>();
+		KeyParams->SetStringField(TEXT("key"), TEXT("K"));
+		KeyParams->SetStringField(TEXT("action"), TEXT("press"));
+		KeyParams->SetStringField(TEXT("focus"), TEXT("keep"));
+		const FCortexCommandResult KeyResult = Router.Execute(TEXT("editor.inject_key"), KeyParams);
+		if (ExpectSuccess(*this, TEXT("editor.inject_key K focus=keep"), KeyResult))
+		{
+			TestTrue(TEXT("NativeOnKeyDown handled the bubbled key"), KeyResult.Data->GetBoolField(TEXT("press_handled")));
+		}
+		TestEqual(TEXT("Parent Host::NativeOnKeyDown received key"), Host->KeyDownCount, 1);
+		TestEqual(TEXT("Parent Host::NativeOnKeyDown received K"), Host->LastKeyDown, FString(TEXT("K")));
+
+		TSharedPtr<FJsonObject> ReleaseParams = MakeShared<FJsonObject>();
+		ReleaseParams->SetStringField(TEXT("key"), TEXT("K"));
+		ReleaseParams->SetStringField(TEXT("action"), TEXT("release"));
+		ReleaseParams->SetStringField(TEXT("focus"), TEXT("keep"));
+		ExpectSuccess(*this, TEXT("editor.inject_key K release focus=keep"),
+			Router.Execute(TEXT("editor.inject_key"), ReleaseParams));
 		return true;
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()

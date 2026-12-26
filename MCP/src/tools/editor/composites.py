@@ -708,6 +708,7 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
         action: str = "tap",
         duration_ms: int = 100,
         allow_editor_shortcut: bool = False,
+        focus: str = "viewport",
     ) -> str:
         """Inject a single key event into active PIE session.
 
@@ -721,11 +722,16 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
             duration_ms: Hold duration in ms for "tap" action (default 100).
             allow_editor_shortcut: Dispatch a key bound to a PlayWorld PIE shortcut
                 (Escape, F8, F10, pause/step) instead of refusing it. Default false.
+            focus: "viewport" (default: move focus to the PIE viewport before press and
+                release) or "keep" (preserve current Slate keyboard focus inside PIE;
+                refuses with INVALID_OPERATION if focus is outside the PIE viewport).
 
         Returns:
             `press_handled` for "press" and "tap" (`release_handled` only for "release"):
-            whether Slate handled the dispatched event. `false` means the event was
-            dispatched but not handled. A "tap" release lands later and is not reported.
+            whether Slate handled the dispatched event. A "tap" release lands later and
+            is not reported. Also returns `focused_before` (focus on arrival) and
+            `focused_after` (focus after press/release; for "tap", right after press) as
+            `{name, class, slate_type}` (name/class from nearest UMG owner) or `null`.
         """
         try:
             response = connection.send_command(
@@ -735,6 +741,7 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
                     "action": action,
                     "duration_ms": duration_ms,
                     "allow_editor_shortcut": allow_editor_shortcut,
+                    "focus": focus,
                 },
             )
             return format_response(response.get("data", {}), "press_key")
@@ -756,7 +763,7 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
                 - For kind="key": key (str), action (str, default "tap"),
                   duration_ms (int, default 100), allow_editor_shortcut (bool,
                   default false; a PlayWorld shortcut without it is refused
-                  before any step runs)
+                  before any step runs), focus ("viewport" default or "keep")
                 - For kind="mouse": action (str: "click"/"move"/"scroll"),
                   button (str, for click), x/y (float), delta (float, for scroll),
                   target ("auto"/"pie_window")
