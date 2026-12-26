@@ -75,9 +75,30 @@ void EnsurePIEViewportFocus()
 	}
 }
 
+TArray<TSharedRef<SViewport>> GetPIEViewportWidgets()
+{
+	TArray<TSharedRef<SViewport>> Widgets;
+	if (!GEditor || !GEditor->PlayWorld || !GEngine)
+	{
+		return Widgets;
+	}
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		if (Context.WorldType == EWorldType::PIE && Context.GameViewport != nullptr)
+		{
+			const TSharedPtr<SViewport> ViewportWidget = Context.GameViewport->GetGameViewportWidget();
+			if (ViewportWidget.IsValid())
+			{
+				Widgets.Add(ViewportWidget.ToSharedRef());
+			}
+		}
+	}
+	return Widgets;
+}
+
 bool IsKeyboardFocusInsidePIEViewport()
 {
-	if (!GEditor || !GEditor->PlayWorld || !GEngine || !FSlateApplication::IsInitialized())
+	if (!FSlateApplication::IsInitialized())
 	{
 		return false;
 	}
@@ -89,22 +110,10 @@ bool IsKeyboardFocusInsidePIEViewport()
 		return false;
 	}
 
-	TArray<const SWidget*> PIEViewports;
-	for (const FWorldContext& Context : GEngine->GetWorldContexts())
-	{
-		if (Context.WorldType == EWorldType::PIE && Context.GameViewport != nullptr)
-		{
-			const TSharedPtr<SViewport> ViewportWidget = Context.GameViewport->GetGameViewportWidget();
-			if (ViewportWidget.IsValid())
-			{
-				PIEViewports.Add(ViewportWidget.Get());
-			}
-		}
-	}
-
+	const TArray<TSharedRef<SViewport>> PIEViewports = GetPIEViewportWidgets();
 	for (const SWidget* Cursor = Focused.Get(); Cursor != nullptr; Cursor = Cursor->GetParentWidget().Get())
 	{
-		if (PIEViewports.Contains(Cursor))
+		if (PIEViewports.ContainsByPredicate([Cursor](const TSharedRef<SViewport>& Viewport) { return &Viewport.Get() == Cursor; }))
 		{
 			return true;
 		}
@@ -134,6 +143,21 @@ bool DispatchKeyEvent(const FKey& Key, EInputEvent EventType, bool bKeepFocus = 
 		false,
 		CharCode,
 		KeyCode);
+
+	if (bKeepFocus && !IsKeyboardFocusInsidePIEViewport())
+	{
+		// The focus can leave PIE between a press and its release. An editor widget must not get the key, but the
+		// game must get the release, or the key stays down there.
+		bool bHandled = false;
+		if (EventType == IE_Released)
+		{
+			for (const TSharedRef<SViewport>& Viewport : GetPIEViewportWidgets())
+			{
+				bHandled |= Viewport->OnKeyUp(Viewport->GetCachedGeometry(), KeyEvent).IsEventHandled();
+			}
+		}
+		return bHandled;
+	}
 
 	if (EventType == IE_Pressed)
 	{
@@ -1031,7 +1055,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 				*KeyString, *EditorShortcut));
 	}
 
-	if (bKeepFocus && !IsKeyboardFocusInsidePIEViewport())
+	if (bKeepFocus && Action != TEXT("release") && !IsKeyboardFocusInsidePIEViewport())
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidOperation,
@@ -1078,8 +1102,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 			}
 
 			const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin();
-			if (PIE.IsValid() && PIE->IsActive() && FSlateApplication::IsInitialized()
-				&& (!bKeepFocus || IsKeyboardFocusInsidePIEViewport()))
+			if (PIE.IsValid() && PIE->IsActive() && FSlateApplication::IsInitialized())
 			{
 				DispatchKeyEvent(Key, IE_Released, bKeepFocus);
 			}
@@ -1898,7 +1921,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 			](float DeltaTime) -> bool
 			{
 				(void)DeltaTime;
-				if (*CancelToken || *bCompleted)
+				if (*CancelToken)
 				{
 					return false;
 				}
@@ -1906,6 +1929,19 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 				const TSharedPtr<FCortexEditorPIEState> ActivePIEState = WeakPIEState.Pin();
 				if (!ActivePIEState.IsValid() || !StepObj.IsValid())
 				{
+					return false;
+				}
+
+				if (*bCompleted)
+				{
+					// A refused step ended the sequence early. Key releases still run, so that a key pressed by an
+					// earlier step does not stay down.
+					FString KeyAction;
+					if (StepKind == TEXT("key") && StepObj->TryGetStringField(TEXT("action"), KeyAction)
+						&& KeyAction == TEXT("release"))
+					{
+						FCortexEditorInputOps::InjectKey(ActivePIEState, StepObj);
+					}
 					return false;
 				}
 
@@ -1925,7 +1961,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 						StepResult = FCortexEditorInputOps::InjectInputAction(ActivePIEState, StepObj);
 					}
 
-					// A refused step is the sequence's outcome; later steps never run behind it.
+					// A refused step is the sequence's outcome; behind it only key releases still run.
 					if (!StepResult.bSuccess)
 					{
 						*bCompleted = true;

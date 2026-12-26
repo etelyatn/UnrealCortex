@@ -724,7 +724,8 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
                 (Escape, F8, F10, pause/step) instead of refusing it. Default false.
             focus: "viewport" (default: move focus to the PIE viewport before press and
                 release) or "keep" (preserve current Slate keyboard focus inside PIE;
-                refuses with INVALID_OPERATION if focus is outside the PIE viewport).
+                refuses press and tap with INVALID_OPERATION if focus is outside
+                the PIE viewport; a release then goes to the PIE viewport).
 
         Returns:
             `press_handled` for "press" and "tap" (`release_handled` only for "release"):
