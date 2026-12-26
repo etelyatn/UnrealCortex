@@ -8,6 +8,7 @@
 #include "Editor/EditorEngine.h"
 #include "Engine/Blueprint.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "LevelEditor.h"
 #include "Misc/PackageName.h"
 #include "Containers/Ticker.h"
@@ -86,7 +87,7 @@ bool TryReadAllowedErroredBlueprints(
 			// TryGetString would also turn numbers and booleans into text: only a JSON string counts.
 			const FString Path = Value.IsValid() && Value->Type == EJson::String
 				? FPackageName::ExportTextPathToObjectPath(Value->AsString()) : FString();
-			if (!Path.StartsWith(TEXT("/")))
+			if (!FPackageName::IsValidTextForLongPackageName(FPackageName::ObjectPathToPackageName(Path)))
 			{
 				bValid = false;
 				break;
@@ -140,47 +141,49 @@ void CollectPreflightBlueprints(TArray<FPIEPreflightBlueprint>& OutBlueprints, T
  * dialog runs a nested message loop on the game thread, so the queued play session never reaches its callback and the
  * deferred response never arrives - the client times out and every later command stalls behind the same game thread.
  * Collecting them first lets start_pie refuse instead of entering that state. As in the engine's own scan, a Blueprint
- * whose errors were already accepted (bDisplayCompilePIEWarning cleared until its next compile) opens no prompt.
+ * whose errors were already accepted (bDisplayCompilePIEWarning cleared until its next compile) opens no prompt, except a
+ * level Blueprint: the engine compiles that again for every session while it has errors.
  */
 void CollectPIEPreflightBlueprints(TArray<FPIEPreflightBlueprint>& OutBlueprints)
 {
 	CollectPreflightBlueprints(OutBlueprints, [](const UBlueprint& Blueprint)
 	{
-		return Blueprint.Status == BS_Error && Blueprint.bDisplayCompilePIEWarning;
+		return Blueprint.Status == BS_Error
+			&& (Blueprint.bDisplayCompilePIEWarning || FBlueprintEditorUtils::IsLevelScriptBlueprint(&Blueprint));
 	});
-}
-
-/** Whether errors were accepted earlier, by start_pie or by a person in the engine's prompt. */
-bool HasEarlierAcceptedErrors()
-{
-	TArray<FPIEPreflightBlueprint> Blueprints;
-	CollectPreflightBlueprints(Blueprints, [](const UBlueprint& Blueprint)
-	{
-		return Blueprint.Status == BS_Error && !Blueprint.bDisplayCompilePIEWarning;
-	});
-	return Blueprints.Num() > 0;
 }
 
 /**
- * The Blueprints that the engine's pre-play pass compiles (PlayLevel.cpp: ResolveDirtyBlueprints): those with uncompiled
- * changes, and a level Blueprint with errors. That pass prompts for everything that fails in it, dependents included, and
- * ignores errors that were accepted before.
+ * Compiles what the engine would compile before play (PlayLevel.cpp: ResolveDirtyBlueprints). That pass prompts for every
+ * Blueprint that fails in it, accepted before or not, so the failures have to be known before a session is queued.
  */
-void CollectBlueprintsCompiledBeforePlay(TArray<FPIEPreflightBlueprint>& OutBlueprints)
+void CompileBlueprintsBeforePlay()
 {
-	CollectPreflightBlueprints(OutBlueprints, [](const UBlueprint& Blueprint)
+	TArray<FPIEPreflightBlueprint> Uncompiled;
+	CollectPreflightBlueprints(Uncompiled, [](const UBlueprint& Blueprint)
 	{
 		return !Blueprint.IsUpToDate() && Blueprint.Status != BS_Unknown
 			&& (Blueprint.IsPossiblyDirty() || FBlueprintEditorUtils::IsLevelScriptBlueprint(&Blueprint))
 			&& !FBlueprintEditorUtils::IsDataOnlyBlueprint(&Blueprint);
 	});
+	for (const FPIEPreflightBlueprint& Entry : Uncompiled)
+	{
+		// An earlier compile in this loop can have compiled this one as a dependent.
+		UBlueprint* const Blueprint = Entry.Blueprint.Get();
+		if (Blueprint != nullptr && !Blueprint->IsUpToDate())
+		{
+			UE_LOG(LogCortexEditor, Log, TEXT("start_pie compiles %s before play"), *Entry.AssetPath);
+			FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipGarbageCollection);
+		}
+	}
 }
 
 /** Whether the list names this Blueprint by its package, its asset path or its generated class. */
-bool IsBlueprintListed(const TSet<FString>& Paths, const FString& AssetPath)
+bool IsBlueprintListed(const TSet<FString>& Paths, const FPIEPreflightBlueprint& Entry)
 {
-	return Paths.Contains(AssetPath) || Paths.Contains(AssetPath + TEXT("_C"))
-		|| Paths.Contains(FPackageName::ObjectPathToPackageName(AssetPath));
+	const UBlueprint* const Blueprint = Entry.Blueprint.Get();
+	return Paths.Contains(Entry.AssetPath) || Paths.Contains(FPackageName::ObjectPathToPackageName(Entry.AssetPath))
+		|| (Blueprint != nullptr && Blueprint->GeneratedClass != nullptr && Paths.Contains(Blueprint->GeneratedClass->GetPathName()));
 }
 
 FString JoinPreflightNames(const TArray<FPIEPreflightBlueprint>& Blueprints)
@@ -290,13 +293,15 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 
 	// Refuse before anything is queued or any callback is registered: the engine would otherwise stop at its modal
 	// compile-errors prompt inside PlayInEditor and never complete the deferred response.
+	CompileBlueprintsBeforePlay();
 	TArray<FPIEPreflightBlueprint> ErroredBlueprints;
 	CollectPIEPreflightBlueprints(ErroredBlueprints);
 
 	TArray<FPIEPreflightBlueprint> AcceptedBlueprints;
 	for (int32 Index = ErroredBlueprints.Num() - 1; Index >= 0; --Index)
 	{
-		if (IsBlueprintListed(AllowedErroredPaths, ErroredBlueprints[Index].AssetPath))
+		const UBlueprint* const Errored = ErroredBlueprints[Index].Blueprint.Get();
+		if (IsBlueprintListed(AllowedErroredPaths, ErroredBlueprints[Index]) && !FBlueprintEditorUtils::IsLevelScriptBlueprint(Errored))
 		{
 			AcceptedBlueprints.Insert(ErroredBlueprints[Index], 0);
 			ErroredBlueprints.RemoveAt(Index);
@@ -306,24 +311,9 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 	{
 		return PreflightError(
 			FString::Printf(
-				TEXT("%d loaded Blueprint(s) have compile errors, and Play in Editor would stop at the engine's modal compile-errors prompt: %s. Compile or fix them (blueprint.compile) before start_pie, or accept the errors of Blueprints that do not matter for this session with %s."),
+				TEXT("%d loaded Blueprint(s) have compile errors, and Play in Editor would stop at the engine's modal compile-errors prompt: %s. Compile or fix them (blueprint.compile) before start_pie, or accept the errors of Blueprints that do not matter for this session with %s (not possible for a level Blueprint)."),
 				ErroredBlueprints.Num(), *JoinPreflightNames(ErroredBlueprints), AllowErroredBlueprintsParam),
 			ErroredBlueprints);
-	}
-
-	// Accepted errors only stay quiet while nothing is compiled: a compile before play would prompt for them again.
-	if (AcceptedBlueprints.Num() > 0 || HasEarlierAcceptedErrors())
-	{
-		TArray<FPIEPreflightBlueprint> CompiledBeforePlay;
-		CollectBlueprintsCompiledBeforePlay(CompiledBeforePlay);
-		if (CompiledBeforePlay.Num() > 0)
-		{
-			return PreflightError(
-				FString::Printf(
-					TEXT("The engine would compile %d Blueprint(s) before play, and that can open its modal compile-errors prompt although errors were accepted: %s. Compile or fix them (blueprint.compile) before start_pie."),
-					CompiledBeforePlay.Num(), *JoinPreflightNames(CompiledBeforePlay)),
-				CompiledBeforePlay);
-		}
 	}
 
 	// What the engine does when the user answers its prompt with yes: no warning again until the next compile.
@@ -341,7 +331,11 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 		UE_LOG(LogCortexEditor, Log, TEXT("start_pie accepted the compile errors of %s"), *FString::Join(AcceptedPaths, TEXT(", ")));
 		DeferredCallback = [Reply = MoveTemp(DeferredCallback), AcceptedBlueprints, AcceptedPaths](FCortexCommandResult Result)
 		{
-			if (!Result.bSuccess)
+			// The tracker also reports success, with the state "stopped", when the engine tears a session down while it starts.
+			FString SessionState;
+			const bool bStopped = Result.Data.IsValid() && Result.Data->TryGetStringField(TEXT("state"), SessionState)
+				&& SessionState == TEXT("stopped");
+			if (!Result.bSuccess || bStopped)
 			{
 				// No session started, so nothing stays accepted.
 				for (const FPIEPreflightBlueprint& Accepted : AcceptedBlueprints)
