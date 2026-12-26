@@ -428,6 +428,10 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 		}
 	}
 
+	const auto FindRequest = [&Mappings](const FName ScsNode)
+	{
+		return Mappings.FindByPredicate([ScsNode](const FMappingRequest& Other) { return FName(*Other.ScsNode) == ScsNode; });
+	};
 	TSet<FString> SeenNodes;
 	TSet<FString> SeenTargets;
 	TArray<FString> AllKeys;
@@ -537,6 +541,12 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 		{
 			Mapping.LossKeys.AddUnique(FString::Printf(TEXT("attach_socket:%s"), *Mapping.ScsNode));
 		}
+		// With its parent adopted in the same call, the component must not end up below another one.
+		const FMappingRequest* ParentRequest = SCS->FindParentNode(Node) != nullptr ? FindRequest(Mapping.AttachParent) : nullptr;
+		if (Copy.bAttach && bRemoveScs && ParentRequest != nullptr && Mapping.TargetAttachParent != FName(*ParentRequest->NativeComponent))
+		{
+			Mapping.LossKeys.AddUnique(FString::Printf(TEXT("attach_parent:%s"), *Mapping.ScsNode));
+		}
 
 		// Children that follow the component.
 		for (const USCS_Node* Child : Node->GetChildNodes())
@@ -550,9 +560,14 @@ FCortexBPAdoptSCSOps::FAdoptPlan FCortexBPAdoptSCSOps::BuildPlan(
 		{
 			for (const USCS_Node* Child : Node->GetChildNodes())
 			{
-				if (Child != nullptr)
+				if (Child == nullptr)
 				{
-					Mapping.ChildrenToReattach.Add(Child->GetVariableName().ToString());
+					continue;
+				}
+				const FName ChildName = Child->GetVariableName();
+				if (!bRemoveScs || FindRequest(ChildName) == nullptr)
+				{
+					Mapping.ChildrenToReattach.Add(ChildName.ToString());
 				}
 			}
 			if (!Mapping.ChildrenToReattach.IsEmpty() && Cast<USceneComponent>(Resolved.Reading) == nullptr)
@@ -1060,6 +1075,17 @@ namespace CortexAdoptSCSPrivate
 							return false;
 						}
 					}
+				}
+
+				// The attachment of the inherited component is the one the plan reported.
+				FName AttachParent;
+				FName AttachSocket;
+				ReadTargetAttachment(Resolved, AttachParent, AttachSocket);
+				if (AttachParent != Mapping.TargetAttachParent || AttachSocket != Mapping.TargetAttachSocket)
+				{
+					OutError = FString::Printf(TEXT("'%s' is attached to '%s' (socket '%s') after the adoption, not to '%s' (socket '%s')"), *Mapping.NativeComponent,
+						*AttachParent.ToString(), *AttachSocket.ToString(), *Mapping.TargetAttachParent.ToString(), *Mapping.TargetAttachSocket.ToString());
+					return false;
 				}
 
 				// Children.

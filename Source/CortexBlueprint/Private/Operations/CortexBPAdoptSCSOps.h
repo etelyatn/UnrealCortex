@@ -20,7 +20,8 @@ struct FCortexCommandResult;
  *
  * Params: asset_path, mappings:[{scs_node, native_component}], copy?:[transform|properties|attach] (default all),
  * remove_scs?=false, dry_run?, expected_fingerprint?, compile?=true, save?=false, acknowledged_losses?
- * (`child_override:<blueprint>`, `property:<name>`, `attach_socket:<scs_node>` and instanced sub-object keys).
+ * (`child_override:<blueprint>`, `property:<name>`, `attach_socket:<scs_node>`,
+ * `attach_parent:<scs_node>` and instanced sub-object keys).
  */
 class FCortexBPAdoptSCSOps
 {
@@ -63,6 +64,7 @@ public:
 		bool bTargetAttachmentRead = false;
 		/** Every child SCS node of the source, whether or not it is re-attached (removing the node promotes them). */
 		TArray<FString> Children;
+		/** Without the children that another mapping of the same call adopts and removes. */
 		TArray<FString> ChildrenToReattach;
 		TArray<FCortexMemberReference> Nodes;
 		TArray<FGuid> BoundEvents;

@@ -4972,7 +4972,7 @@
         },
         {
           "name": "adopt_scs_into_native",
-          "description": "Hand an SCS component of the Blueprint over to a component it inherits, with a dry_run plan and a fail-closed readback. A component of a native parent is a default subobject of the generated class CDO (route native_cdo); a component of a parent Blueprint's SCS is overridden through the InheritableComponentHandler (route ich). Copies the transform and properties that differ from the SCS template's archetype (instanced subobjects are duplicated), re-attaches the child SCS nodes, retargets every K2 variable node and component-bound event, and removes the SCS node on request (children promoted first). Refuses a missing or stale target (STALE_PRECONDITION: compile against the native parent first), a class that is not the target's class or a child of it (INVALID_FIELD), dependents that reference a renamed component (INVALID_OPERATION), a same-named SCS node unless remove_scs=true, and data loss (POTENTIAL_DATA_LOSS with required_acknowledgment: child_override:<blueprint>, property:<name>, instanced sub-object keys). A Blueprint in error is accepted only when every error is the duplicate-name collision of a mapped node. A compile error or readback mismatch restores the Blueprint.",
+          "description": "Hand an SCS component of the Blueprint over to a component it inherits, with a dry_run plan and a fail-closed readback. A component of a native parent is a default subobject of the generated class CDO (route native_cdo); a component of a parent Blueprint's SCS is overridden through the InheritableComponentHandler (route ich). Copies the transform and properties that differ from the SCS template's archetype (instanced subobjects are duplicated), re-attaches the child SCS nodes, retargets every K2 variable node and component-bound event, and removes the SCS node on request (children promoted first). With copy attach and remove_scs, a child that the same call adopts is not re-attached; its inherited component has to be attached to the inherited component of its parent, or that needs acknowledgment. The attach parent and socket of both sides are reported, not copied; a different socket needs acknowledgment. Refuses a missing or stale target (STALE_PRECONDITION: compile against the native parent first), a class that is not the target's class or a child of it (INVALID_FIELD), dependents that reference a renamed component (INVALID_OPERATION), a same-named SCS node unless remove_scs=true, and data loss (POTENTIAL_DATA_LOSS with required_acknowledgment: child_override:<blueprint>, property:<name>, attach_socket:<scs_node>, attach_parent:<scs_node>, instanced sub-object keys). A Blueprint in error is accepted only when every error is the duplicate-name collision of a mapped node. A compile error or readback mismatch restores the Blueprint.",
           "params": [
             {
               "name": "asset_path",
@@ -4990,7 +4990,7 @@
               "name": "copy",
               "type": "array",
               "required": false,
-              "description": "Any of transform, properties, attach (default all three)"
+              "description": "Any of transform, properties, attach (re-attach the child SCS nodes); default all three"
             },
             {
               "name": "remove_scs",
@@ -5002,7 +5002,7 @@
               "name": "dry_run",
               "type": "boolean",
               "required": false,
-              "description": "true = report the plan (route, per-property differences, instanced subobjects, children, referencing nodes, dependents, child overrides), mutate and dirty nothing (default false)"
+              "description": "true = report the plan (route, per-property differences, instanced subobjects, attach parents and sockets, children, referencing nodes, dependents, child overrides), mutate and dirty nothing (default false)"
             },
             {
               "name": "expected_fingerprint",
@@ -5026,7 +5026,7 @@
               "name": "acknowledged_losses",
               "type": "array",
               "required": false,
-              "description": "Exactly the dry run's required_acknowledgment keys (child_override:<blueprint>, property:<name>, instanced sub-object property names)"
+              "description": "Exactly the dry run's required_acknowledgment keys (child_override:<blueprint>, property:<name>, attach_socket:<scs_node>, attach_parent:<scs_node>, instanced sub-object property names)"
             }
           ]
         },
