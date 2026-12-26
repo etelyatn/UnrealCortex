@@ -169,6 +169,15 @@ bool FCortexUMGCheckNativeBindingsTest::RunTest(const FString& Parameters)
 				TEXT("widget:OptionalImage=optional_missing;widget:WrongType=type_mismatch;")));
 	}
 
+	// The widget compiler binds by FName, so names that differ only in case match.
+	UWidget* MatchedImage = Blueprint->WidgetTree->FindWidget(TEXT("MatchedImage"));
+	MatchedImage->Rename(TEXT("matchedimage"), nullptr, REN_DontCreateRedirectors);
+	FadeIn->Rename(TEXT("fadein"), nullptr, REN_DontCreateRedirectors);
+	TestEqualSensitive(TEXT("the widget has the other case"), MatchedImage->GetName(), FString(TEXT("matchedimage")));
+	TestEqualSensitive(TEXT("the animation has the other case"), FadeIn->GetName(), FString(TEXT("fadein")));
+	TestEqual(TEXT("names that differ only in case match"),
+		JoinedBindingKeys(Router.Execute(TEXT("umg.check_native_bindings"), Params)), JoinedBindingKeys(Result));
+
 	// Without native_class the Blueprint's own parent class is checked.
 	Blueprint->ParentClass = UCortexUMGBindWidgetTestBase::StaticClass();
 	TSharedPtr<FJsonObject> DefaultParams = MakeShared<FJsonObject>();
@@ -277,6 +286,16 @@ bool FCortexUMGCheckNativeBindingsParentWidgetsTest::RunTest(const FString& Para
 		TestEqual(TEXT("parent widgets satisfy the child's native bindings"), JoinedBindingKeys(Result),
 			FString(TEXT("widget:NativeButton=matched;widget:NativeImage=matched;")));
 		TestFalse(TEXT("a satisfied child has no errors"), Result.Data->GetBoolField(TEXT("has_errors")));
+	}
+
+	// A parent widget whose name differs only in case is bound as well.
+	UWidget* ParentImage = Parent->WidgetTree->FindWidget(TEXT("NativeImage"));
+	if (TestNotNull(TEXT("the parent has its image"), ParentImage))
+	{
+		ParentImage->Rename(TEXT("nativeimage"), nullptr, REN_DontCreateRedirectors);
+		TestEqualSensitive(TEXT("the parent widget has the other case"), ParentImage->GetName(), FString(TEXT("nativeimage")));
+		TestEqual(TEXT("a parent widget matches when only the case differs"),
+			JoinedBindingKeys(Router.Execute(TEXT("umg.check_native_bindings"), Params)), JoinedBindingKeys(Result));
 	}
 
 	DiscardBindingFixture(Child.Get());

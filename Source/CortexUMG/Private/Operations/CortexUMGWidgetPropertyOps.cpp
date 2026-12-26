@@ -649,31 +649,52 @@ FCortexCommandResult FCortexUMGWidgetPropertyOps::SetPadding(const TSharedPtr<FJ
         Padding = FMargin(UniformPadding);
     }
 
+    // "padding" writes a Border's own content padding and the slot of any other widget; "slot" always writes the slot.
+    FString Target = TEXT("padding");
+    if (Params->HasField(TEXT("target")) && !Params->HasTypedField<EJson::String>(TEXT("target")))
+    {
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidField,
+            TEXT("target must be a string. Accepted targets: padding, slot"));
+    }
+    Params->TryGetStringField(TEXT("target"), Target);
+    const bool bSlotTarget = Target == TEXT("slot");
+    // FString compares only up to an embedded NUL, which JSON can carry.
+    if (Target.Len() != FCString::Strlen(*Target) || (!bSlotTarget && Target != TEXT("padding")))
+    {
+        return FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidField,
+            FString::Printf(TEXT("Unknown padding target: %s. Accepted targets: padding, slot"), *Target));
+    }
+
+    UBorder* BorderWidget = bSlotTarget ? nullptr : Cast<UBorder>(Widget);
+    const FStructProperty* SlotPaddingProp = nullptr;
+    if (!BorderWidget)
+    {
+        SlotPaddingProp = Widget->Slot
+            ? CastField<FStructProperty>(Widget->Slot->GetClass()->FindPropertyByName(TEXT("Padding")))
+            : nullptr;
+        // A ScaleBox slot keeps a deprecated Padding that nothing reads.
+        if (!SlotPaddingProp || SlotPaddingProp->Struct != TBaseStructure<FMargin>::Get()
+            || SlotPaddingProp->HasAnyPropertyFlags(CPF_Deprecated))
+        {
+            return FCortexCommandRouter::Error(
+                CortexErrorCodes::InvalidPropertyValue,
+                FString::Printf(TEXT("The slot of widget '%s' has no padding"), *WidgetName));
+        }
+    }
+
     FScopedTransaction Transaction(FText::FromString(
         FString::Printf(TEXT("Cortex: Set Padding on %s"), *WidgetName)));
     CortexUMGUtils::ModifyWidgetForEdit(WBP, Widget);
 
-    FString Target;
-    if (!Params->TryGetStringField(TEXT("target"), Target))
-    {
-        Target = TEXT("padding");
-    }
-
-    if (UBorder* BorderWidget = Cast<UBorder>(Widget))
+    if (BorderWidget)
     {
         BorderWidget->SetPadding(Padding);
     }
-    else if (Widget->Slot)
+    else
     {
-        FProperty* PaddingProp = Widget->Slot->GetClass()->FindPropertyByName(TEXT("Padding"));
-        if (PaddingProp)
-        {
-            FMargin* PaddingPtr = PaddingProp->ContainerPtrToValuePtr<FMargin>(Widget->Slot);
-            if (PaddingPtr)
-            {
-                *PaddingPtr = Padding;
-            }
-        }
+        *SlotPaddingProp->ContainerPtrToValuePtr<FMargin>(Widget->Slot) = Padding;
     }
 
     FBlueprintEditorUtils::MarkBlueprintAsModified(WBP);

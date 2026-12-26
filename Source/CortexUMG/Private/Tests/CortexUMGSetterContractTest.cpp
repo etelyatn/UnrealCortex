@@ -10,6 +10,8 @@
 #include "Components/Border.h"
 #include "Components/TextBlock.h"
 #include "Components/SizeBox.h"
+#include "Components/ScaleBoxSlot.h"
+#include "Components/VerticalBoxSlot.h"
 #include "Dom/JsonObject.h"
 
 /**
@@ -171,6 +173,74 @@ bool FCortexUMGSetterContractTest::RunTest(const FString& Parameters)
         {
             TestTrue(TEXT("padding should still apply with a router-owned key present"),
                 FMath::IsNearlyEqual(FormBox->GetPadding().Top, 8.0f));
+        }
+    }
+
+    {
+        auto SetPadding = [&Router, &AssetPath](const TCHAR* WidgetName, const FString& Target, const double Value)
+        {
+            TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+            Params->SetStringField(TEXT("asset_path"), AssetPath);
+            Params->SetStringField(TEXT("widget_name"), WidgetName);
+            Params->SetStringField(TEXT("target"), Target);
+            Params->SetNumberField(TEXT("padding"), Value);
+            return Router.Execute(TEXT("umg.set_padding"), Params);
+        };
+
+        TestTrue(TEXT("fixture border in a box slot should be created"),
+            AddWidget(TEXT("Border"), TEXT("ColumnBorder"), TEXT("Column")).bSuccess);
+        UBorder* ColumnBorder = Cast<UBorder>(WBP->WidgetTree->FindWidget(TEXT("ColumnBorder")));
+        UVerticalBoxSlot* BorderSlot = ColumnBorder ? Cast<UVerticalBoxSlot>(ColumnBorder->Slot) : nullptr;
+        if (TestNotNull(TEXT("ColumnBorder should be in a VerticalBox slot"), BorderSlot))
+        {
+            TestTrue(TEXT("padding target should succeed on a Border"),
+                SetPadding(TEXT("ColumnBorder"), TEXT("padding"), 3.0).bSuccess);
+            TestTrue(TEXT("slot target should succeed on a Border"),
+                SetPadding(TEXT("ColumnBorder"), TEXT("slot"), 12.0).bSuccess);
+            TestEqual(TEXT("slot target writes the Border's slot"), BorderSlot->GetPadding(), FMargin(12.0f));
+            TestEqual(TEXT("slot target leaves the Border's own padding"), ColumnBorder->GetPadding(), FMargin(3.0f));
+
+            const FCortexCommandResult Unknown = SetPadding(TEXT("ColumnBorder"), TEXT("margin"), 7.0);
+            TestFalse(TEXT("unknown padding target must be refused"), Unknown.bSuccess);
+            TestEqual(TEXT("unknown padding target should be INVALID_FIELD"),
+                Unknown.ErrorCode, CortexErrorCodes::InvalidField);
+            TestEqual(TEXT("refused target must not change the slot"), BorderSlot->GetPadding(), FMargin(12.0f));
+            TestEqual(TEXT("refused target must not change the Border"), ColumnBorder->GetPadding(), FMargin(3.0f));
+        }
+
+        FString TargetWithNul = TEXT("slot");
+        TargetWithNul.AppendChar(TEXT('x'));
+        TargetWithNul[4] = TEXT('\0');
+        TestEqual(TEXT("a target with an embedded NUL should be INVALID_FIELD"),
+            SetPadding(TEXT("ColumnBorder"), TargetWithNul, 7.0).ErrorCode, CortexErrorCodes::InvalidField);
+
+        TSharedPtr<FJsonObject> ListTarget = MakeShared<FJsonObject>();
+        ListTarget->SetStringField(TEXT("asset_path"), AssetPath);
+        ListTarget->SetStringField(TEXT("widget_name"), TEXT("ColumnBorder"));
+        ListTarget->SetArrayField(TEXT("target"), { MakeShared<FJsonValueString>(TEXT("slot")) });
+        ListTarget->SetNumberField(TEXT("padding"), 7.0);
+        TestEqual(TEXT("a target that is not a string should be INVALID_FIELD"),
+            Router.Execute(TEXT("umg.set_padding"), ListTarget).ErrorCode, CortexErrorCodes::InvalidField);
+        TestEqual(TEXT("a target that is not a string must not change the Border"),
+            ColumnBorder ? ColumnBorder->GetPadding() : FMargin(), FMargin(3.0f));
+
+        // A ScaleBox slot has a deprecated Padding that has no effect.
+        TestTrue(TEXT("fixture scale box should be created"),
+            AddWidget(TEXT("ScaleBox"), TEXT("Scaler"), TEXT("Column")).bSuccess);
+        TestTrue(TEXT("fixture scale box child should be created"),
+            AddWidget(TEXT("TextBlock"), TEXT("ScaledLabel"), TEXT("Scaler")).bSuccess);
+        const UWidget* ScaledLabel = WBP->WidgetTree->FindWidget(TEXT("ScaledLabel"));
+        TestNotNull(TEXT("ScaledLabel should be in a ScaleBox slot"),
+            ScaledLabel ? Cast<UScaleBoxSlot>(ScaledLabel->Slot) : nullptr);
+
+        // TitleLabel is a CanvasPanel child, Root has no slot.
+        for (const TCHAR* WidgetName : { TEXT("TitleLabel"), TEXT("Root"), TEXT("ScaledLabel") })
+        {
+            for (const TCHAR* Target : { TEXT("padding"), TEXT("slot") })
+            {
+                TestEqual(FString::Printf(TEXT("%s has no slot padding, target %s"), WidgetName, Target),
+                    SetPadding(WidgetName, Target, 5.0).ErrorCode, CortexErrorCodes::InvalidPropertyValue);
+            }
         }
     }
 

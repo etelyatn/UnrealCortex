@@ -7,9 +7,9 @@
       "children": [
         {
           "class": "VerticalBox", "name": "Layout", "anchor": "FullStretch",
-          "padding": {"left": 40, "top": 40, "right": 40, "bottom": 40},
           "children": [
             {"class": "TextBlock", "name": "Title", "text": "Main Menu",
+             "padding": {"left": 40, "top": 40, "right": 40, "bottom": 40},
              "font": {"size": 48, "typeface": "Bold"}, "color": "#FFFFFF"},
             {"class": "TextBlock", "name": "Subtitle", "text": "Welcome, Player",
              "font": {"size": 24}, "color": "#AAAAAA"},
