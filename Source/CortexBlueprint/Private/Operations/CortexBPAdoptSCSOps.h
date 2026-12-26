@@ -20,7 +20,7 @@ struct FCortexCommandResult;
  *
  * Params: asset_path, mappings:[{scs_node, native_component}], copy?:[transform|properties|attach] (default all),
  * remove_scs?=false, dry_run?, expected_fingerprint?, compile?=true, save?=false, acknowledged_losses?
- * (`child_override:<blueprint>`, `property:<name>` and instanced sub-object keys).
+ * (`child_override:<blueprint>`, `property:<name>`, `attach_socket:<scs_node>` and instanced sub-object keys).
  */
 class FCortexBPAdoptSCSOps
 {
@@ -55,6 +55,12 @@ public:
 		TArray<FString> InstancedKeys;
 		/** Differing properties the target class does not declare (a Blueprint component class's own variables). */
 		TArray<FString> DroppedProperties;
+		/** What the SCS node and the inherited component are attached to. Reported, never copied; left out when a refusal came before the read. */
+		FName AttachParent;
+		FName AttachSocket;
+		FName TargetAttachParent;
+		FName TargetAttachSocket;
+		bool bTargetAttachmentRead = false;
 		/** Every child SCS node of the source, whether or not it is re-attached (removing the node promotes them). */
 		TArray<FString> Children;
 		TArray<FString> ChildrenToReattach;
