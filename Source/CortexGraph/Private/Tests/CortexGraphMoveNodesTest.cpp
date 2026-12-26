@@ -5,6 +5,7 @@
 #include "Dom/JsonValue.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraphNode_Comment.h"
+#include "Editor.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "GameFramework/Actor.h"
@@ -42,9 +43,9 @@ bool FCortexGraphMoveNodesTest::RunTest(const FString& Parameters)
 	using CortexGraphMoveNodesTestPrivate::MakeMove;
 	using CortexGraphMoveNodesTestPrivate::PositionOf;
 
+	// No PKG_PlayInEditor: such packages are never marked as changed and take no part in undo.
 	UPackage* Package = CreatePackage(*FString::Printf(
 		TEXT("/Game/Temp/CortexMoveNodes_%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits)));
-	Package->SetPackageFlags(PKG_PlayInEditor);
 	UBlueprint* Blueprint = FKismetEditorUtilities::CreateBlueprint(
 		AActor::StaticClass(), Package, TEXT("BP_MoveNodes"),
 		BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
@@ -57,13 +58,13 @@ bool FCortexGraphMoveNodesTest::RunTest(const FString& Parameters)
 	UK2Node_CallFunction* Calls[2];
 	for (UK2Node_CallFunction*& Call : Calls)
 	{
-		Call = NewObject<UK2Node_CallFunction>(Graph);
+		Call = NewObject<UK2Node_CallFunction>(Graph, NAME_None, RF_Transactional);
 		Call->SetFromFunction(UKismetSystemLibrary::StaticClass()->FindFunctionByName(TEXT("PrintString")));
 		Call->CreateNewGuid();
 		Call->AllocateDefaultPins();
 		Graph->AddNode(Call, false, false);
 	}
-	UEdGraphNode_Comment* Comment = NewObject<UEdGraphNode_Comment>(Graph);
+	UEdGraphNode_Comment* Comment = NewObject<UEdGraphNode_Comment>(Graph, NAME_None, RF_Transactional);
 	Comment->CreateNewGuid();
 	Graph->AddNode(Comment, false, false);
 	UEdGraphPin* Then = Calls[0]->FindPinChecked(TEXT("then"));
@@ -83,6 +84,7 @@ bool FCortexGraphMoveNodesTest::RunTest(const FString& Parameters)
 		MakeMove(Calls[0]->GetName(), 160, -48),
 		MakeMove(Calls[1]->NodeGuid.ToString(), 480, 0),
 		MakeMove(Comment->GetName(), 100, -100)};
+	Package->SetDirtyFlag(false);
 	const FCortexCommandResult Moved = Move(Moves);
 	if (TestTrue(TEXT("Moving by node_id and node_guid succeeds"), Moved.bSuccess) && Moved.Data.IsValid())
 	{
@@ -93,6 +95,7 @@ bool FCortexGraphMoveNodesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Node addressed by node_guid"), PositionOf(Calls[1]), FIntPoint(480, 0));
 	TestEqual(TEXT("Comment node"), PositionOf(Comment), FIntPoint(100, -100));
 	TestTrue(TEXT("The link stays"), Then->LinkedTo.Contains(Execute));
+	TestTrue(TEXT("The move marks the package as changed"), Package->IsDirty());
 
 	Package->SetDirtyFlag(false);
 	const FCortexCommandResult Repeat = Move(Moves);
@@ -115,6 +118,11 @@ bool FCortexGraphMoveNodesTest::RunTest(const FString& Parameters)
 	WithoutPosition->SetStringField(TEXT("node_id"), Calls[1]->GetName());
 	TestRefused(TEXT("A missing position is refused"), MakeShared<FJsonValueObject>(WithoutPosition), CortexErrorCodes::InvalidField);
 	TestFalse(TEXT("An empty list is refused"), Move({}).bSuccess);
+
+	TestTrue(TEXT("One undo step"), GEditor != nullptr && GEditor->UndoTransaction());
+	TestEqual(TEXT("Undo moves the first node back"), PositionOf(Calls[0]), FIntPoint(0, 0));
+	TestEqual(TEXT("Undo moves the second node back"), PositionOf(Calls[1]), FIntPoint(0, 0));
+	TestEqual(TEXT("Undo moves the comment back"), PositionOf(Comment), FIntPoint(0, 0));
 
 	Blueprint->MarkAsGarbage();
 	Package->MarkAsGarbage();

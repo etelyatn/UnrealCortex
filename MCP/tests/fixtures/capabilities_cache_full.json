@@ -2641,6 +2641,36 @@
           ]
         },
         {
+          "name": "move_nodes",
+          "description": "Move existing nodes of a mutable graph to given positions in one transaction. Only positions change; a comment node moves without the nodes inside it. Every identifier must resolve or nothing is moved. Saving is explicit. Returns nodes [{node_id, node_guid, position, previous_position}], changed_node_count and unchanged; nodes that are already in place do not dirty the asset. Delegate graphs are readable but not mutable.",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Full asset path to the Blueprint asset"
+            },
+            {
+              "name": "nodes",
+              "type": "array",
+              "required": true,
+              "description": "Non-empty array of {node_id, position: {x, y}}: node_id or node_guid of the node and its new position, whole numbers in graph pixels"
+            },
+            {
+              "name": "graph_name",
+              "type": "string",
+              "required": false,
+              "description": "Graph containing the nodes, defaults to EventGraph"
+            },
+            {
+              "name": "subgraph_path",
+              "type": "string",
+              "required": false,
+              "description": "Dot-separated composite subgraph path (e.g. 'BeginPlay.Inner')"
+            }
+          ]
+        },
+        {
           "name": "split_getter",
           "description": "Split a pure Variable Get node whose output feeds several distinct consumer nodes: the first consumer (by link order) keeps the original node and every other consumer gets its own get node (same variable reference and self/target wiring) placed left of that consumer. One transaction; dry_run previews. Impure variations (branch, validated_object) are refused with INVALID_OPERATION; a getter with fewer than two consumers is reported unchanged. Returns original_node_id, created [{node_id, node_guid, consumer_node_guid}] and consumer_count. Delegate graphs are readable but not mutable.",
           "params": [
