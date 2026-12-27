@@ -18,6 +18,7 @@ public class CortexCore : ModuleRules
             "Engine",
             "DeveloperSettings",
             "Projects",
+            "RenderCore",
             "Sockets",
             "Networking",
             "JsonUtilities",

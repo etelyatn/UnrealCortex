@@ -155,7 +155,6 @@ FCortexCommandResult FCortexCoreCommandHandler::Execute(
 				// and the tick's refusal is delivered before the editor would have gone away.
 				if (FCortexShutdownOps::RunExitTick(bForce, Callback))
 				{
-					FCortexShutdownOps::EndPlaySession();
 					FPlatformMisc::RequestExit(false);
 				}
 				return false;
@@ -638,7 +637,7 @@ TArray<FCortexCommandInfo> FCortexCoreCommandHandler::GetSupportedCommands() con
 			.Optional(TEXT("steps"), TEXT("integer"), TEXT("Number of most-recent entries to undo (default 1, minimum 1); when fewer are available it undoes what exists and reports complete=false"))
 			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Report the affected transaction titles and available_steps without undoing"))
 			.StrictParams(),
-		FCortexCommandInfo{ TEXT("shutdown"), TEXT("Gracefully shut down the editor. Without force, packages with unsaved changes refuse the shutdown with UNSAVED_CHANGES (details.dirty_packages, details.count) and the editor keeps running; the check runs again on the exit tick right before the exit, so a package that becomes dirty meanwhile cancels the shutdown with the same refusal. The answer is deferred until that tick; a batch step or any route without a deferred callback is refused with INVALID_OPERATION and arms no exit. A running play session ends before the exit") }
+		FCortexCommandInfo{ TEXT("shutdown"), TEXT("Gracefully shut down the editor. Without force, packages with unsaved changes refuse the shutdown with UNSAVED_CHANGES (details.dirty_packages, details.count) and the editor keeps running; the check runs again on the exit tick right before the exit, so a package that becomes dirty meanwhile cancels the shutdown with the same refusal. The answer is deferred until that tick; a batch step or any route without a deferred callback is refused with INVALID_OPERATION and arms no exit. A play or simulate session running in the editor process is ended first, unless unsaved changes refuse the shutdown") }
 			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Discard dirty packages and exit (default false); the response lists discarded_packages")),
 		FCortexCommandInfo{ TEXT("batch_query"), TEXT("Alias for batch — execute multiple commands in a single transaction with optional graph rollback") }
 			.Optional(TEXT("label"), TEXT("string"), TEXT("Optional undo entry title for the batch transaction; omitted keeps 'Cortex: Batch (N commands)'"))
