@@ -2,6 +2,8 @@
 
 #include "CortexCommandRouter.h"
 #include "Dom/JsonObject.h"
+#include "Editor.h"
+#include "RenderingThread.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 
@@ -76,6 +78,13 @@ bool FCortexShutdownOps::IsExitArmed()
 
 bool FCortexShutdownOps::RunExitTick(bool bForce, const FDeferredResponseCallback& DeferredCallback)
 {
+	// Ending the session can itself dirty a package, so it comes before the final check. When that check would
+	// refuse anyway, the session keeps running.
+	if (bForce || FCortexDirtyPackageOps::CollectDirtyPackages().IsEmpty())
+	{
+		EndPlaySession();
+	}
+
 	const FCortexCommandResult Result = PrepareExit(bForce);
 	if (DeferredCallback)
 	{
@@ -87,4 +96,19 @@ bool FCortexShutdownOps::RunExitTick(bool bForce, const FDeferredResponseCallbac
 	}
 	DisarmExit();
 	return false;
+}
+
+void FCortexShutdownOps::EndPlaySession()
+{
+	if (GEditor && GEditor->PlayWorld)
+	{
+		// This frame's window draw may still hold the play viewport on the render thread, which must not release it last.
+		FlushRenderingCommands();
+
+		// The flush can run game-thread tasks, and one of them may have ended the session.
+		if (GEditor->PlayWorld)
+		{
+			GEditor->EndPlayMap();
+		}
+	}
 }
