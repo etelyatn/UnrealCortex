@@ -388,7 +388,7 @@
         },
         {
           "name": "shutdown",
-          "description": "Gracefully shut down the editor. Without force, packages with unsaved changes refuse the shutdown with UNSAVED_CHANGES (details.dirty_packages, details.count) and the editor keeps running; the check runs again on the exit tick right before the exit, so a package that becomes dirty meanwhile cancels the shutdown with the same refusal. The answer is deferred until that tick; a batch step or any route without a deferred callback is refused with INVALID_OPERATION and arms no exit",
+          "description": "Gracefully shut down the editor. Without force, packages with unsaved changes refuse the shutdown with UNSAVED_CHANGES (details.dirty_packages, details.count) and the editor keeps running; the check runs again on the exit tick right before the exit, so a package that becomes dirty meanwhile cancels the shutdown with the same refusal. The answer is deferred until that tick; a batch step or any route without a deferred callback is refused with INVALID_OPERATION, unless unsaved changes refuse it first, and arms no exit. A play or simulate session running in the editor process is ended first. Without force, it keeps running when packages are already unsaved, and changes that its end leaves unsaved refuse the shutdown although it has ended",
           "params": [
             {
               "name": "force",

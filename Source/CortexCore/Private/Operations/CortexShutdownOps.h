@@ -24,9 +24,16 @@ public:
 	static bool IsExitArmed();
 
 	/**
-	 * Exit tick: re-collects dirty packages, clears them for force=true, and answers the deferred request.
+	 * Exit tick: ends a running play session, re-collects dirty packages, clears them for force=true, and answers
+	 * the deferred request.
 	 * Returns true when the caller must request the engine exit; the success response was delivered first.
 	 * A refusal disarms the exit so a later core.shutdown can retry.
 	 */
 	static bool RunExitTick(bool bForce, const FDeferredResponseCallback& DeferredCallback);
+
+	/**
+	 * Ends a play or simulate session that runs in the editor process. The engine otherwise ends it during
+	 * editor teardown, where UEditorEngine::EndPlayMap uses subsystems that are already gone and crashes.
+	 */
+	static void EndPlaySession();
 };
