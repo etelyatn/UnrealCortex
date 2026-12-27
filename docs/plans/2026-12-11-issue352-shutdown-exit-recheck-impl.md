@@ -18,5 +18,5 @@ Design: [2026-12-11-issue352-shutdown-exit-recheck-design.md](2026-12-11-issue35
 ## Addendum 2026-12-27: running play session
 
 - `CortexShutdownOps.{h,cpp}`: `EndPlaySession()`, called by `RunExitTick`; `CortexAssetOps.cpp` calls it before it loads a map. `CortexCore.Build.cs` adds `RenderCore`.
-- `Cortex.Core.Shutdown.EndsPlaySession` starts a session and runs the exit tick: `Clean` expects the exit after the session ended, `DirtiedByTheEnd` expects `UNSAVED_CHANGES` for a package that the end of the session dirties. Existing dirty flags are hidden during the tick and restored.
+- `Cortex.Core.Shutdown.EndsPlaySession` starts a session and runs the exit tick: `Clean` expects the exit after the session ended, `DirtiedByTheEnd` expects `UNSAVED_CHANGES` for a package that the end of the session dirties. Where other tests left unsaved packages, both expect the session to keep running instead, so run `Cortex.Core.Shutdown` on its own as well.
 - The engine exit itself is covered by live runs only: shutdown while playing in a new window and in the level viewport must end with exit code 0.

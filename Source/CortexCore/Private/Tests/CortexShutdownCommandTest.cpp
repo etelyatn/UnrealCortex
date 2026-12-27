@@ -5,7 +5,6 @@
 #include "Misc/Guid.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
-#include "UObject/UObjectIterator.h"
 #include "Modules/ModuleManager.h"
 #include "CortexCoreModule.h"
 #include "CortexCommandRouter.h"
@@ -199,42 +198,8 @@ bool FCortexShutdownExitRecheckTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-namespace
-{
-/** Hides the dirty flags the shared editor already has, so an exit tick sees only what a test does. */
-class FCortexScopedCleanPackages
-{
-public:
-	FCortexScopedCleanPackages()
-	{
-		for (TObjectIterator<UPackage> It; It; ++It)
-		{
-			if (It->IsDirty())
-			{
-				It->SetDirtyFlag(false);
-				Packages.Add(*It);
-			}
-		}
-	}
-
-	~FCortexScopedCleanPackages()
-	{
-		for (const TWeakObjectPtr<UPackage>& Package : Packages)
-		{
-			if (Package.IsValid())
-			{
-				Package->SetDirtyFlag(true);
-			}
-		}
-	}
-
-private:
-	TArray<TWeakObjectPtr<UPackage>> Packages;
-};
-}
-
-/** Runs the exit tick while a session plays; DirtiedPackageName names a package that the end of the session dirties. */
-DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FCortexShutdownExitWhilePlayingCommand, FAutomationTestBase*, Test, FString, DirtiedPackageName);
+/** Runs the exit tick while a session plays; bDirtyAtEnd lets the end of the session leave an unsaved package. */
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FCortexShutdownExitWhilePlayingCommand, FAutomationTestBase*, Test, bool, bDirtyAtEnd);
 
 bool FCortexShutdownExitWhilePlayingCommand::Update()
 {
@@ -249,45 +214,61 @@ bool FCortexShutdownExitWhilePlayingCommand::Update()
 		return true;
 	}
 
-	const bool bExpectExit = DirtiedPackageName.IsEmpty();
+	// Other tests can leave unsaved packages in the shared editor; the session must then keep running.
+	const bool bExpectEnd = FCortexDirtyPackageOps::CollectDirtyPackages().IsEmpty();
+	const bool bExpectExit = bExpectEnd && !bDirtyAtEnd;
+	Test->AddInfo(bExpectEnd ? TEXT("Clean editor: the session ends") : TEXT("Unsaved packages from elsewhere: the session keeps running"));
+
 	// Ending a session collects garbage, so the package is held.
-	const TStrongObjectPtr<UPackage> DirtiedPackage(bExpectExit ? nullptr : CreatePackage(*DirtiedPackageName));
-	const FDelegateHandle EndedHandle = FEditorDelegates::PrePIEEnded.AddLambda([&DirtiedPackage](bool)
+	const FString PackageName = FString::Printf(TEXT("/Game/__CortexShutdownPlayTest_%s"), *FGuid::NewGuid().ToString().Right(8));
+	const TStrongObjectPtr<UPackage> Package(CreatePackage(*PackageName));
+	if (!Test->TestTrue(TEXT("Fixture package"), Package.IsValid())
+		|| !Test->TestTrue(TEXT("exit guard arms"), FCortexShutdownOps::TryArmExit()))
 	{
-		if (DirtiedPackage.IsValid())
-		{
-			DirtiedPackage->SetDirtyFlag(true);
-		}
+		return true;
+	}
+
+	const FDelegateHandle EndedHandle = FEditorDelegates::PrePIEEnded.AddLambda([this, &Package](bool)
+	{
+		Package->SetDirtyFlag(bDirtyAtEnd);
 	});
 
 	bool bAnswered = false;
-	bool bPlayingAtAnswer = true;
+	bool bPlayingAtAnswer = false;
 	FCortexCommandResult Answer;
-	{
-		const FCortexScopedCleanPackages CleanPackages;
-		Test->TestTrue(TEXT("exit guard arms"), FCortexShutdownOps::TryArmExit());
-		const bool bExitAllowed = FCortexShutdownOps::RunExitTick(
-			false,
-			[&bAnswered, &bPlayingAtAnswer, &Answer](FCortexCommandResult Result)
-			{
-				bAnswered = true;
-				bPlayingAtAnswer = GEditor->PlayWorld != nullptr;
-				Answer = MoveTemp(Result);
-			});
-		FCortexShutdownOps::DisarmExit();
-		Test->TestEqual(TEXT("exit allowed"), bExitAllowed, bExpectExit);
-	}
+	const bool bExitAllowed = FCortexShutdownOps::RunExitTick(
+		false,
+		[&bAnswered, &bPlayingAtAnswer, &Answer](FCortexCommandResult Result)
+		{
+			bAnswered = true;
+			bPlayingAtAnswer = GEditor->PlayWorld != nullptr;
+			Answer = MoveTemp(Result);
+		});
+	FCortexShutdownOps::DisarmExit();
 	FEditorDelegates::PrePIEEnded.Remove(EndedHandle);
 
+	Test->TestEqual(TEXT("exit allowed"), bExitAllowed, bExpectExit);
 	Test->TestTrue(TEXT("the exit tick answers"), bAnswered);
-	Test->TestFalse(TEXT("the play session ended before the answer"), bPlayingAtAnswer);
+	Test->TestEqual(TEXT("the play session runs at the answer"), bPlayingAtAnswer, !bExpectEnd);
 	Test->TestEqual(TEXT("answer succeeds"), Answer.bSuccess, bExpectExit);
-	if (DirtiedPackage.IsValid())
+	if (!bExpectExit)
 	{
 		Test->TestEqual(TEXT("answer code"), Answer.ErrorCode, CortexErrorCodes::UnsavedChanges);
-		DirtiedPackage->SetDirtyFlag(false);
-		DirtiedPackage->MarkAsGarbage();
 	}
+	if (bExpectEnd && bDirtyAtEnd)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Dirty = nullptr;
+		const bool bNamesPackage = Answer.ErrorDetails.IsValid()
+			&& Answer.ErrorDetails->TryGetArrayField(TEXT("dirty_packages"), Dirty)
+			&& Dirty->ContainsByPredicate([&PackageName](const TSharedPtr<FJsonValue>& Value)
+			{
+				return Value->AsObject()->GetStringField(TEXT("package")) == PackageName;
+			});
+		Test->TestTrue(TEXT("the refusal names the package"), bNamesPackage);
+	}
+
+	Package->SetDirtyFlag(false);
+	Package->MarkAsGarbage();
 	return true;
 }
 
@@ -300,9 +281,9 @@ IMPLEMENT_COMPLEX_AUTOMATION_TEST(
 void FCortexShutdownEndsPlaySessionTest::GetTests(TArray<FString>& OutBeautifiedNames, TArray<FString>& OutTestCommands) const
 {
 	OutBeautifiedNames.Add(TEXT("Clean"));
-	OutTestCommands.Add(FString());
+	OutTestCommands.Add(TEXT("Clean"));
 	OutBeautifiedNames.Add(TEXT("DirtiedByTheEnd"));
-	OutTestCommands.Add(TEXT("/Game/__CortexShutdownPlayTest"));
+	OutTestCommands.Add(TEXT("DirtiedByTheEnd"));
 }
 
 bool FCortexShutdownEndsPlaySessionTest::RunTest(const FString& Parameters)
@@ -314,7 +295,7 @@ bool FCortexShutdownEndsPlaySessionTest::RunTest(const FString& Parameters)
 	}
 
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(/*bSimulateInEditor=*/ false));
-	ADD_LATENT_AUTOMATION_COMMAND(FCortexShutdownExitWhilePlayingCommand(this, Parameters));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexShutdownExitWhilePlayingCommand(this, Parameters == TEXT("DirtiedByTheEnd")));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }
