@@ -14,6 +14,7 @@
 #include "CortexEditorUtils.h"
 #include "HAL/FileManager.h"
 #include "Modules/ModuleManager.h"
+#include "Operations/CortexShutdownOps.h"
 #include "UObject/ObjectRedirector.h"
 #include "UObject/UObjectIterator.h"
 #include "PackageTools.h"
@@ -593,10 +594,7 @@ FCortexCommandResult FCortexAssetOps::OpenAsset(const TSharedPtr<FJsonObject>& P
 				continue;
 			}
 
-			if (GEditor->PlayWorld)
-			{
-				GEditor->EndPlayMap();
-			}
+			FCortexShutdownOps::EndPlaySession();
 
 			FString MapFilePath;
 			if (!FPackageName::TryConvertLongPackageNameToFilename(
