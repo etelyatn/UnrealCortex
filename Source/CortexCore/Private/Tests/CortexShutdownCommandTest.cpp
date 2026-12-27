@@ -1,12 +1,14 @@
 #include "Misc/AutomationTest.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Editor.h"
 #include "Misc/Guid.h"
 #include "UObject/Package.h"
 #include "Modules/ModuleManager.h"
 #include "CortexCoreModule.h"
 #include "CortexCommandRouter.h"
 #include "Operations/CortexShutdownOps.h"
+#include "Tests/AutomationEditorCommon.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexShutdownCommandRegisteredTest,
@@ -192,5 +194,48 @@ bool FCortexShutdownExitRecheckTest::RunTest(const FString& Parameters)
 
 	Package->SetDirtyFlag(false);
 	Package->MarkAsGarbage();
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FCortexShutdownEndPlaySessionCommand, FAutomationTestBase*, Test);
+
+bool FCortexShutdownEndPlaySessionCommand::Update()
+{
+	// The requested session starts on a later editor tick.
+	const double StartTimeoutSeconds = 30.0;
+	if (!GEditor->PlayWorld && GetCurrentRunTime() < StartTimeoutSeconds)
+	{
+		return false;
+	}
+
+	if (Test->TestNotNull(TEXT("a play session is running"), GEditor->PlayWorld.Get()))
+	{
+		FCortexShutdownOps::EndPlaySession();
+		Test->TestNull(TEXT("the play session ended at once"), GEditor->PlayWorld.Get());
+	}
+
+	// Without a session there is nothing to end.
+	FCortexShutdownOps::EndPlaySession();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexShutdownEndsPlaySessionTest,
+	"Cortex.Core.Shutdown.EndsPlaySession",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexShutdownEndsPlaySessionTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	if (!GEditor || GEditor->PlayWorld)
+	{
+		AddError(TEXT("The test requires an editor with no running play session"));
+		return false;
+	}
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(/*bSimulateInEditor=*/ false));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexShutdownEndPlaySessionCommand(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }

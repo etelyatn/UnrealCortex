@@ -2,6 +2,7 @@
 
 #include "CortexCommandRouter.h"
 #include "Dom/JsonObject.h"
+#include "Editor.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 
@@ -87,4 +88,12 @@ bool FCortexShutdownOps::RunExitTick(bool bForce, const FDeferredResponseCallbac
 	}
 	DisarmExit();
 	return false;
+}
+
+void FCortexShutdownOps::EndPlaySession()
+{
+	if (GEditor && GEditor->PlayWorld)
+	{
+		GEditor->EndPlayMap();
+	}
 }

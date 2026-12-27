@@ -29,4 +29,10 @@ public:
 	 * A refusal disarms the exit so a later core.shutdown can retry.
 	 */
 	static bool RunExitTick(bool bForce, const FDeferredResponseCallback& DeferredCallback);
+
+	/**
+	 * Ends a running play or simulate session before the engine exits. The engine otherwise ends it during
+	 * editor teardown, where UEditorEngine::EndPlayMap uses subsystems that are already gone and crashes.
+	 */
+	static void EndPlaySession();
 };
