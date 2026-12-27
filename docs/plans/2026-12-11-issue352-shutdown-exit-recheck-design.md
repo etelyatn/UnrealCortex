@@ -47,7 +47,7 @@ The accepted shutdown's answer becomes deferred until the exit tick, and the tic
 
 `RequestExit` with a Play In Editor session running crashed: the engine ends the session during editor teardown, where `UEditorEngine::EndPlayMap` uses subsystems that are already gone. The exit tick now ends the session itself:
 
-- `RunExitTick` calls `FCortexShutdownOps::EndPlaySession()` before the re-check, but only when that check would not refuse anyway (`force: true`, or nothing dirty). A refused shutdown so leaves the session running.
+- `RunExitTick` calls `FCortexShutdownOps::EndPlaySession()` before the re-check, but only when that check would not refuse anyway (`force: true`, or nothing dirty). A shutdown refused for packages that were already unsaved therefore leaves the session running.
 - The re-check, the answer and the exit follow as before. A package that the end of the session dirties refuses a non-forced shutdown; the session has ended then.
 - `EndPlaySession()` flushes rendering before `EndPlayMap`, because the tick runs after Slate has queued this frame's window draw, which may hold the play viewport. It checks for the session again after the flush, which can run game-thread tasks.
 - `core.open_asset` uses the same function before it loads a map.
