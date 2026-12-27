@@ -104,6 +104,11 @@ void FCortexShutdownOps::EndPlaySession()
 	{
 		// This frame's window draw may still hold the play viewport on the render thread, which must not release it last.
 		FlushRenderingCommands();
-		GEditor->EndPlayMap();
+
+		// The flush can run game-thread tasks, and one of them may have ended the session.
+		if (GEditor->PlayWorld)
+		{
+			GEditor->EndPlayMap();
+		}
 	}
 }

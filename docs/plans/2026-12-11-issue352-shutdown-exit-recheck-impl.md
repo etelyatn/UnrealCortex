@@ -14,3 +14,9 @@ Design: [2026-12-11-issue352-shutdown-exit-recheck-design.md](2026-12-11-issue35
 3. **Schema:** update the `shutdown` description in `GetSupportedCommands()` to state that the check runs again at the exit tick. The command's name and params are unchanged and the fallback stores names/params only, so `scripts/sync_fallback.py --from-fixture --check` must pass unchanged (it does). `capabilities_cache_full.json` is already stale at plugin 0.3.0 (missing the `anim` domain and later params): refreshing it wholesale is a separate concern, not part of this fix; the live cache written by the rebuilt editor carries the new description.
 4. **Docs:** this design/impl pair, `docs/verification/2026-12-11-issue352.md`, README editor-management paragraph, sandbox `docs/systems/cortex-core.md` entry.
 5. **Verify & ship:** build, `Cortex.Core+`, live race smoke, live clean shutdown and live batch refusal, Python MCP suites, independent review, PR, merge, close issue 352.
+
+## Addendum 2026-12-27: running play session
+
+- `CortexShutdownOps.{h,cpp}`: `EndPlaySession()`, called by `RunExitTick`; `CortexAssetOps.cpp` calls it before it loads a map. `CortexCore.Build.cs` adds `RenderCore`.
+- `Cortex.Core.Shutdown.EndsPlaySession` starts a session and runs the exit tick: `Clean` expects the exit after the session ended, `DirtiedByTheEnd` expects `UNSAVED_CHANGES` for a package that the end of the session dirties. Existing dirty flags are hidden during the tick and restored.
+- The engine exit itself is covered by live runs only: shutdown while playing in a new window and in the level viewport must end with exit code 0.

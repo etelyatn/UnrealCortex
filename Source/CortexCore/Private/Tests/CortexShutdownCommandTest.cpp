@@ -4,6 +4,8 @@
 #include "Editor.h"
 #include "Misc/Guid.h"
 #include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectIterator.h"
 #include "Modules/ModuleManager.h"
 #include "CortexCoreModule.h"
 #include "CortexCommandRouter.h"
@@ -197,9 +199,44 @@ bool FCortexShutdownExitRecheckTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FCortexShutdownEndPlaySessionCommand, FAutomationTestBase*, Test);
+namespace
+{
+/** Hides the dirty flags the shared editor already has, so an exit tick sees only what a test does. */
+class FCortexScopedCleanPackages
+{
+public:
+	FCortexScopedCleanPackages()
+	{
+		for (TObjectIterator<UPackage> It; It; ++It)
+		{
+			if (It->IsDirty())
+			{
+				It->SetDirtyFlag(false);
+				Packages.Add(*It);
+			}
+		}
+	}
 
-bool FCortexShutdownEndPlaySessionCommand::Update()
+	~FCortexScopedCleanPackages()
+	{
+		for (const TWeakObjectPtr<UPackage>& Package : Packages)
+		{
+			if (Package.IsValid())
+			{
+				Package->SetDirtyFlag(true);
+			}
+		}
+	}
+
+private:
+	TArray<TWeakObjectPtr<UPackage>> Packages;
+};
+}
+
+/** Runs the exit tick while a session plays; DirtiedPackageName names a package that the end of the session dirties. */
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FCortexShutdownExitWhilePlayingCommand, FAutomationTestBase*, Test, FString, DirtiedPackageName);
+
+bool FCortexShutdownExitWhilePlayingCommand::Update()
 {
 	// The requested session starts on a later editor tick.
 	const double StartTimeoutSeconds = 30.0;
@@ -207,27 +244,69 @@ bool FCortexShutdownEndPlaySessionCommand::Update()
 	{
 		return false;
 	}
-
-	if (Test->TestNotNull(TEXT("a play session is running"), GEditor->PlayWorld.Get()))
+	if (!Test->TestNotNull(TEXT("a play session is running"), GEditor->PlayWorld.Get()))
 	{
-		FCortexShutdownOps::EndPlaySession();
-		Test->TestNull(TEXT("the play session ended at once"), GEditor->PlayWorld.Get());
+		return true;
 	}
 
-	// Without a session there is nothing to end.
-	FCortexShutdownOps::EndPlaySession();
+	const bool bExpectExit = DirtiedPackageName.IsEmpty();
+	// Ending a session collects garbage, so the package is held.
+	const TStrongObjectPtr<UPackage> DirtiedPackage(bExpectExit ? nullptr : CreatePackage(*DirtiedPackageName));
+	const FDelegateHandle EndedHandle = FEditorDelegates::PrePIEEnded.AddLambda([&DirtiedPackage](bool)
+	{
+		if (DirtiedPackage.IsValid())
+		{
+			DirtiedPackage->SetDirtyFlag(true);
+		}
+	});
+
+	bool bAnswered = false;
+	bool bPlayingAtAnswer = true;
+	FCortexCommandResult Answer;
+	{
+		const FCortexScopedCleanPackages CleanPackages;
+		Test->TestTrue(TEXT("exit guard arms"), FCortexShutdownOps::TryArmExit());
+		const bool bExitAllowed = FCortexShutdownOps::RunExitTick(
+			false,
+			[&bAnswered, &bPlayingAtAnswer, &Answer](FCortexCommandResult Result)
+			{
+				bAnswered = true;
+				bPlayingAtAnswer = GEditor->PlayWorld != nullptr;
+				Answer = MoveTemp(Result);
+			});
+		FCortexShutdownOps::DisarmExit();
+		Test->TestEqual(TEXT("exit allowed"), bExitAllowed, bExpectExit);
+	}
+	FEditorDelegates::PrePIEEnded.Remove(EndedHandle);
+
+	Test->TestTrue(TEXT("the exit tick answers"), bAnswered);
+	Test->TestFalse(TEXT("the play session ended before the answer"), bPlayingAtAnswer);
+	Test->TestEqual(TEXT("answer succeeds"), Answer.bSuccess, bExpectExit);
+	if (DirtiedPackage.IsValid())
+	{
+		Test->TestEqual(TEXT("answer code"), Answer.ErrorCode, CortexErrorCodes::UnsavedChanges);
+		DirtiedPackage->SetDirtyFlag(false);
+		DirtiedPackage->MarkAsGarbage();
+	}
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+IMPLEMENT_COMPLEX_AUTOMATION_TEST(
 	FCortexShutdownEndsPlaySessionTest,
 	"Cortex.Core.Shutdown.EndsPlaySession",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
 )
 
+void FCortexShutdownEndsPlaySessionTest::GetTests(TArray<FString>& OutBeautifiedNames, TArray<FString>& OutTestCommands) const
+{
+	OutBeautifiedNames.Add(TEXT("Clean"));
+	OutTestCommands.Add(FString());
+	OutBeautifiedNames.Add(TEXT("DirtiedByTheEnd"));
+	OutTestCommands.Add(TEXT("/Game/__CortexShutdownPlayTest"));
+}
+
 bool FCortexShutdownEndsPlaySessionTest::RunTest(const FString& Parameters)
 {
-	(void)Parameters;
 	if (!GEditor || GEditor->PlayWorld)
 	{
 		AddError(TEXT("The test requires an editor with no running play session"));
@@ -235,7 +314,7 @@ bool FCortexShutdownEndsPlaySessionTest::RunTest(const FString& Parameters)
 	}
 
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(/*bSimulateInEditor=*/ false));
-	ADD_LATENT_AUTOMATION_COMMAND(FCortexShutdownEndPlaySessionCommand(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexShutdownExitWhilePlayingCommand(this, Parameters));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }
