@@ -10,8 +10,8 @@
    - Add `TryParseInjectKeyFocusMode(Params, bOutKeepFocus, OutError)` validating strict string `"viewport"` | `"keep"`.
    - In `InjectKey`:
      - Parse `focus` before PIE active check (`INVALID_FIELD` on invalid value/type).
-     - After PlayWorld shortcut check, if `bKeepFocus && !IsKeyboardFocusInsidePIEViewport()`, return `INVALID_OPERATION`.
-     - Capture `focused_before`, dispatch key event, capture `focused_after`, and in `tap`'s `FTSTicker` lambda capture `bKeepFocus` and verify `!bKeepFocus || IsKeyboardFocusInsidePIEViewport()` before releasing.
+     - After PlayWorld shortcut check, if `bKeepFocus && !IsKeyboardFocusInsidePIEViewport()`, return `INVALID_OPERATION` for `press` and `tap`.
+     - Capture `focused_before`, dispatch key event, capture `focused_after`, and in `tap`'s `FTSTicker` lambda capture `bKeepFocus`; if focus left PIE by then, `DispatchKeyEvent` sends the release straight to the PIE viewport that has the key down.
    - In `InjectInputSequence`: preflight `kind == "key"` steps with `TryParseInjectKeyFocusMode`.
 
 2. **`Source/CortexEditor/Private/CortexEditorCommandHandler.cpp`:**

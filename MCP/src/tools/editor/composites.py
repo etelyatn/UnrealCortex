@@ -724,7 +724,8 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
                 (Escape, F8, F10, pause/step) instead of refusing it. Default false.
             focus: "viewport" (default: move focus to the PIE viewport before press and
                 release) or "keep" (preserve current Slate keyboard focus inside PIE;
-                refuses with INVALID_OPERATION if focus is outside the PIE viewport).
+                refuses press and tap with INVALID_OPERATION if focus is outside
+                the PIE viewport; a release then goes to the PIE viewport).
 
         Returns:
             `press_handled` for "press" and "tap" (`release_handled` only for "release"):
@@ -777,7 +778,9 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
             - `steps_executed`
             - `total_duration_ms` (scheduled max step time)
             - `actual_duration_ms` (wall-clock elapsed time)
-            A refused step ends the sequence with that step's error; later steps do not run. PlayWorld
+            A refused step ends the sequence with that step's error; later steps do not run.
+            Keys that earlier "press" steps still hold are released before the error is returned;
+            a tap ends after its own duration_ms, which can be later. PlayWorld
             shortcuts are checked before any step runs, so an earlier press cannot be left held by a
             shortcut refusal.
             On cancellation, command may return `OperationCancelled`.
