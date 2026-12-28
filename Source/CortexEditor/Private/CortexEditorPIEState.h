@@ -47,9 +47,25 @@ public:
 	void CompletePendingCallbacks(const FCortexCommandResult& Result);
 	uint32 RegisterPendingInputCallback(FDeferredResponseCallback&& Callback);
 	void CompletePendingInputCallback(uint32 CallbackId, const FCortexCommandResult& Result);
-	void CompletePendingInputCallbacks(const FCortexCommandResult& Result);
 	void RegisterInputTickerHandle(FTSTicker::FDelegateHandle Handle);
 	void CancelAllInputTickers();
+
+	// --- Input per client -------------------------------------------------------------------------
+	// Input that outlives its command belongs to the client that was set when it was registered, so a
+	// closed connection ends only its own. Client 0 is a caller inside the editor, which never closes.
+	uint32 GetInputClientId() const { return InputClientId; }
+	// Sets the client for commands that run inside the scope, also for the later steps of a sequence.
+	class FInputClientScope
+	{
+	public:
+		FInputClientScope(FCortexEditorPIEState& PIEState, uint32 ClientId)
+			: Guard(PIEState.InputClientId, ClientId)
+		{
+		}
+
+	private:
+		TGuardValue<uint32> Guard;
+	};
 
 	// --- Releases of injected presses ------------------------------------------------------------
 	// A click, a tap or a sequence presses now and releases on a later tick. The release is also
@@ -62,11 +78,12 @@ public:
 	void ForgetPendingInputRelease(uint32 ReleaseId);
 	// Call when a command that presses or releases the key by itself takes over.
 	void ForgetPendingInputReleasesOfKey(const FKey& Key);
-	// Cancels all input as CancelAllInputTickers does, but keeps the recorded releases and schedules
-	// them for the core ticker. They run widget and game code, so they must not run inside the caller.
-	void CancelInputForClosedConnection();
+	// Cancels the input of one client, but keeps its recorded releases and schedules them for the core
+	// ticker. They run widget and game code, so they must not run inside the caller.
+	void CancelInputForClosedConnection(uint32 ClientId);
 
-	TSharedRef<FThreadSafeBool> GetInputCancelToken() const { return InputCancelToken; }
+	// Token of the current client; it turns true when that client's input is cancelled.
+	TSharedRef<FThreadSafeBool> GetInputCancelToken();
 	void OnPIEEnded();
 
 	// --- Session-owned continuous input injections -------------------------------------------
@@ -98,13 +115,13 @@ public:
 
 	// --- Scoped owned-end handling -------------------------------------------------------------
 	// A scoped end retires only the owned instance; a foreign instance may still be running, so the
-	// global state machine and the session-wide cancellation token/pending callbacks are left alone.
+	// global state machine and every client's cancellation token and pending callbacks are left alone.
 	// Public entry point so the engine capability's scoped lifecycle (and its tests) can drive it by
 	// exact identity instead of the targetless global PIE events.
 	void HandleScopedPIELifecycle(const FCortexScopedPIESnapshot& Snapshot);
 	// Stops only this session's owned continuous injections/tickers. Deliberately neither flips
-	// InputCancelToken nor calls CompletePendingInputCallbacks: those are session-wide and may
-	// belong to a surviving foreign owner.
+	// the clients' cancel tokens nor answers their pending input callbacks: those may belong to a
+	// surviving foreign owner.
 	void CancelOwnedInputForScopedEnd();
 
 private:
@@ -113,7 +130,20 @@ private:
 		TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> Subsystem;
 		TWeakObjectPtr<const UInputAction> Action;
 		uint32 Generation = 0;
+		uint32 ClientId = 0;
 		FTSTicker::FDelegateHandle TimerHandle;
+	};
+
+	struct FPendingInputCallback
+	{
+		uint32 ClientId = 0;
+		FDeferredResponseCallback Callback;
+	};
+
+	struct FInputTicker
+	{
+		uint32 ClientId = 0;
+		FTSTicker::FDelegateHandle Handle;
 	};
 
 	void HandleContinuousInputTimerElapsed(const TWeakObjectPtr<const UInputAction>& ActionKey, uint32 Generation);
@@ -121,12 +151,15 @@ private:
 
 	struct FPendingInputRelease
 	{
+		uint32 ClientId = 0;
 		FKey Key;
 		TFunction<void()> Release;
 	};
 
-	void CancelInput(bool bKeepReleases);
-	void SchedulePendingInputReleases();
+	void ForgetInputTicker(const FTSTicker::FDelegateHandle& Handle);
+	/** Cancels everything, or with a closed client only its input, whose recorded releases still follow. */
+	void CancelInput(TOptional<uint32> ClosedClientId);
+	void SchedulePendingInputReleases(uint32 ClientId);
 
 	void CompletePendingSuccess();
 
@@ -141,7 +174,7 @@ private:
 	ECortexPIEState State = ECortexPIEState::Stopped;
 	TMap<uint32, FDeferredResponseCallback> PendingCallbacks;
 	uint32 NextCallbackId = 0;  // Wraps at UINT32_MAX; collision unreachable in practice
-	TMap<uint32, FDeferredResponseCallback> PendingInputCallbacks;
+	TMap<uint32, FPendingInputCallback> PendingInputCallbacks;
 	uint32 NextInputCallbackId = 0;  // Wraps at UINT32_MAX; collision unreachable in practice
 
 	// Monotone identity of the play request this tracker currently follows.  Bumped whenever a
@@ -159,8 +192,10 @@ private:
 	// engine-internal locks.  We defer state cleanup to the next tick instead.
 	// Only one cleanup is ever pending: a new cancellation re-arms this single handle.
 	FTSTicker::FDelegateHandle CancelDeferHandle;
-	TArray<FTSTicker::FDelegateHandle> InputTickerHandles;
-	TSharedRef<FThreadSafeBool> InputCancelToken = MakeShared<FThreadSafeBool>(false);
+	TArray<FInputTicker> InputTickers;
+	uint32 InputClientId = 0;
+	/** One token per client with input since its last cancellation. */
+	TMap<uint32, TSharedRef<FThreadSafeBool>> InputCancelTokens;
 	TMap<uint32, FPendingInputRelease> PendingInputReleases;
 	uint32 NextInputReleaseId = 0;  // Wraps at UINT32_MAX; collision unreachable in practice
 

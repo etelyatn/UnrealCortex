@@ -267,6 +267,7 @@ void FCortexTcpServer::Stop()
 	PendingClientDisconnects.Empty();
 	ReceiveBuffers.Empty();
 	ClientInfos.Empty();
+	ClientIds.Empty();
 	InFlightRequests.Empty();
 	PendingResponses.Empty();
 	PendingDeferred.Empty();
@@ -590,6 +591,7 @@ bool FCortexTcpServer::ProcessSingleClient(FSocket* InClientSocket)
 			FInFlightRequest& InFlight = InFlightRequests.Add(InClientSocket);
 			InFlight.RequestId = RequestId;
 			InFlight.Command = Command;
+			const TGuardValue<uint32> DispatchingClientGuard(DispatchingClientId, ClientIds.FindRef(InClientSocket));
 
 			// client_hello is per-connection state, so it is handled here instead of by the router.
 			Result = Command == TEXT("client_hello")
@@ -759,6 +761,7 @@ void FCortexTcpServer::PromotePendingSockets()
 	{
 		ClientSockets.Add(PendingSocket);
 		ReceiveBuffers.Add(PendingSocket);
+		ClientIds.Add(PendingSocket, ++LastClientId);
 	}
 	PendingClientSockets.Empty();
 }
@@ -1021,6 +1024,8 @@ void FCortexTcpServer::DestroyClientSocket(FSocket* InClientSocket)
 	PendingClientDisconnects.Remove(InClientSocket);
 	ReceiveBuffers.Remove(InClientSocket);
 	ClientInfos.Remove(InClientSocket);
+	uint32 ClientId = 0;
+	ClientIds.RemoveAndCopyValue(InClientSocket, ClientId);
 	PendingResponses.Remove(InClientSocket);
 
 	TArray<int32> DeferredIdsToRemove;
@@ -1042,7 +1047,7 @@ void FCortexTcpServer::DestroyClientSocket(FSocket* InClientSocket)
 	check(IsInGameThread());
 	if (ClientDisconnectCallback)
 	{
-		ClientDisconnectCallback();
+		ClientDisconnectCallback(ClientId);
 	}
 }
 

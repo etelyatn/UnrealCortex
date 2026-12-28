@@ -83,6 +83,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 )
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexTcpServerIdentifiesDispatchingClientTest,
+	"Cortex.Core.TcpServer.IdentifiesDispatchingClient",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexTcpServerRejectsOversizedRequestTest,
 	"Cortex.Core.TcpServer.RejectsOversizedRequest",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
@@ -996,7 +1002,7 @@ bool FCortexTcpServerReapsGracefullyClosedClientTest::RunTest(const FString& Par
 	(void)Parameters;
 	FCortexTcpServer Server;
 	int32 DisconnectCount = 0;
-	Server.SetClientDisconnectCallback([&DisconnectCount]()
+	Server.SetClientDisconnectCallback([&DisconnectCount](uint32)
 	{
 		++DisconnectCount;
 	});
@@ -1039,6 +1045,77 @@ bool FCortexTcpServerReapsGracefullyClosedClientTest::RunTest(const FString& Par
 
 	TestEqual(TEXT("A gracefully closed client is reaped"), Server.GetClientCount(), 0);
 	TestEqual(TEXT("Reaping a closed client notifies the disconnect callback once"), DisconnectCount, 1);
+
+	Server.Stop();
+	return true;
+}
+
+bool FCortexTcpServerIdentifiesDispatchingClientTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexTcpServer Server;
+	TMap<FString, uint32> ClientIdByCommand;
+	TArray<uint32> DisconnectedIds;
+	Server.SetClientDisconnectCallback([&DisconnectedIds](const uint32 ClientId) { DisconnectedIds.Add(ClientId); });
+	const bool bStarted = Server.Start(0, [&Server, &ClientIdByCommand](
+		const FString& Command, const TSharedPtr<FJsonObject>& /*Params*/, FDeferredResponseCallback /*Callback*/)
+	{
+		ClientIdByCommand.Add(Command, Server.GetDispatchingClientId());
+		return FCortexCommandRouter::Success(MakeShared<FJsonObject>());
+	});
+	if (!TestTrue(TEXT("TCP server starts"), bStarted))
+	{
+		return true;
+	}
+
+	ISocketSubsystem* const SocketSubsystem = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	const auto TickUntil = [](TFunctionRef<bool()> Condition)
+	{
+		const double Deadline = FPlatformTime::Seconds() + 3.0;
+		while (!Condition() && FPlatformTime::Seconds() < Deadline)
+		{
+			FTSTicker::GetCoreTicker().Tick(0.016f);
+			FPlatformProcess::Sleep(0.02f);
+		}
+	};
+	// Connects a client and sends one command, so that the server learns the client under the command's name.
+	const auto ConnectAndSend = [&](const TCHAR* const Command) -> FSocket*
+	{
+		FSocket* const Client = SocketSubsystem->CreateSocket(NAME_Stream, TEXT("CortexClientIdTestClient"), false);
+		const FIPv4Endpoint Endpoint(FIPv4Address::InternalLoopback, Server.GetBoundPort());
+		const FTCHARToUTF8 Request(*FString::Printf(TEXT("{\"id\":\"%s\",\"command\":\"%s\"}\n"), Command, Command));
+		int32 BytesSent = 0;
+		TestTrue(TEXT("the client connects and sends"), Client != nullptr && Client->Connect(*Endpoint.ToInternetAddr())
+			&& Client->Send(reinterpret_cast<const uint8*>(Request.Get()), Request.Length(), BytesSent));
+		TickUntil([&]() { return ClientIdByCommand.Contains(Command); });
+		return Client;
+	};
+	const auto Close = [&](FSocket* const Client)
+	{
+		if (Client != nullptr)
+		{
+			const int32 ExpectedCount = DisconnectedIds.Num() + 1;
+			Client->Close();
+			SocketSubsystem->DestroySocket(Client);
+			TickUntil([&]() { return DisconnectedIds.Num() == ExpectedCount; });
+		}
+	};
+
+	FSocket* const First = ConnectAndSend(TEXT("test.first"));
+	FSocket* const Second = ConnectAndSend(TEXT("test.second"));
+	const uint32 FirstId = ClientIdByCommand.FindRef(TEXT("test.first"));
+	const uint32 SecondId = ClientIdByCommand.FindRef(TEXT("test.second"));
+	TestTrue(TEXT("each client has an id of its own"), FirstId != 0 && SecondId != 0 && FirstId != SecondId);
+	TestEqual(TEXT("no client is dispatching after a command"), Server.GetDispatchingClientId(), 0u);
+
+	Close(First);
+	TestEqual(TEXT("the disconnect names the closed client"), DisconnectedIds, TArray<uint32>({ FirstId }));
+	FSocket* const Third = ConnectAndSend(TEXT("test.third"));
+	const uint32 ThirdId = ClientIdByCommand.FindRef(TEXT("test.third"));
+	TestTrue(TEXT("a closed client's id is not used again"), ThirdId != 0 && ThirdId != FirstId && ThirdId != SecondId);
+	Close(Third);
+	Close(Second);
+	TestEqual(TEXT("each disconnect names its client"), DisconnectedIds, TArray<uint32>({ FirstId, ThirdId, SecondId }));
 
 	Server.Stop();
 	return true;

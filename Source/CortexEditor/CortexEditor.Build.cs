@@ -34,6 +34,9 @@ public class CortexEditor : ModuleRules
 			"GraphEditor",
 			// UBlueprintEditorSettings: the persisted Blueprint breakpoints (issue 351).
 			"BlueprintGraph",
+			// Test-only: CortexEditorTcpDisconnectTest.cpp connects clients to the editor's own server.
+			"Networking",
+			"Sockets",
 		});
 
 		if (Target.Platform == UnrealTargetPlatform.Mac)

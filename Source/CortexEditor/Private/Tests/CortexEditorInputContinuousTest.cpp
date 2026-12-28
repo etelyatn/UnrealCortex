@@ -1107,7 +1107,7 @@ bool FCortexEditorInputContinuousTcpDisconnectTest::RunTest(const FString& Param
 
 	TFunction<void()> RunDisconnect = [Handler]()
 	{
-		Handler->OnTcpClientDisconnected();
+		Handler->OnTcpClientDisconnected(0);
 	};
 
 	TFunction<void()> ObserveAfter = [this, Fixture]()
@@ -1246,7 +1246,7 @@ bool FCortexEditorInputContinuousReplacementDisconnectTest::RunTest(const FStrin
 		const FCortexCommandResult Replacement = Handler->Execute(
 			CortexInputCommandContinuous, MakeContinuousInputActionParams(Fixture->ActionPath));
 		TestTrue(TEXT("indefinite replacement starts"), Replacement.bSuccess);
-		Handler->OnTcpClientDisconnected();
+		Handler->OnTcpClientDisconnected(0);
 		UEnhancedInputLocalPlayerSubsystem* Subsystem = GetContinuousInputPIESubsystem();
 		if (Subsystem != nullptr)
 		{

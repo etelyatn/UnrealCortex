@@ -42,7 +42,8 @@ public:
 		const TSharedPtr<FJsonObject>& Params,
 		FDeferredResponseCallback DeferredCallback)>;
 
-	using FClientDisconnectCallback = TFunction<void()>;
+	/** ClientId is the id GetDispatchingClientId reported while a command of that connection ran. */
+	using FClientDisconnectCallback = TFunction<void(uint32 ClientId)>;
 
 	FCortexTcpServer();
 	~FCortexTcpServer();
@@ -76,6 +77,12 @@ public:
 
 	/** Get number of active clients. Excludes sockets accepted since the last tick (pending promotion). Game-thread-only. */
 	int32 GetClientCount() const;
+
+	/**
+	 * Id of the connection whose command is being dispatched right now, or 0 outside a dispatch. Ids start at 1
+	 * and are not reused, so work that outlives the dispatch can be tied to its connection. Game-thread-only.
+	 */
+	uint32 GetDispatchingClientId() const { return DispatchingClientId; }
 
 	/** One entry per active client, in connection order. Clients that sent no client_hello have empty fields. Game-thread-only. */
 	TArray<FCortexClientInfo> GetClientInfos() const;
@@ -167,6 +174,11 @@ private:
 	TMap<FSocket*, TArray<uint8>> ReceiveBuffers;
 	/** Identity reported by each client's client_hello; removed with the socket. */
 	TMap<FSocket*, FCortexClientInfo> ClientInfos;
+	/** Id of each active connection; removed with the socket. */
+	TMap<FSocket*, uint32> ClientIds;
+	/** Never reset: a closed connection's id must not match a later one. */
+	uint32 LastClientId = 0;  // Wraps at UINT32_MAX; collision unreachable in practice
+	uint32 DispatchingClientId = 0;
 	/**
 	 * The request whose dispatcher is on the stack right now, per socket. A Blueprint breakpoint pauses the
 	 * game thread inside such a dispatcher; the paused pass answers it, and the dispatch that eventually
