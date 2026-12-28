@@ -5,9 +5,13 @@
 #include "CortexEditorCommandHandler.h"
 #include "CortexEditorModule.h"
 #include "Editor.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "GameFramework/CheatManager.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/WorldSettings.h"
 #include "HAL/IConsoleManager.h"
+#include "ShowFlags.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
 
@@ -137,6 +141,8 @@ public:
 			Test->AddError(TEXT("TRACETAGALL already registered; cannot safely test collision precedence"));
 		}
 
+		CheckPlayerExecRoutes(World);
+
 		Params->SetStringField(TEXT("command"), TEXT("CortexTest.UnrecognizedConsoleDispatch_173"));
 		const FCortexCommandResult UnknownResult = Handler->Execute(TEXT("execute_console_command"), Params);
 		Test->TestFalse(TEXT("Unknown command fails"), UnknownResult.bSuccess);
@@ -155,6 +161,40 @@ public:
 	}
 
 private:
+	// Exec handlers the in-game console reaches only through the local player: cheat manager and viewport client.
+	void CheckPlayerExecRoutes(UWorld* World)
+	{
+		APlayerController* Controller = World->GetFirstPlayerController();
+		Controller->AddCheats(true);
+		UGameViewportClient* Viewport = World->GetGameViewport();
+		if (!Controller->CheatManager || !Viewport)
+		{
+			Test->AddError(TEXT("Player exec fixture requires a cheat manager and a game viewport"));
+			return;
+		}
+
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		AWorldSettings* Settings = World->GetWorldSettings();
+		const float OriginalDilation = Settings->TimeDilation;
+		Params->SetStringField(TEXT("command"), TEXT("slomo 0.5"));
+		const FCortexCommandResult Cheat = Handler->Execute(TEXT("execute_console_command"), Params);
+		Test->TestTrue(TEXT("Cheat manager command succeeds"), Cheat.bSuccess);
+		if (Cheat.Data.IsValid())
+		{
+			Test->TestEqual(TEXT("Cheat manager command reports the local_player route"), Cheat.Data->GetStringField(TEXT("route")), FString(TEXT("local_player")));
+		}
+		Test->TestEqual(TEXT("Cheat manager command takes effect"), Settings->TimeDilation, 0.5f);
+		Settings->SetTimeDilation(OriginalDilation);
+
+		const int32 OriginalViewMode = Viewport->ViewModeIndex;
+		Params->SetStringField(TEXT("command"), TEXT("viewmode unlit"));
+		const FCortexCommandResult View = Handler->Execute(TEXT("execute_console_command"), Params);
+		Test->TestTrue(TEXT("Viewport command succeeds"), View.bSuccess);
+		Test->TestEqual(TEXT("Viewport command takes effect"), Viewport->ViewModeIndex, static_cast<int32>(VMI_Unlit));
+		Viewport->ViewModeIndex = OriginalViewMode;
+		ApplyViewMode(static_cast<EViewModeIndex>(OriginalViewMode), true, Viewport->EngineShowFlags);
+	}
+
 	void CheckObservation(UWorld* World, const TCHAR* Route)
 	{
 		Test->TestEqual(*FString::Printf(TEXT("%s invokes once"), Route), GConsoleDispatchObservation.Count, 1);

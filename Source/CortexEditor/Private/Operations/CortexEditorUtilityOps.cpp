@@ -13,6 +13,7 @@
 #include "Editor.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
+#include "Engine/LocalPlayer.h"
 #include "GameFramework/WorldSettings.h"
 #include "GameFramework/GameModeBase.h"
 
@@ -751,8 +752,11 @@ FCortexCommandResult FCortexEditorUtilityOps::ExecuteConsoleCommand(
 			TEXT("Missing required param: command"));
 	}
 
-	// Dispatch order: world Exec keeps precedence, then the console manager, then the engine Exec (the only
-	// handler of `stat`). Never dispatch again once a route has handled the input.
+	// Dispatch order: world Exec keeps precedence, then the console manager. In PIE the first local player then
+	// takes it as the in-game console does (player controller, pawn, HUD, cheat manager, viewport client, and
+	// finally engine Exec). Engine Exec (the only handler of `stat`) covers the editor world and a PIE world
+	// without a local player. Never dispatch again once a route has handled the input.
+	ULocalPlayer* LocalPlayer = bPIE && GEngine != nullptr ? GEngine->GetFirstGamePlayer(World) : nullptr;
 	const TCHAR* Route = nullptr;
 	if (World->Exec(World, *Command))
 	{
@@ -762,7 +766,11 @@ FCortexCommandResult FCortexEditorUtilityOps::ExecuteConsoleCommand(
 	{
 		Route = TEXT("console");
 	}
-	else if (GEngine != nullptr && GEngine->Exec(World, *Command, *GLog))
+	else if (LocalPlayer != nullptr && LocalPlayer->Exec(World, *Command, *GLog))
+	{
+		Route = TEXT("local_player");
+	}
+	else if (LocalPlayer == nullptr && GEngine != nullptr && GEngine->Exec(World, *Command, *GLog))
 	{
 		Route = TEXT("engine_exec");
 	}
@@ -771,7 +779,8 @@ FCortexCommandResult FCortexEditorUtilityOps::ExecuteConsoleCommand(
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::ConsoleCommandFailed,
-			FString::Printf(TEXT("Console command failed: %s"), *Command));
+			FString::Printf(TEXT("Console command failed: %s (not handled by world Exec, the console manager or %s)"),
+				*Command, LocalPlayer != nullptr ? TEXT("the first local player") : TEXT("engine Exec")));
 	}
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();

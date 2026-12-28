@@ -282,7 +282,7 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 			.Optional(TEXT("graph_guid"), TEXT("string"), TEXT("Optional GraphGuid of the graph holding the node, any graph of the Blueprint including nested graphs; GRAPH_NOT_FOUND when unknown, INVALID_FIELD when malformed or shared by several graphs")),
 		FCortexCommandInfo{ TEXT("set_viewport_mode"), TEXT("Change view mode") }
 			.Required(TEXT("mode"), TEXT("string"), TEXT("Viewport mode name")),
-		FCortexCommandInfo{ TEXT("execute_console_command"), TEXT("Run a console command in the PIE world while PIE is active, else in the editor world (EDITOR_NOT_READY only when neither exists). Dispatch order: world Exec, console manager, engine Exec (handles stat). The response reports world (pie or editor) and route (world_exec, console, engine_exec)") }
+		FCortexCommandInfo{ TEXT("execute_console_command"), TEXT("Run a console command in the PIE world while PIE is active, else in the editor world (EDITOR_NOT_READY only when neither exists). Dispatch order: world Exec, console manager, then in PIE the first local player as the in-game console does (cheat manager, viewport and exec functions of the player controller, pawn and HUD), otherwise engine Exec (handles stat). The response reports world (pie or editor) and route (world_exec, console, local_player, engine_exec)") }
 			.Required(TEXT("command"), TEXT("string"), TEXT("Console command to execute")),
 		FCortexCommandInfo{ TEXT("get_cvar"), TEXT("Get an editor console variable") }
 			.Required(TEXT("name"), TEXT("string"), TEXT("Console variable name")),
