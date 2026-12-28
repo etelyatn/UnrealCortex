@@ -7,6 +7,7 @@
 #include "Components/TextBlock.h"
 #include "Components/CanvasPanel.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGSetFontTest,
@@ -56,6 +57,6 @@ bool FCortexUMGSetFontTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Typeface should be Bold"),
         Title->GetFont().TypefaceFontName.ToString(), FString(TEXT("Bold")));
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

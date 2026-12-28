@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGInvalidParentTest,
@@ -59,6 +60,6 @@ bool FCortexUMGInvalidParentTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Error code should be INVALID_WIDGET_CLASS"),
         R4.ErrorCode, FString(TEXT("INVALID_WIDGET_CLASS")));
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

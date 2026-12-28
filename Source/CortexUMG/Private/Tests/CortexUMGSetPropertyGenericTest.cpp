@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGSetPropertyGenericTest,
@@ -64,6 +65,6 @@ bool FCortexUMGSetPropertyGenericTest::RunTest(const FString& Parameters)
         TestFalse(TEXT("bIsEnabled should be false"), Value);
     }
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

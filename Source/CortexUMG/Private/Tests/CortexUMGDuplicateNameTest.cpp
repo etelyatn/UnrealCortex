@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGDuplicateNameTest,
@@ -43,6 +44,6 @@ bool FCortexUMGDuplicateNameTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Error code should be WIDGET_NAME_EXISTS"),
         R2.ErrorCode, FString(TEXT("WIDGET_NAME_EXISTS")));
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

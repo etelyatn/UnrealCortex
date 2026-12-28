@@ -19,6 +19,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WidgetBlueprint.h"
+#include "CortexUMGTestRetire.h"
 
 namespace
 {
@@ -81,7 +82,7 @@ bool FCortexUMGGetTreeFileOutputTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("fixture tree built"), bBuilt))
 	{
 		Blueprint->GetOutermost()->ClearDirtyFlag();
-		Blueprint->MarkAsGarbage();
+		CortexUMGTest::Retire(Blueprint);
 		return false;
 	}
 
@@ -92,7 +93,7 @@ bool FCortexUMGGetTreeFileOutputTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("inline get_tree succeeds"), Inline.bSuccess && Inline.Data.IsValid()))
 	{
 		Blueprint->GetOutermost()->ClearDirtyFlag();
-		Blueprint->MarkAsGarbage();
+		CortexUMGTest::Retire(Blueprint);
 		return false;
 	}
 	const FString InlineCanonical = CanonicalJson(Inline.Data);
@@ -109,7 +110,7 @@ bool FCortexUMGGetTreeFileOutputTest::RunTest(const FString& Parameters)
 	{
 		IFileManager::Get().Delete(*OutPath);
 		Blueprint->GetOutermost()->ClearDirtyFlag();
-		Blueprint->MarkAsGarbage();
+		CortexUMGTest::Retire(Blueprint);
 		return false;
 	}
 
@@ -160,6 +161,6 @@ bool FCortexUMGGetTreeFileOutputTest::RunTest(const FString& Parameters)
 
 	IFileManager::Get().Delete(*OutPath);
 	Blueprint->GetOutermost()->ClearDirtyFlag();
-	Blueprint->MarkAsGarbage();
+	CortexUMGTest::Retire(Blueprint);
 	return true;
 }

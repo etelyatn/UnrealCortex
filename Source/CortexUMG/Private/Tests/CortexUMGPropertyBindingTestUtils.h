@@ -19,6 +19,7 @@
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "UObject/StrongObjectPtr.h"
+#include "CortexUMGTestRetire.h"
 
 struct FCortexUMGPropertyBindingFixture
 {
@@ -93,9 +94,7 @@ struct FCortexUMGPropertyBindingFixture
 		{
 			ResetLoaders(Blueprint->GetPackage());
 			Blueprint->GetPackage()->ClearDirtyFlag();
-			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
-			Blueprint->GetPackage()->MarkAsGarbage();
+			CortexUMGTest::Retire(Blueprint.Get());
 		}
 	}
 

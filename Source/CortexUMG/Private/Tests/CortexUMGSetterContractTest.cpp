@@ -13,6 +13,7 @@
 #include "Components/ScaleBoxSlot.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 /**
  * Contract tests for the UMG setter commands.
@@ -489,6 +490,6 @@ bool FCortexUMGSetterContractTest::RunTest(const FString& Parameters)
         }
     }
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

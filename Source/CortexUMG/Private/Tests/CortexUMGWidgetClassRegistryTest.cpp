@@ -6,6 +6,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGWidgetClassRegistryTest,
@@ -78,6 +79,6 @@ bool FCortexUMGWidgetClassRegistryTest::RunTest(const FString& Parameters)
     FCortexCommandResult CaseResult = Router.Execute(TEXT("umg.add_widget"), CaseParams);
     TestTrue(TEXT("Case-insensitive 'textblock' should resolve"), CaseResult.bSuccess);
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

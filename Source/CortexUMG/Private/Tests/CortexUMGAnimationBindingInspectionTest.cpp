@@ -6,6 +6,7 @@
 #include "Tracks/MovieSceneObjectPropertyTrack.h"
 #include "Channels/MovieSceneObjectPathChannel.h"
 #include "Components/SizeBox.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGAnimationBindingInspectCanonicalTest,
@@ -356,7 +357,7 @@ bool FCortexUMGAnimationBindingInspectTableCasesTest::RunTest(const FString& Par
     TestEqual(TEXT("Missing WidgetTree returns BLUEPRINT_NOT_FOUND"),
         NoTreeResult.ErrorCode, CortexErrorCodes::BlueprintNotFound);
 
-    NoTreeWBP->MarkAsGarbage();
+    CortexUMGTest::Retire(NoTreeWBP);
     return true;
 }
 

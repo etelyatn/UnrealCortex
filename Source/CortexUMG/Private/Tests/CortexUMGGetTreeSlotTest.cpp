@@ -17,6 +17,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
+#include "CortexUMGTestRetire.h"
 
 namespace
 {
@@ -242,8 +243,8 @@ bool FCortexUMGGetTreeVariableAndSlotTest::RunTest(const FString& Parameters)
 	ResetLoaders(Package);
 	Package->ClearDirtyFlag();
 	Blueprint->ClearFlags(RF_Standalone);
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexUMGTest::Retire(Blueprint);
+	CortexUMGTest::Retire(Package);
 	return true;
 }
 
@@ -339,7 +340,7 @@ bool FCortexUMGGetTreeNullChildTest::RunTest(const FString& Parameters)
 	ResetLoaders(Package);
 	Package->ClearDirtyFlag();
 	Blueprint->ClearFlags(RF_Standalone);
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexUMGTest::Retire(Blueprint);
+	CortexUMGTest::Retire(Package);
 	return true;
 }
