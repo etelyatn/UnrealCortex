@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
@@ -150,12 +151,12 @@ void Cleanup(FFixture& F)
 	if (F.Blueprint)
 	{
 		F.Blueprint->ClearFlags(RF_Standalone);
-		F.Blueprint->MarkAsGarbage();
+		CortexTest::Retire(F.Blueprint);
 	}
 	if (F.Package)
 	{
 		F.Package->ClearFlags(RF_Standalone);
-		F.Package->MarkAsGarbage();
+		CortexTest::Retire(F.Package);
 	}
 }
 

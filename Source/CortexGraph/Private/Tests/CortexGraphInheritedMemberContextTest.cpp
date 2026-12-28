@@ -1,4 +1,5 @@
 #include "CortexGraphInheritedMemberTestTypes.h"
+#include "CortexTestRetire.h"
 #include "CortexGraphTestContentRoot.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimBlueprintGeneratedClass.h"
@@ -57,13 +58,13 @@ struct FFixture
 		if (Blueprint)
 		{
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 			Blueprint = nullptr;
 		}
 		if (Package)
 		{
 			Package->ClearFlags(RF_Standalone);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			Package = nullptr;
 		}
 	}
@@ -377,14 +378,12 @@ struct FAnimFixture
 		}
 		if (AnimBlueprint == nullptr) return;
 		UPackage* Package = AnimBlueprint->GetPackage();
-		if (AnimBlueprint->GeneratedClass != nullptr) AnimBlueprint->GeneratedClass->MarkAsGarbage();
-		if (AnimBlueprint->SkeletonGeneratedClass != nullptr) AnimBlueprint->SkeletonGeneratedClass->MarkAsGarbage();
 		AnimBlueprint->ClearFlags(RF_Public | RF_Standalone);
-		AnimBlueprint->MarkAsGarbage();
+		CortexTest::Retire(AnimBlueprint);
 		if (Package != nullptr)
 		{
 			Package->SetDirtyFlag(false);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 		}
 	}
 };

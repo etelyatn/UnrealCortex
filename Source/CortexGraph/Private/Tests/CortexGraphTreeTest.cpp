@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexGraphTreeTestTypes.h"
 
@@ -150,7 +151,7 @@ bool FCortexGraphTreeListNestedTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("an unparsable parent_graph_guid is refused"), Bad.bSuccess);
 		TestEqual(TEXT("refusal code"), Bad.ErrorCode, CortexErrorCodes::InvalidField);
 	}
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 
 	// ── Depth limit: a tree deeper than 8 reports the cut instead of dropping silently ──
 	{
@@ -190,7 +191,7 @@ bool FCortexGraphTreeListNestedTest::RunTest(const FString& Parameters)
 		{
 			TestEqual(TEXT("the cut parent is Level8"), (*CutParents)[0]->AsString(), TreeGuidString(Chain[7]));
 		}
-		DeepBP->MarkAsGarbage();
+		CortexTest::Retire(DeepBP);
 	}
 
 	// ── Two nested graphs sharing one GraphGuid are both flagged ──
@@ -218,7 +219,7 @@ bool FCortexGraphTreeListNestedTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("non-colliding graph stays unique"), Other->GetBoolField(TEXT("graph_guid_unique")));
 		}
-		Shared.Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Shared.Blueprint);
 	}
 
 	return true;

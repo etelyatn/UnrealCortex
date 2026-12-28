@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -97,7 +98,7 @@ bool FCortexGraphListGraphsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Error code should be BLUEPRINT_NOT_FOUND"),
 		NotFoundResult.ErrorCode, CortexErrorCodes::BlueprintNotFound);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 
 	return true;
 }

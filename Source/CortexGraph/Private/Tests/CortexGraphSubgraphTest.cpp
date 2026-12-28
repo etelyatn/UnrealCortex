@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "Operations/CortexGraphNodeOps.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
@@ -107,7 +108,7 @@ bool FCortexGraphSubgraphResolveTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Invalid subgraph_path returns null"), Invalid);
 	TestEqual(TEXT("Error code is SUBGRAPH_NOT_FOUND"), Error.ErrorCode, CortexErrorCodes::SubgraphNotFound);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -158,7 +159,7 @@ bool FCortexGraphSubgraphDepthTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Resolved graph is Level1"), TwoDeep->GetName(), FString(TEXT("Level1")));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -202,7 +203,7 @@ bool FCortexGraphSubgraphFunctionGraphTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Resolved graph name"), Resolved->GetName(), FString(TEXT("FuncComposite")));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -292,7 +293,7 @@ bool FCortexGraphSubgraphDiscoveryTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Subgraph contains at least one tunnel boundary node"), TunnelCount > 0);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -358,7 +359,7 @@ bool FCortexGraphSubgraphListNodesTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Found CallFunction node inside subgraph"), bFoundCallFunction);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -423,7 +424,7 @@ bool FCortexGraphSubgraphSearchRecursiveTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("search_nodes found node inside composite (recursive)"), bFoundInSubgraph);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -483,7 +484,7 @@ bool FCortexGraphSubgraphWriteTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("remove_node from subgraph succeeds"), RemoveResult.bSuccess);
 	TestEqual(TEXT("SubGraph back to initial count"), SubGraph->Nodes.Num(), InitialNodeCount);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -560,7 +561,7 @@ bool FCortexGraphSubgraphConnectTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Then pin is disconnected"), ThenPin->LinkedTo.Num(), 0);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -644,7 +645,7 @@ bool FCortexGraphSubgraphListGraphsTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("list_graphs with include_subgraphs found MyCollapsed"), bFoundSubgraph);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -741,6 +742,6 @@ bool FCortexGraphSubgraphCreateCompositeTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Composite node has subgraph_name (BoundGraph was created)"), bFoundCompositeWithSubgraphName);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "Operations/CortexGraphPatchOps.h"
 #include "Operations/CortexGraphPatchState.h"
 #include "Operations/CortexGraphPinDefaults.h"
@@ -175,13 +176,13 @@ struct FFixture
 		if (Blueprint)
 		{
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 			Blueprint = nullptr;
 		}
 		if (Package)
 		{
 			Package->ClearFlags(RF_Standalone);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			Package = nullptr;
 		}
 	}
@@ -832,7 +833,7 @@ bool FCortexGraphPatchPersistenceSaveSuccessAndReloadTest::RunTest(const FString
 	if (ReloadedPackage)
 	{
 		ReloadedPackage->ClearFlags(RF_Standalone);
-		ReloadedPackage->MarkAsGarbage();
+		CortexTest::Retire(ReloadedPackage);
 		// The reloaded package keeps a mapped linker open, which holds the fixture file locked on
 		// Windows, so detach it and collect before the file can be removed.
 		ResetLoaders(ReloadedPackage);

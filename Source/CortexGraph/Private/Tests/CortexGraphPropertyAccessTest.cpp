@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "CortexGraphTestContentRoot.h"
@@ -46,20 +47,12 @@ namespace CortexGraphPropertyAccessTest
 			return;
 		}
 		UPackage* Package = Blueprint->GetPackage();
-		if (Blueprint->GeneratedClass != nullptr)
-		{
-			Blueprint->GeneratedClass->MarkAsGarbage();
-		}
-		if (Blueprint->SkeletonGeneratedClass != nullptr)
-		{
-			Blueprint->SkeletonGeneratedClass->MarkAsGarbage();
-		}
 		Blueprint->ClearFlags(RF_Public | RF_Standalone);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 		if (Package != nullptr)
 		{
 			Package->SetDirtyFlag(false);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 		}
 	}
 

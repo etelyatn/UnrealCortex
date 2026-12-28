@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "Tests/AutomationCommon.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -125,11 +126,11 @@ bool FCortexGraphAuthoringProofG1::RunTest(const FString& Parameters)
     }
 
     ActorPkg->ClearFlags(RF_Standalone);
-    ActorPkg->MarkAsGarbage();
+    CortexTest::Retire(ActorPkg);
     WidgetPkg->ClearFlags(RF_Standalone);
-    WidgetPkg->MarkAsGarbage();
+    CortexTest::Retire(WidgetPkg);
     ObjPkg->ClearFlags(RF_Standalone);
-    ObjPkg->MarkAsGarbage();
+    CortexTest::Retire(ObjPkg);
 
     return true;
 }
@@ -202,11 +203,11 @@ bool FCortexGraphAuthoringProofG2::RunTest(const FString& Parameters)
         SentinelPkg->RemoveFromRoot();
     }
     SentinelBP->ClearFlags(RF_Standalone);
-    SentinelBP->MarkAsGarbage();
-    SentinelPkg->MarkAsGarbage();
+    CortexTest::Retire(SentinelBP);
+    CortexTest::Retire(SentinelPkg);
     
     ActorBP->ClearFlags(RF_Standalone);
-    ActorBP->MarkAsGarbage();
+    CortexTest::Retire(ActorBP);
 
     Pkg->SetDirtyFlag(false);
     Pkg->ClearFlags(RF_Standalone);
@@ -214,7 +215,7 @@ bool FCortexGraphAuthoringProofG2::RunTest(const FString& Parameters)
     {
         Pkg->RemoveFromRoot();
     }
-    Pkg->MarkAsGarbage();
+    CortexTest::Retire(Pkg);
 
     return true;
 }
@@ -251,7 +252,7 @@ bool FCortexGraphAuthoringProofG3::RunTest(const FString& Parameters)
     }
     
     Pkg->ClearFlags(RF_Standalone);
-    Pkg->MarkAsGarbage();
+    CortexTest::Retire(Pkg);
     
     return true;
 }

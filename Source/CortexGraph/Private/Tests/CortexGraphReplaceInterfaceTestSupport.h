@@ -4,6 +4,7 @@
 // double output, Notify(int32 Amount): event-style), actor Blueprints implementing it with bodies, and request builders.
 
 #include "CoreMinimal.h"
+#include "CortexTestRetire.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexGraphInterfaceTestTypes.h"
@@ -51,9 +52,7 @@ namespace CortexGraphReplaceInterfaceTest
 				{
 					continue;
 				}
-				if (Blueprint->GeneratedClass != nullptr) { Blueprint->GeneratedClass->MarkAsGarbage(); }
-				if (Blueprint->SkeletonGeneratedClass != nullptr) { Blueprint->SkeletonGeneratedClass->MarkAsGarbage(); }
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 			}
 		}
 	};

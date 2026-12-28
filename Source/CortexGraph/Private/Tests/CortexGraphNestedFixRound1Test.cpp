@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexGraphTestContentRoot.h"
 #include "CortexGraphTreeTestTypes.h"
@@ -177,7 +178,7 @@ bool FCortexGraphAuthoringContextNestedGraphPathTest::RunTest(const FString& Par
 		TestEqual(TEXT("describe_node: an unknown graph_path is GRAPH_NOT_FOUND"), Unknown.ErrorCode, CortexErrorCodes::GraphNotFound);
 	}
 
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 	return true;
 }
 
@@ -244,7 +245,7 @@ bool FCortexGraphDescribeNodeNestedSelectorsTest::RunTest(const FString& Paramet
 		TestEqual(TEXT("a flat target is validated the same way"), Router.Execute(TEXT("graph.describe_node"), Params).ErrorCode, CortexErrorCodes::InvalidField);
 	}
 
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 	return true;
 }
 
@@ -329,7 +330,7 @@ bool FCortexGraphReadCommandsSelectorAgreementTest::RunTest(const FString& Param
 		TestTrue(FString::Printf(TEXT("%s: graph_name without an identity stays ignored"), *Label), Unscoped.bSuccess);
 	}
 
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 	return true;
 }
 
@@ -426,11 +427,11 @@ bool FCortexGraphReadCommandsTruncatedTreeTest::RunTest(const FString& Parameter
 
 			const FCortexCommandResult Handlers = Router.Execute(TEXT("graph.list_event_handlers"), MakeTreeParams(Shallow.Blueprint->GetPathName()));
 			TestFalse(TEXT("list_event_handlers adds no truncated field for a complete tree"), Handlers.Data.IsValid() && Handlers.Data->HasField(TEXT("truncated")));
-			Shallow.Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Shallow.Blueprint);
 		}
 	}
 
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	return true;
 }
 
@@ -490,6 +491,6 @@ bool FCortexGraphAddNodeGraphGuidRefusedTest::RunTest(const FString& Parameters)
 	ByName->SetStringField(TEXT("graph_name"), TEXT("HostFn"));
 	TestTrue(TEXT("add_node by graph_name still works"), Router.Execute(TEXT("graph.add_node"), ByName).bSuccess);
 
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 	return true;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CortexTestRetire.h"
 
 #include "CortexAnimationCommandHandler.h"
 #include "CortexCommandRouter.h"
@@ -410,22 +411,8 @@ namespace CortexAnimTest
 		{
 			GEditor->Trans->Reset(FText::FromString(TEXT("Retire issue-125 AnimBP fixture")));
 		}
-		UPackage* Package = AnimBlueprint->GetPackage();
 		FAssetRegistryModule::AssetDeleted(AnimBlueprint);
-		if (AnimBlueprint->GeneratedClass != nullptr)
-		{
-			AnimBlueprint->GeneratedClass->MarkAsGarbage();
-		}
-		if (AnimBlueprint->SkeletonGeneratedClass != nullptr)
-		{
-			AnimBlueprint->SkeletonGeneratedClass->MarkAsGarbage();
-		}
-		AnimBlueprint->ClearFlags(RF_Public | RF_Standalone);
-		AnimBlueprint->MarkAsGarbage();
-		if (Package != nullptr)
-		{
-			Package->SetDirtyFlag(false);
-		}
+		CortexTest::Retire(AnimBlueprint);
 		AnimBlueprint = nullptr;
 	}
 

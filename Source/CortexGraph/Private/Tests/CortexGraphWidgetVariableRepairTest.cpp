@@ -11,6 +11,7 @@
 // umg-module test drives the UMG side of the same workflow.
 
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -97,7 +98,7 @@ bool FCortexGraphWidgetVariableRepairTest::RunTest(const FString& Parameters)
 	FCortexCommandResult SetAfterRepair = AddVariableNode(TEXT("UK2Node_VariableSet"), TEXT("CommonTextBlock_147"));
 	TestTrue(TEXT("VariableSet succeeds after is_variable=true"), SetAfterRepair.bSuccess);
 
-	WBP->MarkAsGarbage();
-	TestPackage->MarkAsGarbage();
+	CortexTest::Retire(WBP);
+	CortexTest::Retire(TestPackage);
 	return true;
 }

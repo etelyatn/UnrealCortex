@@ -3,6 +3,7 @@
 // apply_patch family/readback/replay and every refusal path leaves the graph unchanged.
 
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
@@ -50,12 +51,12 @@ void Cleanup(UPackage* Package, UBlueprint* Blueprint)
 	if (Blueprint != nullptr)
 	{
 		Blueprint->ClearFlags(RF_Standalone);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 	}
 	if (Package != nullptr)
 	{
 		Package->ClearFlags(RF_Standalone);
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 }
 

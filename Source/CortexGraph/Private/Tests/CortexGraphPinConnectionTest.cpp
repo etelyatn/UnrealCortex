@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -58,7 +59,7 @@ bool FCortexGraphPinConnectionTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("NodeIdA should not be empty"), NodeIdA.IsEmpty());
 	if (NodeIdA.IsEmpty())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -80,7 +81,7 @@ bool FCortexGraphPinConnectionTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("NodeIdB should not be empty"), NodeIdB.IsEmpty());
 	if (NodeIdB.IsEmpty())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -216,6 +217,6 @@ bool FCortexGraphPinConnectionTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

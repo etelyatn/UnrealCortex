@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Operations/CortexGraphNodeOps.h"
@@ -130,7 +131,7 @@ bool FCortexGraphInterfaceGraphListGraphsKindTest::RunTest(const FString& Parame
 
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -187,7 +188,7 @@ bool FCortexGraphInterfaceGraphListGraphsKindTest::RunTest(const FString& Parame
 	TestTrue(TEXT("Saw interface_impl kind"), bSawInterfaceImpl);
 	TestTrue(TEXT("Saw owning_interface on interface_impl"), bSawOwningInterface);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -270,7 +271,7 @@ bool FCortexGraphInterfaceGraphFindDirectTest::RunTest(const FString& Parameters
 	TestEqual(TEXT("FindGraph resolves interface implementation graph"),
 		FCortexGraphNodeOps::FindGraph(TestBP, TEXT("Sitting_Pose"), Error), InterfaceGraph);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -304,7 +305,7 @@ bool FCortexGraphInterfaceGraphSearchNodesReachTest::RunTest(const FString& Para
 		TestTrue(TEXT("search_nodes finds the Knot in an interface implementation graph"), Count >= 1);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -338,7 +339,7 @@ bool FCortexGraphInterfaceGraphAddNodePolicyTest::RunTest(const FString& Paramet
 	TestFalse(TEXT("add_node rejects delegate signature graph"), DelegateResult.bSuccess);
 	TestEqual(TEXT("delegate graph mutation error code"), DelegateResult.ErrorCode, CortexErrorCodes::InvalidOperation);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -376,7 +377,7 @@ bool FCortexGraphInterfaceGraphConnectPolicyTest::RunTest(const FString& Paramet
 	TestFalse(TEXT("disconnect rejects delegate signature graph before node lookup"), DisconnectResult.bSuccess);
 	TestEqual(TEXT("delegate disconnect error code"), DisconnectResult.ErrorCode, CortexErrorCodes::InvalidOperation);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -410,7 +411,7 @@ bool FCortexGraphInterfaceGraphGetSubgraphReachTest::RunTest(const FString& Para
 		TestEqual(TEXT("get_subgraph returns interface graph node"), NodeCount, 1);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -444,7 +445,7 @@ bool FCortexGraphInterfaceGraphFindFunctionCallsReachTest::RunTest(const FString
 		TestTrue(TEXT("find_function_calls finds call in interface implementation graph"), Count >= 1);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -473,6 +474,6 @@ bool FCortexGraphInterfaceGraphAutoLayoutReachTest::RunTest(const FString& Param
 		TestNotEqual(TEXT("auto_layout changed interface graph node X"), KnotNode->NodePosX, 777);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

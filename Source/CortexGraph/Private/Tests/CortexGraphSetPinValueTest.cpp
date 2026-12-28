@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -234,7 +235,7 @@ bool FCortexGraphSetPinValueTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Error should be TYPE_MISMATCH"), Result.ErrorCode, CortexErrorCodes::TypeMismatch);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 
 	return true;
 }
@@ -292,7 +293,7 @@ bool FCortexGraphSetPinValueInvalidDefaultTest::RunTest(const FString& Parameter
 	TestFalse(TEXT("Should have node_id"), NodeId.IsEmpty());
 	if (NodeId.IsEmpty())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -398,6 +399,6 @@ bool FCortexGraphSetPinValueInvalidDefaultTest::RunTest(const FString& Parameter
 			Result.ErrorCode, CortexErrorCodes::BlueprintNotFound);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "Operations/CortexGraphNodeContract.h"
 #include "Operations/CortexGraphNodeOps.h"
 #include "Operations/CortexGraphSymbolResolver.h"
@@ -29,7 +30,7 @@ void CleanupTestPackage(UPackage* Pkg)
 		Pkg->RemoveFromRoot();
 	}
 	Pkg->ClearFlags(RF_Standalone);
-	Pkg->MarkAsGarbage();
+	CortexTest::Retire(Pkg);
 	if (GEditor && GEditor->Trans)
 	{
 		GEditor->Trans->Reset(FText::FromString(TEXT("TestCleanup")));

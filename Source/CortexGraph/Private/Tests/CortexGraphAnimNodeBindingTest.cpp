@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "CortexGraphTestContentRoot.h"
@@ -90,20 +91,12 @@ namespace CortexGraphAnimNodeBindingTest
 			if (AnimBlueprint != nullptr)
 			{
 				UPackage* Package = AnimBlueprint->GetPackage();
-				if (AnimBlueprint->GeneratedClass != nullptr)
-				{
-					AnimBlueprint->GeneratedClass->MarkAsGarbage();
-				}
-				if (AnimBlueprint->SkeletonGeneratedClass != nullptr)
-				{
-					AnimBlueprint->SkeletonGeneratedClass->MarkAsGarbage();
-				}
 				AnimBlueprint->ClearFlags(RF_Public | RF_Standalone);
-				AnimBlueprint->MarkAsGarbage();
+				CortexTest::Retire(AnimBlueprint);
 				if (Package != nullptr)
 				{
 					Package->SetDirtyFlag(false);
-					Package->MarkAsGarbage();
+					CortexTest::Retire(Package);
 				}
 			}
 		}
@@ -381,9 +374,9 @@ bool FCortexGraphAnimNodeBindingNonAnimBlueprintTest::RunTest(const FString& Par
 		GEditor->Trans->Reset(FText::FromString(TEXT("Retire issue-228 Blueprint fixture")));
 	}
 	Blueprint->ClearFlags(RF_Public | RF_Standalone);
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	Package->SetDirtyFlag(false);
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Package);
 	return true;
 }
 

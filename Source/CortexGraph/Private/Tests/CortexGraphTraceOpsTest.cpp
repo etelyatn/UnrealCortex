@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -63,7 +64,7 @@ bool FCortexGraphTraceExecTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Second print node has id"), SecondPrintNodeId.IsEmpty());
 	if (FirstPrintNodeId.IsEmpty() || SecondPrintNodeId.IsEmpty())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -95,6 +96,6 @@ bool FCortexGraphTraceExecTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

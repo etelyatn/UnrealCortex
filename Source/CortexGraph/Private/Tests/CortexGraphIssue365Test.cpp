@@ -1,6 +1,7 @@
 // Issue 365: graph commands accept the generated class path of the Blueprint asset they edit.
 
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
@@ -27,11 +28,11 @@ namespace CortexGraphIssue365Test
 		{
 			UPackage* Package = Blueprint->GetOutermost();
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 			if (Package != nullptr)
 			{
 				Package->ClearFlags(RF_Standalone);
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 			}
 		}
 	}

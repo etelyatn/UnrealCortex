@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexAssetMutationGuard.h"
 #include "CortexCommandRouter.h"
@@ -284,13 +285,13 @@ struct FFixture
 		if (Blueprint)
 		{
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 			Blueprint = nullptr;
 		}
 		if (Package)
 		{
 			Package->ClearFlags(RF_Standalone);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			Package = nullptr;
 		}
 	}
@@ -326,13 +327,13 @@ struct FExternalReferenceFixture
 		if (Blueprint)
 		{
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 			Blueprint = nullptr;
 		}
 		if (Package)
 		{
 			Package->ClearFlags(RF_Standalone);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			Package = nullptr;
 		}
 	}
@@ -385,13 +386,13 @@ struct FBlueprintDeclarationFixture
 		if (Blueprint)
 		{
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 			Blueprint = nullptr;
 		}
 		if (Package)
 		{
 			Package->ClearFlags(RF_Standalone);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			Package = nullptr;
 		}
 	}
@@ -1234,12 +1235,12 @@ bool FCortexGraphMigrationReferenceInventoryTest::RunTest(const FString& Paramet
 		if (Other)
 		{
 			Other->ClearFlags(RF_Standalone);
-			Other->MarkAsGarbage();
+			CortexTest::Retire(Other);
 		}
 		if (OtherPackage)
 		{
 			OtherPackage->ClearFlags(RF_Standalone);
-			OtherPackage->MarkAsGarbage();
+			CortexTest::Retire(OtherPackage);
 		}
 		Fixture.Cleanup();
 	}
@@ -1363,12 +1364,12 @@ bool FCortexGraphMigrationReferenceInventoryTest::RunTest(const FString& Paramet
 		if (Other)
 		{
 			Other->ClearFlags(RF_Standalone);
-			Other->MarkAsGarbage();
+			CortexTest::Retire(Other);
 		}
 		if (OtherPackage)
 		{
 			OtherPackage->ClearFlags(RF_Standalone);
-			OtherPackage->MarkAsGarbage();
+			CortexTest::Retire(OtherPackage);
 		}
 		Fixture.Cleanup();
 	}
@@ -1529,12 +1530,12 @@ bool FCortexGraphMigrationReferenceInventoryTest::RunTest(const FString& Paramet
 		if (Holder)
 		{
 			Holder->ClearFlags(RF_Standalone);
-			Holder->MarkAsGarbage();
+			CortexTest::Retire(Holder);
 		}
 		if (HolderPackage)
 		{
 			HolderPackage->ClearFlags(RF_Standalone);
-			HolderPackage->MarkAsGarbage();
+			CortexTest::Retire(HolderPackage);
 		}
 		Fixture.Cleanup();
 		Declarer.Cleanup();
@@ -1594,7 +1595,7 @@ bool FCortexGraphMigrationLoadedPackageBudgetTest::RunTest(const FString& Parame
 
 	for (TStrongObjectPtr<UBlueprint>& Loaded : LoadedBlueprints)
 	{
-		Loaded->MarkAsGarbage();
+		CortexTest::Retire(Loaded);
 		Loaded.Reset();
 	}
 

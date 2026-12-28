@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "Operations/CortexGraphPatchOps.h"
 #include "Operations/CortexGraphPatchState.h"
 #include "Dom/JsonObject.h"
@@ -30,12 +31,12 @@ static void Cleanup(UPackage* Package, UBlueprint* Blueprint, FDelegateHandle Ob
 	if (Blueprint)
 	{
 		Blueprint->ClearFlags(RF_Standalone);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 	}
 	if (Package)
 	{
 		Package->ClearFlags(RF_Standalone);
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 	(void)ObserverHandle;
 }

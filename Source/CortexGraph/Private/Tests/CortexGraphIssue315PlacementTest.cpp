@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
@@ -54,13 +55,13 @@ namespace CortexGraphIssue315Test
 		if (Fixture.Blueprint)
 		{
 			Fixture.Blueprint->ClearFlags(RF_Standalone);
-			Fixture.Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Fixture.Blueprint);
 			Fixture.Blueprint = nullptr;
 		}
 		if (Fixture.Package)
 		{
 			Fixture.Package->ClearFlags(RF_Standalone);
-			Fixture.Package->MarkAsGarbage();
+			CortexTest::Retire(Fixture.Package);
 			Fixture.Package = nullptr;
 		}
 		Fixture.Graph = nullptr;

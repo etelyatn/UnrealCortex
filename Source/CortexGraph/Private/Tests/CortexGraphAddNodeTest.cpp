@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -496,7 +497,7 @@ bool FCortexGraphAddNodeTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("DynamicCast invalid mounted path should return INVALID_FIELD"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 
 	return true;
 }

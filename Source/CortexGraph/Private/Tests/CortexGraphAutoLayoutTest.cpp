@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -83,7 +84,7 @@ bool FCortexGraphAutoLayoutTest::RunTest(const FString& Parameters)
 		EmptyParams->SetStringField(TEXT("asset_path"), EmptyBP->GetPathName());
 		FCortexCommandResult EmptyResult = Router.Execute(TEXT("graph.auto_layout"), EmptyParams);
 		TestTrue(TEXT("auto_layout on empty graph succeeds"), EmptyResult.bSuccess);
-		EmptyBP->MarkAsGarbage();
+		CortexTest::Retire(EmptyBP);
 	}
 
 	// Test with graph_name filter
@@ -109,7 +110,7 @@ bool FCortexGraphAutoLayoutTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Error should be INVALID_FIELD"), BadResult.ErrorCode, CortexErrorCodes::InvalidField);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -129,7 +130,7 @@ bool FCortexGraphAutoLayoutBodySpacingTest::RunTest(const FString& Parameters)
 		BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
 	if (!TestNotNull(TEXT("Blueprint fixture"), Blueprint))
 	{
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 		return false;
 	}
 	UEdGraph* Graph = Blueprint->UbergraphPages[0];
@@ -183,8 +184,8 @@ bool FCortexGraphAutoLayoutBodySpacingTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Composite path without root graph is refused"), Refused.bSuccess);
 	TestEqual(TEXT("Unbound target reports invalid field"), Refused.ErrorCode, FString(TEXT("INVALID_FIELD")));
 	TestFalse(TEXT("Refused targeting leaves package clean"), Package->IsDirty());
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
+	CortexTest::Retire(Package);
 	return true;
 }
 
@@ -204,7 +205,7 @@ bool FCortexGraphAutoLayoutPersistedPresentationTest::RunTest(const FString& Par
 		BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
 	if (!TestNotNull(TEXT("Presentation fixture"), Blueprint))
 	{
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 		return false;
 	}
 	FCortexGraphCommandHandler Handler;
@@ -248,7 +249,7 @@ bool FCortexGraphAutoLayoutPersistedPresentationTest::RunTest(const FString& Par
 			FIntPoint(Node->NodePosX, Node->NodePosY), Positions[Node->NodeGuid]);
 	}
 	TestFalse(TEXT("Loaded presentation no-op leaves package clean"), Package->IsDirty());
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
+	CortexTest::Retire(Package);
 	return true;
 }

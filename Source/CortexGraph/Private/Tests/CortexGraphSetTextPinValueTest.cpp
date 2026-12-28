@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexEngineCompat.h"
 #include "CortexGraphCommandHandler.h"
@@ -102,7 +103,7 @@ bool FCortexGraphSetTextPinValueStringTableTest::RunTest(const FString& Paramete
 	TestNotNull(TEXT("Blueprint created"), Blueprint);
 	if (Blueprint == nullptr)
 	{
-		TablePackage->MarkAsGarbage();
+		CortexTest::Retire(TablePackage);
 		return false;
 	}
 
@@ -138,7 +139,7 @@ bool FCortexGraphSetTextPinValueStringTableTest::RunTest(const FString& Paramete
 			TEXT("Mail.Button.Pay"));
 	}
 
-	TablePackage->MarkAsGarbage();
+	CortexTest::Retire(TablePackage);
 	DeleteTestBlueprintAsset(AssetPath);
 	return true;
 }
@@ -172,7 +173,7 @@ bool FCortexGraphSetPinValueTextSaveFailureTest::RunTest(const FString& Paramete
 	TestFalse(TEXT("PrintText node created"), NodeId.IsEmpty());
 	if (NodeId.IsEmpty())
 	{
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 		return false;
 	}
 
@@ -204,6 +205,6 @@ bool FCortexGraphSetPinValueTextSaveFailureTest::RunTest(const FString& Paramete
 	TestFalse(TEXT("a refused package save fails the text mutation"), Result.bSuccess);
 	TestEqual(TEXT("refused save uses SAVE_FAILED"), Result.ErrorCode, CortexErrorCodes::SaveFailed);
 
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	return true;
 }

@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -81,8 +82,8 @@ bool FCortexGraphObjectPathMutatorsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("second node id exists"), NodeB.IsEmpty());
 	if (!AddAResult.bSuccess || !AddBResult.bSuccess || NodeA.IsEmpty() || NodeB.IsEmpty())
 	{
-		TestBP->MarkAsGarbage();
-		Package->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
+		CortexTest::Retire(Package);
 		CollectGarbage(RF_NoFlags);
 		return false;
 	}
@@ -116,8 +117,8 @@ bool FCortexGraphObjectPathMutatorsTest::RunTest(const FString& Parameters)
 	FCortexCommandResult DisconnectResult = Router.Execute(TEXT("graph.disconnect"), DisconnectParams);
 	TestTrue(TEXT("graph.disconnect accepts Blueprint object path"), DisconnectResult.bSuccess);
 
-	TestBP->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
+	CortexTest::Retire(Package);
 	CollectGarbage(RF_NoFlags);
 	return true;
 }

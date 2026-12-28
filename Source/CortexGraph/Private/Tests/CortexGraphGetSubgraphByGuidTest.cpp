@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexGraphTreeTestTypes.h"
 
@@ -202,7 +203,7 @@ bool FCortexGraphGetSubgraphByGuidTest::RunTest(const FString& Parameters)
 			TestFalse(TEXT("an existing caller's response carries no graph_kind"), ByName.Data->HasField(TEXT("graph_kind")));
 		}
 	}
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 
 	// ── A GUID shared by two graphs is never guessed; graph_path resolves each ──
 	{
@@ -248,7 +249,7 @@ bool FCortexGraphGetSubgraphByGuidTest::RunTest(const FString& Parameters)
 			P->SetStringField(TEXT("graph_path"), TEXT("HostFn/Transition~2"));
 		});
 		TestTrue(TEXT("graph_guid plus the graph_path of one colliding graph resolves it"), Agreeing.bSuccess);
-		Shared.Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Shared.Blueprint);
 	}
 
 	return true;
