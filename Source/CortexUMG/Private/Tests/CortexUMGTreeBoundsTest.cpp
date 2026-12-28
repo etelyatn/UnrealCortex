@@ -38,6 +38,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
+#include "CortexUMGTestRetire.h"
 
 struct FCortexUMGTreeBoundsFixture
 {
@@ -64,8 +65,8 @@ struct FCortexUMGTreeBoundsFixture
 			ResetLoaders(Blueprint->GetPackage());
 			Blueprint->GetPackage()->ClearDirtyFlag();
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
-			Blueprint->GetPackage()->MarkAsGarbage();
+			CortexUMGTest::Retire(Blueprint);
+			CortexUMGTest::Retire(Blueprint->GetPackage());
 		}
 	}
 

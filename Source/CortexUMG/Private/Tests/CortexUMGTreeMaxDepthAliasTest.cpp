@@ -12,6 +12,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexUMGGetTreeMaxDepthAliasTest,
@@ -102,7 +103,7 @@ bool FCortexUMGGetTreeMaxDepthAliasTest::RunTest(const FString& Parameters)
 		Params->SetStringField(TEXT("max_depth"), TEXT("deep"));
 	});
 	TestFalse(TEXT("a non-numeric max_depth is refused"), BadAlias.bSuccess);
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexUMGTest::Retire(Blueprint);
+	CortexUMGTest::Retire(Package);
 	return true;
 }

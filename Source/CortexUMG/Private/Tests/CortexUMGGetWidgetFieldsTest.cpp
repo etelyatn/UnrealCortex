@@ -8,6 +8,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGGetWidgetFieldsTest,
@@ -54,7 +55,7 @@ bool FCortexUMGGetWidgetFieldsTest::RunTest(const FString& Parameters)
 
     if (!Result.Data.IsValid())
     {
-        WBP->MarkAsGarbage();
+        CortexUMGTest::Retire(WBP);
         return false;
     }
 
@@ -90,6 +91,6 @@ bool FCortexUMGGetWidgetFieldsTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("slot.auto_size present"), (*SlotObj)->HasField(TEXT("auto_size")));
     }
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

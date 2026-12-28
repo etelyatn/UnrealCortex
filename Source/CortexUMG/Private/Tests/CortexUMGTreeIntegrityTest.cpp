@@ -20,6 +20,7 @@
 #include "KismetCompiler.h"
 #include "Misc/ScopeExit.h"
 #include "UObject/Package.h"
+#include "CortexUMGTestRetire.h"
 
 namespace
 {
@@ -82,8 +83,8 @@ struct FCortexUMGTreeIntegrityFixture
 		{
 			GEditor->ResetTransaction(FText::FromString(TEXT("Cortex UMG Tree Integrity Cleanup")));
 		}
-		Blueprint->MarkAsGarbage();
-		Package->MarkAsGarbage();
+		CortexUMGTest::Retire(Blueprint);
+		CortexUMGTest::Retire(Package);
 	}
 
 	FCortexCommandResult Run(const TCHAR* Command, const TMap<FString, FString>& Strings,

@@ -28,6 +28,7 @@
 #include "Channels/MovieSceneBoolChannel.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "CortexUMGTestRetire.h"
 
 struct FCortexUMGAnimationBindingPersistenceFixture
 {
@@ -954,7 +955,7 @@ bool FCortexUMGAnimationBindingSeedReadOnlyRegressionTest::RunTest(const FString
         {
             ResetLoaders(TestPkg);
             TestPkg->ClearDirtyFlag();
-            TestPkg->MarkAsGarbage();
+            CortexUMGTest::Retire(TestPkg);
         }
         if (bFileCreatedByTest && IFileManager::Get().FileExists(*TestFilename))
         {

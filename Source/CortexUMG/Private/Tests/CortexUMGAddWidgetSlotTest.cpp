@@ -17,6 +17,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
+#include "CortexUMGTestRetire.h"
 
 namespace CortexIssue299AddWidgetSlot
 {
@@ -51,7 +52,7 @@ namespace CortexIssue299AddWidgetSlot
 				{
 					Package->ClearDirtyFlag();
 				}
-				Blueprint->MarkAsGarbage();
+				CortexUMGTest::Retire(Blueprint);
 				Blueprint.Reset();
 			}
 		}
@@ -196,7 +197,7 @@ bool FCortexUMGAddWidgetSlotRefusalsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("slot properties without a parent are refused"), RootResult.bSuccess);
 	TestEqual(TEXT("... as INVALID_FIELD"), RootResult.ErrorCode, FString(CortexErrorCodes::InvalidField));
 	TestNull(TEXT("the root was not created"), Second->WidgetTree->RootWidget.Get());
-	Second->MarkAsGarbage();
-	SecondPackage->MarkAsGarbage();
+	CortexUMGTest::Retire(Second);
+	CortexUMGTest::Retire(SecondPackage);
 	return true;
 }

@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGSetFontFamilyTest,
@@ -90,6 +91,6 @@ bool FCortexUMGSetFontFamilyTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("set_font with family+size+typeface should succeed"), Result.bSuccess);
     }
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

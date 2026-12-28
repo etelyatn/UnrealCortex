@@ -14,6 +14,7 @@
 #include "Misc/Guid.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "CortexUMGTestRetire.h"
 
 namespace
 {
@@ -191,8 +192,8 @@ bool FCortexUMGNonDefaultPropertiesTest::RunTest(const FString& Parameters)
 	ResetLoaders(Package);
 	Package->ClearDirtyFlag();
 	Blueprint->ClearFlags(RF_Standalone);
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexUMGTest::Retire(Blueprint);
+	CortexUMGTest::Retire(Package);
 	return true;
 }
 
@@ -250,7 +251,7 @@ bool FCortexUMGNonDefaultContainerRefsExcludedTest::RunTest(const FString& Param
 	ResetLoaders(Package);
 	Package->ClearDirtyFlag();
 	Blueprint->ClearFlags(RF_Standalone);
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexUMGTest::Retire(Blueprint);
+	CortexUMGTest::Retire(Package);
 	return true;
 }

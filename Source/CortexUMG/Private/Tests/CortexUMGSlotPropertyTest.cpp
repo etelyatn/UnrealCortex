@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGSlotPropertyTest,
@@ -107,6 +108,6 @@ bool FCortexUMGSlotPropertyTest::RunTest(const FString& Parameters)
         TestFalse(TEXT("non-existent slot property should fail"), FakeResult.bSuccess);
     }
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

@@ -8,6 +8,7 @@
 #include "Editor.h"
 #include "Editor/Transactor.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGUndoRedoTest,
@@ -75,6 +76,6 @@ bool FCortexUMGUndoRedoTest::RunTest(const FString& Parameters)
     TestNotNull(TEXT("Last transaction should exist"), LastTransaction);
 
     GEditor->ResetTransaction(FText::FromString(TEXT("Cortex UMG Undo Test Cleanup")));
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

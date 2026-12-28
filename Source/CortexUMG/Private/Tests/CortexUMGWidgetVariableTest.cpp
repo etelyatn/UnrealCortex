@@ -19,6 +19,7 @@
 #include "UIComponentWidgetBlueprintExtension.h"
 #include "Extensions/UIComponentContainer.h"
 #include "Extensions/UIComponents/NavigationUIComponent.h"
+#include "CortexUMGTestRetire.h"
 #endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -187,7 +188,7 @@ bool FCortexUMGWidgetVariableTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("unknown widget fails"), Missing.bSuccess);
 	TestEqual(TEXT("error code"), Missing.ErrorCode, CortexErrorCodes::WidgetNotFound);
 
-	WBP->MarkAsGarbage();
+	CortexUMGTest::Retire(WBP);
 	return true;
 }
 
@@ -246,7 +247,7 @@ bool FCortexUMGRenameWidgetTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("child refusal preserves child parent"), Child->ParentClass == WBP->GeneratedClass);
     TestFalse(TEXT("child refusal leaves child clean"), ChildPackage->IsDirty());
     Child->ParentClass = UUserWidget::StaticClass();
-    Child->MarkAsGarbage();
+    CortexUMGTest::Retire(Child);
 
     UPackage* DependentPackage = CreatePackage(*(TEXT("/Temp/CortexRenameDependent_") + FGuid::NewGuid().ToString(EGuidFormats::Digits)));
     UBlueprint* Dependent = FKismetEditorUtilities::CreateBlueprint(UObject::StaticClass(),
@@ -281,7 +282,7 @@ bool FCortexUMGRenameWidgetTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("dependent refusal preserves variable reference"), Reference->VariableReference.GetMemberName(), FName(TEXT("BodySizeBox")));
     TestFalse(TEXT("dependent refusal leaves dependent clean"), DependentPackage->IsDirty());
     DependentGraph->RemoveNode(Reference);
-    Reference->MarkAsGarbage();
+    CortexUMGTest::Retire(Reference);
     FEdGraphPinType InstanceType;
     InstanceType.PinCategory = UEdGraphSchema_K2::PC_Object;
     InstanceType.PinSubCategoryObject = WBP->GeneratedClass;
@@ -357,7 +358,7 @@ bool FCortexUMGRenameWidgetTest::RunTest(const FString& Parameters)
     if (NoOp.bSuccess) TestFalse(TEXT("same-name reports unchanged"), NoOp.Data->GetBoolField(TEXT("changed")));
     WBP->CachedDependents.Remove(Dependent);
     Dependent->CachedDependencies.Remove(WBP);
-    Dependent->MarkAsGarbage();
+    CortexUMGTest::Retire(Dependent);
     return true;
 }
 
@@ -450,9 +451,9 @@ bool FCortexUMGRenameWidgetComponentDependentTest::RunTest(const FString& Parame
     {
         WBP->CachedDependents.Remove(Dependent);
         Dependent->CachedDependencies.Remove(WBP);
-        Dependent->MarkAsGarbage();
+        CortexUMGTest::Retire(Dependent);
         DependentPackage->SetDirtyFlag(false);
-        DependentPackage->MarkAsGarbage();
+        CortexUMGTest::Retire(DependentPackage);
     };
     UEdGraph* Graph = FBlueprintEditorUtils::CreateNewGraph(Dependent, TEXT("ComponentGraph"),
         UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
@@ -872,8 +873,8 @@ bool FCortexUMGRenameWidgetReferencerSameNameTest::RunTest(const FString& Parame
     {
         WBP->CachedDependents.Remove(Dependent);
         Dependent->CachedDependencies.Remove(WBP);
-        Dependent->MarkAsGarbage();
-        DependentPackage->MarkAsGarbage();
+        CortexUMGTest::Retire(Dependent);
+        CortexUMGTest::Retire(DependentPackage);
     };
 
     FEdGraphPinType InstanceType;

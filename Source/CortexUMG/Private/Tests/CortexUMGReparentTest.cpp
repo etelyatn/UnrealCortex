@@ -8,6 +8,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/TextBlock.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGReparentTest,
@@ -70,6 +71,6 @@ bool FCortexUMGReparentTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("PanelB should have 1 child after reparent"), PanelB->GetChildrenCount(), 1);
     TestTrue(TEXT("PanelB child should be TextBlock"), PanelB->GetChildAt(0)->IsA<UTextBlock>());
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

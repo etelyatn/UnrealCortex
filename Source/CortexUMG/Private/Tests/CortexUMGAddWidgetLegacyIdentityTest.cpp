@@ -25,6 +25,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "KismetCompiler.h"
 #include "Misc/ScopeExit.h"
+#include "CortexUMGTestRetire.h"
 
 namespace
 {
@@ -70,11 +71,11 @@ struct FCortexUMGAddWidgetLegacyIdentityFixture
 	{
 		if (Blueprint)
 		{
-			Blueprint->MarkAsGarbage();
+			CortexUMGTest::Retire(Blueprint);
 		}
 		if (Package)
 		{
-			Package->MarkAsGarbage();
+			CortexUMGTest::Retire(Package);
 		}
 	}
 

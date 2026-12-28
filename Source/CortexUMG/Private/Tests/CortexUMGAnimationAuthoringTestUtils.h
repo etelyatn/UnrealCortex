@@ -40,6 +40,7 @@
 #include "Generators/MovieSceneEasingCurves.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Tests/CortexUMGAnimationBindingTestUtils.h"
+#include "CortexUMGTestRetire.h"
 
 /**
  * Test-local fixture for the UMG animation authoring commands (issue176, Task 1).
@@ -81,16 +82,7 @@ namespace CortexUMGAnimationAuthoringTestUtils
         }
         Package->ClearDirtyFlag();
         ResetLoaders(Package);
-        ForEachObjectWithOuter(Package, [](UObject* Object)
-        {
-            Object->ClearFlags(RF_Public | RF_Standalone);
-            if (!Object->IsA<UField>() || Object->IsA<UClass>())
-            {
-                Object->MarkAsGarbage();
-            }
-        });
-        Package->ClearFlags(RF_Standalone);
-        Package->MarkAsGarbage();
+        CortexUMGTest::Retire(Package);
     }
 
     /** Wraps a float channel's current key times into an owned array for exact comparison. */
