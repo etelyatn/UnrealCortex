@@ -42,7 +42,7 @@ public:
 		FString& OutResolvedObjectPath);
 
 	/** The destination object path of the ObjectRedirector at AssetPath, or empty when there is none. Reads the
-	 *  loaded redirector or the Asset Registry tag, so it never loads an asset. */
+	 *  loaded redirector or the Asset Registry tag. Accepts the same path forms as ResolveAssetObjectPath. */
 	static FString FindRedirectorDestinationPath(const FString& AssetPath);
 
 	/** For a successful read: names the destination of every asset path parameter that is a redirector, so

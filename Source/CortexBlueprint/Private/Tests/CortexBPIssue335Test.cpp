@@ -308,6 +308,19 @@ bool FCortexBPReadRedirectorProvenanceTest::RunTest(const FString& Parameters)
 	Read(Graphs, TEXT("export_text"), TEXT("asset_path"), RedirectorPath, Provenance);
 	Read(Blueprints, TEXT("get_info"), TEXT("asset_path"), TargetObjectPath, nullptr);
 	Read(Graphs, TEXT("list_graphs"), TEXT("asset_path"), TargetObjectPath, nullptr);
+	// The loaders also accept the generated-class form, so it follows the redirector too.
+	Read(Blueprints, TEXT("get_info"), TEXT("asset_path"), RedirectorPath + TEXT("_C"), Provenance);
+	Read(Graphs, TEXT("list_graphs"), TEXT("asset_path"), RedirectorPath + TEXT("_C"), Provenance);
+
+	// blueprint_path is ignored when asset_path is present, so it must not be reported as followed.
+	TSharedPtr<FJsonObject> Both = MakeShared<FJsonObject>();
+	Both->SetStringField(TEXT("asset_path"), TargetObjectPath);
+	Both->SetStringField(TEXT("blueprint_path"), RedirectorPath);
+	const FCortexCommandResult BothRead = Blueprints.Execute(TEXT("get_class_defaults"), Both);
+	if (TestTrue(TEXT("get_class_defaults reads asset_path"), BothRead.bSuccess && BothRead.Data.IsValid()))
+	{
+		TestFalse(TEXT("an ignored blueprint_path reports no redirect"), BothRead.Data->HasField(Provenance));
+	}
 
 	TSharedPtr<FJsonObject> Compare = MakeShared<FJsonObject>();
 	Compare->SetStringField(TEXT("source_path"), TargetObjectPath);

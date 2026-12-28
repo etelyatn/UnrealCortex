@@ -574,8 +574,9 @@ void FCortexEditorUtils::RemoveTestWritableContentRoot(const FString& InRoot)
 
 FString FCortexEditorUtils::FindRedirectorDestinationPath(const FString& AssetPath)
 {
-	// The same mounted-path normalization the asset loaders apply, so a project-relative request is recognized.
-	const FString NormalizedPath = NormalizeMountedContentPath(AssetPath);
+	// The same resolution the asset loaders apply, so a project-relative or generated-class (_C) request
+	// is recognized. A _C request may load the package, which the read it describes already has.
+	const FString NormalizedPath = ResolveAssetObjectPath(AssetPath);
 	const FString ObjectPath = FPackageName::ExportTextPathToObjectPath(
 		NormalizedPath.IsEmpty() ? AssetPath : NormalizedPath);
 	const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
@@ -636,6 +637,11 @@ void FCortexEditorUtils::AddRedirectorProvenance(const TSharedPtr<FJsonObject>& 
 	};
 	for (const TPair<const TCHAR*, const TCHAR*>& PathField : PathFields)
 	{
+		// blueprint_path is the alternate the commands ignore when asset_path is present.
+		if (FCString::Strcmp(PathField.Key, TEXT("blueprint_path")) == 0 && Params->HasTypedField<EJson::String>(TEXT("asset_path")))
+		{
+			continue;
+		}
 		FString Path;
 		if (Params->TryGetStringField(PathField.Key, Path) && !Path.IsEmpty())
 		{
