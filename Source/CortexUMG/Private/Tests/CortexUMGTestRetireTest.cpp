@@ -10,7 +10,7 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexUMGTestRetireKeepsClassOwnersTest,
 	"Cortex.UMG.TestFixtures.RetireKeepsClassOwners",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FCortexUMGTestRetireKeepsClassOwnersTest::RunTest(const FString& Parameters)
 {
@@ -29,6 +29,8 @@ bool FCortexUMGTestRetireKeepsClassOwnersTest::RunTest(const FString& Parameters
 	}
 	const TWeakObjectPtr<const UObject> WeakBlueprint = Blueprint;
 	const TWeakObjectPtr<const UObject> WeakClass = GeneratedClass;
+	const TWeakObjectPtr<const UObject> WeakSkeleton = SkeletonClass;
+	const TWeakObjectPtr<const UObject> WeakPackage = Package;
 
 	CortexUMGTest::Retire(Blueprint);
 
@@ -39,5 +41,7 @@ bool FCortexUMGTestRetireKeepsClassOwnersTest::RunTest(const FString& Parameters
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	TestFalse(TEXT("Blueprint is collected"), WeakBlueprint.IsValid(true));
 	TestFalse(TEXT("Generated class is collected"), WeakClass.IsValid(true));
+	TestFalse(TEXT("Skeleton class is collected"), WeakSkeleton.IsValid(true));
+	TestFalse(TEXT("Package is collected"), WeakPackage.IsValid(true));
 	return true;
 }

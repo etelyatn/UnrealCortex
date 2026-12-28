@@ -60,6 +60,7 @@ struct FCortexUMGAnimationBindingPersistenceFixture
         const FString AssetName = FString::Printf(TEXT("WBP_PersistenceTest_%s"), *UniqueId);
         UWidgetBlueprint* WBP = CortexUMGAnimationBindingTestUtils::CreateAnimationBindingWidgetBlueprint(
             TestPackage, AssetName);
+        Blueprint = TStrongObjectPtr<UWidgetBlueprint>(WBP);
 
         // Initial save to disk so there is an existing package file
         FSavePackageArgs SaveArgs;
@@ -74,7 +75,6 @@ struct FCortexUMGAnimationBindingPersistenceFixture
         }
 
         TestPackage->ClearDirtyFlag();
-        Blueprint = TStrongObjectPtr<UWidgetBlueprint>(WBP);
 
         Router.RegisterDomain(TEXT("umg"), TEXT("Cortex UMG"), TEXT("1.0.1"),
             MakeShared<FCortexUMGCommandHandler>());
@@ -98,6 +98,7 @@ struct FCortexUMGAnimationBindingPersistenceFixture
                 ResetLoaders(Pkg);
                 Pkg->ClearDirtyFlag();
             }
+            CortexUMGTest::Retire(WBP);
             Blueprint.Reset();
         }
 

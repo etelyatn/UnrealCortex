@@ -70,9 +70,7 @@ namespace CortexUMGAnimationAuthoringTestUtils
     /**
      * Clears the fixture-owned persistent flags and retires the dedicated package.
      *
-     * Follows the accepted UE5.8 GC-safe pattern: classes/CDOs/non-reflection objects are marked
-     * garbage, while UFunction-style reflection metadata is released through normal GC instead of
-     * forced nulling, which previously produced CDO persistent-frame ensures.
+     * Nothing is marked as garbage; see CortexUMGTest::Retire.
      */
     inline void RetireFixturePackage(UPackage* Package)
     {

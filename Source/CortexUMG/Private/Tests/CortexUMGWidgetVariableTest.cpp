@@ -282,7 +282,7 @@ bool FCortexUMGRenameWidgetTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("dependent refusal preserves variable reference"), Reference->VariableReference.GetMemberName(), FName(TEXT("BodySizeBox")));
     TestFalse(TEXT("dependent refusal leaves dependent clean"), DependentPackage->IsDirty());
     DependentGraph->RemoveNode(Reference);
-    CortexUMGTest::Retire(Reference);
+    Reference->MarkAsGarbage();
     FEdGraphPinType InstanceType;
     InstanceType.PinCategory = UEdGraphSchema_K2::PC_Object;
     InstanceType.PinSubCategoryObject = WBP->GeneratedClass;

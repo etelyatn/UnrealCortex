@@ -37,6 +37,7 @@ namespace CortexUMGTest
 		if (Package != GetTransientPackage())
 		{
 			ForEachObjectWithOuter(Package, &ReleaseFixtureObject);
+			ReleaseFixtureObject(Package);
 			Package->SetDirtyFlag(false);
 		}
 		ReleaseFixtureObject(Object);
