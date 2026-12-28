@@ -9,6 +9,7 @@
 #include "CortexBPCommandHandler.h"
 #include "CortexBPEchoContractFixture.h"
 #include "CortexBPSnapshotTestSupport.h"
+#include "CortexGraphCommandHandler.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -234,6 +235,103 @@ bool FCortexBPGraphMetricsRedirectorTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the package-only path still names the redirect destination"),
 			PackageResult.Data->TryGetStringField(TEXT("resolved_from_redirector"), ResolvedFrom));
 		TestEqual(TEXT("package-only destination matches"), ResolvedFrom, TargetObjectPath);
+	}
+
+	RetireAsset(Redirector);
+	RetireAsset(Target);
+	IFileManager::Get().Delete(*RedirectorFilename, false, true, true);
+	IFileManager::Get().Delete(*TargetFilename, false, true, true);
+	IFileManager::Get().DeleteDirectory(*FPaths::GetPath(TargetFilename), false, false);
+	IAssetRegistry::GetChecked().ScanModifiedAssetFiles({TargetFilename, RedirectorFilename});
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPReadRedirectorProvenanceTest,
+	"Cortex.Blueprint.ReadRedirectorProvenance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPReadRedirectorProvenanceTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexBPIssue335Test;
+
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	const FString Dir = FString::Printf(TEXT("/Game/Temp/CortexBPIssue479_%s"), *Suffix);
+	FString TargetFilename;
+	FString RedirectorFilename;
+	UBlueprint* Target = MakeDiskBlueprint(Dir, TEXT("BP_Issue479Target"), TargetFilename);
+	if (!TestNotNull(TEXT("redirect target Blueprint created and saved"), Target))
+	{
+		return false;
+	}
+	const FString TargetObjectPath = Target->GetPathName();
+	UObjectRedirector* Redirector = MakeSavedRedirector(Dir, TEXT("BP_Issue479Stub"), Target, RedirectorFilename);
+	if (!TestNotNull(TEXT("redirector created and saved"), Redirector))
+	{
+		RetireAsset(Target);
+		IFileManager::Get().Delete(*TargetFilename, false, true, true);
+		IAssetRegistry::GetChecked().ScanModifiedAssetFiles({TargetFilename});
+		return false;
+	}
+	const FString RedirectorPath = Redirector->GetPathName();
+	IAssetRegistry::GetChecked().ScanFilesSynchronous({TargetFilename, RedirectorFilename}, true);
+
+	FCortexBPCommandHandler Blueprints;
+	FCortexGraphCommandHandler Graphs;
+	auto Read = [this, &TargetObjectPath](ICortexDomainHandler& Handler, const TCHAR* Command,
+		const TCHAR* PathParam, const FString& Path, const TCHAR* Field)
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(PathParam, Path);
+		const FCortexCommandResult Result = Handler.Execute(Command, Params);
+		if (!TestTrue(FString::Printf(TEXT("%s reads %s (%s: %s)"), Command, *Path, *Result.ErrorCode, *Result.ErrorMessage),
+			Result.bSuccess && Result.Data.IsValid()))
+		{
+			return;
+		}
+		FString Destination;
+		if (Field == nullptr)
+		{
+			TestFalse(FString::Printf(TEXT("%s of the live asset reports no redirect"), Command),
+				Result.Data->HasField(TEXT("resolved_from_redirector")));
+			return;
+		}
+		Result.Data->TryGetStringField(Field, Destination);
+		TestEqual(FString::Printf(TEXT("%s names the destination in %s"), Command, Field), Destination, TargetObjectPath);
+	};
+
+	const TCHAR* const Provenance = TEXT("resolved_from_redirector");
+	Read(Blueprints, TEXT("get_info"), TEXT("asset_path"), RedirectorPath, Provenance);
+	Read(Blueprints, TEXT("get_class_defaults"), TEXT("blueprint_path"), RedirectorPath, Provenance);
+	Read(Graphs, TEXT("list_graphs"), TEXT("asset_path"), RedirectorPath, Provenance);
+	Read(Graphs, TEXT("export_text"), TEXT("asset_path"), RedirectorPath, Provenance);
+	Read(Blueprints, TEXT("get_info"), TEXT("asset_path"), TargetObjectPath, nullptr);
+	Read(Graphs, TEXT("list_graphs"), TEXT("asset_path"), TargetObjectPath, nullptr);
+	// The loaders also accept the generated-class form, so it follows the redirector too.
+	Read(Blueprints, TEXT("get_info"), TEXT("asset_path"), RedirectorPath + TEXT("_C"), Provenance);
+	Read(Graphs, TEXT("list_graphs"), TEXT("asset_path"), RedirectorPath + TEXT("_C"), Provenance);
+
+	// blueprint_path is ignored when asset_path is present, so it must not be reported as followed.
+	TSharedPtr<FJsonObject> Both = MakeShared<FJsonObject>();
+	Both->SetStringField(TEXT("asset_path"), TargetObjectPath);
+	Both->SetStringField(TEXT("blueprint_path"), RedirectorPath);
+	const FCortexCommandResult BothRead = Blueprints.Execute(TEXT("get_class_defaults"), Both);
+	if (TestTrue(TEXT("get_class_defaults reads asset_path"), BothRead.bSuccess && BothRead.Data.IsValid()))
+	{
+		TestFalse(TEXT("an ignored blueprint_path reports no redirect"), BothRead.Data->HasField(Provenance));
+	}
+
+	TSharedPtr<FJsonObject> Compare = MakeShared<FJsonObject>();
+	Compare->SetStringField(TEXT("source_path"), TargetObjectPath);
+	Compare->SetStringField(TEXT("target_path"), RedirectorPath);
+	const FCortexCommandResult Compared = Blueprints.Execute(TEXT("compare_blueprints"), Compare);
+	if (TestTrue(TEXT("compare_blueprints reads through a redirector"), Compared.bSuccess && Compared.Data.IsValid()))
+	{
+		FString Destination;
+		Compared.Data->TryGetStringField(TEXT("target_resolved_from_redirector"), Destination);
+		TestEqual(TEXT("the redirected side is named"), Destination, TargetObjectPath);
+		TestFalse(TEXT("the live side reports no redirect"), Compared.Data->HasField(TEXT("source_resolved_from_redirector")));
 	}
 
 	RetireAsset(Redirector);

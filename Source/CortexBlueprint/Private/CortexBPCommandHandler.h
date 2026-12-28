@@ -13,4 +13,7 @@ public:
 	) override;
 
 	virtual TArray<FCortexCommandInfo> GetSupportedCommands() const override;
+
+private:
+	FCortexCommandResult ExecuteCommand(const FString& Command, const TSharedPtr<FJsonObject>& Params);
 };

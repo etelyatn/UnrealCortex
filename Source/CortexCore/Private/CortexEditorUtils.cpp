@@ -1,5 +1,7 @@
 #include "CortexEditorUtils.h"
 #include "CortexCoreModule.h"
+#include "CortexTypes.h"
+#include "Dom/JsonObject.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "HAL/FileManager.h"
 #include "Interfaces/IPluginManager.h"
@@ -569,3 +571,85 @@ void FCortexEditorUtils::RemoveTestWritableContentRoot(const FString& InRoot)
 	}
 }
 #endif
+
+FString FCortexEditorUtils::FindRedirectorDestinationPath(const FString& AssetPath)
+{
+	// The same resolution the asset loaders apply, so a project-relative or generated-class (_C) request
+	// is recognized. A _C request may load the package, which the read it describes already has.
+	const FString NormalizedPath = ResolveAssetObjectPath(AssetPath);
+	const FString ObjectPath = FPackageName::ExportTextPathToObjectPath(
+		NormalizedPath.IsEmpty() ? AssetPath : NormalizedPath);
+	const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
+	// A package-only path has no object delimiter; UE's load retry uses the package short name as the object name.
+	const FString ObjectName = ObjectPath.Contains(TEXT(".")) || ObjectPath.Contains(TEXT(":"))
+		? FPackageName::ObjectPathToObjectName(ObjectPath)
+		: FPackageName::GetShortName(PackageName);
+	if (!FPackageName::IsValidLongPackageName(PackageName) || ObjectName.IsEmpty())
+	{
+		return FString();
+	}
+
+	if (const UPackage* Package = FindPackage(nullptr, *PackageName))
+	{
+		if (const UObject* Object = StaticFindObjectFast(UObject::StaticClass(), const_cast<UPackage*>(Package), FName(*ObjectName)))
+		{
+			const UObjectRedirector* Redirector = Cast<UObjectRedirector>(Object);
+			return Redirector && Redirector->DestinationObject ? Redirector->DestinationObject->GetPathName() : FString();
+		}
+	}
+
+	IAssetRegistry* AssetRegistry = IAssetRegistry::Get();
+	if (AssetRegistry == nullptr)
+	{
+		return FString();
+	}
+	TArray<FAssetData> Assets;
+	AssetRegistry->GetAssetsByPackageName(FName(*PackageName), Assets, /*bIncludeOnlyOnDiskAssets=*/true, /*bSkipARFilteredAssets=*/false);
+	for (const FAssetData& Asset : Assets)
+	{
+		if (!Asset.IsValid() || Asset.AssetName.ToString() != ObjectName)
+		{
+			continue;
+		}
+		if (Asset.AssetClassPath != UObjectRedirector::StaticClass()->GetClassPathName())
+		{
+			return FString();
+		}
+		const FAssetTagValueRef DestinationTag = Asset.TagsAndValues.FindTag(TEXT("DestinationObject"));
+		return DestinationTag.IsSet()
+			? FPackageName::ExportTextPathToObjectPath(DestinationTag.AsString())
+			: FString();
+	}
+	return FString();
+}
+
+void FCortexEditorUtils::AddRedirectorProvenance(const TSharedPtr<FJsonObject>& Params, FCortexCommandResult& Result)
+{
+	if (!Params.IsValid() || !Result.bSuccess || !Result.Data.IsValid())
+	{
+		return;
+	}
+	const TPair<const TCHAR*, const TCHAR*> PathFields[] = {
+		{ TEXT("asset_path"), TEXT("resolved_from_redirector") },
+		{ TEXT("blueprint_path"), TEXT("resolved_from_redirector") },
+		{ TEXT("source_path"), TEXT("source_resolved_from_redirector") },
+		{ TEXT("target_path"), TEXT("target_resolved_from_redirector") },
+	};
+	for (const TPair<const TCHAR*, const TCHAR*>& PathField : PathFields)
+	{
+		// blueprint_path is the alternate the commands ignore when asset_path is present.
+		if (FCString::Strcmp(PathField.Key, TEXT("blueprint_path")) == 0 && Params->HasTypedField<EJson::String>(TEXT("asset_path")))
+		{
+			continue;
+		}
+		FString Path;
+		if (Params->TryGetStringField(PathField.Key, Path) && !Path.IsEmpty())
+		{
+			const FString Destination = FindRedirectorDestinationPath(Path);
+			if (!Destination.IsEmpty())
+			{
+				Result.Data->SetStringField(PathField.Value, Destination);
+			}
+		}
+	}
+}

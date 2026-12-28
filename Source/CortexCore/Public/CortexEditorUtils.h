@@ -2,8 +2,10 @@
 
 #include "CoreMinimal.h"
 
+class FJsonObject;
 class UClass;
 class UObject;
+struct FCortexCommandResult;
 
 /** Shared editor utility functions for the UnrealCortex plugin.
  *  For PIE-specific utilities (GetPIEWorld, FindActorInPIE, PIENotActiveError),
@@ -38,6 +40,15 @@ public:
 		UClass* AssetClass,
 		UObject*& OutObject,
 		FString& OutResolvedObjectPath);
+
+	/** The destination object path of the ObjectRedirector at AssetPath, or empty when there is none. Reads the
+	 *  loaded redirector or the Asset Registry tag. Accepts the same path forms as ResolveAssetObjectPath. */
+	static FString FindRedirectorDestinationPath(const FString& AssetPath);
+
+	/** For a successful read: names the destination of every asset path parameter that is a redirector, so
+	 *  the payload is never silently read as the requested asset's. asset_path and blueprint_path report
+	 *  resolved_from_redirector; source_path and target_path report source_/target_resolved_from_redirector. */
+	static void AddRedirectorProvenance(const TSharedPtr<FJsonObject>& Params, FCortexCommandResult& Result);
 
 	/** Notify the editor that an asset was modified via MCP.
 	 *  Broadcasts asset update events so the Content Browser and open editors refresh. */

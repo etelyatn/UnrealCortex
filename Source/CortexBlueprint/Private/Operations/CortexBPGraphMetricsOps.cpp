@@ -32,56 +32,10 @@
 #include "Operations/CortexBPAssetOps.h"
 #include "Operations/CortexBPGraphExecReach.h"
 #include "Operations/CortexBPGraphReachability.h"
-#include "UObject/ObjectRedirector.h"
 
 namespace
 {
 	constexpr int32 MaxUnreachableNodeIds = 50;
-
-	/**
-	 * The destination of an ObjectRedirector stored at AssetPath, or an empty string when the asset is
-	 * not a redirector. Reads the Asset Registry tag, so the answer does not depend on loading either object.
-	 */
-	FString FindRedirectorDestinationPath(const FString& AssetPath)
-	{
-		IAssetRegistry* AssetRegistry = IAssetRegistry::Get();
-		if (AssetRegistry == nullptr)
-		{
-			return FString();
-		}
-		// Match LoadBlueprint's mounted-path normalization so a project-relative request still reports its redirector.
-		const FString NormalizedPath = FCortexEditorUtils::NormalizeMountedContentPath(AssetPath);
-		const FString ObjectPath = FPackageName::ExportTextPathToObjectPath(
-			NormalizedPath.IsEmpty() ? AssetPath : NormalizedPath);
-		const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
-		// A package-only path has no object delimiter; UE's load retry uses the package short name as the object name.
-		const FString ObjectName = ObjectPath.Contains(TEXT(".")) || ObjectPath.Contains(TEXT(":"))
-			? FPackageName::ObjectPathToObjectName(ObjectPath)
-			: FPackageName::GetShortName(PackageName);
-		if (PackageName.IsEmpty() || ObjectName.IsEmpty())
-		{
-			return FString();
-		}
-
-		TArray<FAssetData> Assets;
-		AssetRegistry->GetAssetsByPackageName(FName(*PackageName), Assets, /*bIncludeOnlyOnDiskAssets=*/true, /*bSkipARFilteredAssets=*/false);
-		for (const FAssetData& Asset : Assets)
-		{
-			if (!Asset.IsValid() || Asset.AssetName.ToString() != ObjectName)
-			{
-				continue;
-			}
-			if (Asset.AssetClassPath != UObjectRedirector::StaticClass()->GetClassPathName())
-			{
-				return FString();
-			}
-			const FAssetTagValueRef DestinationTag = Asset.TagsAndValues.FindTag(TEXT("DestinationObject"));
-			return DestinationTag.IsSet()
-				? FPackageName::ExportTextPathToObjectPath(DestinationTag.AsString())
-				: FString();
-		}
-		return FString();
-	}
 
 	/** Adds redirector provenance so a metrics payload is never silently read as the requested live asset. */
 	void AddRedirectorProvenance(const TSharedPtr<FJsonObject>& Data, const FString& RequestedAssetPath)
@@ -90,7 +44,7 @@ namespace
 		{
 			return;
 		}
-		const FString Destination = FindRedirectorDestinationPath(RequestedAssetPath);
+		const FString Destination = FCortexEditorUtils::FindRedirectorDestinationPath(RequestedAssetPath);
 		if (!Destination.IsEmpty())
 		{
 			Data->SetStringField(TEXT("resolved_from_redirector"), Destination);

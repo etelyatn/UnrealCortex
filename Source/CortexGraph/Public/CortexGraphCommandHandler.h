@@ -27,4 +27,7 @@ public:
 		const FString& Command,
 		const TSharedPtr<FJsonObject>& Params,
 		FCortexCommandResult& InOutRefusal) const override;
+
+private:
+	FCortexCommandResult ExecuteCommand(const FString& Command, const TSharedPtr<FJsonObject>& Params);
 };

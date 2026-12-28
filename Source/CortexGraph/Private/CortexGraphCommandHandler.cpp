@@ -3,6 +3,7 @@
 #include "Operations/CortexGraphInterfaceMigration.h"
 #include "Operations/CortexGraphMigrationOps.h"
 #include "CortexCommandRouter.h"
+#include "CortexEditorUtils.h"
 #include "Operations/CortexGraphNodeOps.h"
 #include "Operations/CortexGraphConnectionOps.h"
 #include "Operations/CortexGraphNodeSettingsOps.h"
@@ -468,6 +469,23 @@ FCortexCommandResult FCortexGraphCommandHandler::Execute(
 {
 	(void)DeferredCallback;
 
+	FCortexCommandResult Result = ExecuteCommand(Command, Params);
+	const bool bAssetRead = Command == TEXT("get_authoring_context") || Command == TEXT("list_graphs")
+		|| Command == TEXT("search_nodes") || Command == TEXT("trace_exec") || Command == TEXT("trace_dataflow")
+		|| Command == TEXT("get_subgraph") || Command == TEXT("list_event_handlers")
+		|| Command == TEXT("find_event_handler") || Command == TEXT("find_function_calls")
+		|| Command == TEXT("get_node_settings") || Command == TEXT("export_text") || Command == TEXT("diff_text");
+	if (bAssetRead)
+	{
+		FCortexEditorUtils::AddRedirectorProvenance(Params, Result);
+	}
+	return Result;
+}
+
+FCortexCommandResult FCortexGraphCommandHandler::ExecuteCommand(
+	const FString& Command,
+	const TSharedPtr<FJsonObject>& Params)
+{
 	if (Command == TEXT("get_authoring_context"))
 	{
 		return FCortexGraphAuthoringContext::Read(Params);
