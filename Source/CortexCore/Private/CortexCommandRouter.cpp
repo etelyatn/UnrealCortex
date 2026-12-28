@@ -7,6 +7,7 @@
 #include "CortexFileUtils.h"
 #include "ICortexDomainHandler.h"
 #include "CortexCommandContract.h"
+#include "Algo/LevenshteinDistance.h"
 #include "Misc/EngineVersion.h"
 #include "Misc/App.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -308,11 +309,16 @@ void FCortexBatchScope::CaptureDirtyBaseline()
 	}
 }
 
+namespace
+{
+FString ResolveCommandAlias(const FString& Command);
+}
+
 bool FCortexCommandRouter::IsRollbackSafeCommand(const FString& Command) const
 {
 	FString Namespace;
 	FString DomainCommand;
-	if (!Command.Split(TEXT("."), &Namespace, &DomainCommand) || Namespace.IsEmpty() || DomainCommand.IsEmpty())
+	if (!ResolveCommandAlias(Command).Split(TEXT("."), &Namespace, &DomainCommand) || Namespace.IsEmpty() || DomainCommand.IsEmpty())
 	{
 		return false;
 	}
@@ -330,7 +336,7 @@ bool FCortexCommandRouter::IsCommandSafeWhilePaused(const FString& Command) cons
 
 	FString Namespace;
 	FString DomainCommand;
-	if (!Command.Split(TEXT("."), &Namespace, &DomainCommand) || Namespace.IsEmpty() || DomainCommand.IsEmpty())
+	if (!ResolveCommandAlias(Command).Split(TEXT("."), &Namespace, &DomainCommand) || Namespace.IsEmpty() || DomainCommand.IsEmpty())
 	{
 		return false;
 	}
@@ -356,11 +362,132 @@ void FCortexBatchScope::SetRollbackEnabled(bool bEnabled)
 	bRollbackEnabled = bEnabled;
 }
 
+namespace
+{
+/** Frequently guessed names that take the same params as the real command (issue 504). */
+FString ResolveCommandAlias(const FString& Command)
+{
+	static const TMap<FString, FString> Aliases = {
+		{ TEXT("core.get_referencers"), TEXT("reflect.get_referencers") },
+		{ TEXT("graph.get_node"), TEXT("graph.get_subgraph") },
+		{ TEXT("graph.list_nodes"), TEXT("graph.search_nodes") },
+		{ TEXT("object.get_property"), TEXT("object.get") },
+	};
+	const FString* Target = Aliases.Find(Command);
+	return Target != nullptr ? *Target : Command;
+}
+
+/** Words of a command name that say what it is about; verbs shared by most commands are dropped. */
+TArray<FString> CommandSubjectWords(const FString& Name)
+{
+	TArray<FString> Words;
+	Name.ParseIntoArray(Words, TEXT("_"), true);
+	Words.RemoveAll([](const FString& Word)
+	{
+		return Word == TEXT("get") || Word == TEXT("set") || Word == TEXT("list") || Word == TEXT("add");
+	});
+	// Plurals compare as their singular, so "references" finds "referencers".
+	for (FString& Word : Words)
+	{
+		Word.RemoveFromEnd(TEXT("s"));
+	}
+	return Words;
+}
+
+/**
+ * Adds `did_you_mean` (closest `domain.command` names across all domains) to an UNKNOWN_COMMAND refusal,
+ * or the requested domain's `domain_commands` when nothing is close. The message carries the same text.
+ */
+void AddCommandSuggestions(
+	const TArray<FCortexRegisteredDomain>& Domains,
+	const FString& Namespace,
+	const FString& SubCommand,
+	FCortexCommandResult& Result)
+{
+	static constexpr int32 MaxSuggestions = 3;
+	const TArray<FString> Words = CommandSubjectWords(SubCommand);
+	const int32 MaxDistance = FMath::Max(2, SubCommand.Len() / 4);
+
+	TArray<TPair<int32, FString>> Ranked;
+	TArray<FString> DomainCommands;
+	for (const FCortexRegisteredDomain& Domain : Domains)
+	{
+		const bool bSameDomain = Domain.Namespace == Namespace;
+		for (const TPair<FString, FCortexCommandInfo>& Entry : Domain.Commands)
+		{
+			const FString& Name = Entry.Key;
+			if (bSameDomain)
+			{
+				DomainCommands.Add(Name);
+			}
+
+			const int32 Distance = Algo::LevenshteinDistance(SubCommand, Name);
+			int32 SharedWords = 0;
+			for (const FString& Word : CommandSubjectWords(Name))
+			{
+				SharedWords += Words.ContainsByPredicate([&Word](const FString& Requested)
+				{
+					return Requested.StartsWith(Word) || Word.StartsWith(Requested);
+				}) ? 1 : 0;
+			}
+			if (Distance > MaxDistance && SharedWords == 0)
+			{
+				continue;
+			}
+			// Lower is better: the same name elsewhere, then shared words, then this domain, then spelling.
+			const int32 Score = Distance == 0 ? 0 : 1000 - 300 * FMath::Min(SharedWords, 3) - (bSameDomain ? 100 : 0) + Distance;
+			Ranked.Emplace(Score, Domain.Namespace + TEXT(".") + Name);
+		}
+	}
+
+	Ranked.Sort([](const TPair<int32, FString>& A, const TPair<int32, FString>& B)
+	{
+		return A.Key != B.Key ? A.Key < B.Key : A.Value < B.Value;
+	});
+
+	TArray<FString> Names;
+	for (int32 Index = 0; Index < FMath::Min(Ranked.Num(), MaxSuggestions); ++Index)
+	{
+		Names.Add(Ranked[Index].Value);
+	}
+
+	const TCHAR* Field = TEXT("did_you_mean");
+	if (!Names.IsEmpty())
+	{
+		Result.ErrorMessage += FString::Printf(TEXT(". Did you mean: %s?"), *FString::Join(Names, TEXT(", ")));
+	}
+	else if (!DomainCommands.IsEmpty())
+	{
+		DomainCommands.Sort();
+		Names = MoveTemp(DomainCommands);
+		Field = TEXT("domain_commands");
+		Result.ErrorMessage += FString::Printf(TEXT(". Commands in %s: %s"), *Namespace, *FString::Join(Names, TEXT(", ")));
+	}
+	else
+	{
+		return;
+	}
+
+	TArray<TSharedPtr<FJsonValue>> Values;
+	for (const FString& Name : Names)
+	{
+		Values.Add(MakeShared<FJsonValueString>(Name));
+	}
+	if (!Result.ErrorDetails.IsValid())
+	{
+		Result.ErrorDetails = MakeShared<FJsonObject>();
+	}
+	Result.ErrorDetails->SetArrayField(Field, Values);
+}
+}
+
 FCortexCommandResult FCortexCommandRouter::Execute(
-	const FString& Command,
+	const FString& RequestedCommand,
 	const TSharedPtr<FJsonObject>& Params,
 	FDeferredResponseCallback DeferredCallback)
 {
+	const FString Command = ResolveCommandAlias(RequestedCommand);
+
 	// Built-in commands (no namespace)
 	if (Command == TEXT("ping"))
 	{
@@ -405,12 +532,20 @@ FCortexCommandResult FCortexCommandRouter::Execute(
 						return Refusal;
 					}
 				}
-				return Domain.Handler->Execute(SubCommand, SafeParams, MoveTemp(DeferredCallback));
+				FCortexCommandResult Result = Domain.Handler->Execute(SubCommand, SafeParams, MoveTemp(DeferredCallback));
+				if (!Result.bSuccess && Result.ErrorCode == CortexErrorCodes::UnknownCommand
+					&& Domain.Commands.Find(SubCommand) == nullptr)
+				{
+					AddCommandSuggestions(RegisteredDomains, Namespace, SubCommand, Result);
+				}
+				return Result;
 			}
 		}
 
-		return Error(CortexErrorCodes::UnknownCommand,
+		FCortexCommandResult Result = Error(CortexErrorCodes::UnknownCommand,
 			FString::Printf(TEXT("Unknown domain: %s"), *Namespace));
+		AddCommandSuggestions(RegisteredDomains, Namespace, SubCommand, Result);
+		return Result;
 	}
 
 	return Error(CortexErrorCodes::UnknownCommand, FString::Printf(TEXT("Unknown command: %s"), *Command));

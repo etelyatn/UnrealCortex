@@ -346,6 +346,15 @@ FCortexCommandResult FCortexEditorCursorOps::SetPIECursor(const TSharedPtr<FJson
 			CortexErrorCodes::InvalidField,
 			TEXT("Missing or non-numeric required param: y"));
 	}
+	// Accepted so inject_mouse's param shape works here; x/y are always viewport pixels.
+	FString Space;
+	if (Params->HasField(TEXT("space"))
+		&& (!Params->TryGetStringField(TEXT("space"), Space) || Space != TEXT("viewport")))
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			TEXT("set_pie_cursor takes PIE viewport pixels only: omit space or pass space=viewport"));
+	}
 
 	UWorld* PIEWorld = GEditor != nullptr ? GEditor->PlayWorld : nullptr;
 	if (PIEWorld == nullptr)
