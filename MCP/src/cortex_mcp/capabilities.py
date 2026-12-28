@@ -84,7 +84,8 @@ if _missing:
 
 # --- fixed router descriptions (issue #432) ---------------------------------------------
 #
-# Descriptions are fixed per domain and deliberately do not list command names: the
+# Descriptions are fixed per domain and do not enumerate command names (a few that agents miss
+# without a mention are named, with the router that owns them, issue #500): the
 # capabilities cache, Saved cache, generated fallback and live editor already own that
 # discovery surface (core.capabilities / core.get_operation_schema).  This keeps the
 # always-loaded tools/list payload independent of the project's command count.
@@ -129,18 +130,18 @@ _ROUTER_SUMMARIES: dict[str, str] = {
         "use material_compose or material_instance_compose."
     ),
     "umg": (
-        "Widget Blueprints: widget tree, properties, styling, bindings and animations; complete "
-        "screens use widget_compose."
+        "Widget Blueprints: tree, properties, styling, bindings, animations; live PIE widgets: "
+        "find_live, get_live_tree, act; screens: widget_compose."
     ),
     "qa": (
-        "PIE QA actions, observation, assertions, logs, screenshots; one step uses qa_test_step, "
-        "scenarios use scenario_compose."
+        "PIE QA actions, observe, assert; wait_for (type delay replaces sleeps); "
+        "editor_cmd inject_input_sequence; qa_test_step, scenario_compose."
     ),
     "reflect": "C++/Blueprint class hierarchy, details, overrides, usages and asset references.",
     "editor": (
-        "Editor/PIE control, logs, screenshots, viewport, CVars, live coding. `run_python` is a "
-        "high-trust escape hatch; prefer structured Cortex commands first because it can mutate "
-        "assets/files and bypass safeguards."
+        "Editor/PIE control, screenshots, live coding; inject_input_sequence; "
+        "qa_cmd wait_for (type delay). `run_python`: high-trust escape hatch (can mutate "
+        "assets/files); prefer structured Cortex commands."
     ),
     "statetree": (
         "StateTree states, transitions, nodes, bindings, validate and compile; full structures "
