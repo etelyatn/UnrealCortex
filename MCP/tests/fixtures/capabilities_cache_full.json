@@ -7208,7 +7208,7 @@
         },
         {
           "name": "run_python",
-          "description": "Run trusted editor Python as a high-trust escape hatch; prefer structured Cortex commands; can mutate assets/files",
+          "description": "Run trusted editor Python as a high-trust escape hatch; prefer structured Cortex commands; can mutate assets/files. Use these instead for: live widgets (umg.find_live, umg.get_live_tree, umg.act), waits and sleeps (qa.wait_for), console commands (editor.execute_console_command), screenshots (editor.capture_screenshot)",
           "params": [
             {
               "name": "code",

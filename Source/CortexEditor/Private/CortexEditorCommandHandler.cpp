@@ -315,7 +315,7 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 			.Optional(TEXT("disable_breakpoints"), TEXT("boolean"), TEXT("Disable every enabled breakpoint before resuming (default true); false resumes and keeps them armed"))
 			.SafeWhilePaused(),
 		FCortexCommandInfo{ TEXT("get_world_info"), TEXT("Get PIE world metadata") },
-		FCortexCommandInfo{ TEXT("run_python"), TEXT("Run trusted editor Python as a high-trust escape hatch; prefer structured Cortex commands; can mutate assets/files") }
+		FCortexCommandInfo{ TEXT("run_python"), TEXT("Run trusted editor Python as a high-trust escape hatch; prefer structured Cortex commands; can mutate assets/files. Use these instead for: live widgets (umg.find_live, umg.get_live_tree, umg.act), waits and sleeps (qa.wait_for), console commands (editor.execute_console_command), screenshots (editor.capture_screenshot)") }
 			.Required(TEXT("code"), TEXT("string"), TEXT("Python code to execute inside the local editor process"))
 			.Optional(TEXT("run_next_tick"), TEXT("boolean"), TEXT("Run on the next core ticker tick; requires deferred callback")),
 		FCortexCommandInfo{ TEXT("live_coding_compile"), TEXT("Trigger a Live Coding patch and answer when it completes (success, no_changes, failure, cancelled, in_progress); NOT_AVAILABLE when the build has no Live Coding or it is not started for this session (it is never started by this command). The patch build blocks the editor until it finishes, so the MCP/transport timeout must cover the compile time (the server allows up to 1800 s). New reflected types (UCLASS/USTRUCT/UPROPERTY changes) need a full editor build instead")}

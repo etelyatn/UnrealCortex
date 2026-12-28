@@ -231,3 +231,30 @@ async def test_each_preset_exposes_only_selected_domain_tools_plus_core_cmd(monk
         assert tool_names == expected, preset_name
         for optional_tool in ("gen_compose", "gen_cmd", "anim_cmd", "replay_cmd"):
             assert optional_tool not in tool_names, (preset_name, optional_tool)
+
+
+@pytest.mark.anyio
+async def test_live_pie_abilities_are_named_in_router_descriptions(monkeypatch):
+    """Issue #500: agents only call what the always-loaded descriptions mention."""
+    tools = {
+        tool["name"]: tool.get("description") or ""
+        for tool in await _serialized_tools(_registered(monkeypatch, _worst_capabilities()))
+    }
+    expected = {
+        "umg_cmd": ("live PIE widgets", "find_live", "get_live_tree", "act"),
+        "editor_cmd": ("inject_input_sequence", "qa.wait_for", "type delay"),
+        "qa_cmd": ("wait_for", "type delay", "inject_input_sequence"),
+    }
+    for name, phrases in expected.items():
+        for phrase in phrases:
+            assert phrase in tools[name], f"{name} description omits {phrase!r}"
+
+
+def test_run_python_capability_names_the_structured_alternatives():
+    commands = _load_fixture()["domains"]["editor"]["commands"]
+    description = next(c["description"] for c in commands if c["name"] == "run_python")
+    for phrase in (
+        "umg.find_live", "umg.act", "qa.wait_for",
+        "editor.execute_console_command", "editor.capture_screenshot",
+    ):
+        assert phrase in description
