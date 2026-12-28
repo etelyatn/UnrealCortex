@@ -6902,7 +6902,7 @@
         },
         {
           "name": "capture_screenshot",
-          "description": "Capture a viewport to PNG with explicit camera provenance. PIE source reads the PIE viewport through Slate, so UMG is included (includes_ui true); editor source redraws the active level viewport, scene only (includes_ui false)",
+          "description": "Capture a viewport to PNG with explicit camera provenance. PIE source reads the PIE viewport through Slate, so UMG is included (includes_ui true); editor source redraws the active level viewport, scene only (includes_ui false). region or widget crops the image and the reply reports the applied region",
           "params": [
             {
               "name": "output_path",
@@ -6915,6 +6915,18 @@
               "type": "string",
               "required": false,
               "description": "auto (default; the PIE viewport while PIE plays, else the active level viewport; falls back to the scene-only readback, source editor, when the Slate capture is unavailable), editor (active level viewport, scene only), or pie (PIE viewport, UI included; PIE_NOT_ACTIVE without PIE or during Simulate-In-Editor; no fallback). The response reports source and includes_ui"
+            },
+            {
+              "name": "region",
+              "type": "object",
+              "required": false,
+              "description": "Crop to {x, y, width, height} in whole viewport pixels, clipped to the image"
+            },
+            {
+              "name": "widget",
+              "type": "string",
+              "required": false,
+              "description": "Crop to a live widget ref from umg.find_live or get_live_tree (PIE source only, no fallback; not with region)"
             }
           ]
         },

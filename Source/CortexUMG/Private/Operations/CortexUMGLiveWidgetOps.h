@@ -44,6 +44,9 @@ class FCortexUMGLiveWidgetOps
 {
 public:
     static void Shutdown();
+
+    /** The live ref's rectangle in the first local player's PIE viewport pixels (editor.capture_screenshot widget). */
+    static bool ResolveViewportRect(const FString& Ref, FIntRect& OutRect, FCortexCommandResult& OutError);
     static FCortexCommandResult GetLiveWidgets(
         const TSharedPtr<FJsonObject>& Params,
         FDeferredResponseCallback DeferredCallback = nullptr);
