@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
 #include "Components/ActorComponent.h"
+#include "Components/Widget.h"
 #include "GameFramework/Actor.h"
 
 #include "CortexGraphComponentBoundEventTestTypes.generated.h"
@@ -50,4 +52,18 @@ public:
 
 	UPROPERTY(BlueprintReadOnly, Category = "Test")
 	int32 NotAnObject = 0;
+};
+
+/**
+ * Native Widget Blueprint parent whose BindWidget property is typed wider than the widget that fills it,
+ * so a delegate declared by that widget's own class is not found on the property class (issue 474).
+ */
+UCLASS()
+class UCortexGraphBoundEventTestHostWidget : public UUserWidget
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(BlueprintReadOnly, Category = "Test", meta = (BindWidget))
+	TObjectPtr<UWidget> Child;
 };

@@ -101,6 +101,22 @@ enum class ECortexComponentBoundEventField : uint8
 	Delegate
 };
 
+/** The class of the designer widget that fills a name, in this Widget Blueprint or the tree it inherits. */
+UClass* FindDesignerWidgetClass(const UBlueprint* Blueprint, const FName WidgetName)
+{
+	for (const UWidgetBlueprint* WidgetBlueprint = Cast<UWidgetBlueprint>(Blueprint); WidgetBlueprint != nullptr;
+		WidgetBlueprint = Cast<UWidgetBlueprint>(UBlueprint::GetBlueprintFromClass(WidgetBlueprint->ParentClass)))
+	{
+		if (const UWidget* Widget = WidgetBlueprint->WidgetTree
+			? WidgetBlueprint->WidgetTree->FindWidget(WidgetName)
+			: nullptr)
+		{
+			return Widget->GetClass();
+		}
+	}
+	return nullptr;
+}
+
 /**
  * Resolves the object property and the BlueprintAssignable delegate a component-bound event binds.
  * The property lookup walks the class hierarchy (as the engine's IsDelegateValid and UMG
@@ -187,6 +203,17 @@ bool ResolveComponentBoundEventTarget(
 	FMulticastDelegateProperty* DelegateProperty = ComponentClass
 		? FindFProperty<FMulticastDelegateProperty>(ComponentClass, FName(*DelegateName))
 		: nullptr;
+	if (DelegateProperty == nullptr && ComponentClass != nullptr)
+	{
+		// A native BindWidget property can be typed wider than the widget that fills it. The runtime binds on the
+		// live object's class, so a delegate that only the designer widget's class declares is bindable too.
+		UClass* WidgetClass = FindDesignerWidgetClass(Blueprint, ComponentFName);
+		if (WidgetClass != nullptr && WidgetClass->IsChildOf(ComponentClass))
+		{
+			ComponentClass = WidgetClass;
+			DelegateProperty = FindFProperty<FMulticastDelegateProperty>(ComponentClass, FName(*DelegateName));
+		}
+	}
 	if (DelegateProperty == nullptr)
 	{
 		OutField = ECortexComponentBoundEventField::Delegate;
