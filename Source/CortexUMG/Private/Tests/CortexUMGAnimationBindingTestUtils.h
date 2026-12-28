@@ -42,6 +42,7 @@
 #include "Generators/MovieSceneEasingCurves.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "CortexUMGTestRetire.h"
 
 namespace CortexUMGAnimationBindingTestUtils
 {
@@ -841,7 +842,7 @@ struct FCortexUMGAnimationBindingFixture
                 Pkg->ClearDirtyFlag();
             }
             // A surviving dirty test Blueprint is recompiled by the next PIE start (ResolveDirtyBlueprints).
-            WBP->MarkAsGarbage();
+            CortexUMGTest::Retire(WBP);
             Blueprint.Reset();
         }
     }

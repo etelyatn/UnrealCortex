@@ -15,6 +15,7 @@
 #include "Modules/ModuleManager.h"
 #include "UObject/Package.h"
 #include "WidgetBlueprint.h"
+#include "CortexUMGTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -106,9 +107,9 @@ bool FCortexUMGComposeUndoTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Compile after undo keeps the reverted tree"), Blueprint->WidgetTree->RootWidget.Get());
 
 	GEditor->ResetTransaction(FText::FromString(TEXT("Cortex UMG Compose385 cleanup")));
-	Blueprint->MarkAsGarbage();
+	CortexUMGTest::Retire(Blueprint);
 	Package->SetDirtyFlag(false);
-	Package->MarkAsGarbage();
+	CortexUMGTest::Retire(Package);
 	return true;
 }
 #endif

@@ -20,6 +20,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
+#include "CortexUMGTestRetire.h"
 
 namespace CortexIssue299RemoveWidgetSlot
 {
@@ -54,7 +55,7 @@ namespace CortexIssue299RemoveWidgetSlot
 				{
 					Package->ClearDirtyFlag();
 				}
-				Blueprint->MarkAsGarbage();
+				CortexUMGTest::Retire(Blueprint);
 				Blueprint.Reset();
 			}
 		}

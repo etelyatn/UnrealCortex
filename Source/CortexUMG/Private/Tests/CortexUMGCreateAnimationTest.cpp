@@ -13,6 +13,7 @@
 #include "KismetCompiler.h"
 #include "Misc/ScopeExit.h"
 #include "EdGraph/EdGraph.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGCreateAnimationTest,
@@ -29,8 +30,8 @@ bool FCortexUMGCreateAnimationTest::RunTest(const FString& Parameters)
     WBP->WidgetTree = NewObject<UWidgetTree>(WBP, TEXT("WidgetTree"));
     ON_SCOPE_EXIT
     {
-        WBP->MarkAsGarbage();
-        TestPackage->MarkAsGarbage();
+        CortexUMGTest::Retire(WBP);
+        CortexUMGTest::Retire(TestPackage);
     };
 
     const FString AssetPath = WBP->GetPathName();
@@ -87,7 +88,7 @@ bool FCortexUMGCreateAnimationTest::RunTest(const FString& Parameters)
 
     UWidgetBlueprint* Legacy = NewObject<UWidgetBlueprint>(
         TestPackage, TEXT("WBP_LegacyIdentity"), RF_Public | RF_Standalone | RF_Transactional);
-    ON_SCOPE_EXIT { Legacy->MarkAsGarbage(); };
+    ON_SCOPE_EXIT { CortexUMGTest::Retire(Legacy); };
     Legacy->ParentClass = UUserWidget::StaticClass();
     Legacy->WidgetTree = NewObject<UWidgetTree>(Legacy, TEXT("WidgetTree"));
     UCanvasPanel* LegacyRoot = Legacy->WidgetTree->ConstructWidget<UCanvasPanel>(
@@ -139,8 +140,8 @@ bool FCortexUMGCreateAnimationObjectNameCollisionTest::RunTest(const FString& Pa
         TestPackage, TEXT("WBP_AnimationNameCollision"), RF_Public | RF_Standalone | RF_Transactional);
     ON_SCOPE_EXIT
     {
-        WBP->MarkAsGarbage();
-        TestPackage->MarkAsGarbage();
+        CortexUMGTest::Retire(WBP);
+        CortexUMGTest::Retire(TestPackage);
     };
     WBP->ParentClass = UUserWidget::StaticClass();
     WBP->WidgetTree = NewObject<UWidgetTree>(WBP, TEXT("WidgetTree"));
@@ -186,8 +187,8 @@ bool FCortexUMGRemoveAnimationVariableIdentityTest::RunTest(const FString& Param
         TestPackage, TEXT("WBP_AnimationRemoval"), RF_Public | RF_Standalone | RF_Transactional);
     ON_SCOPE_EXIT
     {
-        WBP->MarkAsGarbage();
-        TestPackage->MarkAsGarbage();
+        CortexUMGTest::Retire(WBP);
+        CortexUMGTest::Retire(TestPackage);
     };
     WBP->ParentClass = UUserWidget::StaticClass();
     WBP->WidgetTree = NewObject<UWidgetTree>(WBP, TEXT("WidgetTree"));

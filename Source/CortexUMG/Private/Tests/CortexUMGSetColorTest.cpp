@@ -7,6 +7,7 @@
 #include "Components/CanvasPanel.h"
 #include "Components/TextBlock.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGSetColorTest,
@@ -84,6 +85,6 @@ bool FCortexUMGSetColorTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Structured color G should match"), FMath::IsNearlyEqual(StructuredActual.G, 0.5f, 0.01f));
     TestTrue(TEXT("Structured color B should match"), FMath::IsNearlyEqual(StructuredActual.B, 0.75f, 0.01f));
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

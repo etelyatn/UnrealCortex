@@ -6,6 +6,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGFullWidgetBuildTest,
@@ -107,6 +108,6 @@ bool FCortexUMGFullWidgetBuildTest::RunTest(const FString& Parameters)
     FCortexCommandResult AnimListResult = Cmd(TEXT("list_animations"), ListAnimP);
     TestTrue(TEXT("list_animations should succeed"), AnimListResult.bSuccess);
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

@@ -27,6 +27,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
+#include "CortexUMGTestRetire.h"
 
 namespace
 {
@@ -213,8 +214,8 @@ bool FCortexUMGCheckNativeBindingsTest::RunTest(const FString& Parameters)
 	ResetLoaders(Package);
 	Package->ClearDirtyFlag();
 	Blueprint->ClearFlags(RF_Standalone);
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexUMGTest::Retire(Blueprint);
+	CortexUMGTest::Retire(Package);
 	return true;
 }
 
@@ -247,8 +248,8 @@ namespace
 		ResetLoaders(Package);
 		Package->ClearDirtyFlag();
 		Blueprint->ClearFlags(RF_Standalone | RF_Public);
-		Blueprint->MarkAsGarbage();
-		Package->MarkAsGarbage();
+		CortexUMGTest::Retire(Blueprint);
+		CortexUMGTest::Retire(Package);
 	}
 }
 

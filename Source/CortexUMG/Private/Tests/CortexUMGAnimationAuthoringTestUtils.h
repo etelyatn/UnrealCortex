@@ -40,6 +40,7 @@
 #include "Generators/MovieSceneEasingCurves.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Tests/CortexUMGAnimationBindingTestUtils.h"
+#include "CortexUMGTestRetire.h"
 
 /**
  * Test-local fixture for the UMG animation authoring commands (issue176, Task 1).
@@ -69,9 +70,7 @@ namespace CortexUMGAnimationAuthoringTestUtils
     /**
      * Clears the fixture-owned persistent flags and retires the dedicated package.
      *
-     * Follows the accepted UE5.8 GC-safe pattern: classes/CDOs/non-reflection objects are marked
-     * garbage, while UFunction-style reflection metadata is released through normal GC instead of
-     * forced nulling, which previously produced CDO persistent-frame ensures.
+     * Nothing is marked as garbage; see CortexUMGTest::Retire.
      */
     inline void RetireFixturePackage(UPackage* Package)
     {
@@ -81,16 +80,7 @@ namespace CortexUMGAnimationAuthoringTestUtils
         }
         Package->ClearDirtyFlag();
         ResetLoaders(Package);
-        ForEachObjectWithOuter(Package, [](UObject* Object)
-        {
-            Object->ClearFlags(RF_Public | RF_Standalone);
-            if (!Object->IsA<UField>() || Object->IsA<UClass>())
-            {
-                Object->MarkAsGarbage();
-            }
-        });
-        Package->ClearFlags(RF_Standalone);
-        Package->MarkAsGarbage();
+        CortexUMGTest::Retire(Package);
     }
 
     /** Wraps a float channel's current key times into an owned array for exact comparison. */

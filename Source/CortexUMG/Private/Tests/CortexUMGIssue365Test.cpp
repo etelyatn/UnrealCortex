@@ -13,6 +13,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
 #include "WidgetBlueprint.h"
+#include "CortexUMGTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -28,11 +29,11 @@ namespace CortexUMGIssue365Test
 		{
 			UPackage* Package = Blueprint->GetOutermost();
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexUMGTest::Retire(Blueprint);
 			if (Package != nullptr)
 			{
 				Package->ClearFlags(RF_Standalone);
-				Package->MarkAsGarbage();
+				CortexUMGTest::Retire(Package);
 			}
 		}
 	}

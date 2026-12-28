@@ -48,6 +48,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 #include "WidgetBlueprint.h"
+#include "CortexUMGTestRetire.h"
 
 namespace
 {
@@ -182,9 +183,7 @@ namespace
 		UPackage* Package = Blueprint->GetPackage();
 		ResetLoaders(Package);
 		Package->ClearDirtyFlag();
-		Blueprint->ClearFlags(RF_Standalone | RF_Public);
-		Blueprint->MarkAsGarbage();
-		Package->MarkAsGarbage();
+		CortexUMGTest::Retire(Package);
 	}
 
 	bool IsLoaded(const FString& PackageName)
@@ -218,12 +217,7 @@ namespace
 				{
 					ResetLoaders(Package);
 					Package->ClearDirtyFlag();
-					if (UBlueprint* Blueprint = FindObject<UBlueprint>(Package, *FPackageName::GetLongPackageAssetName(Name)))
-					{
-						Blueprint->ClearFlags(RF_Standalone | RF_Public);
-						Blueprint->MarkAsGarbage();
-					}
-					Package->MarkAsGarbage();
+					CortexUMGTest::Retire(Package);
 				}
 			}
 			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);

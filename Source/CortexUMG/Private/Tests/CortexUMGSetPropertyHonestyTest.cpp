@@ -7,6 +7,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "CortexUMGTestRetire.h"
 
 namespace
 {
@@ -34,7 +35,7 @@ namespace
         {
             if (WidgetBlueprint != nullptr)
             {
-                WidgetBlueprint->MarkAsGarbage();
+                CortexUMGTest::Retire(WidgetBlueprint);
             }
         }
 

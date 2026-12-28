@@ -9,6 +9,7 @@
 #include "Components/TextBlock.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGAddWidgetTest,
@@ -90,7 +91,7 @@ bool FCortexUMGAddWidgetTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Total widgets should be 2"), TotalWidgets, 2);
     }
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }
 
@@ -116,8 +117,8 @@ bool FCortexUMGBlockedMutationDispatchTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("normal UMG read dispatch remains available"),
 		Handler.Execute(TEXT("get_tree"), Params).bSuccess);
 	Blueprint->ClearFlags(RF_Standalone);
-	Blueprint->MarkAsGarbage();
+	CortexUMGTest::Retire(Blueprint);
 	Package->ClearFlags(RF_Standalone);
-	Package->MarkAsGarbage();
+	CortexUMGTest::Retire(Package);
 	return true;
 }

@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
+#include "CortexUMGTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexUMGDynamicClassResolutionTest,
@@ -82,6 +83,6 @@ bool FCortexUMGDynamicClassResolutionTest::RunTest(const FString& Parameters)
         TestFalse(TEXT("Abstract class 'PanelWidget' should fail"), Result.bSuccess);
     }
 
-    WBP->MarkAsGarbage();
+    CortexUMGTest::Retire(WBP);
     return true;
 }

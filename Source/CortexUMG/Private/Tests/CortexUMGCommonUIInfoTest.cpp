@@ -25,6 +25,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
+#include "CortexUMGTestRetire.h"
 
 namespace
 {
@@ -63,8 +64,8 @@ namespace
 			ResetLoaders(Package);
 			Package->ClearDirtyFlag();
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
-			Package->MarkAsGarbage();
+			CortexUMGTest::Retire(Blueprint);
+			CortexUMGTest::Retire(Package);
 		}
 	}
 
