@@ -177,7 +177,7 @@ private:
 	/** Id of each active connection; removed with the socket. */
 	TMap<FSocket*, uint32> ClientIds;
 	/** Never reset: a closed connection's id must not match a later one. */
-	uint32 LastClientId = 0;
+	uint32 LastClientId = 0;  // Wraps at UINT32_MAX; collision unreachable in practice
 	uint32 DispatchingClientId = 0;
 	/**
 	 * The request whose dispatcher is on the stack right now, per socket. A Blueprint breakpoint pauses the

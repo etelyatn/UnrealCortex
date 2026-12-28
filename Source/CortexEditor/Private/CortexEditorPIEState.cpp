@@ -493,8 +493,8 @@ void FCortexEditorPIEState::HandleEndPIE(bool bIsSimulating)
 	(void)bIsSimulating;
 
 	// Cancel input tickers early so they cannot fire during PIE teardown.
-	// OnPIEEnded() calls CancelAllInputTickers() again, but that is a safe no-op
-	// (empty handles array, bHadInputTickers is false, fresh token already set).
+	// OnPIEEnded() calls CancelAllInputTickers() again, but that is a safe no-op,
+	// because nothing is pending any more.
 	CancelAllInputTickers();
 
 	if (State == ECortexPIEState::Stopping)

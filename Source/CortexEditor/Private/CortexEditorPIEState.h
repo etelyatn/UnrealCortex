@@ -115,13 +115,13 @@ public:
 
 	// --- Scoped owned-end handling -------------------------------------------------------------
 	// A scoped end retires only the owned instance; a foreign instance may still be running, so the
-	// global state machine and the session-wide cancellation token/pending callbacks are left alone.
+	// global state machine and every client's cancellation token and pending callbacks are left alone.
 	// Public entry point so the engine capability's scoped lifecycle (and its tests) can drive it by
 	// exact identity instead of the targetless global PIE events.
 	void HandleScopedPIELifecycle(const FCortexScopedPIESnapshot& Snapshot);
 	// Stops only this session's owned continuous injections/tickers. Deliberately neither flips
-	// the cancel tokens nor answers the pending input callbacks: those are session-wide and may
-	// belong to a surviving foreign owner.
+	// the clients' cancel tokens nor answers their pending input callbacks: those may belong to a
+	// surviving foreign owner.
 	void CancelOwnedInputForScopedEnd();
 
 private:

@@ -429,27 +429,22 @@ void ScheduleKeyRelease(
 }
 
 /** Releases a key that a sequence step pressed. */
-void ReleaseHeldKey(
-	const TSharedPtr<FCortexEditorPIEState>& PIEState,
-	const FString& KeyName,
-	const TSharedPtr<FJsonObject>& PressStep)
+void ReleaseHeldKey(const FString& KeyName)
 {
-	if (!PIEState.IsValid() || !FSlateApplication::IsInitialized())
+	if (!FSlateApplication::IsInitialized())
 	{
 		return;
 	}
 	// The game goes first, because a widget that took the focus after the press can consume the release.
 	// If the game does not have the key, a widget took the press, and keep leaves the focus where it is.
 	FSlateApplication& Slate = FSlateApplication::Get();
-	const FKeyEvent KeyEvent(FKey(*KeyName), Slate.GetModifierKeys(), Slate.GetUserIndexForKeyboard(), false, 0, 0);
-	if (ReleaseKeyInPIEViewports(KeyEvent))
+	const FKey Key(*KeyName);
+	const FKeyEvent KeyEvent(Key, Slate.GetModifierKeys(), Slate.GetUserIndexForKeyboard(), false, 0, 0);
+	if (!ReleaseKeyInPIEViewports(KeyEvent))
 	{
-		return;
+		// Not through InjectKey, which would also forget the releases other clients still have to come for this key.
+		DispatchKeyEvent(Key, IE_Released, /*bKeepFocus=*/true);
 	}
-	const TSharedPtr<FJsonObject> Release = MakeShared<FJsonObject>(*PressStep);
-	Release->SetStringField(TEXT("action"), TEXT("release"));
-	Release->SetStringField(TEXT("focus"), TEXT("keep"));
-	FCortexEditorInputOps::InjectKey(PIEState, Release);
 }
 
 bool DispatchMouseScroll(const FVector2D& ScreenPos, float Delta)
@@ -1919,13 +1914,8 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 	const uint32 CallbackId = PIEState->RegisterPendingInputCallback(MoveTemp(DeferredCallback));
 	const double SequenceStartTime = FPlatformTime::Seconds();
 
-	struct FHeldKey
-	{
-		TSharedPtr<FJsonObject> Step;
-		uint32 ReleaseId = 0;
-	};
-	/** Keys by name that a step pressed and no later step has released yet. A tap releases itself. */
-	const TSharedRef<TMap<FString, FHeldKey>> HeldKeys = MakeShared<TMap<FString, FHeldKey>>();
+	/** Release id by name of each key that a step pressed and no later step has released yet. A tap releases itself. */
+	const TSharedRef<TMap<FString, uint32>> HeldKeys = MakeShared<TMap<FString, uint32>>();
 
 	const auto CompleteIfDone = [CompletedSteps, TotalSteps, MaxAtMs, bCompleted, CallbackId, SequenceStartTime, HeldKeys](
 		const TSharedPtr<FCortexEditorPIEState>& ActivePIEState)
@@ -1937,9 +1927,9 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 
 		*bCompleted = true;
 		// The sequence ran to its end, so a key it still holds is meant to stay pressed.
-		for (const TPair<FString, FHeldKey>& Held : *HeldKeys)
+		for (const TPair<FString, uint32>& Held : *HeldKeys)
 		{
-			ActivePIEState->ForgetPendingInputRelease(Held.Value.ReleaseId);
+			ActivePIEState->ForgetPendingInputRelease(Held.Value);
 		}
 		const double ActualDurationMs = (FPlatformTime::Seconds() - SequenceStartTime) * 1000.0;
 
@@ -2002,8 +1992,8 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 							const FString KeyName = StepObj->GetStringField(TEXT("key"));
 							const uint32 ReleaseId = ActivePIEState->AddPendingInputRelease(
 								FKey(*KeyName),
-								[WeakPIEState, KeyName, StepObj]() { ReleaseHeldKey(WeakPIEState.Pin(), KeyName, StepObj); });
-							HeldKeys->Add(KeyName, FHeldKey{ StepObj, ReleaseId });
+								[KeyName]() { ReleaseHeldKey(KeyName); });
+							HeldKeys->Add(KeyName, ReleaseId);
 						}
 						else if (StepResult.bSuccess && KeyAction == TEXT("release"))
 						{
@@ -2024,10 +2014,10 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 					{
 						*bCompleted = true;
 						// Release what earlier steps still hold, before the reply lets the caller send new input.
-						for (const TPair<FString, FHeldKey>& Held : *HeldKeys)
+						for (const TPair<FString, uint32>& Held : *HeldKeys)
 						{
-							ActivePIEState->ForgetPendingInputRelease(Held.Value.ReleaseId);
-							ReleaseHeldKey(ActivePIEState, Held.Key, Held.Value.Step);
+							ActivePIEState->ForgetPendingInputRelease(Held.Value);
+							ReleaseHeldKey(Held.Key);
 						}
 						HeldKeys->Empty();
 						ActivePIEState->CompletePendingInputCallback(CallbackId, StepResult);

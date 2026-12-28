@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexCoreModule.h"
 #include "CortexEditorCommandHandler.h"
 #include "CortexEditorPIEState.h"
 #include "CortexTypes.h"
@@ -11,6 +12,9 @@
 #include "GameFramework/PlayerController.h"
 #include "InputAction.h"
 #include "InputCoreTypes.h"
+#include "Interfaces/IPv4/IPv4Endpoint.h"
+#include "SocketSubsystem.h"
+#include "Sockets.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "Widgets/Input/SButton.h"
@@ -498,6 +502,90 @@ bool FCortexEditorTcpDisconnectKeepsOtherClientInputTest::RunTest(const FString&
 		TestTrue(TEXT("the button handles the release"), State->bReleaseHandled);
 		return true;
 	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("PIE has stopped"), []() { return GEditor->PlayWorld == nullptr; }));
+	return true;
+}
+
+namespace CortexEditorTcpDisconnectTest
+{
+	/** A client of the editor's own server; it disconnects when it is destroyed. */
+	class FCortexTestClient
+	{
+	public:
+		FCortexTestClient()
+			: Socket(ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->CreateSocket(NAME_Stream, TEXT("CortexInputOwnerTestClient"), false))
+		{
+		}
+
+		~FCortexTestClient()
+		{
+			if (Socket != nullptr)
+			{
+				Socket->Close();
+				ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(Socket);
+			}
+		}
+
+		UE_NONCOPYABLE(FCortexTestClient);
+
+		/** Connects and taps a key that stays down for a minute. */
+		bool ConnectAndTap(const TCHAR* const Key)
+		{
+			const int32 Port = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore")).GetServerPort();
+			const FIPv4Endpoint Endpoint(FIPv4Address::InternalLoopback, Port);
+			const FTCHARToUTF8 Request(*FString::Printf(
+				TEXT("{\"id\":\"tap\",\"command\":\"editor.inject_key\",\"params\":{\"key\":\"%s\",\"action\":\"tap\",\"duration_ms\":60000}}\n"), Key));
+			int32 BytesSent = 0;
+			return Socket != nullptr && Port != 0 && Socket->Connect(*Endpoint.ToInternetAddr())
+				&& Socket->Send(reinterpret_cast<const uint8*>(Request.Get()), Request.Length(), BytesSent)
+				&& BytesSent == Request.Length();
+		}
+
+	private:
+		FSocket* Socket;
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorTcpDisconnectRealClientsTest,
+	"Cortex.Editor.TcpDisconnect.RealClientsOwnTheirInput",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorTcpDisconnectRealClientsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexEditorTcpDisconnectTest;
+
+	const TSharedRef<TArray<TUniquePtr<FCortexTestClient>>> Clients = MakeShared<TArray<TUniquePtr<FCortexTestClient>>>();
+	StartPIEWithButton(*this, MakeShared<FDisconnectTestState>());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Clients]()
+	{
+		for (const TCHAR* const Key : { TEXT("K"), TEXT("L") })
+		{
+			TestTrue(TEXT("the client connects and sends"), Clients->Add_GetRef(MakeUnique<FCortexTestClient>())->ConnectAndTap(Key));
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the game sees both keys"), []()
+	{
+		return IsKeyDownInGame(EKeys::K) && IsKeyDownInGame(EKeys::L);
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Clients]()
+	{
+		Clients->RemoveAt(0);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the closed client's key is up"), []() { return !IsKeyDownInGame(EKeys::K); }));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.3f));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Clients]()
+	{
+		TestTrue(TEXT("the other client's key is still down"), IsKeyDownInGame(EKeys::L));
+		Clients->Empty();
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the other client's key is up after its own disconnect"), []() { return !IsKeyDownInGame(EKeys::L); }));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("PIE has stopped"), []() { return GEditor->PlayWorld == nullptr; }));
 	return true;
