@@ -548,7 +548,10 @@ FCortexCommandResult FCortexCommandRouter::Execute(
 		return Result;
 	}
 
-	return Error(CortexErrorCodes::UnknownCommand, FString::Printf(TEXT("Unknown command: %s"), *Command));
+	FCortexCommandResult Result = Error(CortexErrorCodes::UnknownCommand, FString::Printf(TEXT("Unknown command: %s"), *Command));
+	// Without a domain prefix, the same name registered in any domain is the likely intent.
+	AddCommandSuggestions(RegisteredDomains, FString(), Command, Result);
+	return Result;
 }
 
 /** Serializes result warnings the same way for top-level responses and batch entries. */

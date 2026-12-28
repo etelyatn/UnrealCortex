@@ -101,6 +101,9 @@ bool FCortexRouterSuggestionUnknownCommandTest::RunTest(const FString& Parameter
 		Suggestions(Nothing, TEXT("domain_commands")).Contains(TEXT("search_nodes")));
 	TestTrue(TEXT("the message lists them"), Nothing.ErrorMessage.Contains(TEXT("search_nodes")));
 
+	const FCortexCommandResult Bare = Router.Execute(TEXT("search_nodes"), nullptr);
+	TestTrue(TEXT("a name without a domain suggests the qualified one"), Suggestions(Bare).Contains(TEXT("graph.search_nodes")));
+
 	const FCortexCommandResult Domain = Router.Execute(TEXT("grap.get_subgraph"), nullptr);
 	TestTrue(TEXT("an unknown domain suggests the command elsewhere"), Suggestions(Domain).Contains(TEXT("graph.get_subgraph")));
 	return true;
