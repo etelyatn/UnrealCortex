@@ -46,6 +46,8 @@ public:
 		FName& OutFamilyName,
 		UClass*& OutNodeClass);
 	static FCortexNodeConstructionContract Describe(const FString& NodeClassName);
+	/** The class of the designer widget that fills a name, in this Widget Blueprint or the tree it inherits. */
+	static UClass* FindDesignerWidgetClass(const UBlueprint* Blueprint, FName WidgetName);
 	static bool Validate(
 		const FString& NodeClassName,
 		UBlueprint* Blueprint,

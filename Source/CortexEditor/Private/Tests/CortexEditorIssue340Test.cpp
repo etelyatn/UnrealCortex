@@ -23,6 +23,7 @@
 #include "Slate/SceneViewport.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "Types/ReflectionMetadata.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SWindow.h"
@@ -163,6 +164,23 @@ namespace CortexEditorIssue340Test
 		double StartTime;
 	};
 
+	/** "slate_type name class" of one handler object, or empty when the reply has none. */
+	FString DescribeHandler(const FJsonObject& Data, const TCHAR* Field)
+	{
+		const TSharedPtr<FJsonObject>* Handler = nullptr;
+		if (!Data.TryGetObjectField(Field, Handler))
+		{
+			return FString();
+		}
+		FString SlateType;
+		FString Name;
+		FString Class;
+		(*Handler)->TryGetStringField(TEXT("slate_type"), SlateType);
+		(*Handler)->TryGetStringField(TEXT("name"), Name);
+		(*Handler)->TryGetStringField(TEXT("class"), Class);
+		return FString::Printf(TEXT("%s %s %s"), *SlateType, *Name, *Class);
+	}
+
 	/** Shared state of the click test: the topmost list window, its item and the deferred reply. */
 	struct FClickTestState
 	{
@@ -176,6 +194,8 @@ namespace CortexEditorIssue340Test
 		bool bSelectedDuringCall = false;
 		bool bSelected = false;
 
+		FString PressHandler;
+		FString ReleaseHandler;
 		bool bAnswered = false;
 		bool bAnswerSuccess = false;
 		bool bAnswerHasData = false;
@@ -227,6 +247,9 @@ namespace CortexEditorIssue340Test
 				.Padding(FMargin(2.0f))
 				[
 					SAssignNew(State->ListView, SListView<TSharedPtr<FString>>)
+					// What UMG puts on the Slate widget of a UWidget; the row below it has none of its own (issue 474).
+					.AddMetaData(MakeShared<FReflectionMetaData>(
+						FName(TEXT("CortexClickList")), UObject::StaticClass(), nullptr, nullptr))
 					.ListItemsSource(&State->Items)
 					.SelectionMode(ESelectionMode::Single)
 					.OnGenerateRow_Lambda([](TSharedPtr<FString> Item, const TSharedRef<STableViewBase>& OwnerTable)
@@ -328,6 +351,11 @@ namespace CortexEditorIssue340Test
 						&& CallbackResult.Data->HasTypedField<EJson::Boolean>(TEXT("press_handled"));
 					InState->bHasReleaseHandled = CallbackResult.Data.IsValid()
 						&& CallbackResult.Data->HasTypedField<EJson::Boolean>(TEXT("release_handled"));
+					if (CallbackResult.Data.IsValid())
+					{
+						InState->PressHandler = DescribeHandler(*CallbackResult.Data, TEXT("press_handler"));
+						InState->ReleaseHandler = DescribeHandler(*CallbackResult.Data, TEXT("release_handler"));
+					}
 					if (CallbackResult.Data.IsValid() && InState->bHasReleaseHandled)
 					{
 						InState->bReleaseHandled = CallbackResult.Data->GetBoolField(TEXT("release_handled"));
@@ -390,6 +418,13 @@ namespace CortexEditorIssue340Test
 			Test->TestTrue(TEXT("the reply reports release_handled"), State->bHasReleaseHandled);
 			Test->TestTrue(TEXT("the press was handled"), State->bPressHandled);
 			Test->TestTrue(TEXT("the release was handled"), State->bReleaseHandled);
+			for (const FString& Handled : { State->PressHandler, State->ReleaseHandler })
+			{
+				Test->TestTrue(FString::Printf(TEXT("the handler is the clicked row: '%s'"), *Handled),
+					Handled.StartsWith(TEXT("STableRow")));
+				Test->TestTrue(FString::Printf(TEXT("the handler carries the nearest widget name and class: '%s'"), *Handled),
+					Handled.EndsWith(TEXT(" CortexClickList Object")));
+			}
 			Test->TestFalse(TEXT("the row selected after the command returned, not during it (release on a later tick)"),
 				State->bSelectedDuringCall);
 			Test->TestTrue(TEXT("the release selected the clicked row"), State->bSelected);

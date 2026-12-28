@@ -187,6 +187,17 @@ bool ResolveComponentBoundEventTarget(
 	FMulticastDelegateProperty* DelegateProperty = ComponentClass
 		? FindFProperty<FMulticastDelegateProperty>(ComponentClass, FName(*DelegateName))
 		: nullptr;
+	if (DelegateProperty == nullptr && ComponentClass != nullptr)
+	{
+		// A native BindWidget property can be typed wider than the widget that fills it. The runtime binds on the
+		// live object's class, so a delegate that only the designer widget's class declares is bindable too.
+		UClass* WidgetClass = FCortexGraphNodeContract::FindDesignerWidgetClass(Blueprint, ComponentFName);
+		if (WidgetClass != nullptr && WidgetClass->IsChildOf(ComponentClass))
+		{
+			ComponentClass = WidgetClass;
+			DelegateProperty = FindFProperty<FMulticastDelegateProperty>(ComponentClass, FName(*DelegateName));
+		}
+	}
 	if (DelegateProperty == nullptr)
 	{
 		OutField = ECortexComponentBoundEventField::Delegate;
@@ -552,8 +563,8 @@ FCortexNodeConstructionContract FCortexGraphNodeContract::Describe(const FString
 	{
 		Set(TEXT("K2Node_ComponentBoundEvent"));
 		Contract.RequiredParams.Add({ TEXT("component_name"), TEXT("string"), true, TEXT("Blueprint-visible object property the event binds to: a Blueprint variable, a designer widget with is_variable=true, an SCS component, or an inherited component property") });
-		Contract.RequiredParams.Add({ TEXT("delegate_name"), TEXT("string"), true, TEXT("BlueprintAssignable multicast delegate on the component property's class, e.g. OnClicked for a UButton") });
-		Contract.Prerequisites = TEXT("A designer widget must be exposed with umg.set_widget_variable before it has a bindable property. The component must be a Blueprint-visible object property of the Blueprint's class and the delegate a BlueprintAssignable multicast delegate of that property's class; the event is refused when the same component/delegate binding already exists.");
+		Contract.RequiredParams.Add({ TEXT("delegate_name"), TEXT("string"), true, TEXT("BlueprintAssignable multicast delegate, e.g. OnClicked for a UButton. It is looked up on the component property's class, then on the class of the designer widget that fills a wider-typed Widget Blueprint property (a native BindWidget)") });
+		Contract.Prerequisites = TEXT("A designer widget must be exposed with umg.set_widget_variable before it has a bindable property. The component must be a Blueprint-visible object property of the Blueprint's class and the delegate a BlueprintAssignable multicast delegate of that property's class or of the designer widget that fills it; the event is refused when the same component/delegate binding already exists.");
 		Contract.NonRetryableErrors = TEXT("INVALID_FIELD, INVALID_OPERATION");
 	}
 	else if (FamilyName == FName("ExecutionSequence"))
@@ -961,6 +972,21 @@ bool FCortexGraphNodeContract::Validate(
 	}
 
 	return true;
+}
+
+UClass* FCortexGraphNodeContract::FindDesignerWidgetClass(const UBlueprint* Blueprint, const FName WidgetName)
+{
+	for (const UWidgetBlueprint* WidgetBlueprint = Cast<UWidgetBlueprint>(Blueprint); WidgetBlueprint != nullptr;
+		WidgetBlueprint = Cast<UWidgetBlueprint>(UBlueprint::GetBlueprintFromClass(WidgetBlueprint->ParentClass)))
+	{
+		if (const UWidget* Widget = WidgetBlueprint->WidgetTree
+			? WidgetBlueprint->WidgetTree->FindWidget(WidgetName)
+			: nullptr)
+		{
+			return Widget->GetClass();
+		}
+	}
+	return nullptr;
 }
 
 UClass* FCortexGraphNodeContract::ResolveConstructionClass(

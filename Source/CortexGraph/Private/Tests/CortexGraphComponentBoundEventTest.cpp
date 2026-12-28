@@ -19,6 +19,7 @@
 #include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/ComponentDelegateBinding.h"
 #include "K2Node_ComponentBoundEvent.h"
 #include "K2Node_Event.h"
 #include "Kismet2/BlueprintEditorUtils.h"
@@ -101,6 +102,45 @@ UBlueprint* CreateActorFixture(UPackage*& OutPackage, const TCHAR* AssetName)
 	return FKismetEditorUtilities::CreateBlueprint(
 		ACortexGraphBoundEventTestActor::StaticClass(), OutPackage, FName(AssetName), BPTYPE_Normal,
 		UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+}
+
+/** An empty, uncompiled Widget Blueprint with a widget tree. */
+UWidgetBlueprint* CreateHostedWidgetBlueprint(UPackage*& OutPackage, const TCHAR* AssetName, UClass* ParentClass)
+{
+	FString OwnedPackageName;
+	OutPackage = CreateCortexGraphTestPackage(AssetName, OwnedPackageName);
+	UWidgetBlueprint* Blueprint = NewObject<UWidgetBlueprint>(
+		OutPackage, UWidgetBlueprint::StaticClass(), FName(AssetName),
+		RF_Public | RF_Standalone | RF_Transactional);
+	Blueprint->ParentClass = ParentClass;
+	Blueprint->WidgetTree = NewObject<UWidgetTree>(Blueprint, UWidgetTree::StaticClass(), TEXT("WidgetTree"));
+	return Blueprint;
+}
+
+/** Adds the event graph and compiles. Call after the tree is built: adding the graph recompiles the skeleton. */
+void AddEventGraphAndCompile(UBlueprint* Blueprint)
+{
+	UEdGraph* EventGraph = FBlueprintEditorUtils::CreateNewGraph(
+		Blueprint, FName(EventGraphName), UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
+	FBlueprintEditorUtils::AddUbergraphPage(Blueprint, EventGraph);
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+}
+
+/** Adds an event dispatcher the way the Blueprint editor does: a delegate variable plus its signature graph. */
+void AddDispatcher(UBlueprint* Blueprint, const FName Name)
+{
+	FEdGraphPinType DelegateType;
+	DelegateType.PinCategory = UEdGraphSchema_K2::PC_MCDelegate;
+	FBlueprintEditorUtils::AddMemberVariable(Blueprint, Name, DelegateType);
+
+	const UEdGraphSchema_K2* Schema = GetDefault<UEdGraphSchema_K2>();
+	UEdGraph* Signature = FBlueprintEditorUtils::CreateNewGraph(
+		Blueprint, Name, UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
+	Schema->CreateDefaultNodesForGraph(*Signature);
+	Schema->CreateFunctionGraphTerminators(*Signature, static_cast<UClass*>(nullptr));
+	Schema->AddExtraFunctionFlags(Signature, FUNC_BlueprintCallable | FUNC_BlueprintEvent | FUNC_Public);
+	Schema->MarkFunctionEntryAsEditable(Signature, true);
+	Blueprint->DelegateSignatureGraphs.Add(Signature);
 }
 
 void RegisterGraphDomain(FCortexCommandRouter& Router)
@@ -601,6 +641,109 @@ bool FCortexGraphComponentBoundEventTest::RunTest(const FString& Parameters)
 		Cleanup(Package, WidgetBlueprint);
 	}
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexGraphComponentBoundEventChildWidgetTest,
+	"Cortex.Graph.ComponentBoundEventChildWidget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexGraphComponentBoundEventChildWidgetTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexGraphComponentBoundEventTest;
+
+	const FName DelegateName(TEXT("OnPicked"));
+
+	// The child Widget Blueprint declares its own event dispatcher.
+	UPackage* ChildPackage = nullptr;
+	UWidgetBlueprint* Child = CreateHostedWidgetBlueprint(
+		ChildPackage, TEXT("WBP_CortexBoundEventChild"), UUserWidget::StaticClass());
+	AddDispatcher(Child, DelegateName);
+	FKismetEditorUtilities::CompileBlueprint(Child);
+
+	// The host binds a native property typed UWidget to an instance of that child.
+	UPackage* HostPackage = nullptr;
+	UWidgetBlueprint* Host = CreateHostedWidgetBlueprint(
+		HostPackage, TEXT("WBP_CortexBoundEventHost"), UCortexGraphBoundEventTestHostWidget::StaticClass());
+	Host->WidgetTree->RootWidget = Host->WidgetTree->ConstructWidget<UWidget>(
+		TSubclassOf<UWidget>(Child->GeneratedClass), TEXT("Child"));
+	AddEventGraphAndCompile(Host);
+
+	// A Widget Blueprint derived from the host inherits the tree and has none of its own.
+	UPackage* DerivedPackage = nullptr;
+	UWidgetBlueprint* Derived = CreateHostedWidgetBlueprint(
+		DerivedPackage, TEXT("WBP_CortexBoundEventDerived"), Host->GeneratedClass);
+	AddEventGraphAndCompile(Derived);
+
+	FCortexCommandRouter Router;
+	RegisterGraphDomain(Router);
+
+	for (UWidgetBlueprint* Blueprint : { Host, Derived })
+	{
+		const FCortexCommandResult Added = AddBoundEvent(
+			Router, Blueprint, BoundEventParams(TEXT("Child"), DelegateName.ToString()));
+		if (!TestTrue(FString::Printf(TEXT("%s binds the child widget's dispatcher: %s"),
+			*Blueprint->GetName(), *Added.ErrorMessage), Added.bSuccess))
+		{
+			continue;
+		}
+		const UK2Node_ComponentBoundEvent* Event = Cast<UK2Node_ComponentBoundEvent>(
+			FindNodeByName(FindEventGraph(Blueprint), Added.Data->GetStringField(TEXT("node_id"))));
+		if (!TestNotNull(TEXT("the bound event node exists"), Event))
+		{
+			continue;
+		}
+		TestTrue(TEXT("the delegate owner is the child widget class"),
+			Event->DelegateOwnerClass.Get() == Child->GeneratedClass);
+
+		FKismetEditorUtilities::CompileBlueprint(Blueprint);
+		TestTrue(TEXT("the Blueprint compiles without errors or warnings"), Blueprint->Status == BS_UpToDate);
+		const UComponentDelegateBinding* Binding = Cast<UComponentDelegateBinding>(
+			UBlueprintGeneratedClass::GetDynamicBindingObject(
+				Blueprint->GeneratedClass, UComponentDelegateBinding::StaticClass()));
+		TestTrue(TEXT("the compiled class binds Child.OnPicked"),
+			Binding != nullptr && Binding->ComponentDelegateBindings.ContainsByPredicate(
+				[DelegateName](const FBlueprintComponentDelegateBinding& Entry)
+				{
+					return Entry.ComponentPropertyName == TEXT("Child") && Entry.DelegatePropertyName == DelegateName;
+				}));
+
+		// The node this route creates is a live binding, so retire_entries has to recognise it as one.
+		TSharedPtr<FJsonObject> GraphRef = MakeShared<FJsonObject>();
+		GraphRef->SetStringField(TEXT("graph_guid"), FindEventGraph(Blueprint)->GraphGuid.ToString());
+		TSharedPtr<FJsonObject> Source = MakeShared<FJsonObject>();
+		Source->SetObjectField(TEXT("graph_ref"), GraphRef);
+		Source->SetArrayField(TEXT("entry_node_guids"), { MakeShared<FJsonValueString>(Event->NodeGuid.ToString()) });
+		TSharedPtr<FJsonObject> Migration = MakeShared<FJsonObject>();
+		Migration->SetStringField(TEXT("op"), TEXT("retire_entries"));
+		Migration->SetObjectField(TEXT("source"), Source);
+		TSharedPtr<FJsonObject> Retire = MakeShared<FJsonObject>();
+		Retire->SetStringField(TEXT("asset_path"), Blueprint->GetPathName());
+		Retire->SetStringField(TEXT("patch_id"), TEXT("00000000-0000-0000-0000-000000474001"));
+		Retire->SetObjectField(TEXT("expected_fingerprint"), FCortexGraphPatchState::ComputeFingerprint(Blueprint));
+		Retire->SetArrayField(TEXT("nodes"), {});
+		Retire->SetArrayField(TEXT("connections"), {});
+		Retire->SetArrayField(TEXT("pin_updates"), {});
+		Retire->SetBoolField(TEXT("dry_run"), true);
+		Retire->SetBoolField(TEXT("compile"), false);
+		Retire->SetBoolField(TEXT("save"), false);
+		Retire->SetBoolField(TEXT("allow_noop"), false);
+		Retire->SetObjectField(TEXT("migration"), Migration);
+		const FCortexCommandResult Retired = Router.Execute(TEXT("graph.apply_patch"), Retire);
+		TestTrue(FString::Printf(TEXT("%s previews the retirement of the child binding: %s"),
+			*Blueprint->GetName(), *Retired.ErrorMessage), Retired.bSuccess);
+	}
+
+	const FCortexCommandResult Refused = AddBoundEvent(
+		Router, Host, BoundEventParams(TEXT("Child"), TEXT("NoSuchDelegate")));
+	TestFalse(TEXT("an unknown delegate is still refused"), Refused.bSuccess);
+	TestTrue(TEXT("the refusal names the actual widget class"),
+		Refused.ErrorMessage.Contains(Child->GeneratedClass->GetName()));
+
+	Cleanup(DerivedPackage, Derived);
+	Cleanup(HostPackage, Host);
+	Cleanup(ChildPackage, Child);
 	return true;
 }
 

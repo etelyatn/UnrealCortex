@@ -22,6 +22,7 @@
 #include "Containers/Ticker.h"
 #include "Misc/PackageName.h"
 #include "Types/ReflectionMetadata.h"
+#include "Debugging/SlateDebugging.h"
 #include "Widgets/SViewport.h"
 
 namespace
@@ -297,6 +298,76 @@ bool DispatchMouseButtonEvent(const FKey& Button, const FVector2D& ScreenPos, EI
 	return false;
 }
 
+/**
+ * Records which Slate widget handled a pointer button event dispatched while this is alive. FReply does not name the
+ * handler, so this listens to Slate's debugging broadcast, which fires once per handled reply.
+ */
+class FCortexPointerHandlerCapture
+{
+public:
+	explicit FCortexPointerHandlerCapture(const EInputEvent EventType)
+	{
+#if WITH_SLATE_DEBUGGING
+		Handle = FSlateDebugging::InputEvent.AddLambda(
+			[this, bPress = EventType == IE_Pressed](const FSlateDebuggingInputEventArgs& Args)
+			{
+				const ESlateDebuggingInputEvent Type = Args.InputEventType;
+				const bool bWanted = bPress
+					? Type == ESlateDebuggingInputEvent::PreviewMouseButtonDown
+						|| Type == ESlateDebuggingInputEvent::MouseButtonDown
+						|| Type == ESlateDebuggingInputEvent::MouseButtonDoubleClick
+					: Type == ESlateDebuggingInputEvent::MouseButtonUp;
+				if (bWanted && !Handler.IsValid())
+				{
+					Handler = Args.HandlerWidget;
+				}
+			});
+#endif
+	}
+
+	~FCortexPointerHandlerCapture()
+	{
+#if WITH_SLATE_DEBUGGING
+		FSlateDebugging::InputEvent.Remove(Handle);
+#endif
+	}
+
+	/** Writes Field onto Data when a widget handled the event; a pre-processor or nothing leaves it out. */
+	void Write(FJsonObject& Data, const TCHAR* Field) const
+	{
+		if (!Handler.IsValid())
+		{
+			return;
+		}
+		const TSharedRef<FJsonObject> Description = MakeShared<FJsonObject>();
+		Description->SetStringField(TEXT("slate_type"), Handler->GetTypeAsString());
+		// UMG tags the Slate widget of each UWidget, so the nearest tag names the widget a caller knows.
+		// Not FReflectionMetaData::GetWidgetOrParentMetaData: it skips a widget that belongs to no asset.
+		TSharedPtr<FReflectionMetaData> MetaData;
+		for (const SWidget* Widget = Handler.Get(); Widget && !MetaData; Widget = Widget->GetParentWidget().Get())
+		{
+			MetaData = Widget->GetMetaData<FReflectionMetaData>();
+		}
+		if (MetaData)
+		{
+			Description->SetStringField(TEXT("name"), MetaData->Name.ToString());
+			if (const UClass* Class = MetaData->Class.Get())
+			{
+				Description->SetStringField(TEXT("class"), Class->GetName());
+			}
+			if (const UObject* Source = MetaData->SourceObject.Get())
+			{
+				Description->SetStringField(TEXT("object_path"), Source->GetPathName());
+			}
+		}
+		Data.SetObjectField(Field, Description);
+	}
+
+private:
+	TSharedPtr<SWidget> Handler;
+	FDelegateHandle Handle;
+};
+
 bool DispatchMouseMove(const FVector2D& ScreenPos)
 {
 	if (!FSlateApplication::IsInitialized())
@@ -381,10 +452,12 @@ void ScheduleMouseRelease(
 			}
 
 			PIE->ForgetPendingInputRelease(ReleaseId);
+			const FCortexPointerHandlerCapture ReleaseHandler(IE_Released);
 			const bool bReleaseHandled = DispatchRelease();
 
 			if (bHasCallback && Data.IsValid())
 			{
+				ReleaseHandler.Write(*Data, TEXT("release_handler"));
 				Data->SetBoolField(TEXT("press_handled"), bPressHandled);
 				Data->SetBoolField(TEXT("release_handled"), bReleaseHandled);
 				FCortexCommandResult Final;
@@ -1322,8 +1395,10 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		const FKey Button = ResolveMouseButton(ButtonString);
 		const bool bDirectRoute = TargetMode == TEXT("pie_window");
 		bool bPressHandled = false;
+		TOptional<FCortexPointerHandlerCapture> PressHandler;
 		if (bDirectRoute)
 		{
+			PressHandler.Emplace(IE_Pressed);
 			// The direct route supplies its own widget path, so the press does not need a prior hover move —
 			// and skipping it keeps the promise that a routed click never moves the OS cursor.
 			if (!DispatchDirectMouseButton(ScreenPos, Button, IE_Pressed, bPressHandled))
@@ -1337,8 +1412,12 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		{
 			// A real click moves to the point first. The move is Slate-only: click never moves the OS cursor (#305).
 			DispatchMouseMove(ScreenPos);
+			PressHandler.Emplace(IE_Pressed);
 			bPressHandled = DispatchMouseButtonEvent(Button, ScreenPos, IE_Pressed);
 		}
+		PressHandler->Write(*Data, TEXT("press_handler"));
+		// Stop listening before anything else is dispatched.
+		PressHandler.Reset();
 
 		Data->SetStringField(TEXT("button"), ButtonString);
 		Data->SetNumberField(TEXT("hold_ms"), HoldMs);
