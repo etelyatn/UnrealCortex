@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Operations/CortexGraphNodeOps.h"
@@ -135,7 +136,7 @@ bool FCortexGraphIssue289EffectiveDefaultPromotableOperatorTest::RunTest(const F
 	UEdGraph* Graph = FBlueprintEditorUtils::FindEventGraph(Blueprint);
 	if (!TestNotNull(TEXT("fixture event graph"), Graph))
 	{
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 		return false;
 	}
 
@@ -211,6 +212,6 @@ bool FCortexGraphIssue289EffectiveDefaultPromotableOperatorTest::RunTest(const F
 	}
 
 	Settings->bEnableTypePromotion = bTypePromotionWasEnabled;
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	return true;
 }

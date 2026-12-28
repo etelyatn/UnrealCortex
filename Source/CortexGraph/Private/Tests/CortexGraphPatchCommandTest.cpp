@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexAssetMutationGuard.h"
 #include "CortexCommandRouter.h"
 #include "ICortexDomainHandler.h"
@@ -135,13 +136,13 @@ struct FFixture
 		if (Blueprint)
 		{
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 			Blueprint = nullptr;
 		}
 		if (Package)
 		{
 			Package->ClearFlags(RF_Standalone);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			Package = nullptr;
 		}
 	}

@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "Operations/CortexGraphPatchOps.h"
 #include "Operations/CortexGraphNodeContract.h"
 #include "Operations/CortexGraphPatchState.h"
@@ -62,12 +63,12 @@ static void Cleanup(UPackage* Package, UBlueprint* Blueprint)
 	if (Blueprint)
 	{
 		Blueprint->ClearFlags(RF_Standalone);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 	}
 	if (Package)
 	{
 		Package->ClearFlags(RF_Standalone);
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 }
 
@@ -332,7 +333,7 @@ bool FCortexGraphPatchReadbackReferenceStorageTest::RunTest(const FString& Param
 	SoftTarget->ClearFlags(RF_Standalone);
 	SoftTarget->MarkAsGarbage();
 	TablePackage->ClearFlags(RF_Standalone);
-	TablePackage->MarkAsGarbage();
+	CortexTest::Retire(TablePackage);
 	return true;
 }
 

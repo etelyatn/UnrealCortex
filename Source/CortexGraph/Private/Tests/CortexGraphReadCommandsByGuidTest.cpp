@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexGraphTreeTestTypes.h"
 
@@ -236,6 +237,6 @@ bool FCortexGraphReadCommandsByGuidTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("trace_dataflow unknown guid code"), UnknownFlow.ErrorCode, CortexErrorCodes::GraphNotFound);
 	}
 
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 	return true;
 }

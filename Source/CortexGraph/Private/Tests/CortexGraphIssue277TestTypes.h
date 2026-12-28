@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CortexTestRetire.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
@@ -94,12 +95,12 @@ namespace CortexGraphIssue277Test
 		if (Blueprint)
 		{
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 		}
 		if (Package)
 		{
 			Package->ClearFlags(RF_Standalone);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 		}
 	}
 

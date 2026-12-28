@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -284,8 +285,8 @@ bool FCortexGraphDelegateNodeTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
-	TestPackage->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
+	CortexTest::Retire(TestPackage);
 
 	return true;
 }

@@ -1,4 +1,5 @@
 #include "Operations/CortexGraphMigrationOps.h"
+#include "CortexTestRetire.h"
 #include "Operations/CortexGraphPatchOps.h"
 #include "Operations/CortexGraphMigrationOps.h"
 #include "Operations/CortexGraphPatchState.h"
@@ -307,8 +308,8 @@ struct FFixture
 
 	void Cleanup()
 	{
-		if (Blueprint) { Blueprint->ClearFlags(RF_Standalone); Blueprint->MarkAsGarbage(); Blueprint = nullptr; }
-		if (Package) { Package->ClearFlags(RF_Standalone); Package->MarkAsGarbage(); Package = nullptr; }
+		if (Blueprint) { Blueprint->ClearFlags(RF_Standalone); CortexTest::Retire(Blueprint); Blueprint = nullptr; }
+		if (Package) { Package->ClearFlags(RF_Standalone); CortexTest::Retire(Package); Package = nullptr; }
 	}
 
 	~FFixture()
@@ -836,8 +837,8 @@ struct FGuardedEntryFixture
 
 	void Cleanup()
 	{
-		if (Blueprint) { Blueprint->ClearFlags(RF_Standalone); Blueprint->MarkAsGarbage(); Blueprint = nullptr; }
-		if (Package) { Package->ClearFlags(RF_Standalone); Package->MarkAsGarbage(); Package = nullptr; }
+		if (Blueprint) { Blueprint->ClearFlags(RF_Standalone); CortexTest::Retire(Blueprint); Blueprint = nullptr; }
+		if (Package) { Package->ClearFlags(RF_Standalone); CortexTest::Retire(Package); Package = nullptr; }
 	}
 
 	~FGuardedEntryFixture()
@@ -992,10 +993,10 @@ struct FExternalCallerFixture
 		{
 			GEditor->Trans->Reset(FText::FromString(TEXT("CortexGraphMigrationRetireReferencerUnload")));
 		}
-		Package->SetFlags(RF_Standalone);
 		Blueprint->ClearEditorReferences();
-		Blueprint->ClearFlags(RF_Standalone);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
+		// After the retire, which releases the whole package: only the package stays resident.
+		Package->SetFlags(RF_Standalone);
 		ResetLoaders(Package);
 		Package->SetDirtyFlag(false);
 		Blueprint = nullptr;
@@ -1023,9 +1024,9 @@ struct FExternalCallerFixture
 		}
 		Blueprint->ClearEditorReferences();
 		Blueprint->ClearFlags(RF_Standalone);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 		Package->ClearFlags(RF_Standalone);
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 		ResetLoaders(Package);
 		Blueprint = nullptr;
 		Graph = nullptr;
@@ -1078,8 +1079,8 @@ struct FExternalCallerFixture
 
 	void Cleanup()
 	{
-		if (Blueprint) { Blueprint->ClearFlags(RF_Standalone); Blueprint->MarkAsGarbage(); Blueprint = nullptr; }
-		if (Package) { Package->ClearFlags(RF_Standalone); Package->MarkAsGarbage(); Package = nullptr; }
+		if (Blueprint) { Blueprint->ClearFlags(RF_Standalone); CortexTest::Retire(Blueprint); Blueprint = nullptr; }
+		if (Package) { Package->ClearFlags(RF_Standalone); CortexTest::Retire(Package); Package = nullptr; }
 	}
 
 	~FExternalCallerFixture()
@@ -1114,7 +1115,7 @@ void PurgeReferencerPackage(const FString& PackageName)
 		}
 		Resident->ClearFlags(RF_Standalone);
 		Resident->SetDirtyFlag(false);
-		Resident->MarkAsGarbage();
+		CortexTest::Retire(Resident);
 		ResetLoaders(Resident);
 	}
 	FlushAsyncLoading();
@@ -2792,7 +2793,7 @@ bool FCortexGraphMigrationRetireSaveCleanStartTest::RunTest(const FString& Param
 	if (PackageToCleanup)
 	{
 		PackageToCleanup->ClearFlags(RF_Standalone);
-		PackageToCleanup->MarkAsGarbage();
+		CortexTest::Retire(PackageToCleanup);
 		ResetLoaders(PackageToCleanup);
 	}
 	Fixture.Package = nullptr;
@@ -6723,7 +6724,7 @@ bool FCortexGraphMigrationRetireClosedOrphanTest::RunTest(const FString& Paramet
 	DuplicateOwner->NodeGuid = Router->NodeGuid;
 	RefusesWithoutMutation(TEXT("duplicate graph identity refused"), Orphans);
 	Fixture.Graph->RemoveNode(DuplicateOwner);
-	DuplicateOwner->MarkAsGarbage();
+	CortexTest::Retire(DuplicateOwner);
 	TArray<FString> Forbidden = Orphans;
 	Forbidden.Add(Fixture.RetainedGuid.ToString());
 	RefusesWithoutMutation(TEXT("authored entry cannot be an orphan member"), Forbidden);
@@ -6772,7 +6773,7 @@ bool FCortexGraphMigrationRetireClosedOrphanTest::RunTest(const FString& Paramet
 	Forbidden.Add(GraphOwner->NodeGuid.ToString());
 	RefusesWithoutMutation(TEXT("structural bound-graph owner refused"), Forbidden);
 	Fixture.Graph->RemoveNode(GraphOwner);
-	GraphOwner->MarkAsGarbage();
+	CortexTest::Retire(GraphOwner);
 	UK2Node_BreakStruct* UnresolvedStruct = NewObject<UK2Node_BreakStruct>(Fixture.Graph);
 	UnresolvedStruct->CreateNewGuid();
 	UnresolvedStruct->AllocateDefaultPins();
@@ -6818,7 +6819,7 @@ bool FCortexGraphMigrationRetireClosedOrphanTest::RunTest(const FString& Paramet
 	Fixture.Graph->AddNode(OutsideCaller, true, false);
 	RefusesWithoutMutation(TEXT("semantic caller outside final removable set refused"), Orphans);
 	Fixture.Graph->RemoveNode(OutsideCaller);
-	OutsideCaller->MarkAsGarbage();
+	CortexTest::Retire(OutsideCaller);
 	const FString SharedMacroBefore = CaptureNativeGraph(MacroGraph);
 	const TSet<FGuid> Retained = {Fixture.RetainedGuid, Fixture.RetainedBodyGuid, Fixture.ProducerGuid};
 	const FString RetainedBefore = CaptureNativeGraph(Fixture.Graph, &Retained);

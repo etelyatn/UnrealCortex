@@ -3,6 +3,7 @@
 // InterfaceGuids exactly with one recovery compile.
 
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexAssetMutationGuard.h"
 #include "CortexGraphReplaceInterfaceTestSupport.h"
@@ -535,7 +536,7 @@ bool FCortexGraphMigrationReplaceInterfaceRollbackTest::RunTest(const FString& P
 						GEditor->Trans->Reset(FText::FromString(TEXT("Retire replace_interface save fixture")));
 					}
 					Reloaded->ClearFlags(RF_Standalone);
-					Reloaded->MarkAsGarbage();
+					CortexTest::Retire(Reloaded);
 					ResetLoaders(Reloaded);
 				}
 				Scope.Blueprints.Remove(BeforeReload);

@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexGraphCommandHandler.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
@@ -51,7 +52,7 @@ bool FCortexGraphMoveNodesTest::RunTest(const FString& Parameters)
 		BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
 	if (!TestNotNull(TEXT("Blueprint fixture"), Blueprint))
 	{
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 		return false;
 	}
 	UEdGraph* Graph = Blueprint->UbergraphPages[0];
@@ -124,7 +125,7 @@ bool FCortexGraphMoveNodesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Undo moves the second node back"), PositionOf(Calls[1]), FIntPoint(0, 0));
 	TestEqual(TEXT("Undo moves the comment back"), PositionOf(Comment), FIntPoint(0, 0));
 
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
+	CortexTest::Retire(Package);
 	return true;
 }

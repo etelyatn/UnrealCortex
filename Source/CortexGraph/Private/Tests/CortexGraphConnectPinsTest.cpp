@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -31,7 +32,7 @@ bool FCortexGraphConnectPinsTest::RunTest(const FString& Parameters)
 
 	if (TestBP == nullptr)
 	{
-		TestPackage->MarkAsGarbage();
+		CortexTest::Retire(TestPackage);
 		return true;
 	}
 
@@ -217,8 +218,8 @@ bool FCortexGraphConnectPinsTest::RunTest(const FString& Parameters)
 	}
 
 	// Cleanup
-	TestBP->MarkAsGarbage();
-	TestPackage->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
+	CortexTest::Retire(TestPackage);
 
 	return true;
 }

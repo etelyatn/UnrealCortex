@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Operations/CortexGraphNodeOps.h"
@@ -60,7 +61,7 @@ bool FCortexGraphCompactPinSkippingTest::RunTest(const FString& Parameters)
 		const FCortexCommandResult AddResult = Router.Execute(TEXT("graph.add_node"), AddParams);
 		if (!TestTrue(TEXT("add_node (setup) should succeed"), AddResult.bSuccess))
 		{
-			TestBP->MarkAsGarbage();
+			CortexTest::Retire(TestBP);
 			return false;
 		}
 		if (AddResult.Data.IsValid())
@@ -72,7 +73,7 @@ bool FCortexGraphCompactPinSkippingTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Added node has a node_id"), AddedNodeId.IsEmpty());
 	if (AddedNodeId.IsEmpty())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -89,7 +90,7 @@ bool FCortexGraphCompactPinSkippingTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("EventGraph exists"), EventGraph);
 	if (!EventGraph)
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -105,7 +106,7 @@ bool FCortexGraphCompactPinSkippingTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("K2Node_CallFunction found by node_id"), CallNode);
 	if (!CallNode)
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -136,7 +137,7 @@ bool FCortexGraphCompactPinSkippingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("At least one hidden unconnected pin should be skipped in compact mode"), SkippedPins > 0);
 	TestTrue(TEXT("Not all pins should be skipped (exec/value pins are visible)"), SkippedPins < TotalPins);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -186,7 +187,7 @@ bool FCortexGraphListNodesCompactTest::RunTest(const FString& Parameters)
 		const FCortexCommandResult AddResult = Router.Execute(TEXT("graph.add_node"), AddParams);
 		if (!TestTrue(TEXT("add_node should succeed (setup)"), AddResult.bSuccess))
 		{
-			TestBP->MarkAsGarbage();
+			CortexTest::Retire(TestBP);
 			return false;
 		}
 	}
@@ -249,7 +250,7 @@ bool FCortexGraphListNodesCompactTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -300,7 +301,7 @@ bool FCortexGraphGetNodeCompactTest::RunTest(const FString& Parameters)
 		const FCortexCommandResult AddResult = Router.Execute(TEXT("graph.add_node"), AddParams);
 		if (!TestTrue(TEXT("add_node (setup) should succeed"), AddResult.bSuccess))
 		{
-			TestBP->MarkAsGarbage();
+			CortexTest::Retire(TestBP);
 			return false;
 		}
 		if (AddResult.Data.IsValid())
@@ -312,7 +313,7 @@ bool FCortexGraphGetNodeCompactTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Added node has a node_id"), NodeId.IsEmpty());
 	if (NodeId.IsEmpty())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -495,7 +496,7 @@ bool FCortexGraphGetNodeCompactTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -544,7 +545,7 @@ bool FCortexGraphSearchNodesCompactTest::RunTest(const FString& Parameters)
 		const FCortexCommandResult AddResult = Router.Execute(TEXT("graph.add_node"), AddParams);
 		if (!TestTrue(TEXT("add_node should succeed (setup)"), AddResult.bSuccess))
 		{
-			TestBP->MarkAsGarbage();
+			CortexTest::Retire(TestBP);
 			return false;
 		}
 	}
@@ -604,6 +605,6 @@ bool FCortexGraphSearchNodesCompactTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

@@ -2,6 +2,7 @@
 // through another Blueprint's parent class, and it must not count the declaring engine package's referencers.
 
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "AssetRegistry/IAssetRegistry.h"
 #include "CortexGraphIssue277TestTypes.h"
@@ -411,14 +412,14 @@ bool FCortexGraphIssue293OverrideDerivedPackageTest::RunTest(const FString& Para
 		if (Grandchild != nullptr)
 		{
 			Grandchild->ClearFlags(RF_Standalone | RF_Public);
-			Grandchild->MarkAsGarbage();
+			CortexTest::Retire(Grandchild);
 			Grandchild = nullptr;
 		}
 		if (GrandchildPackage != nullptr)
 		{
 			GrandchildPackage->RemoveFromRoot();
 			GrandchildPackage->ClearFlags(RF_Standalone);
-			GrandchildPackage->MarkAsGarbage();
+			CortexTest::Retire(GrandchildPackage);
 		}
 		DeleteCortexGraphTestPackageFile(nullptr, OwnedTargetName);
 		DeleteCortexGraphTestPackageFile(nullptr, OwnedChildName);
@@ -485,7 +486,7 @@ bool FCortexGraphIssue293OverrideDerivedPackageTest::RunTest(const FString& Para
 		GEditor->Trans->Reset(FText::FromString(TEXT("CortexGraphIssue293DerivedPackage")));
 	}
 	Grandchild->ClearFlags(RF_Standalone | RF_Public);
-	Grandchild->MarkAsGarbage();
+	CortexTest::Retire(Grandchild);
 	Grandchild = nullptr;
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 

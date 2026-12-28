@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "Operations/CortexGraphPatchOps.h"
 #include "CortexGraphCommandHandler.h"
 #include "CortexAssetMutationGuard.h"
@@ -83,12 +84,12 @@ static void Cleanup(UPackage* Package, UBlueprint* Blueprint)
 	if (Blueprint)
 	{
 		Blueprint->ClearFlags(RF_Standalone);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 	}
 	if (Package)
 	{
 		Package->ClearFlags(RF_Standalone);
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 }
 }
@@ -305,7 +306,7 @@ bool FCortexGraphPatchApplyRecoveryTest::RunTest(const FString& Parameters)
 		FCortexGraphPatchState::ComputeFingerprint(Blueprint).IsValid());
 	CortexGraphPatchApplyTest::Cleanup(Package, Blueprint);
 	SentinelPackage->ClearFlags(RF_Standalone);
-	SentinelPackage->MarkAsGarbage();
+	CortexTest::Retire(SentinelPackage);
 	return true;
 }
 

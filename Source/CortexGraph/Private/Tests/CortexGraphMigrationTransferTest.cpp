@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexAssetMutationGuard.h"
 #include "CortexCommandRouter.h"
@@ -323,13 +324,13 @@ struct FFixture
 		if (Blueprint)
 		{
 			Blueprint->ClearFlags(RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 			Blueprint = nullptr;
 		}
 		if (Package)
 		{
 			Package->ClearFlags(RF_Standalone);
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			Package = nullptr;
 		}
 		DeleteFixtureFile(Filename);
@@ -2076,7 +2077,7 @@ bool FCortexGraphMigrationTransferSaveReloadTest::RunTest(const FString& Paramet
 	if (ReloadedPackage)
 	{
 		ReloadedPackage->ClearFlags(RF_Standalone);
-		ReloadedPackage->MarkAsGarbage();
+		CortexTest::Retire(ReloadedPackage);
 		ResetLoaders(ReloadedPackage);
 	}
 	Fixture.Package = nullptr;

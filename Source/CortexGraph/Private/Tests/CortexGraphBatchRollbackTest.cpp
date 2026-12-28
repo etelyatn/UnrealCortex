@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexBatchScope.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
@@ -170,7 +171,7 @@ bool FCortexGraphBatchRollbackTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
-	TestPackage->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
+	CortexTest::Retire(TestPackage);
 	return true;
 }

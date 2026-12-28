@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexGraphMemberReferences.h"
 #include "EdGraph/EdGraph.h"
@@ -55,6 +56,6 @@ bool FCortexGraphMemberReferencesBoundEventTest::RunTest(const FString& Paramete
 	TestTrue(TEXT("Component bound event found"), Found.Contains(ComponentBound->NodeGuid));
 
 	Graph->Nodes.Empty();
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	return true;
 }

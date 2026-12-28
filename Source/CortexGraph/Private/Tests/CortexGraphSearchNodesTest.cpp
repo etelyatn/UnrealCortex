@@ -1,4 +1,5 @@
 #include "EdGraph/EdGraph.h"
+#include "CortexTestRetire.h"
 #include "EdGraphSchema_K2.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_ExecutionSequence.h"
@@ -54,7 +55,7 @@ bool FCortexGraphSearchNodesTest::RunTest(const FString& Parameters)
 		const FCortexCommandResult AddR = Router.Execute(TEXT("graph.add_node"), Params);
 		if (!TestTrue(FString::Printf(TEXT("Setup add_node PrintString[%d] should succeed"), i), AddR.bSuccess))
 		{
-			TestBP->MarkAsGarbage();
+			CortexTest::Retire(TestBP);
 			return false;
 		}
 	}
@@ -66,7 +67,7 @@ bool FCortexGraphSearchNodesTest::RunTest(const FString& Parameters)
 		const FCortexCommandResult AddR = Router.Execute(TEXT("graph.add_node"), Params);
 		if (!TestTrue(TEXT("Setup add_node IfThenElse should succeed"), AddR.bSuccess))
 		{
-			TestBP->MarkAsGarbage();
+			CortexTest::Retire(TestBP);
 			return false;
 		}
 	}
@@ -135,7 +136,7 @@ bool FCortexGraphSearchNodesTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -174,7 +175,7 @@ bool FCortexGraphSearchNodesMacroGraphTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Macro graph created"), MacroGraph);
 	if (!MacroGraph)
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 	TestBP->MacroGraphs.Add(MacroGraph);
@@ -217,7 +218,7 @@ bool FCortexGraphSearchNodesMacroGraphTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -365,7 +366,7 @@ bool FCortexGraphSearchNodesGraphNameScopeTest::RunTest(const FString& Parameter
 		TestEqual(TEXT("Error should be GRAPH_NOT_FOUND"), R.ErrorCode, CortexErrorCodes::GraphNotFound);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -418,7 +419,7 @@ bool FCortexGraphSearchNodesNoFilterInventoryTest::RunTest(const FString& Parame
 		AddError(TEXT("Missing results array"));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -534,6 +535,6 @@ bool FCortexGraphSearchNodesSubclassMatchTest::RunTest(const FString& Parameters
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

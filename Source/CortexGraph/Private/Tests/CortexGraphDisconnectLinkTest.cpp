@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -76,13 +77,13 @@ bool FCortexGraphDisconnectLinkTest::RunTest(const FString& Parameters)
 		UBlueprintGeneratedClass::StaticClass());
 	if (!TestNotNull(TEXT("Test Blueprint should be created"), TestBP))
 	{
-		TestPackage->MarkAsGarbage();
+		CortexTest::Retire(TestPackage);
 		return false;
 	}
 	ON_SCOPE_EXIT
 	{
-		TestBP->MarkAsGarbage();
-		TestPackage->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
+		CortexTest::Retire(TestPackage);
 	};
 
 	const FString AssetPath = TestBP->GetPathName();

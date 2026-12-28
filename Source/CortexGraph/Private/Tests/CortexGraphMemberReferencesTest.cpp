@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexGraphMemberReferences.h"
 #include "CortexGraphMemberReferencesTestTypes.h"
@@ -73,7 +74,7 @@ namespace CortexGraphMemberReferencesTestPrivate
 	{
 		if (Blueprint != nullptr)
 		{
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 		}
 	}
 }
@@ -165,7 +166,7 @@ bool FCortexGraphMemberReferencesVariablesTest::RunTest(const FString& Parameter
 	}
 	if (Foreign != nullptr)
 	{
-		Foreign->MarkAsGarbage();
+		CortexTest::Retire(Foreign);
 	}
 
 	// Native parent declaring the same name.

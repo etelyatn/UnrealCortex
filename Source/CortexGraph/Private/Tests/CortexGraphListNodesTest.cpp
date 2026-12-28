@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
 #include "Dom/JsonObject.h"
@@ -176,7 +177,7 @@ bool FCortexGraphListNodesTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Error should be NODE_NOT_FOUND"), Result.ErrorCode, CortexErrorCodes::NodeNotFound);
     }
 
-    TestBP->MarkAsGarbage();
+    CortexTest::Retire(TestBP);
 
     return true;
 }

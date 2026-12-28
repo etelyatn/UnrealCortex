@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "Tests/AutomationCommon.h"
 #include "Operations/CortexGraphAuthoringContext.h"
 #include "Operations/CortexGraphPatchState.h"
@@ -28,9 +29,9 @@ namespace CortexGraphAuthoringTestHelpers
 		if (Asset)
 		{
 			Asset->ClearFlags(RF_Standalone);
-			Asset->MarkAsGarbage();
+			CortexTest::Retire(Asset);
 		}
-		Pkg->MarkAsGarbage();
+		CortexTest::Retire(Pkg);
 	}
 }
 

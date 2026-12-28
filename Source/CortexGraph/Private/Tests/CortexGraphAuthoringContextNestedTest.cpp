@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexGraphTestContentRoot.h"
 #include "CortexGraphTreeTestTypes.h"
@@ -163,6 +164,6 @@ bool FCortexGraphAuthoringContextNestedReadOnlyTest::RunTest(const FString& Para
 			Shared.ErrorMessage.Contains(TEXT("HostFn/Transition")) && Shared.ErrorMessage.Contains(TEXT("HostFn/Transition~2")));
 	}
 
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 	return true;
 }

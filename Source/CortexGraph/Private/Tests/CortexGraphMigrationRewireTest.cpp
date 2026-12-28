@@ -18,6 +18,7 @@
  */
 
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
@@ -354,8 +355,8 @@ struct FFixture
 
 	void Cleanup()
 	{
-		if (Blueprint) { Blueprint->ClearFlags(RF_Standalone); Blueprint->MarkAsGarbage(); Blueprint = nullptr; }
-		if (Package) { Package->ClearFlags(RF_Standalone); Package->MarkAsGarbage(); Package = nullptr; }
+		if (Blueprint) { Blueprint->ClearFlags(RF_Standalone); CortexTest::Retire(Blueprint); Blueprint = nullptr; }
+		if (Package) { Package->ClearFlags(RF_Standalone); CortexTest::Retire(Package); Package = nullptr; }
 		Graph = nullptr;
 	}
 
@@ -1937,7 +1938,7 @@ bool FCortexGraphMigrationRewireSavedRepairTest::RunTest(const FString& Paramete
 	if (PackageToCleanup)
 	{
 		PackageToCleanup->ClearFlags(RF_Standalone);
-		PackageToCleanup->MarkAsGarbage();
+		CortexTest::Retire(PackageToCleanup);
 		ResetLoaders(PackageToCleanup);
 	}
 	Fixture.Package = nullptr;

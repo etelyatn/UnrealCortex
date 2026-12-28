@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexGraphIssue277TestTypes.h"
 #include "CortexGraphTreeTestTypes.h"
@@ -139,7 +140,7 @@ bool FCortexGraphIssue277AuthoringContextGraphNameTest::RunTest(const FString& P
 		}
 	}
 
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 	return true;
 }
 
@@ -163,7 +164,7 @@ bool FCortexGraphIssue277AuthoringContextAmbiguousNameTest::RunTest(const FStrin
 	UEdGraph* HostFn = AddTreeFunctionGraph(Blueprint, TEXT("HostFn"));
 	if (!TestTrue(TEXT("the Blueprint has an EventGraph"), EventGraph != nullptr))
 	{
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 		return false;
 	}
 
@@ -230,7 +231,7 @@ bool FCortexGraphIssue277AuthoringContextAmbiguousNameTest::RunTest(const FStrin
 		}
 	}
 
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	return true;
 }
 

@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "Operations/CortexGraphPatchOps.h"
 #include "Operations/CortexGraphPatchState.h"
 #include "CortexGraphTestContentRoot.h"
@@ -57,10 +58,10 @@ static void Cleanup(UPackage* Package, UObject* Asset)
 	if (Asset)
 	{
 		Asset->ClearFlags(RF_Standalone);
-		Asset->MarkAsGarbage();
+		CortexTest::Retire(Asset);
 	}
 	Package->ClearFlags(RF_Standalone);
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Package);
 }
 
 static UBlueprint* MakeBlueprint(UPackage*& OutPackage, const TCHAR* Name)

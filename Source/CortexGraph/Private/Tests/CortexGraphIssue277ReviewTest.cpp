@@ -2,6 +2,7 @@
 // outputs, get_authoring_context name validation, add_node placement overflow and the remove_nodes override pre-flight.
 
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "AssetRegistry/IAssetRegistry.h"
 #include "CortexAssetMutationGuard.h"
@@ -135,7 +136,7 @@ bool FCortexGraphIssue277ReviewSplitRedirectorTest::RunTest(const FString& Param
 
 	Redirector->ClearFlags(RF_Standalone);
 	Redirector->MarkAsGarbage();
-	AliasPackage->MarkAsGarbage();
+	CortexTest::Retire(AliasPackage);
 	Cleanup(Package, Blueprint);
 	return true;
 }
@@ -315,7 +316,7 @@ bool FCortexGraphIssue277ReviewContextNameShapeTest::RunTest(const FString& Para
 		TestTrue(FString::Printf(TEXT("graph_ref takes precedence over a malformed graph_name: %s"), *Result.ErrorMessage), Result.bSuccess);
 	}
 
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	return true;
 }
 
@@ -561,7 +562,7 @@ bool FCortexGraphIssue277ReviewOverrideResidentPackageTest::RunTest(const FStrin
 		GEditor->Trans->Reset(FText::FromString(TEXT("CortexGraphIssue277ResidentPackage")));
 	}
 	Referencer->ClearFlags(RF_Standalone | RF_Public);
-	Referencer->MarkAsGarbage();
+	CortexTest::Retire(Referencer);
 	Referencer = nullptr;
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 
@@ -597,7 +598,7 @@ bool FCortexGraphIssue277ReviewOverrideResidentPackageTest::RunTest(const FStrin
 	Cleanup(TargetPackage, Target);
 	ReferencerPackage->RemoveFromRoot();
 	ReferencerPackage->ClearFlags(RF_Standalone);
-	ReferencerPackage->MarkAsGarbage();
+	CortexTest::Retire(ReferencerPackage);
 	DeleteCortexGraphTestPackageFile(nullptr, OwnedTargetName);
 	DeleteCortexGraphTestPackageFile(nullptr, OwnedReferencerName);
 	return true;

@@ -2,6 +2,7 @@
 // FBPInterfaceDescription::Graphs and the event entry. The authoring shell still refuses them and names replace_interface.
 
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexGraphInterfaceTestTypes.h"
@@ -141,16 +142,14 @@ namespace CortexGraphInterfaceEntryTest
 			}
 			if (Blueprint)
 			{
-				if (Blueprint->GeneratedClass) { Blueprint->GeneratedClass->MarkAsGarbage(); }
-				if (Blueprint->SkeletonGeneratedClass) { Blueprint->SkeletonGeneratedClass->MarkAsGarbage(); }
 				Blueprint->ClearFlags(RF_Standalone);
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 				Blueprint = nullptr;
 			}
 			if (Package)
 			{
 				Package->ClearFlags(RF_Standalone);
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 				Package = nullptr;
 			}
 		}

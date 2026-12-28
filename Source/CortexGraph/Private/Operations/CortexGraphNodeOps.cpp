@@ -1610,8 +1610,8 @@ FCortexCommandResult FCortexGraphNodeOps::DescribeNode(const TSharedPtr<FJsonObj
 					Data->SetBoolField(TEXT("pins_allocated"), true);
 				}
 			}
+			// Not MarkAsGarbage: its compiled classes would be left with a garbage owner for the GC to trip over.
 			ProbeOwner->RemoveFromRoot();
-			ProbeOwner->MarkAsGarbage();
 		}
 
 		return FCortexCommandRouter::Success(Data);

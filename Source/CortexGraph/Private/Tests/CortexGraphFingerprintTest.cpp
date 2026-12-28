@@ -1,4 +1,5 @@
 #include "K2Node_CustomEvent.h"
+#include "CortexTestRetire.h"
 #include "CortexGraphFingerprint.h"
 #include "CortexAssetFingerprint.h"
 #include "CortexCommandRouter.h"
@@ -46,13 +47,13 @@ void Cleanup(UPackage* Package, UBlueprint* Blueprint)
 	if (Blueprint)
 	{
 		Blueprint->ClearFlags(RF_Standalone);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 	}
 	if (Package)
 	{
 		Package->SetDirtyFlag(false);
 		Package->ClearFlags(RF_Standalone);
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 }
 }

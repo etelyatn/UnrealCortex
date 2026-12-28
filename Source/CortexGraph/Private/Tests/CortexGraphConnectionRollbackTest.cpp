@@ -11,6 +11,7 @@
 //      replacement/conversion topology behind.
 
 #include "Misc/AutomationTest.h"
+#include "CortexTestRetire.h"
 #include "CortexBatchScope.h"
 #include "CortexCommandRouter.h"
 #include "CortexGraphCommandHandler.h"
@@ -368,7 +369,7 @@ bool FCortexGraphConnectionRollbackTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
-	TestPackage->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
+	CortexTest::Retire(TestPackage);
 	return true;
 }
