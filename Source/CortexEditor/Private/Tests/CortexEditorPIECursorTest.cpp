@@ -235,6 +235,26 @@ bool FCortexEditorPIECursorRequiresPIETest::RunTest(const FString& Parameters)
 		return Params;
 	}());
 	TestEqual(TEXT("a numeric string is not a number"), StringX.ErrorCode, FString(TEXT("INVALID_FIELD")));
+
+	bool bDeclaresSpace = false;
+	for (const FCortexCommandInfo& Command : Handler.GetSupportedCommands())
+	{
+		if (Command.Name == CortexPIECursorCommand)
+		{
+			bDeclaresSpace = Command.Params.ContainsByPredicate([](const FCortexParamInfo& Param) { return Param.Name == TEXT("space"); });
+		}
+	}
+	TestTrue(TEXT("space is declared, so the router's strict check lets it through"), bDeclaresSpace);
+
+	// `space` is accepted as inject_mouse callers pass it, but this command only takes viewport pixels.
+	TSharedPtr<FJsonObject> Viewport = MakeCortexPIECursorParams(100.0, 80.0);
+	Viewport->SetStringField(TEXT("space"), TEXT("viewport"));
+	TestEqual(TEXT("space=viewport passes validation"), Handler.Execute(CortexPIECursorCommand, Viewport).ErrorCode, FString(TEXT("PIE_NOT_ACTIVE")));
+	TSharedPtr<FJsonObject> Screen = MakeCortexPIECursorParams(100.0, 80.0);
+	Screen->SetStringField(TEXT("space"), TEXT("screen"));
+	const FCortexCommandResult ScreenResult = Handler.Execute(CortexPIECursorCommand, Screen);
+	TestEqual(TEXT("space=screen is refused"), ScreenResult.ErrorCode, FString(TEXT("INVALID_FIELD")));
+	TestTrue(TEXT("the refusal says which space is supported"), ScreenResult.ErrorMessage.Contains(TEXT("viewport")));
 	return true;
 }
 

@@ -173,6 +173,42 @@ bool FCortexUpdateStringTableOperationsHelpTest::RunTest(const FString& Paramete
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUpdateStringTableUnknownTypeTest,
+	"Cortex.Data.Localization.UpdateStringTable.UnknownTypeListsValidTypes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexUpdateStringTableUnknownTypeTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	UStringTable* Table = CreateTestStringTable(TEXT("ST_CortexUpdateStringTable_UnknownType"));
+	if (Table == nullptr)
+	{
+		AddError(TEXT("Test StringTable should be created"));
+		return false;
+	}
+
+	TSharedRef<FJsonObject> Operation = MakeDeleteOperation(TEXT("any.key"));
+	Operation->SetStringField(TEXT("type"), TEXT("remove"));
+	const FCortexCommandResult Result = ExecuteUpdateStringTable(Table, { Operation }, true);
+
+	TestFalse(TEXT("an unknown operation type is refused"), Result.bSuccess);
+	FString Errors;
+	const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+	if (Result.ErrorDetails.IsValid() && Result.ErrorDetails->TryGetArrayField(TEXT("errors"), Values))
+	{
+		for (const TSharedPtr<FJsonValue>& Value : *Values)
+		{
+			Errors += Value->AsString();
+		}
+	}
+	TestTrue(TEXT("the refusal lists the valid types"), Errors.Contains(TEXT("set, rename, copy, delete, replace_all")));
+	Table->MarkAsGarbage();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexUpdateStringTableDryRunSafetyTest,
 	"Cortex.Data.Localization.UpdateStringTable.DryRunSafety",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter

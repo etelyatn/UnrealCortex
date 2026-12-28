@@ -6837,6 +6837,12 @@
               "type": "number",
               "required": true,
               "description": "PIE viewport pixel Y, 0 <= y < viewport height; not DPI-scaled"
+            },
+            {
+              "name": "space",
+              "type": "string",
+              "required": false,
+              "description": "viewport (the only value: x/y are always PIE viewport pixels)"
             }
           ]
         },

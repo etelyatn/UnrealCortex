@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses
 import json
+import re
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -1707,3 +1708,31 @@ def test_niagara_compile_receive_window_covers_the_deferred_wait(params, expecte
     from cortex_mcp.tools.routers import _dispatch_timeout
 
     assert _dispatch_timeout("niagara.compile", params) == expected_timeout
+
+
+@pytest.mark.parametrize(
+    ("domain", "command", "expected"),
+    [
+        ("graph", "list_nodes", "graph.search_nodes"),
+        ("graph", "get_node", "graph.get_subgraph"),
+        ("object", "get_property", "object.get"),
+        ("core", "get_referencers", "reflect.get_referencers"),
+    ],
+)
+def test_router_dispatches_aliases_under_their_real_name(domain, command, expected):
+    """Issue #504: per-command paging and response policies are keyed on the real name."""
+    connection = MagicMock()
+    connection.send_command.return_value = {"success": True, "data": {}}
+
+    make_router(domain, connection, "docs")(command, {"asset_path": "/Game/A"})
+
+    assert connection.send_command.call_args.args[0] == expected
+
+
+def test_python_and_native_alias_tables_match():
+    from cortex_mcp.tools.routers import COMMAND_ALIASES
+
+    source = Path(__file__).resolve().parents[2] / "Source/CortexCore/Private/CortexCommandRouter.cpp"
+    native = dict(re.findall(r'\{ TEXT\("(\w+\.\w+)"\), TEXT\("(\w+\.\w+)"\) \}', source.read_text(encoding="utf-8")))
+
+    assert native == COMMAND_ALIASES
