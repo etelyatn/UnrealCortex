@@ -71,12 +71,14 @@ namespace CortexEngineCompat
 	inline void SetStringTableSourceString(
 		FStringTable& StringTable,
 		const FTextKey& Key,
-		const FString& SourceString)
+		const FString& SourceString,
+		const FString& DevNotes = FString())
 	{
 #if UE_VERSION_OLDER_THAN(5, 8, 0)
+		(void)DevNotes;
 		StringTable.SetSourceString(Key, SourceString);
 #else
-		StringTable.SetSourceString(Key, SourceString, FString());
+		StringTable.SetSourceString(Key, SourceString, DevNotes);
 		if (UStringTable* OwnerAsset = StringTable.GetOwnerAsset())
 		{
 			const FName TableId = OwnerAsset->GetStringTableId();

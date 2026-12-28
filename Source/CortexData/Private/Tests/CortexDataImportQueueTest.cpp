@@ -18,6 +18,7 @@
 #include "Internationalization/StringTable.h"
 #include "Internationalization/StringTableCore.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
@@ -1566,6 +1567,318 @@ bool FCortexDataImportQueueHelperParityImportDatatableJsonNoOpMetadataTest::RunT
 	TestTrue(TEXT("identical upsert DataTable import applies successfully"), ApplyResult.bSuccess);
 	TestFalse(TEXT("identical upsert DataTable import does not report changed"), ApplyResult.bChanged);
 	TestTrue(TEXT("identical upsert DataTable import reports no-op"), ApplyResult.bNoOp);
+
+	return true;
+}
+
+namespace
+{
+	TSharedRef<FJsonObject> MakeFidelityStringOp(
+		const FString& Type,
+		const TMap<FString, FString>& Fields)
+	{
+		TSharedRef<FJsonObject> Operation = MakeShared<FJsonObject>();
+		Operation->SetStringField(TEXT("type"), Type);
+		for (const TPair<FString, FString>& Field : Fields)
+		{
+			Operation->SetStringField(Field.Key, Field.Value);
+		}
+		return Operation;
+	}
+
+	FCortexCommandResult RunFidelityStringTableUpdate(
+		const UStringTable* StringTable,
+		const TArray<TSharedRef<FJsonObject>>& Operations)
+	{
+		TArray<TSharedPtr<FJsonValue>> Values;
+		for (const TSharedRef<FJsonObject>& Operation : Operations)
+		{
+			Values.Add(MakeShared<FJsonValueObject>(Operation));
+		}
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("string_table_path"), StringTable->GetPathName());
+		Params->SetArrayField(TEXT("operations"), Values);
+		Params->SetBoolField(TEXT("dry_run"), false);
+		return CreateDataImportQueueTestRouter().Execute(TEXT("data.update_string_table"), Params);
+	}
+
+	FCortexCommandResult RunFidelityQueue(
+		const FCortexDataImportQueueTestFixture& Fixture,
+		const TArray<TSharedRef<FJsonObject>>& Operations)
+	{
+		const FString OpsPath = Fixture.MakeSavedOutputPath(TEXT("fidelity-queue.json"));
+		Fixture.WriteQueueFile(OpsPath, TEXT("queue-fidelity"), Operations);
+
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("ops_path"), OpsPath);
+		Params->SetStringField(TEXT("report_path"), Fixture.MakeSavedOutputPath(TEXT("fidelity-report.json")));
+		Params->SetBoolField(TEXT("dry_run"), false);
+		Params->SetBoolField(TEXT("apply"), true);
+		return Fixture.CreateRouter().Execute(TEXT("data.apply_import_ops_json"), Params);
+	}
+
+	// "<source>|<developer note>", or "<missing>". String table keys are case-sensitive.
+	FString ReadFidelityEntry(const UStringTable* StringTable, const TCHAR* Key)
+	{
+		const FStringTableEntryConstPtr Entry = StringTable->GetStringTable()->FindEntry(Key);
+		if (!Entry.IsValid())
+		{
+			return TEXT("<missing>");
+		}
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+		return Entry->GetSourceString() + TEXT("|");
+#else
+		return Entry->GetSourceString() + TEXT("|") + Entry->GetDevNotes();
+#endif
+	}
+
+	void SeedFidelityEntry(UStringTable* StringTable, const TCHAR* Key, const TCHAR* Source, const TCHAR* Note)
+	{
+		CortexEngineCompat::SetStringTableSourceString(*StringTable->GetMutableStringTable(), Key, Source);
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+		StringTable->GetMutableStringTable()->SetSourceString(Key, Source, Note);
+#endif
+	}
+
+	FString FidelityNote(const TCHAR* Source, const TCHAR* Note)
+	{
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+		return FString(Source) + TEXT("|");
+#else
+		return FString(Source) + TEXT("|") + Note;
+#endif
+	}
+
+	bool EqualsExactly(const FString& Actual, const FString& Expected)
+	{
+		return Actual.Equals(Expected, ESearchCase::CaseSensitive);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataImportQueueKeepsEarlierEditsTest,
+	"Cortex.Data.ImportQueue.LaterOperationKeepsEarlierEdits",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataImportQueueKeepsEarlierEditsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FCortexDataImportQueueTestFixture Fixture;
+	UStringTable* StringTable = Fixture.CreateStringTable();
+	UDataTable* Table = Fixture.CreateRegularDataTable();
+	if (!TestNotNull(TEXT("StringTable fixture"), StringTable) || !TestNotNull(TEXT("DataTable fixture"), Table))
+	{
+		return false;
+	}
+	SeedFidelityEntry(StringTable, TEXT("first"), TEXT("Old first"), TEXT(""));
+	SeedFidelityEntry(StringTable, TEXT("second"), TEXT("Old second"), TEXT(""));
+
+	TSharedRef<FJsonObject> Changed = MakeShared<FJsonObject>();
+	Changed->SetStringField(TEXT("row_name"), TEXT("Temporary"));
+	TSharedRef<FJsonObject> Restored = MakeShared<FJsonObject>();
+	Restored->SetStringField(TEXT("row_name"), TEXT("Data Alpha"));
+
+	const FCortexCommandResult Result = RunFidelityQueue(Fixture, {
+		Fixture.MakeSetTranslationOperation(TEXT("op.first"), StringTable->GetPathName(), TEXT("first"), TEXT("New first")),
+		Fixture.MakeSetTranslationOperation(TEXT("op.second"), StringTable->GetPathName(), TEXT("second"), TEXT("New second")),
+		Fixture.MakeUpdateRowOperation(TEXT("op.change"), Table->GetPathName(), TEXT("alpha"), Changed),
+		Fixture.MakeUpdateRowOperation(TEXT("op.restore"), Table->GetPathName(), TEXT("alpha"), Restored),
+	});
+	TestTrue(TEXT("queue applies"), Result.bSuccess);
+
+	TestEqual(TEXT("first edit survives the second"), ReadFidelityEntry(StringTable, TEXT("first")), FidelityNote(TEXT("New first"), TEXT("")));
+	TestEqual(TEXT("second edit is applied"), ReadFidelityEntry(StringTable, TEXT("second")), FidelityNote(TEXT("New second"), TEXT("")));
+
+	const FCortexDataLocalizationTestRow* Row =
+		reinterpret_cast<const FCortexDataLocalizationTestRow*>(Table->FindRowUnchecked(TEXT("alpha")));
+	if (TestNotNull(TEXT("row exists"), Row))
+	{
+		TestEqual(TEXT("later row edit is not skipped as a no-op"), Row->row_name, FString(TEXT("Data Alpha")));
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataStringTableKeepsDeveloperNotesTest,
+	"Cortex.Data.Localization.UpdateStringTable.KeepsDeveloperNotes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataStringTableKeepsDeveloperNotesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FCortexDataImportQueueTestFixture Fixture;
+	UStringTable* StringTable = Fixture.CreateStringTable();
+	if (!TestNotNull(TEXT("StringTable fixture"), StringTable))
+	{
+		return false;
+	}
+	const FName MetaId(TEXT("Speaker"));
+	SeedFidelityEntry(StringTable, TEXT("untouched"), TEXT("Untouched"), TEXT("untouched note"));
+	SeedFidelityEntry(StringTable, TEXT("edited"), TEXT("Before"), TEXT("edited note"));
+	SeedFidelityEntry(StringTable, TEXT("old_name"), TEXT("Moved"), TEXT("moved note"));
+	StringTable->GetMutableStringTable()->SetMetaData(TEXT("old_name"), MetaId, TEXT("Narrator"));
+
+	const FCortexCommandResult Result = RunFidelityStringTableUpdate(StringTable, {
+		MakeFidelityStringOp(TEXT("set"), { { TEXT("key"), TEXT("edited") }, { TEXT("source_string"), TEXT("After") } }),
+		MakeFidelityStringOp(TEXT("rename"), { { TEXT("old_key"), TEXT("old_name") }, { TEXT("new_key"), TEXT("new_name") } }),
+		MakeFidelityStringOp(TEXT("copy"), { { TEXT("old_key"), TEXT("untouched") }, { TEXT("new_key"), TEXT("copied") } }),
+	});
+	TestTrue(TEXT("update succeeds"), Result.bSuccess);
+
+	TestEqual(TEXT("untouched entry keeps its note"), ReadFidelityEntry(StringTable, TEXT("untouched")), FidelityNote(TEXT("Untouched"), TEXT("untouched note")));
+	TestEqual(TEXT("edited entry keeps its note"), ReadFidelityEntry(StringTable, TEXT("edited")), FidelityNote(TEXT("After"), TEXT("edited note")));
+	TestEqual(TEXT("renamed entry keeps its note"), ReadFidelityEntry(StringTable, TEXT("new_name")), FidelityNote(TEXT("Moved"), TEXT("moved note")));
+	TestEqual(TEXT("copied entry gets the note"), ReadFidelityEntry(StringTable, TEXT("copied")), FidelityNote(TEXT("Untouched"), TEXT("untouched note")));
+	TestEqual(TEXT("renamed entry keeps its meta-data"), StringTable->GetStringTable()->GetMetaData(TEXT("new_name"), MetaId), FString(TEXT("Narrator")));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataStringTableWritesCaseOnlyChangesTest,
+	"Cortex.Data.Localization.UpdateStringTable.CaseOnlyChanges",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataStringTableWritesCaseOnlyChangesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FCortexDataImportQueueTestFixture Fixture;
+	UStringTable* StringTable = Fixture.CreateStringTable();
+	if (!TestNotNull(TEXT("StringTable fixture"), StringTable))
+	{
+		return false;
+	}
+	SeedFidelityEntry(StringTable, TEXT("play"), TEXT("Play"), TEXT("play note"));
+	SeedFidelityEntry(StringTable, TEXT("greeting"), TEXT("Hello"), TEXT(""));
+	SeedFidelityEntry(StringTable, TEXT("ui_quit"), TEXT("Quit"), TEXT("quit note"));
+	SeedFidelityEntry(StringTable, TEXT("UI_keep"), TEXT("Keep"), TEXT(""));
+
+	TestTrue(TEXT("case-only text change succeeds"), RunFidelityStringTableUpdate(StringTable, {
+		MakeFidelityStringOp(TEXT("set"), { { TEXT("key"), TEXT("play") }, { TEXT("source_string"), TEXT("PLAY") } }),
+	}).bSuccess);
+	TestTrue(TEXT("case-only text change is written"),
+		EqualsExactly(ReadFidelityEntry(StringTable, TEXT("play")), FidelityNote(TEXT("PLAY"), TEXT("play note"))));
+
+	TestTrue(TEXT("case-only key changes succeed"), RunFidelityStringTableUpdate(StringTable, {
+		MakeFidelityStringOp(TEXT("rename"), { { TEXT("old_key"), TEXT("greeting") }, { TEXT("new_key"), TEXT("Greeting") } }),
+		MakeFidelityStringOp(TEXT("replace_all"), { { TEXT("old_prefix"), TEXT("ui_") }, { TEXT("new_prefix"), TEXT("Ui_") } }),
+	}).bSuccess);
+	TestEqual(TEXT("renamed key exists"), ReadFidelityEntry(StringTable, TEXT("Greeting")), FidelityNote(TEXT("Hello"), TEXT("")));
+	TestEqual(TEXT("old spelling is gone"), ReadFidelityEntry(StringTable, TEXT("greeting")), FString(TEXT("<missing>")));
+	TestEqual(TEXT("replaced prefix exists"), ReadFidelityEntry(StringTable, TEXT("Ui_quit")), FidelityNote(TEXT("Quit"), TEXT("quit note")));
+	TestEqual(TEXT("old prefix is gone"), ReadFidelityEntry(StringTable, TEXT("ui_quit")), FString(TEXT("<missing>")));
+	TestEqual(TEXT("prefix match is case-sensitive"), ReadFidelityEntry(StringTable, TEXT("UI_keep")), FidelityNote(TEXT("Keep"), TEXT("")));
+
+	TestTrue(TEXT("set with another spelling succeeds"), RunFidelityStringTableUpdate(StringTable, {
+		MakeFidelityStringOp(TEXT("set"), { { TEXT("key"), TEXT("Play") }, { TEXT("source_string"), TEXT("Other") } }),
+	}).bSuccess);
+	TestEqual(TEXT("other spelling is its own entry"), ReadFidelityEntry(StringTable, TEXT("Play")), FidelityNote(TEXT("Other"), TEXT("")));
+	TestTrue(TEXT("original entry is unchanged"),
+		EqualsExactly(ReadFidelityEntry(StringTable, TEXT("play")), FidelityNote(TEXT("PLAY"), TEXT("play note"))));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataImportQueueWritesCaseOnlyValuesTest,
+	"Cortex.Data.ImportQueue.CaseOnlyValuesAreWritten",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataImportQueueWritesCaseOnlyValuesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FCortexDataImportQueueTestFixture Fixture;
+	UDataTable* Table = Fixture.CreateRegularDataTable();
+	UCortexTestDataAsset* DataAsset = Fixture.CreateDataAsset();
+	if (!TestNotNull(TEXT("DataTable fixture"), Table) || !TestNotNull(TEXT("DataAsset fixture"), DataAsset))
+	{
+		return false;
+	}
+	DataAsset->TestProperty = TEXT("Value");
+
+	TSharedRef<FJsonObject> RowData = MakeShared<FJsonObject>();
+	RowData->SetStringField(TEXT("row_name"), TEXT("DATA ALPHA"));
+
+	TSharedRef<FJsonObject> Properties = MakeShared<FJsonObject>();
+	Properties->SetStringField(TEXT("TestProperty"), TEXT("VALUE"));
+	TSharedRef<FJsonObject> AssetParams = MakeShared<FJsonObject>();
+	AssetParams->SetStringField(TEXT("asset_path"), DataAsset->GetPathName());
+	AssetParams->SetObjectField(TEXT("properties"), Properties);
+	TSharedRef<FJsonObject> AssetOperation = MakeShared<FJsonObject>();
+	AssetOperation->SetStringField(TEXT("id"), TEXT("op.asset"));
+	AssetOperation->SetStringField(TEXT("phase"), TEXT("apply"));
+	AssetOperation->SetStringField(TEXT("command"), TEXT("update_data_asset"));
+	AssetOperation->SetObjectField(TEXT("params"), AssetParams);
+	AssetOperation->SetStringField(TEXT("source_page"), TEXT("DesignWiki/Test.md"));
+
+	const FCortexCommandResult Result = RunFidelityQueue(Fixture, {
+		Fixture.MakeUpdateRowOperation(TEXT("op.row"), Table->GetPathName(), TEXT("alpha"), RowData),
+		AssetOperation,
+	});
+	TestTrue(TEXT("queue applies"), Result.bSuccess);
+
+	const FCortexDataLocalizationTestRow* Row =
+		reinterpret_cast<const FCortexDataLocalizationTestRow*>(Table->FindRowUnchecked(TEXT("alpha")));
+	if (TestNotNull(TEXT("row exists"), Row))
+	{
+		TestTrue(TEXT("case-only row value is written"), EqualsExactly(Row->row_name, TEXT("DATA ALPHA")));
+	}
+	TestTrue(TEXT("case-only asset value is written"), EqualsExactly(DataAsset->TestProperty, TEXT("VALUE")));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDataImportQueueBlockedBatchReportsNoChangeTest,
+	"Cortex.Data.ImportQueue.BlockedStringTableBatchReportsNoChange",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDataImportQueueBlockedBatchReportsNoChangeTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	FCortexDataImportQueueTestFixture Fixture;
+	UStringTable* StringTable = Fixture.CreateStringTable();
+	if (!TestNotNull(TEXT("StringTable fixture"), StringTable))
+	{
+		return false;
+	}
+
+	TArray<TSharedPtr<FJsonValue>> Operations;
+	Operations.Add(MakeShared<FJsonValueObject>(
+		MakeFidelityStringOp(TEXT("set"), { { TEXT("key"), TEXT("added") }, { TEXT("source_string"), TEXT("Added") } })));
+	Operations.Add(MakeShared<FJsonValueObject>(
+		MakeFidelityStringOp(TEXT("delete"), { { TEXT("key"), TEXT("absent") } })));
+
+	TSharedRef<FJsonObject> UpdateParams = MakeShared<FJsonObject>();
+	UpdateParams->SetStringField(TEXT("string_table_path"), StringTable->GetPathName());
+	UpdateParams->SetArrayField(TEXT("operations"), Operations);
+	TSharedRef<FJsonObject> Operation = MakeShared<FJsonObject>();
+	Operation->SetStringField(TEXT("id"), TEXT("op.blocked"));
+	Operation->SetStringField(TEXT("phase"), TEXT("apply"));
+	Operation->SetStringField(TEXT("command"), TEXT("update_string_table"));
+	Operation->SetObjectField(TEXT("params"), UpdateParams);
+	Operation->SetStringField(TEXT("source_page"), TEXT("DesignWiki/Test.md"));
+
+	const FCortexCommandResult Result = RunFidelityQueue(Fixture, { Operation });
+	if (!TestTrue(TEXT("queue returns a summary"), Result.bSuccess && Result.Data.IsValid()))
+	{
+		return false;
+	}
+
+	TestEqual(TEXT("blocked batch writes nothing"), ReadFidelityEntry(StringTable, TEXT("added")), FString(TEXT("<missing>")));
+	TestEqual(TEXT("blocked batch is not counted as changed"),
+		static_cast<int32>(Result.Data->GetObjectField(TEXT("counts"))->GetNumberField(TEXT("changed"))), 0);
 
 	return true;
 }

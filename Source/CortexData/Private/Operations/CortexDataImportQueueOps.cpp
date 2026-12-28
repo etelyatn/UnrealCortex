@@ -1391,7 +1391,13 @@ FCortexCommandResult FCortexDataImportQueueOps::ApplyImportOpsJson(const TShared
 			continue;
 		}
 
-		FCortexDataMutationResult ApplyResult = ExecuteQueueOperationApply(ValidatedOperation, Flags.bQueryBack);
+		// An earlier operation may have changed this asset since preflight, so plan again from its current state.
+		FValidatedQueueOperation CurrentOperation;
+		FCortexDataMutationResult ApplyResult;
+		if (BuildValidatedQueueOperation(ValidatedOperation.Operation, Flags, CurrentOperation, ApplyResult))
+		{
+			ApplyResult = ExecuteQueueOperationApply(CurrentOperation, Flags.bQueryBack);
+		}
 		++Counts.AttemptedCount;
 		if (ApplyResult.bSuccess)
 		{

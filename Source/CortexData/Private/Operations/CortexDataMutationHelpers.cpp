@@ -66,7 +66,7 @@ namespace CortexDataMutationHelpersPrivate
 
 	bool JsonValuesEqual(const TSharedPtr<FJsonValue>& Left, const TSharedPtr<FJsonValue>& Right)
 	{
-		return JsonValueToComparableString(Left) == JsonValueToComparableString(Right);
+		return JsonValueToComparableString(Left).Equals(JsonValueToComparableString(Right), ESearchCase::CaseSensitive);
 	}
 
 	bool RequestedFieldsWouldMutate(
@@ -200,22 +200,60 @@ namespace CortexDataMutationHelpersPrivate
 		return Result;
 	}
 
-	int32 CountKeys(const TMap<FString, FString>& Entries)
+	int32 CountKeys(const FCortexStringTableEntries& Entries)
 	{
 		return Entries.Num();
 	}
 
-	bool AreEntriesEqual(const TMap<FString, FString>& Left, const TMap<FString, FString>& Right)
+	/**
+	 * Origins maps a working key to the key whose entry it carries (developer note and meta-data).
+	 * A key without an origin is a new entry.
+	 */
+	bool KeepsOwnEntry(const FCortexStringTableEntries& Origins, const FString& Key)
 	{
-		if (Left.Num() != Right.Num())
+		const FString* Origin = Origins.Find(Key);
+		return Origin != nullptr && Origin->Equals(Key, ESearchCase::CaseSensitive);
+	}
+
+	void CarryOrigin(FCortexStringTableEntries& Origins, const FString& OldKey, const FString& NewKey)
+	{
+		if (const FString* Origin = Origins.Find(OldKey))
+		{
+			const FString OriginCopy = *Origin;
+			Origins.Add(NewKey, OriginCopy);
+		}
+		else
+		{
+			Origins.Remove(NewKey);
+		}
+	}
+
+	FCortexStringTableEntries MakeInitialOrigins(const FCortexStringTableEntries& Entries)
+	{
+		FCortexStringTableEntries Origins;
+		for (const TPair<FString, FString>& Entry : Entries)
+		{
+			Origins.Add(Entry.Key, Entry.Key);
+		}
+		return Origins;
+	}
+
+	bool AreEntriesEqual(
+		const FCortexStringTableEntries& Before,
+		const FCortexStringTableEntries& After,
+		const FCortexStringTableEntries& Origins)
+	{
+		if (Before.Num() != After.Num())
 		{
 			return false;
 		}
 
-		for (const TPair<FString, FString>& Entry : Left)
+		for (const TPair<FString, FString>& Entry : Before)
 		{
-			const FString* RightValue = Right.Find(Entry.Key);
-			if (RightValue == nullptr || *RightValue != Entry.Value)
+			const FString* AfterValue = After.Find(Entry.Key);
+			if (AfterValue == nullptr
+				|| !AfterValue->Equals(Entry.Value, ESearchCase::CaseSensitive)
+				|| !KeepsOwnEntry(Origins, Entry.Key))
 			{
 				return false;
 			}
@@ -223,9 +261,9 @@ namespace CortexDataMutationHelpersPrivate
 		return true;
 	}
 
-	TMap<FString, FString> SnapshotStringTable(UStringTable* StringTable)
+	FCortexStringTableEntries SnapshotStringTable(UStringTable* StringTable)
 	{
-		TMap<FString, FString> Entries;
+		FCortexStringTableEntries Entries;
 		if (StringTable == nullptr)
 		{
 			return Entries;
@@ -392,18 +430,19 @@ namespace CortexDataMutationHelpersPrivate
 	}
 
 	bool WouldCollide(
-		const TMap<FString, FString>& Entries,
+		const FCortexStringTableEntries& Entries,
 		const FString& OldKey,
 		const FString& NewKey)
 	{
-		return OldKey != NewKey && Entries.Contains(NewKey);
+		return !OldKey.Equals(NewKey, ESearchCase::CaseSensitive) && Entries.Contains(NewKey);
 	}
 
 	bool SimulateStringTableOperations(
 		const TArray<TSharedPtr<FJsonValue>>& Operations,
 		const bool bAllowPartial,
 		const bool bDryRun,
-		TMap<FString, FString>& WorkingEntries,
+		FCortexStringTableEntries& WorkingEntries,
+		FCortexStringTableEntries& Origins,
 		FCortexStringTableMutationSummary& Summary,
 		bool& bOutHasBlockingIssues)
 	{
@@ -551,10 +590,13 @@ namespace CortexDataMutationHelpersPrivate
 				}
 
 				const FString SourceStringCopy = *SourceString;
+				const bool bMovesEntry = Type == TEXT("rename") && !OldKey.Equals(NewKey, ESearchCase::CaseSensitive);
 				WorkingEntries.Add(NewKey, SourceStringCopy);
-				if (Type == TEXT("rename") && OldKey != NewKey)
+				CarryOrigin(Origins, OldKey, NewKey);
+				if (bMovesEntry)
 				{
 					WorkingEntries.Remove(OldKey);
+					Origins.Remove(OldKey);
 				}
 
 				FCortexStringTableMutationRecord Record;
@@ -616,6 +658,7 @@ namespace CortexDataMutationHelpersPrivate
 				}
 
 				WorkingEntries.Remove(Key);
+				Origins.Remove(Key);
 
 				FCortexStringTableMutationRecord Record;
 				Record.OperationIndex = OperationIndex;
@@ -655,11 +698,11 @@ namespace CortexDataMutationHelpersPrivate
 				WorkingEntries.GetKeys(MatchingKeys);
 				MatchingKeys.Sort();
 
-				TMap<FString, FString> ReplacementTargets;
+				FCortexStringTableEntries ReplacementTargets;
 				bool bReplaceAllBlocked = false;
 				for (const FString& OldKey : MatchingKeys)
 				{
-					if (!OldKey.StartsWith(OldPrefix))
+					if (!OldKey.StartsWith(OldPrefix, ESearchCase::CaseSensitive))
 					{
 						continue;
 					}
@@ -682,7 +725,7 @@ namespace CortexDataMutationHelpersPrivate
 						break;
 					}
 
-					if (OldKey != NewKey && WorkingEntries.Contains(NewKey) && !ReplacementTargets.Contains(NewKey))
+					if (WouldCollide(WorkingEntries, OldKey, NewKey) && !ReplacementTargets.Contains(NewKey))
 					{
 						FCortexStringTableMutationRecord Record;
 						Record.OperationIndex = OperationIndex;
@@ -735,13 +778,13 @@ namespace CortexDataMutationHelpersPrivate
 
 				for (const FString& OldKey : MatchingKeys)
 				{
-					if (!OldKey.StartsWith(OldPrefix))
+					if (!OldKey.StartsWith(OldPrefix, ESearchCase::CaseSensitive))
 					{
 						continue;
 					}
 
 					const FString NewKey = NewPrefix + OldKey.RightChop(OldPrefix.Len());
-					if (OldKey == NewKey)
+					if (OldKey.Equals(NewKey, ESearchCase::CaseSensitive))
 					{
 						continue;
 					}
@@ -749,6 +792,8 @@ namespace CortexDataMutationHelpersPrivate
 					const FString SourceString = WorkingEntries.FindRef(OldKey);
 					WorkingEntries.Remove(OldKey);
 					WorkingEntries.Add(NewKey, SourceString);
+					CarryOrigin(Origins, OldKey, NewKey);
+					Origins.Remove(OldKey);
 
 					FCortexStringTableMutationRecord Record;
 					Record.OperationIndex = OperationIndex;
@@ -789,22 +834,74 @@ namespace CortexDataMutationHelpersPrivate
 
 	void ApplyEntriesToStringTable(
 		UStringTable* StringTable,
-		const TMap<FString, FString>& BeforeEntries,
-		const TMap<FString, FString>& AfterEntries)
+		const FCortexStringTableEntries& BeforeEntries,
+		const FCortexStringTableEntries& AfterEntries,
+		const FCortexStringTableEntries& Origins)
 	{
+		struct FPendingWrite
+		{
+			FString Key;
+			FString SourceString;
+			FString DevNotes;
+			TArray<TPair<FName, FString>> MetaData;
+		};
+
 		FStringTableRef MutableTable = StringTable->GetMutableStringTable();
+
+		// Read everything that is carried over before the first entry is removed or replaced.
+		TArray<FPendingWrite> Writes;
+		for (const TPair<FString, FString>& Entry : AfterEntries)
+		{
+			const bool bKeepsOwnEntry = KeepsOwnEntry(Origins, Entry.Key);
+			const FString* Before = BeforeEntries.Find(Entry.Key);
+			if (bKeepsOwnEntry && Before != nullptr && Before->Equals(Entry.Value, ESearchCase::CaseSensitive))
+			{
+				continue;
+			}
+
+			FPendingWrite& Write = Writes.AddDefaulted_GetRef();
+			Write.Key = Entry.Key;
+			Write.SourceString = Entry.Value;
+
+			const FString* Origin = Origins.Find(Entry.Key);
+			if (Origin == nullptr)
+			{
+				continue;
+			}
+
+#if !UE_VERSION_OLDER_THAN(5, 8, 0) && WITH_EDITORONLY_DATA
+			const FStringTableEntryConstPtr OriginEntry = MutableTable->FindEntry(*Origin);
+			if (OriginEntry.IsValid())
+			{
+				Write.DevNotes = OriginEntry->GetDevNotes();
+			}
+#endif
+			// An entry that stays under its key keeps its meta-data on its own.
+			if (!bKeepsOwnEntry)
+			{
+				MutableTable->EnumerateMetaData(*Origin, [&Write](const FName Id, const FString& Value) -> bool
+				{
+					Write.MetaData.Emplace(Id, Value);
+					return true;
+				});
+			}
+		}
 
 		for (const TPair<FString, FString>& Entry : BeforeEntries)
 		{
-			if (!AfterEntries.Contains(Entry.Key))
+			if (!AfterEntries.Contains(Entry.Key) || !KeepsOwnEntry(Origins, Entry.Key))
 			{
 				MutableTable->RemoveSourceString(Entry.Key);
 			}
 		}
 
-		for (const TPair<FString, FString>& Entry : AfterEntries)
+		for (const FPendingWrite& Write : Writes)
 		{
-			CortexEngineCompat::SetStringTableSourceString(*MutableTable, Entry.Key, Entry.Value);
+			CortexEngineCompat::SetStringTableSourceString(*MutableTable, Write.Key, Write.SourceString, Write.DevNotes);
+			for (const TPair<FName, FString>& MetaData : Write.MetaData)
+			{
+				MutableTable->SetMetaData(Write.Key, MetaData.Key, MetaData.Value);
+			}
 		}
 	}
 
@@ -835,7 +932,8 @@ namespace CortexDataMutationHelpersPrivate
 
 	FCortexDataMutationResult MakeStringTableResultData(
 		const FCortexUpdateStringTableMutationPlan& Plan,
-		const TMap<FString, FString>& WorkingEntries,
+		const FCortexStringTableEntries& WorkingEntries,
+		const FCortexStringTableEntries& Origins,
 		const FCortexStringTableMutationSummary& Summary,
 		const bool bHasBlockingIssues,
 		const bool bSimulationCompleted,
@@ -897,8 +995,8 @@ namespace CortexDataMutationHelpersPrivate
 		Result.bSaveRequested = Plan.Request.bSave;
 		Result.bSaved = bSaved;
 		Result.bRequiresUserAction = bRequiresUserAction;
-		const bool bWouldMutate = !AreEntriesEqual(Plan.BeforeEntries, WorkingEntries);
-		Result.bChanged = !Plan.Request.bDryRun && bWouldMutate;
+		const bool bWouldMutate = !AreEntriesEqual(Plan.BeforeEntries, WorkingEntries, Origins);
+		Result.bChanged = !Plan.Request.bDryRun && bCanApply && bWouldMutate;
 		Result.bNoOp = !Plan.Request.bDryRun && !bWouldMutate;
 		if (Result.bChanged && Plan.StringTable != nullptr && Plan.StringTable->GetOutermost() != nullptr)
 		{
@@ -1697,7 +1795,8 @@ FCortexDataMutationResult FCortexDataMutationHelpers::PreviewUpdateStringTable(c
 {
 	check(IsInGameThread());
 
-	TMap<FString, FString> WorkingEntries = Plan.BeforeEntries;
+	FCortexStringTableEntries WorkingEntries = Plan.BeforeEntries;
+	FCortexStringTableEntries Origins = CortexDataMutationHelpersPrivate::MakeInitialOrigins(Plan.BeforeEntries);
 	CortexDataMutationHelpersPrivate::FCortexStringTableMutationSummary Summary;
 	bool bHasBlockingIssues = false;
 	const bool bSimulationCompleted = CortexDataMutationHelpersPrivate::SimulateStringTableOperations(
@@ -1705,12 +1804,14 @@ FCortexDataMutationResult FCortexDataMutationHelpers::PreviewUpdateStringTable(c
 		Plan.Request.bAllowPartial,
 		true,
 		WorkingEntries,
+		Origins,
 		Summary,
 		bHasBlockingIssues);
 
 	return CortexDataMutationHelpersPrivate::MakeStringTableResultData(
 		Plan,
 		WorkingEntries,
+		Origins,
 		Summary,
 		bHasBlockingIssues,
 		bSimulationCompleted,
@@ -1724,7 +1825,8 @@ FCortexDataMutationResult FCortexDataMutationHelpers::ApplyUpdateStringTable(con
 {
 	check(IsInGameThread());
 
-	TMap<FString, FString> WorkingEntries = Plan.BeforeEntries;
+	FCortexStringTableEntries WorkingEntries = Plan.BeforeEntries;
+	FCortexStringTableEntries Origins = CortexDataMutationHelpersPrivate::MakeInitialOrigins(Plan.BeforeEntries);
 	CortexDataMutationHelpersPrivate::FCortexStringTableMutationSummary Summary;
 	bool bHasBlockingIssues = false;
 	const bool bSimulationCompleted = CortexDataMutationHelpersPrivate::SimulateStringTableOperations(
@@ -1732,11 +1834,12 @@ FCortexDataMutationResult FCortexDataMutationHelpers::ApplyUpdateStringTable(con
 		Plan.Request.bAllowPartial,
 		false,
 		WorkingEntries,
+		Origins,
 		Summary,
 		bHasBlockingIssues);
 
 	const bool bCanApply = bSimulationCompleted || Plan.Request.bAllowPartial;
-	const bool bWouldMutate = !CortexDataMutationHelpersPrivate::AreEntriesEqual(Plan.BeforeEntries, WorkingEntries);
+	const bool bWouldMutate = !CortexDataMutationHelpersPrivate::AreEntriesEqual(Plan.BeforeEntries, WorkingEntries, Origins);
 	bool bSaved = false;
 	bool bRequiresUserAction = false;
 	FString MutationState = TEXT("not_applied");
@@ -1749,7 +1852,7 @@ FCortexDataMutationResult FCortexDataMutationHelpers::ApplyUpdateStringTable(con
 		));
 		Plan.StringTable->Modify();
 
-		CortexDataMutationHelpersPrivate::ApplyEntriesToStringTable(Plan.StringTable, Plan.BeforeEntries, WorkingEntries);
+		CortexDataMutationHelpersPrivate::ApplyEntriesToStringTable(Plan.StringTable, Plan.BeforeEntries, WorkingEntries, Origins);
 		Plan.StringTable->MarkPackageDirty();
 		FCortexEditorUtils::NotifyAssetModified(Plan.StringTable);
 		MutationState = TEXT("applied_dirty_unsaved");
@@ -1809,6 +1912,7 @@ FCortexDataMutationResult FCortexDataMutationHelpers::ApplyUpdateStringTable(con
 	FCortexDataMutationResult Result = CortexDataMutationHelpersPrivate::MakeStringTableResultData(
 		Plan,
 		WorkingEntries,
+		Origins,
 		Summary,
 		bHasBlockingIssues,
 		bSimulationCompleted,
