@@ -1,5 +1,6 @@
 #include "CortexBPCommandHandler.h"
 #include "CortexCommandRouter.h"
+#include "CortexEditorUtils.h"
 #include "Operations/CortexBPAssetOps.h"
 #include "Operations/CortexBPAnalysisOps.h"
 #include "Operations/CortexBPCleanupOps.h"
@@ -92,6 +93,18 @@ FCortexCommandResult FCortexBPCommandHandler::Execute(
 		FCortexCommandResult GuardError;
 		if (RejectBlockedBlueprintMutation(Params, GuardError)) return GuardError;
 	}
+	FCortexCommandResult Result = ExecuteCommand(Command, Params);
+	if (bReadOnly)
+	{
+		FCortexEditorUtils::AddRedirectorProvenance(Params, Result);
+	}
+	return Result;
+}
+
+FCortexCommandResult FCortexBPCommandHandler::ExecuteCommand(
+	const FString& Command,
+	const TSharedPtr<FJsonObject>& Params)
+{
 	if (Command == TEXT("clear_recovery_block"))
 	{
 		return FCortexBPGuardedRun::ClearRecoveryBlock(Params);
