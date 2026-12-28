@@ -242,8 +242,8 @@ async def test_live_pie_abilities_are_named_in_router_descriptions(monkeypatch):
     }
     expected = {
         "umg_cmd": ("live PIE widgets", "find_live", "get_live_tree", "act"),
-        "editor_cmd": ("inject_input_sequence", "qa.wait_for", "type delay"),
-        "qa_cmd": ("wait_for", "type delay", "inject_input_sequence"),
+        "editor_cmd": ("inject_input_sequence", "qa_cmd wait_for", "type delay"),
+        "qa_cmd": ("wait_for", "type delay", "editor_cmd inject_input_sequence"),
     }
     for name, phrases in expected.items():
         for phrase in phrases:

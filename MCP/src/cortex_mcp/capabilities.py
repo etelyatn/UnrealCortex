@@ -84,7 +84,8 @@ if _missing:
 
 # --- fixed router descriptions (issue #432) ---------------------------------------------
 #
-# Descriptions are fixed per domain and deliberately do not list command names: the
+# Descriptions are fixed per domain and do not enumerate command names (a few that agents miss
+# without a mention are named, with the router that owns them, issue #500): the
 # capabilities cache, Saved cache, generated fallback and live editor already own that
 # discovery surface (core.capabilities / core.get_operation_schema).  This keeps the
 # always-loaded tools/list payload independent of the project's command count.
@@ -134,12 +135,12 @@ _ROUTER_SUMMARIES: dict[str, str] = {
     ),
     "qa": (
         "PIE QA actions, observe, assert; wait_for (type delay replaces sleeps); "
-        "inject_input_sequence; qa_test_step, scenario_compose."
+        "editor_cmd inject_input_sequence; qa_test_step, scenario_compose."
     ),
     "reflect": "C++/Blueprint class hierarchy, details, overrides, usages and asset references.",
     "editor": (
-        "Editor/PIE control, logs, screenshots, live coding; inject_input_sequence; "
-        "qa.wait_for (type delay). `run_python`: high-trust escape hatch (can mutate "
+        "Editor/PIE control, screenshots, live coding; inject_input_sequence; "
+        "qa_cmd wait_for (type delay). `run_python`: high-trust escape hatch (can mutate "
         "assets/files); prefer structured Cortex commands."
     ),
     "statetree": (
