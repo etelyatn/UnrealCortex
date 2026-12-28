@@ -20,9 +20,12 @@ public:
 
 	virtual TArray<FCortexCommandInfo> GetSupportedCommands() const override;
 
-	void OnTcpClientDisconnected();
+	/** Names the connection whose command runs, so that its pending input ends with it and no other's does. */
+	void SetClientIdProvider(TFunction<uint32()> Provider);
+	void OnTcpClientDisconnected(uint32 ClientId);
 
 private:
 	TSharedPtr<FCortexEditorPIEState> PIEState;
 	TUniquePtr<FCortexEditorLogCapture> LogCapture;
+	TFunction<uint32()> ClientIdProvider;
 };

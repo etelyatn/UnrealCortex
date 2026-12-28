@@ -24,9 +24,13 @@ void FCortexEditorModule::StartupModule()
 		TEXT("1.0.1"),
 		Handler);
 
-	CoreModule.SetClientDisconnectCallback([Handler]()
+	Handler->SetClientIdProvider([&CoreModule]()
 	{
-		Handler->OnTcpClientDisconnected();
+		return CoreModule.GetDispatchingClientId();
+	});
+	CoreModule.SetClientDisconnectCallback([Handler](const uint32 ClientId)
+	{
+		Handler->OnTcpClientDisconnected(ClientId);
 	});
 
 	// BLUEPRINT_BREAKPOINT_HIT refusals name the Blueprint and node the debugger is stopped at.

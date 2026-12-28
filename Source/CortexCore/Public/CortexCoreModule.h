@@ -27,6 +27,9 @@ public:
 	/** Forward a disconnect callback to the TCP server. */
 	void SetClientDisconnectCallback(FCortexTcpServer::FClientDisconnectCallback Callback);
 
+	/** Id of the TCP connection whose command is being dispatched, or 0 for a command from inside the editor. */
+	uint32 GetDispatchingClientId() const;
+
 	/** Names the Blueprint debugger's paused location in BLUEPRINT_BREAKPOINT_HIT refusals. CortexEditor binds it at startup and clears it at shutdown. */
 	void SetBlueprintPauseLocationProvider(FCortexTcpServer::FPauseLocationProvider Provider);
 	void ClearBlueprintPauseLocationProvider();

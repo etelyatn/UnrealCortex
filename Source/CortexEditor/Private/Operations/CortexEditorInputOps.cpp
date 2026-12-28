@@ -1952,6 +1952,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 		ActivePIEState->CompletePendingInputCallback(CallbackId, Final);
 	};
 	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
+	const uint32 ClientId = PIEState->GetInputClientId();
 
 	for (const FCortexValidatedSequenceStep& Step : ValidatedSteps)
 	{
@@ -1969,6 +1970,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 				CallbackId,
 				CompleteIfDone,
 				CancelToken,
+				ClientId,
 				HeldKeys
 			](float DeltaTime) -> bool
 			{
@@ -1983,6 +1985,8 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 				{
 					return false;
 				}
+				// A step's own later input, such as a tap's release, belongs to the client of the sequence.
+				const FCortexEditorPIEState::FInputClientScope ClientScope(*ActivePIEState, ClientId);
 
 				if (FSlateApplication::IsInitialized() && ActivePIEState->IsActive())
 				{
