@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Internationalization/LocKeyFuncs.h"
 #include "CortexCommandRouter.h"
 
 class UDataAsset;
@@ -122,11 +123,14 @@ struct FCortexImportDatatableJsonMutationPlan
 	void ReleaseValidatedRows();
 };
 
+/** String table keys are case-sensitive, like the engine's FTextKey. */
+using FCortexStringTableEntries = TMap<FString, FString, FDefaultSetAllocator, FLocKeyMapFuncs<FString>>;
+
 struct FCortexUpdateStringTableMutationPlan
 {
 	FCortexUpdateStringTableMutationRequest Request;
 	UStringTable* StringTable = nullptr;
-	TMap<FString, FString> BeforeEntries;
+	FCortexStringTableEntries BeforeEntries;
 };
 
 struct FCortexSetTranslationMutationPlan
