@@ -238,6 +238,8 @@ bool FCortexEditorExecuteConsoleEditorWorldCVarTest::RunTest(const FString& Para
 	const FCortexCommandResult Unknown = Handler.Execute(TEXT("execute_console_command"), Params);
 	TestFalse(TEXT("an unknown command still fails in the editor world"), Unknown.bSuccess);
 	TestEqual(TEXT("unknown command code"), Unknown.ErrorCode, FString(TEXT("CONSOLE_COMMAND_FAILED")));
+	TestTrue(TEXT("the editor-world error names the routes tried"),
+		Unknown.ErrorMessage.Contains(TEXT("world Exec, the console manager or engine Exec")));
 	return true;
 }
 
