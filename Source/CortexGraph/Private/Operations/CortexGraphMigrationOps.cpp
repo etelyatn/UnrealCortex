@@ -27,6 +27,7 @@
 #include "K2Node_CallFunction.h"
 #include "K2Node_CallParentFunction.h"
 #include "K2Node_ComponentBoundEvent.h"
+#include "Operations/CortexGraphNodeContract.h"
 #include "K2Node_Composite.h"
 #include "K2Node_CreateDelegate.h"
 #include "K2Node_Knot.h"
@@ -6934,7 +6935,12 @@ bool ComponentPropertyHostsDelegate(
 	UClass* const ComponentClass = ComponentProperty->PropertyClass;
 	if (!ComponentClass) return false;
 	if (Bound->DelegateOwnerClass && ComponentClass->IsChildOf(Bound->DelegateOwnerClass)) return true;
-	return FindFProperty<FMulticastDelegateProperty>(ComponentClass, Bound->DelegatePropertyName) != nullptr;
+	if (FindFProperty<FMulticastDelegateProperty>(ComponentClass, Bound->DelegatePropertyName)) return true;
+	// A wider-typed property filled by a designer widget of the owner class binds on the live widget.
+	const UClass* const WidgetClass = FCortexGraphNodeContract::FindDesignerWidgetClass(
+		Bound->GetBlueprint(), ComponentProperty->GetFName());
+	return WidgetClass && Bound->DelegateOwnerClass
+		&& WidgetClass->IsChildOf(ComponentClass) && WidgetClass->IsChildOf(Bound->DelegateOwnerClass);
 }
 
 /** True when the event node owns an executable body this retirement may detach. */

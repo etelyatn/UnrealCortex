@@ -708,6 +708,31 @@ bool FCortexGraphComponentBoundEventChildWidgetTest::RunTest(const FString& Para
 				{
 					return Entry.ComponentPropertyName == TEXT("Child") && Entry.DelegatePropertyName == DelegateName;
 				}));
+
+		// The node this route creates is a live binding, so retire_entries has to recognise it as one.
+		TSharedPtr<FJsonObject> GraphRef = MakeShared<FJsonObject>();
+		GraphRef->SetStringField(TEXT("graph_guid"), FindEventGraph(Blueprint)->GraphGuid.ToString());
+		TSharedPtr<FJsonObject> Source = MakeShared<FJsonObject>();
+		Source->SetObjectField(TEXT("graph_ref"), GraphRef);
+		Source->SetArrayField(TEXT("entry_node_guids"), { MakeShared<FJsonValueString>(Event->NodeGuid.ToString()) });
+		TSharedPtr<FJsonObject> Migration = MakeShared<FJsonObject>();
+		Migration->SetStringField(TEXT("op"), TEXT("retire_entries"));
+		Migration->SetObjectField(TEXT("source"), Source);
+		TSharedPtr<FJsonObject> Retire = MakeShared<FJsonObject>();
+		Retire->SetStringField(TEXT("asset_path"), Blueprint->GetPathName());
+		Retire->SetStringField(TEXT("patch_id"), TEXT("00000000-0000-0000-0000-000000474001"));
+		Retire->SetObjectField(TEXT("expected_fingerprint"), FCortexGraphPatchState::ComputeFingerprint(Blueprint));
+		Retire->SetArrayField(TEXT("nodes"), {});
+		Retire->SetArrayField(TEXT("connections"), {});
+		Retire->SetArrayField(TEXT("pin_updates"), {});
+		Retire->SetBoolField(TEXT("dry_run"), true);
+		Retire->SetBoolField(TEXT("compile"), false);
+		Retire->SetBoolField(TEXT("save"), false);
+		Retire->SetBoolField(TEXT("allow_noop"), false);
+		Retire->SetObjectField(TEXT("migration"), Migration);
+		const FCortexCommandResult Retired = Router.Execute(TEXT("graph.apply_patch"), Retire);
+		TestTrue(FString::Printf(TEXT("%s previews the retirement of the child binding: %s"),
+			*Blueprint->GetName(), *Retired.ErrorMessage), Retired.bSuccess);
 	}
 
 	const FCortexCommandResult Refused = AddBoundEvent(
