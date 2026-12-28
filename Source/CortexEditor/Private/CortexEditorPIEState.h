@@ -6,6 +6,7 @@
 #include "CortexTypes.h"
 #include "Containers/Ticker.h"
 #include "HAL/ThreadSafeBool.h"
+#include "InputCoreTypes.h"
 
 class UEnhancedInputLocalPlayerSubsystem;
 class UInputAction;
@@ -49,6 +50,22 @@ public:
 	void CompletePendingInputCallbacks(const FCortexCommandResult& Result);
 	void RegisterInputTickerHandle(FTSTicker::FDelegateHandle Handle);
 	void CancelAllInputTickers();
+
+	// --- Releases of injected presses ------------------------------------------------------------
+	// A click, a tap or a sequence presses now and releases on a later tick. The release is also
+	// recorded here, so that input a closed connection cancels leaves nothing pressed.
+	//
+	// Records a release that is still to come. Key is the pressed key, or EKeys::Invalid for a pointer
+	// press, which no key command takes over. Returns the id to forget it by.
+	uint32 AddPendingInputRelease(const FKey& Key, TFunction<void()>&& Release);
+	// Call when the release is dispatched, or when the caller may keep the key pressed.
+	void ForgetPendingInputRelease(uint32 ReleaseId);
+	// Call when a command that presses or releases the key by itself takes over.
+	void ForgetPendingInputReleasesOfKey(const FKey& Key);
+	// Cancels all input as CancelAllInputTickers does, but keeps the recorded releases and schedules
+	// them for the core ticker. They run widget and game code, so they must not run inside the caller.
+	void CancelInputForClosedConnection();
+
 	TSharedRef<FThreadSafeBool> GetInputCancelToken() const { return InputCancelToken; }
 	void OnPIEEnded();
 
@@ -102,6 +119,15 @@ private:
 	void HandleContinuousInputTimerElapsed(const TWeakObjectPtr<const UInputAction>& ActionKey, uint32 Generation);
 	void StopNativeContinuousInjection(const FContinuousInputRun& Run);
 
+	struct FPendingInputRelease
+	{
+		FKey Key;
+		TFunction<void()> Release;
+	};
+
+	void CancelInput(bool bKeepReleases);
+	void SchedulePendingInputReleases();
+
 	void CompletePendingSuccess();
 
 	void HandlePrePIEStarted(bool bIsSimulating);
@@ -135,6 +161,8 @@ private:
 	FTSTicker::FDelegateHandle CancelDeferHandle;
 	TArray<FTSTicker::FDelegateHandle> InputTickerHandles;
 	TSharedRef<FThreadSafeBool> InputCancelToken = MakeShared<FThreadSafeBool>(false);
+	TMap<uint32, FPendingInputRelease> PendingInputReleases;
+	uint32 NextInputReleaseId = 0;  // Wraps at UINT32_MAX; collision unreachable in practice
 
 	/** Subscription to the engine capability's scoped lifecycle; invalid on unsupported engines. */
 	FDelegateHandle ScopedLifecycleDelegateHandle;
