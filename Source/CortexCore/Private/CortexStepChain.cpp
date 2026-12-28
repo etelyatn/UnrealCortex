@@ -2,6 +2,7 @@
 
 #include "Containers/Ticker.h"
 #include "CortexCommandRouter.h"
+#include "CortexEngineCompat.h"
 #include "CortexTcpServer.h"
 
 namespace
@@ -91,7 +92,7 @@ FCortexCommandResult FCortexStepChain::Start(
 	}
 	for (const auto& Field : Params->Values)
 	{
-		const FString Name(Field.Key);
+		const FString Name = CortexEngineCompat::JsonKeyToString(Field.Key);
 		if (Name != TEXT("steps") && Name != TEXT("stop_on_error") && Name != TEXT("timeout_seconds"))
 		{
 			return FCortexCommandRouter::Error(
@@ -141,7 +142,7 @@ FCortexCommandResult FCortexStepChain::Start(
 		}
 		for (const auto& Field : (*StepObject)->Values)
 		{
-			const FString Name(Field.Key);
+			const FString Name = CortexEngineCompat::JsonKeyToString(Field.Key);
 			if (Name != TEXT("command") && Name != TEXT("params") && Name != TEXT("wait"))
 			{
 				return ShapeError(StepIndex, TEXT("a step is {command, params} or {wait}"));

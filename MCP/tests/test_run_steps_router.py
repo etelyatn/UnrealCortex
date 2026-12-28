@@ -112,4 +112,6 @@ def test_run_steps_oversized_reply_pages_without_running_again():
     assert first["succeeded"] is True
     assert first["results"][0]["index"] == 0
     assert second["results"][0]["index"] == len(first["results"])
+    assert "chain already executed" in first["_note"]
+    assert "batch" not in first["_note"]
     connection.send_command_once.assert_called_once()

@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 #include "Containers/Ticker.h"
 #include "CortexCommandRouter.h"
+#include "CortexCoreCommandHandler.h"
 #include "CortexTcpServer.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
@@ -548,6 +549,32 @@ bool FCortexStepChainRetiredTest::RunTest(const FString& Parameters)
 		TestEqual(bStopServer ? TEXT("A stopped server ends the chain") : TEXT("A disconnect ends the chain"),
 			Served.Chain.Handler->Calls.Num(), 1);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStepChainDeclaredTest,
+	"Cortex.Core.StepChain.Declared",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexStepChainDeclaredTest::RunTest(const FString& Parameters)
+{
+	const TArray<FCortexCommandInfo> Commands = FCortexCoreCommandHandler(nullptr).GetSupportedCommands();
+	const FCortexCommandInfo* RunSteps = Commands.FindByPredicate(
+		[](const FCortexCommandInfo& Info) { return Info.Name == TEXT("run_steps"); });
+	if (!TestNotNull(TEXT("core declares run_steps"), RunSteps))
+	{
+		return true;
+	}
+
+	TArray<FString> Declared;
+	for (const FCortexParamInfo& Param : RunSteps->Params)
+	{
+		Declared.Add(Param.Name + (Param.bRequired ? TEXT("*") : TEXT("")));
+	}
+	TestEqual(TEXT("Declared params"),
+		FString::Join(Declared, TEXT(",")), FString(TEXT("steps*,stop_on_error,timeout_seconds")));
 	return true;
 }
 

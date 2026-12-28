@@ -14,6 +14,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Modules/ModuleManager.h"
+#include "UObject/UObjectIterator.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
 
@@ -78,11 +79,20 @@ namespace CortexQAWaitTest
 		return Result.bSuccess ? Result.Data->GetNumberField(TEXT("latest_cursor")) : -1.0;
 	}
 
+	UWorld* PlayWorld()
+	{
+		return GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+	}
+
+	/** Runs Work once, and not at all when PIE never started (BeginPIE has already failed the test). */
 	void Then(TFunction<void()> Work)
 	{
 		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Work = MoveTemp(Work)]()
 		{
-			Work();
+			if (PlayWorld() != nullptr && PlayWorld()->GetFirstPlayerController() != nullptr)
+			{
+				Work();
+			}
 			return true;
 		}));
 	}
@@ -108,6 +118,10 @@ namespace CortexQAWaitTest
 			{
 				*Start = FPlatformTime::Seconds();
 			}
+			if (!Holder->IsValid())
+			{
+				return true;
+			}
 			if (!(*Holder)->IsDone())
 			{
 				if (FPlatformTime::Seconds() - *Start < PIEWaitSeconds)
@@ -120,11 +134,6 @@ namespace CortexQAWaitTest
 			Check(**Holder);
 			return true;
 		}));
-	}
-
-	UWorld* PlayWorld()
-	{
-		return GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
 	}
 
 	void BeginPIE(FAutomationTestBase* Test)
@@ -229,6 +238,32 @@ bool FCortexQAWaitLogContainsTest::RunTest(const FString& Parameters)
 		nullptr,
 		[this](const FWait& Wait) { TestTrue(TEXT("since_cursor reaches back"), Wait.Met()); });
 
+	// Lines that left the log buffer before the cursor could be read are reported.
+	const TSharedRef<double> OldCursor = MakeShared<double>(0.0);
+	Then([OldCursor]()
+	{
+		*OldCursor = LatestLogCursor();
+		for (int32 Line = 0; Line < 5100; ++Line)
+		{
+			UE_LOG(LogCortexQA, Log, TEXT("CortexWait-Filler"));
+		}
+	});
+	Expect(this,
+		[OldCursor]()
+		{
+			TSharedRef<FJsonObject> Params = Condition(TEXT("log_contains"), 0.5);
+			Params->SetStringField(TEXT("text"), TEXT("cortexwait-evicted"));
+			Params->SetNumberField(TEXT("since_cursor"), *OldCursor);
+			return Params;
+		},
+		nullptr,
+		[this](const FWait& Wait)
+		{
+			bool bLost = false;
+			TestTrue(TEXT("Evicted lines are reported"), Wait.Get().Data.IsValid()
+				&& Wait.Get().Data->TryGetBoolField(TEXT("log_lines_lost"), bLost) && bLost);
+		});
+
 	Expect(this,
 		[]() { return Condition(TEXT("log_contains")); },
 		nullptr,
@@ -298,6 +333,49 @@ bool FCortexQAWaitWidgetTest::RunTest(const FString& Parameters)
 		},
 		nullptr,
 		[this](const FWait& Wait) { TestFalse(TEXT("Text filters"), Wait.Met()); });
+
+	// A collapsed widget exists but is not visible.
+	Then([this]()
+	{
+		int32 Collapsed = 0;
+		for (TObjectIterator<UCortexQAWorldTestWidget> It; It; ++It)
+		{
+			if (It->GetWorld() == PlayWorld())
+			{
+				It->SetVisibility(ESlateVisibility::Collapsed);
+				++Collapsed;
+			}
+		}
+		TestTrue(TEXT("The test widget was collapsed"), Collapsed > 0);
+	});
+	Expect(this,
+		[]()
+		{
+			TSharedRef<FJsonObject> Params = Condition(TEXT("widget_visible"), 0.3);
+			Params->SetStringField(TEXT("name"), TEXT("PassiveLabel"));
+			return Params;
+		},
+		nullptr,
+		[this](const FWait& Wait) { TestFalse(TEXT("A collapsed widget is not visible"), Wait.Met()); });
+	Expect(this,
+		[]()
+		{
+			TSharedRef<FJsonObject> Params = Condition(TEXT("widget_exists"), 2.0);
+			Params->SetStringField(TEXT("name"), TEXT("PassiveLabel"));
+			return Params;
+		},
+		nullptr,
+		[this](const FWait& Wait) { TestTrue(TEXT("A collapsed widget still exists"), Wait.Met()); });
+	Then([]()
+	{
+		for (TObjectIterator<UCortexQAWorldTestWidget> It; It; ++It)
+		{
+			if (It->GetWorld() == PlayWorld())
+			{
+				It->SetVisibility(ESlateVisibility::Visible);
+			}
+		}
+	});
 
 	// A pause menu appears while the game is paused, so widget waits keep polling then.
 	Then([]() { PlayWorld()->GetFirstPlayerController()->SetPause(true); });

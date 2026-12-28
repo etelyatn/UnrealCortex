@@ -271,12 +271,17 @@ _EXECUTE_ONCE_COMMANDS = frozenset({_BATCH_QUERY_COMMAND, _RUN_STEPS_COMMAND})
 _RUN_STEPS_DEFAULT_SECONDS = 60.0
 
 
+def _execute_once_noun(qualified: str) -> str:
+    return "chain" if qualified == _RUN_STEPS_COMMAND else "batch"
+
+
 def _cursor_expired(qualified: str | None = None) -> str:
     if qualified in _EXECUTE_ONCE_COMMANDS:
         # A batch is not a re-runnable read: its steps already executed (and may have changed state).
+        noun = _execute_once_noun(qualified)
         message = (
-            "This batch already executed and its stored results are no longer available "
-            "(the snapshot expired or was evicted). Do NOT re-send the batch: that would execute its "
+            f"This {noun} already executed and its stored results are no longer available "
+            f"(the snapshot expired or was evicted). Do NOT re-send the {noun}: that would execute its "
             "steps again. Check the editor state or run read-only queries to observe the outcome."
         )
     else:
@@ -314,6 +319,7 @@ def _batch_oversized_step_refusal(
     snapshot and the oversized step, and carries a cursor positioned after that step so the
     remaining step results stay retrievable without re-executing anything.
     """
+    noun = _execute_once_noun(qualified)
     snapshot_id = _pagination_cache.snapshot_id(cache_key)
     next_offset = offset + 1
     has_more = next_offset < total
@@ -327,8 +333,8 @@ def _batch_oversized_step_refusal(
     )
     return compact_json(canonical_failure(
         "RESPONSE_TOO_LARGE",
-        f"Batch step at index {offset} alone exceeds the {MAX_RESPONSE_CHARS}-character "
-        "response budget and was not returned. The batch already executed (its steps may have "
+        f"{noun.capitalize()} step at index {offset} alone exceeds the {MAX_RESPONSE_CHARS}-character "
+        f"response budget and was not returned. The {noun} already executed (its steps may have "
         "changed state); do not re-run it.",
         {
             "reader_complete": False,
@@ -343,9 +349,9 @@ def _batch_oversized_step_refusal(
             },
             "_suggestion": (
                 f"Call {qualified} with cursor=_pagination.next_cursor to read the remaining step "
-                "results from the stored snapshot; this never re-executes the batch."
+                f"results from the stored snapshot; this never re-executes the {noun}."
                 if has_more
-                else "No further step results remain in the snapshot; do not re-run the batch."
+                else f"No further step results remain in the snapshot; do not re-run the {noun}."
             ),
         },
     ))
@@ -681,7 +687,9 @@ def _format_executed_results(
         # may truncate the array prefix (dropping later applied steps) instead of refusing.
         if isinstance(results, list) and results and len(compact_json(data)) > MAX_RESPONSE_CHARS:
             limit = min(len(results), _MAX_LIMIT)
-            note = _EXECUTED_BATCH_NOTE.replace(_BATCH_QUERY_COMMAND, qualified)
+            note = _EXECUTED_BATCH_NOTE.replace(_BATCH_QUERY_COMMAND, qualified).replace(
+                "batch", _execute_once_noun(qualified)
+            )
         else:
             return format_response(data, format_name)
     if not isinstance(results, list):
