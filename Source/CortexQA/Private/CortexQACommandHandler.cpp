@@ -116,12 +116,18 @@ TArray<FCortexCommandInfo> FCortexQACommandHandler::GetSupportedCommands() const
             .Optional(TEXT("timeout"), TEXT("number"), TEXT("Movement timeout in seconds"))
             .Optional(TEXT("acceptance_radius"), TEXT("number"), TEXT("Arrival distance threshold")),
         FCortexCommandInfo{ TEXT("wait_for"), TEXT("Wait for flat-condition evaluation using deferred response") }
-            .Required(TEXT("type"), TEXT("string"), TEXT("Condition type"))
+            .Required(TEXT("type"), TEXT("string"), TEXT("delay, actor_visible, actor_hidden, actor_property, player_near, player_stopped, log_contains, widget_exists, widget_visible or object_property"))
             .Optional(TEXT("timeout"), TEXT("number"), TEXT("Wait timeout in seconds"))
             .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor for actor-scoped conditions"))
             .Optional(TEXT("property"), TEXT("string"), TEXT("Property path to inspect"))
             .Optional(TEXT("distance"), TEXT("number"), TEXT("Distance threshold for player_near (default 200)"))
-            .Optional(TEXT("value"), TEXT("object"), TEXT("Expected value")),
+            .Optional(TEXT("value"), TEXT("object"), TEXT("Expected value"))
+            .Optional(TEXT("object_path"), TEXT("string"), TEXT("Loaded object for object_property (any UObject; waits until it exists)"))
+            .Optional(TEXT("text"), TEXT("string"), TEXT("log_contains: substring of a log line, case-insensitive; widget conditions: substring of the displayed text"))
+            .Optional(TEXT("since_cursor"), TEXT("number"), TEXT("log_contains: read lines after this editor.get_recent_logs cursor (default: from the call)"))
+            .Optional(TEXT("name"), TEXT("string"), TEXT("Widget name for widget_exists/widget_visible (as umg.find_live)"))
+            .Optional(TEXT("class"), TEXT("string"), TEXT("Widget class for widget_exists/widget_visible (as umg.find_live)"))
+            .Optional(TEXT("player"), TEXT("integer"), TEXT("Local player index for widget conditions (as umg.find_live)")),
         FCortexCommandInfo{ TEXT("teleport_player"), TEXT("Teleport player pawn to location/rotation in PIE") }
             .Required(TEXT("location"), TEXT("array"), TEXT("World-space teleport destination"))
             .Optional(TEXT("rotation"), TEXT("array"), TEXT("Optional player rotation")),

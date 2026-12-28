@@ -241,8 +241,9 @@ CACHED_PAGE_ARRAYS = {
     "material.list_instances": "instances",
     "material.list_collections": "collections",
     "material.list_nodes": "nodes",
-    # core.batch_query executes once; its step results are the paged array.
+    # core.batch_query and core.run_steps execute once; their step results are the paged array.
     "core.batch_query": "results",
+    "core.run_steps": "results",
 }
 
 _MAX_LIMIT = 200
@@ -264,10 +265,14 @@ def _validate_limit(limit) -> tuple[int | None, str | None]:
 
 
 _BATCH_QUERY_COMMAND = "core.batch_query"
+_RUN_STEPS_COMMAND = "core.run_steps"
+# Both execute once and page their step results from a snapshot.
+_EXECUTE_ONCE_COMMANDS = frozenset({_BATCH_QUERY_COMMAND, _RUN_STEPS_COMMAND})
+_RUN_STEPS_DEFAULT_SECONDS = 60.0
 
 
 def _cursor_expired(qualified: str | None = None) -> str:
-    if qualified == _BATCH_QUERY_COMMAND:
+    if qualified in _EXECUTE_ONCE_COMMANDS:
         # A batch is not a re-runnable read: its steps already executed (and may have changed state).
         message = (
             "This batch already executed and its stored results are no longer available "
@@ -337,7 +342,7 @@ def _batch_oversized_step_refusal(
                 "next_cursor": next_cursor,
             },
             "_suggestion": (
-                "Call core.batch_query with cursor=_pagination.next_cursor to read the remaining step "
+                f"Call {qualified} with cursor=_pagination.next_cursor to read the remaining step "
                 "results from the stored snapshot; this never re-executes the batch."
                 if has_more
                 else "No further step results remain in the snapshot; do not re-run the batch."
@@ -398,7 +403,7 @@ def _format_cached_page(
         text = compact_json(_pagination_cache.rebuild_response(cache_key, page[:count], meta))
         if len(text) <= MAX_RESPONSE_CHARS:
             return text
-    if qualified == "core.batch_query":
+    if qualified in _EXECUTE_ONCE_COMMANDS:
         return _batch_oversized_step_refusal(qualified, array_key, cache_key, offset, limit, total)
     return _cached_refusal(array_key)
 
@@ -660,6 +665,13 @@ def _batch_query(connection, route_params: dict) -> str:
 
     response = connection.send_command("batch", batch_params)
     data = _response_data(response)
+    return _format_executed_results(qualified, batch_params, data, limit, "batch_query")
+
+
+def _format_executed_results(
+    qualified: str, sent_params: dict, data, limit: int | None, format_name: str
+) -> str:
+    """Format an execute-once step result: whole when it fits, else paged from a stored snapshot."""
     _bound_batch_tag_authoring_results(data)
     array_key = CACHED_PAGE_ARRAYS[qualified]
     note = None
@@ -669,20 +681,78 @@ def _batch_query(connection, route_params: dict) -> str:
         # may truncate the array prefix (dropping later applied steps) instead of refusing.
         if isinstance(results, list) and results and len(compact_json(data)) > MAX_RESPONSE_CHARS:
             limit = min(len(results), _MAX_LIMIT)
-            note = _EXECUTED_BATCH_NOTE
+            note = _EXECUTED_BATCH_NOTE.replace(_BATCH_QUERY_COMMAND, qualified)
         else:
-            return format_response(data, "batch_query")
+            return format_response(data, format_name)
     if not isinstance(results, list):
-        return format_response(data, "batch_query")
+        return format_response(data, format_name)
     template = {k: v for k, v in data.items() if k != array_key}
     if note is not None:
         template["_note"] = note
-    cache_key = _pagination_cache.store(qualified, batch_params, array_key, results, template)
+    cache_key = _pagination_cache.store(qualified, sent_params, array_key, results, template)
     try:
         page, meta = _pagination_cache.get_page(cache_key, offset=0, limit=limit)
         return _format_cached_page(qualified, array_key, cache_key, 0, limit, page, meta["total"])
     except KeyError:
         return _cursor_expired(qualified)
+
+
+def _run_steps(connection, route_params: dict) -> str:
+    """core.run_steps: dispatched once, never replayed (its steps may click or mutate)."""
+    qualified = _RUN_STEPS_COMMAND
+    cursor_token = route_params.get("cursor")
+    if cursor_token is not None:
+        return _handle_cursor_request(cursor_token, qualified)
+
+    limit = None
+    if route_params.get("limit") is not None:
+        limit, error = _validate_limit(route_params["limit"])
+        if error:
+            return error
+
+    steps = route_params.get("steps")
+    if isinstance(steps, str):
+        try:
+            steps = json.loads(steps)
+        except ValueError:
+            steps = None
+    if not isinstance(steps, list) or not steps:
+        return json.dumps(canonical_failure(
+            "INVALID_FIELD",
+            "run_steps requires params.steps: a non-empty array of {command, params} or {wait} objects.",
+        ))
+    if any(
+        isinstance(step, dict) and step.get("command") == "graph.apply_patch"
+        for step in steps
+    ):
+        return json.dumps(canonical_failure(
+            "INVALID_OPERATION",
+            "graph.apply_patch is a standalone mutation and cannot run inside "
+            "core_cmd(run_steps); call graph_cmd or blueprint_compose.",
+        ))
+
+    params = {
+        key: value for key, value in route_params.items()
+        if key not in ("limit", "cursor") and not key.startswith("_")
+    }
+    params["steps"] = steps
+    window = (
+        _requested_seconds(params.get("timeout_seconds"), _RUN_STEPS_DEFAULT_SECONDS)
+        + _DEFERRED_TIMEOUT_MARGIN
+    )
+    try:
+        response = connection.send_command_once("run_steps", params, timeout=window)
+    except UECommandNotDispatchedError as exc:
+        return json.dumps(canonical_failure(
+            CONNECTION_ERROR_CODE, "run_steps was not dispatched; it is safe to retry. " + str(exc),
+        ))
+    except ConnectionError as exc:
+        return json.dumps(canonical_failure(
+            "UNKNOWN_OUTCOME",
+            "run_steps was dispatched but its reply was lost, so some steps may have run. Do not "
+            "re-send it before checking the editor state. " + str(exc),
+        ))
+    return _format_executed_results(qualified, params, _response_data(response), limit, "run_steps")
 
 
 def _error_payload(code: str, message: str, details) -> dict:
@@ -945,6 +1015,9 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
         route_params = params or {}
         command_key = command.lower() if isinstance(command, str) else command
         qualified = _qualify_command(domain, command)
+        container = (
+            "core_cmd(run_steps)" if command == "run_steps" else "core_cmd(batch/batch_query)"
+        )
         record_tool = getattr(connection, "record_tool_invocation", None)
         if callable(record_tool):
             record_tool(
@@ -957,46 +1030,46 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
             # Replay start must be dispatched directly; refuse it inside a core batch before sending.
             if (
                 domain == "core"
-                and command in {"batch", "batch_query"}
+                and command in {"batch", "batch_query", "run_steps"}
                 and _batch_contains_replay_start(route_params)
             ):
                 return json.dumps(canonical_failure(
                     "INVALID_OPERATION",
                     "replay.start_replay is a one-shot operation and cannot run inside "
-                    "core_cmd(batch/batch_query); call replay_cmd directly so the MCP "
+                    f"{container}; call replay_cmd directly so the MCP "
                     "one-shot boundary runs before dispatch.",
                 ))
             if (
                 domain == "core"
-                and command in {"batch", "batch_query"}
+                and command in {"batch", "batch_query", "run_steps"}
                 and _batch_contains_automation_run(route_params)
             ):
                 return json.dumps(canonical_failure(
                     "INVALID_OPERATION",
                     "automation.run_tests is a one-shot operation and cannot run inside "
-                    "core_cmd(batch/batch_query); call automation_cmd directly so dispatch "
+                    f"{container}; call automation_cmd directly so dispatch "
                     "is never replayed.",
                 ))
             if (
                 domain == "core"
-                and command in {"batch", "batch_query"}
+                and command in {"batch", "batch_query", "run_steps"}
                 and _batch_contains_graph_text_apply(route_params)
             ):
                 return json.dumps(canonical_failure(
                     "INVALID_OPERATION",
                     "graph.apply_text is a standalone mutation and cannot run inside "
-                    "core_cmd(batch/batch_query); call graph_cmd directly so the MCP "
+                    f"{container}; call graph_cmd directly so the MCP "
                     "one-shot boundary runs before mutation.",
                 ))
             if (
                 domain == "core"
-                and command in {"batch", "batch_query"}
+                and command in {"batch", "batch_query", "run_steps"}
                 and _batch_contains_validate_assets_fix(route_params)
             ):
                 return json.dumps(canonical_failure(
                     "INVALID_OPERATION",
                     "core.validate_assets with fix=true is a one-shot mutation and cannot run inside "
-                    "core_cmd(batch/batch_query); call core_cmd validate_assets directly so the MCP "
+                    f"{container}; call core_cmd validate_assets directly so the MCP "
                     "one-shot boundary and bounded outcome formatter run before mutation.",
                 ))
 
@@ -1026,6 +1099,8 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                     return _capabilities(connection, route_params)
                 if command in {"batch_query", "batch"}:
                     return _batch_query(connection, route_params)
+                if command == "run_steps":
+                    return _run_steps(connection, route_params)
 
             if domain == "automation":
                 if command_key == "run_tests":

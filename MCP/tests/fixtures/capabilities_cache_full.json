@@ -399,6 +399,30 @@
           ]
         },
         {
+          "name": "run_steps",
+          "description": "Run commands and waits one after another across editor ticks and answer once: a playtest chain such as click, wait for a log line, assert, screenshot. Unlike batch_query it runs deferred commands, has no shared transaction and no rollback",
+          "params": [
+            {
+              "name": "steps",
+              "type": "array",
+              "required": true,
+              "description": "1 to 200 steps, each {command, params} or {wait: {qa.wait_for params}}; $steps[N].data.x refers to an earlier result"
+            },
+            {
+              "name": "stop_on_error",
+              "type": "boolean",
+              "required": false,
+              "description": "Stop at the first failed or unsatisfied step (default true)"
+            },
+            {
+              "name": "timeout_seconds",
+              "type": "number",
+              "required": false,
+              "description": "Wall-clock budget of the whole chain, above 0 and at most 600 (default 60)"
+            }
+          ]
+        },
+        {
           "name": "batch_query",
           "description": "Alias for batch \u2014 execute multiple commands in a single transaction with optional graph rollback",
           "params": [
@@ -9986,7 +10010,7 @@
               "name": "type",
               "type": "string",
               "required": true,
-              "description": "Condition type"
+              "description": "delay, actor_visible, actor_hidden, actor_property, player_near, player_stopped, log_contains, widget_exists, widget_visible or object_property"
             },
             {
               "name": "timeout",
@@ -10017,6 +10041,42 @@
               "type": "object",
               "required": false,
               "description": "Expected value"
+            },
+            {
+              "name": "object_path",
+              "type": "string",
+              "required": false,
+              "description": "Loaded object for object_property (any UObject; waits until it exists)"
+            },
+            {
+              "name": "text",
+              "type": "string",
+              "required": false,
+              "description": "log_contains: substring of a log line, case-insensitive; widget conditions: substring of the displayed text"
+            },
+            {
+              "name": "since_cursor",
+              "type": "number",
+              "required": false,
+              "description": "log_contains: read lines after this editor.get_recent_logs cursor (default: from the call)"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": false,
+              "description": "Widget name for widget_exists/widget_visible (as umg.find_live)"
+            },
+            {
+              "name": "class",
+              "type": "string",
+              "required": false,
+              "description": "Widget class for widget_exists/widget_visible (as umg.find_live)"
+            },
+            {
+              "name": "player",
+              "type": "integer",
+              "required": false,
+              "description": "Local player index for widget conditions (as umg.find_live)"
             }
           ]
         },

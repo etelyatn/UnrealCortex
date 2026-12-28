@@ -313,16 +313,39 @@ FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& 
             });
     }
 
-    const double StartGameTime = PIEWorld->GetTimeSeconds();
+    // The poll advances the log cursor in its own copy of the params.
+    const TSharedRef<FJsonObject> Condition = MakeShared<FJsonObject>();
+    Condition->Values = Params->Values;
+    if (Type == TEXT("log_contains") && !Condition->HasField(TEXT("since_cursor")))
+    {
+        const TOptional<int64> Now = FCortexQAConditionUtils::LatestLogCursor();
+        if (!Now.IsSet())
+        {
+            return FCortexCommandRouter::Error(
+                CortexErrorCodes::InvalidOperation, TEXT("log_contains needs the editor log reader (editor.get_recent_logs)"));
+        }
+        Condition->SetNumberField(TEXT("since_cursor"), static_cast<double>(Now.GetValue()));
+    }
+
+    // Log, widget and object conditions can change while the game is paused (a pause menu), so they keep
+    // polling and time out on the wall clock. The others describe the running game and follow its time.
+    const bool bRealTime = FCortexQAConditionUtils::IsGameIndependent(Type);
+    const double StartTime = bRealTime ? FPlatformTime::Seconds() : PIEWorld->GetTimeSeconds();
     TSharedPtr<FJsonValue> LastActualValue;
+    bool bLogLinesLost = false;
     return FCortexPIEUtils::StartDeferredPIEPoll(
         PIEWorld, 0.1f, TimeoutSeconds, TEXT("wait_for"), MoveTemp(DeferredCallback),
-        [Params, TimeoutSeconds, StartGameTime, Type, LastActualValue](UWorld& World) mutable -> TOptional<FCortexCommandResult>
+        [Condition, TimeoutSeconds, StartTime, bRealTime, Type, LastActualValue, bLogLinesLost](UWorld& World) mutable -> TOptional<FCortexCommandResult>
         {
-            const FCortexQAConditionEvalResult Eval = FCortexQAConditionUtils::Evaluate(&World, Params);
+            const FCortexQAConditionEvalResult Eval = FCortexQAConditionUtils::Evaluate(&World, Condition);
             if (!Eval.bValid)
             {
                 return FCortexCommandRouter::Error(Eval.ErrorCode, Eval.ErrorMessage);
+            }
+            if (Eval.NextLogCursor.IsSet())
+            {
+                Condition->SetNumberField(TEXT("since_cursor"), static_cast<double>(Eval.NextLogCursor.GetValue()));
+                bLogLinesLost |= Eval.bLogLinesLost;
             }
 
             if (Eval.ActualValue.IsValid())
@@ -338,10 +361,14 @@ FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& 
                 {
                     Data->SetField(TEXT("actual_value"), Eval.ActualValue);
                 }
+                if (bLogLinesLost)
+                {
+                    Data->SetBoolField(TEXT("log_lines_lost"), true);
+                }
                 return FCortexCommandRouter::Success(Data);
             }
 
-            const double Elapsed = World.GetTimeSeconds() - StartGameTime;
+            const double Elapsed = (bRealTime ? FPlatformTime::Seconds() : World.GetTimeSeconds()) - StartTime;
             if (Elapsed < TimeoutSeconds)
             {
                 return NullOpt;
@@ -356,6 +383,11 @@ FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& 
             {
                 Data->SetField(TEXT("actual_value"), LastActualValue);
             }
+            if (bLogLinesLost)
+            {
+                Data->SetBoolField(TEXT("log_lines_lost"), true);
+            }
             return FCortexCommandRouter::Success(Data);
-        });
+        },
+        bRealTime);
 }

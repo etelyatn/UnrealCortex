@@ -18,13 +18,15 @@ struct FCortexRegisteredDomain
 	TMap<FString, FCortexCommandInfo> Commands;
 };
 
-// Forward declaration
+// Forward declarations
 class FCortexBatchScope;
+class FCortexTcpServer;
 
 /** Handles routing and execution of TCP commands */
 class CORTEXCORE_API FCortexCommandRouter : public ICortexCommandRegistry
 {
 	friend class FCortexBatchScope;
+	friend class FCortexStepChain;
 
 public:
 	~FCortexCommandRouter();
@@ -62,6 +64,12 @@ public:
 
 	/** Built-ins that only report status, plus declared commands that opted in with SafeWhilePaused(). */
 	bool IsCommandSafeWhilePaused(const FString& Command) const;
+
+	/**
+	 * The server whose requests reach this router. core.run_steps asks it whether the request that started a
+	 * chain still waits for its answer. Null without a transport; clear it before the server goes away.
+	 */
+	void SetTcpServer(FCortexTcpServer* Server) { TcpServer = Server; }
 
 private:
 	// Command implementations
@@ -117,6 +125,9 @@ private:
 	bool bCapabilitiesCacheDirty = false;
 	bool bCacheTickerScheduled = false;
 	FTSTicker::FDelegateHandle CacheTickerHandle;
+	FCortexTcpServer* TcpServer = nullptr;
+	/** Held weakly by work that continues on later ticks, so it ends when the router does. */
+	TSharedPtr<bool> AliveToken = MakeShared<bool>(true);
 
 	bool WriteCapabilitiesCache();
 };
