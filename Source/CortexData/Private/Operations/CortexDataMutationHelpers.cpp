@@ -375,7 +375,7 @@ namespace CortexDataMutationHelpersPrivate
 				continue;
 			}
 
-			AddShapeValidationError(OutErrors, OperationIndex, FString::Printf(TEXT("Unknown operation type: %s"), *Type));
+			AddShapeValidationError(OutErrors, OperationIndex, FString::Printf(TEXT("Unknown operation type: %s (valid types: set, rename, copy, delete, replace_all)"), *Type));
 		}
 
 		return OutErrors.Num() == 0;

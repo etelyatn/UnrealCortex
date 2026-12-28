@@ -1416,10 +1416,20 @@ def _register_strict_router(mcp, domain: str, strict_router) -> None:
         tool.parameters = strip_schema_titles(argument_model.model_json_schema(by_alias=True))
 
 
+# Mirrors the native router's aliases (CortexCommandRouter.cpp) so per-command policies here apply.
+COMMAND_ALIASES = {
+    "core.get_referencers": "reflect.get_referencers",
+    "graph.get_node": "graph.get_subgraph",
+    "graph.list_nodes": "graph.search_nodes",
+    "object.get_property": "object.get",
+}
+
+
 def _qualify_command(domain: str, command: str) -> str:
     if domain == "core" and command in {"get_status", "get_capabilities"}:
         return command
-    return f"{domain}.{command}"
+    qualified = f"{domain}.{command}"
+    return COMMAND_ALIASES.get(qualified, qualified)
 
 
 _CAPABILITIES_DETAIL_VALUES = ("names", "full")

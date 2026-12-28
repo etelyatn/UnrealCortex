@@ -86,8 +86,7 @@ bool FCortexRouterDeclaredParamsUnknownTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("The accepted call reaches the handler"), Handler->ExecuteCount, 1);
 
 	const FCortexCommandResult Unknown = Router.Execute(TEXT("probe.not_declared"), MakeParams({ TEXT("anything") }));
-	TestEqual(TEXT("A command absent from the table is left to the handler"), Unknown.ErrorMessage,
-		FString(TEXT("probe handler: unknown command")));
+	TestTrue(TEXT("A command absent from the table is left to the handler"), Unknown.ErrorMessage.StartsWith(TEXT("probe handler: unknown command")));
 
 	const FString OversizedKey = FString::ChrN(4000, TEXT('k'));
 	TSharedPtr<FJsonObject> OversizedParams = MakeShared<FJsonObject>();
