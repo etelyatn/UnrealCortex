@@ -6724,7 +6724,7 @@ bool FCortexGraphMigrationRetireClosedOrphanTest::RunTest(const FString& Paramet
 	DuplicateOwner->NodeGuid = Router->NodeGuid;
 	RefusesWithoutMutation(TEXT("duplicate graph identity refused"), Orphans);
 	Fixture.Graph->RemoveNode(DuplicateOwner);
-	CortexTest::Retire(DuplicateOwner);
+	DuplicateOwner->MarkAsGarbage();
 	TArray<FString> Forbidden = Orphans;
 	Forbidden.Add(Fixture.RetainedGuid.ToString());
 	RefusesWithoutMutation(TEXT("authored entry cannot be an orphan member"), Forbidden);
@@ -6773,7 +6773,7 @@ bool FCortexGraphMigrationRetireClosedOrphanTest::RunTest(const FString& Paramet
 	Forbidden.Add(GraphOwner->NodeGuid.ToString());
 	RefusesWithoutMutation(TEXT("structural bound-graph owner refused"), Forbidden);
 	Fixture.Graph->RemoveNode(GraphOwner);
-	CortexTest::Retire(GraphOwner);
+	GraphOwner->MarkAsGarbage();
 	UK2Node_BreakStruct* UnresolvedStruct = NewObject<UK2Node_BreakStruct>(Fixture.Graph);
 	UnresolvedStruct->CreateNewGuid();
 	UnresolvedStruct->AllocateDefaultPins();
@@ -6819,7 +6819,7 @@ bool FCortexGraphMigrationRetireClosedOrphanTest::RunTest(const FString& Paramet
 	Fixture.Graph->AddNode(OutsideCaller, true, false);
 	RefusesWithoutMutation(TEXT("semantic caller outside final removable set refused"), Orphans);
 	Fixture.Graph->RemoveNode(OutsideCaller);
-	CortexTest::Retire(OutsideCaller);
+	OutsideCaller->MarkAsGarbage();
 	const FString SharedMacroBefore = CaptureNativeGraph(MacroGraph);
 	const TSet<FGuid> Retained = {Fixture.RetainedGuid, Fixture.RetainedBodyGuid, Fixture.ProducerGuid};
 	const FString RetainedBefore = CaptureNativeGraph(Fixture.Graph, &Retained);

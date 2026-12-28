@@ -33,6 +33,13 @@ namespace CortexTest
 			return;
 		}
 
+		// A nested object (a graph, a node) would release its whole package and reset the fixture under test.
+		if (!ensureMsgf(Object->IsA<UPackage>() || Object->GetOuter()->IsA<UPackage>(),
+				TEXT("Retire takes a fixture asset or its package, not %s"), *Object->GetPathName()))
+		{
+			return;
+		}
+
 		UPackage* Package = Object->IsA<UPackage>() ? CastChecked<UPackage>(Object) : Object->GetPackage();
 		if (Package != GetTransientPackage())
 		{
