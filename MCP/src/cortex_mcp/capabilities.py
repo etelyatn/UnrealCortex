@@ -92,8 +92,8 @@ if _missing:
 
 _ROUTER_SUMMARIES: dict[str, str] = {
     "core": (
-        "Core asset lifecycle, redirectors, undo, batch_query, run_steps (playtest chains) and shutdown. Every *_cmd uses "
-        "the `{command, params}` envelope (operation fields go inside params, not top level). "
+        "Core asset lifecycle, redirectors, undo, batch_query, run_steps and shutdown. Every *_cmd uses "
+        "the `{command, params}` envelope (operation fields go inside params). "
         "Discover with "
         'core_cmd(command="capabilities", params={"domain":"<d>", "format":"text"}) '
         "(text is smallest; domain adds notes/specs; Saved cache works offline). capabilities "
