@@ -185,7 +185,58 @@ void FCortexEditorPIEState::RegisterInputTickerHandle(FTSTicker::FDelegateHandle
 	}
 }
 
+uint32 FCortexEditorPIEState::AddPendingInputRelease(const FKey& Key, TFunction<void()>&& Release)
+{
+	const uint32 ReleaseId = NextInputReleaseId++;
+	PendingInputReleases.Add(ReleaseId, FPendingInputRelease{ Key, MoveTemp(Release) });
+	return ReleaseId;
+}
+
+void FCortexEditorPIEState::ForgetPendingInputRelease(const uint32 ReleaseId)
+{
+	PendingInputReleases.Remove(ReleaseId);
+}
+
+void FCortexEditorPIEState::ForgetPendingInputReleasesOfKey(const FKey& Key)
+{
+	for (auto It = PendingInputReleases.CreateIterator(); It; ++It)
+	{
+		if (It.Value().Key == Key)
+		{
+			It.RemoveCurrent();
+		}
+	}
+}
+
+void FCortexEditorPIEState::SchedulePendingInputReleases()
+{
+	for (const TPair<uint32, FPendingInputRelease>& Pending : PendingInputReleases)
+	{
+		RegisterInputTickerHandle(FTSTicker::GetCoreTicker().AddTicker(
+			FTickerDelegate::CreateLambda([this, ReleaseId = Pending.Key](float) -> bool
+			{
+				FPendingInputRelease Release;
+				if (PendingInputReleases.RemoveAndCopyValue(ReleaseId, Release) && IsActive())
+				{
+					Release.Release();
+				}
+				return false;
+			}),
+			0.0f));
+	}
+}
+
 void FCortexEditorPIEState::CancelAllInputTickers()
+{
+	CancelInput(/*bKeepReleases=*/false);
+}
+
+void FCortexEditorPIEState::CancelInputForClosedConnection()
+{
+	CancelInput(/*bKeepReleases=*/true);
+}
+
+void FCortexEditorPIEState::CancelInput(const bool bKeepReleases)
 {
 	// A cancellation callback must not be able to install a successor run that this cleanup would
 	// not own; block all new input admission for the duration of the teardown.
@@ -214,6 +265,16 @@ void FCortexEditorPIEState::CancelAllInputTickers()
 			FTSTicker::GetCoreTicker().RemoveTicker(Handle);
 			Handle.Reset();
 		}
+	}
+
+	// Scheduled before the replies, so that a reply that ends the session drops the releases as well.
+	if (bKeepReleases)
+	{
+		SchedulePendingInputReleases();
+	}
+	else
+	{
+		PendingInputReleases.Reset();
 	}
 
 	// Session-wide pending input callbacks (inject_input_sequence) share one cancellation result.
@@ -477,6 +538,7 @@ void FCortexEditorPIEState::CancelOwnedInputForScopedEnd()
 	// re-enter the session and mutate the containers we would otherwise be iterating.
 	TMap<TWeakObjectPtr<const UInputAction>, FContinuousInputRun> RunsToStop = MoveTemp(ContinuousInputRuns);
 	TArray<FTSTicker::FDelegateHandle> TickersToRemove = MoveTemp(InputTickerHandles);
+	PendingInputReleases.Reset();
 
 	// Owned native injections are stopped synchronously before their tickers are removed, so an
 	// owned continuous injection can never outlive its owner.

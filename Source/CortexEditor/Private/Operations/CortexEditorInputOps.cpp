@@ -341,13 +341,26 @@ void ScheduleMouseRelease(
 	const bool bHasCallback,
 	const float DelaySeconds)
 {
+	const auto DispatchRelease = [ScreenPos, Button, bDirectRoute]() -> bool
+	{
+		if (!bDirectRoute)
+		{
+			return DispatchMouseButtonEvent(Button, ScreenPos, IE_Released);
+		}
+		bool bHandled = false;
+		if (FSlateApplication::IsInitialized())
+		{
+			DispatchDirectMouseButton(ScreenPos, Button, IE_Released, bHandled);
+		}
+		return bHandled;
+	};
+	const uint32 ReleaseId = PIEState->AddPendingInputRelease(EKeys::Invalid, [DispatchRelease]() { DispatchRelease(); });
 	const TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
 	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
 	const FTSTicker::FDelegateHandle Handle = FTSTicker::GetCoreTicker().AddTicker(
 		FTickerDelegate::CreateLambda([
-			ScreenPos,
-			Button,
-			bDirectRoute,
+			DispatchRelease,
+			ReleaseId,
 			bPressHandled,
 			Data,
 			CallbackId,
@@ -367,17 +380,8 @@ void ScheduleMouseRelease(
 				return false;
 			}
 
-			bool bReleaseHandled = false;
-			if (bDirectRoute)
-			{
-				bool bHandled = false;
-				DispatchDirectMouseButton(ScreenPos, Button, IE_Released, bHandled);
-				bReleaseHandled = bHandled;
-			}
-			else
-			{
-				bReleaseHandled = DispatchMouseButtonEvent(Button, ScreenPos, IE_Released);
-			}
+			PIE->ForgetPendingInputRelease(ReleaseId);
+			const bool bReleaseHandled = DispatchRelease();
 
 			if (bHasCallback && Data.IsValid())
 			{
@@ -392,6 +396,60 @@ void ScheduleMouseRelease(
 		}),
 		DelaySeconds);
 	PIEState->RegisterInputTickerHandle(Handle);
+}
+
+/** Releases a tapped key on a later core-ticker tick. */
+void ScheduleKeyRelease(
+	const TSharedPtr<FCortexEditorPIEState>& PIEState,
+	const FKey& Key,
+	const bool bKeepFocus,
+	const float DelaySeconds)
+{
+	const uint32 ReleaseId = PIEState->AddPendingInputRelease(
+		Key, [Key, bKeepFocus]() { DispatchKeyEvent(Key, IE_Released, bKeepFocus); });
+	const TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
+	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
+	const FTSTicker::FDelegateHandle Handle = FTSTicker::GetCoreTicker().AddTicker(
+		FTickerDelegate::CreateLambda([Key, bKeepFocus, ReleaseId, WeakPIE, CancelToken](float) -> bool
+		{
+			if (*CancelToken)
+			{
+				return false;
+			}
+			const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin();
+			if (PIE.IsValid() && PIE->IsActive() && FSlateApplication::IsInitialized())
+			{
+				PIE->ForgetPendingInputRelease(ReleaseId);
+				DispatchKeyEvent(Key, IE_Released, bKeepFocus);
+			}
+			return false;
+		}),
+		DelaySeconds);
+	PIEState->RegisterInputTickerHandle(Handle);
+}
+
+/** Releases a key that a sequence step pressed. */
+void ReleaseHeldKey(
+	const TSharedPtr<FCortexEditorPIEState>& PIEState,
+	const FString& KeyName,
+	const TSharedPtr<FJsonObject>& PressStep)
+{
+	if (!PIEState.IsValid() || !FSlateApplication::IsInitialized())
+	{
+		return;
+	}
+	// The game goes first, because a widget that took the focus after the press can consume the release.
+	// If the game does not have the key, a widget took the press, and keep leaves the focus where it is.
+	FSlateApplication& Slate = FSlateApplication::Get();
+	const FKeyEvent KeyEvent(FKey(*KeyName), Slate.GetModifierKeys(), Slate.GetUserIndexForKeyboard(), false, 0, 0);
+	if (ReleaseKeyInPIEViewports(KeyEvent))
+	{
+		return;
+	}
+	const TSharedPtr<FJsonObject> Release = MakeShared<FJsonObject>(*PressStep);
+	Release->SetStringField(TEXT("action"), TEXT("release"));
+	Release->SetStringField(TEXT("focus"), TEXT("keep"));
+	FCortexEditorInputOps::InjectKey(PIEState, Release);
 }
 
 bool DispatchMouseScroll(const FVector2D& ScreenPos, float Delta)
@@ -1087,6 +1145,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 
 	if (Action == TEXT("press"))
 	{
+		PIEState->ForgetPendingInputReleasesOfKey(Key);
 		Data->SetBoolField(TEXT("press_handled"), DispatchKeyEvent(Key, IE_Pressed, bKeepFocus));
 		Data->SetField(TEXT("focused_before"), FocusedBefore);
 		Data->SetField(TEXT("focused_after"), CaptureKeyboardFocusedWidgetJson());
@@ -1095,6 +1154,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 
 	if (Action == TEXT("release"))
 	{
+		PIEState->ForgetPendingInputReleasesOfKey(Key);
 		Data->SetBoolField(TEXT("release_handled"), DispatchKeyEvent(Key, IE_Released, bKeepFocus));
 		Data->SetField(TEXT("focused_before"), FocusedBefore);
 		Data->SetField(TEXT("focused_after"), CaptureKeyboardFocusedWidgetJson());
@@ -1105,26 +1165,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 	const TSharedPtr<FJsonValue> FocusedAfter = CaptureKeyboardFocusedWidgetJson();
 
 	const float DelaySeconds = static_cast<float>(FMath::Max(0.0, DurationMs) / 1000.0);
-	TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
-	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
-	const FTSTicker::FDelegateHandle Handle = FTSTicker::GetCoreTicker().AddTicker(
-		FTickerDelegate::CreateLambda([Key, bKeepFocus, WeakPIE, CancelToken](float) -> bool
-		{
-			if (*CancelToken)
-			{
-				return false;
-			}
-
-			const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin();
-			if (PIE.IsValid() && PIE->IsActive() && FSlateApplication::IsInitialized())
-			{
-				DispatchKeyEvent(Key, IE_Released, bKeepFocus);
-			}
-
-			return false;
-		}),
-		DelaySeconds);
-	PIEState->RegisterInputTickerHandle(Handle);
+	ScheduleKeyRelease(PIEState, Key, bKeepFocus, DelaySeconds);
 
 	Data->SetBoolField(TEXT("press_handled"), bPressDispatched);
 	Data->SetNumberField(TEXT("duration_ms"), DurationMs);
@@ -1434,24 +1475,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputAction(
 		const bool bDispatched = DispatchKeyEvent(SelectedKey, IE_Pressed);
 
 		const float DelaySeconds = static_cast<float>(FMath::Max(0.0, DurationMs) / 1000.0);
-		TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
-		const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
-		const FTSTicker::FDelegateHandle Handle = FTSTicker::GetCoreTicker().AddTicker(
-			FTickerDelegate::CreateLambda([SelectedKey, WeakPIE, CancelToken](float) -> bool
-			{
-				if (*CancelToken)
-				{
-					return false;
-				}
-				const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin();
-				if (PIE.IsValid() && PIE->IsActive() && FSlateApplication::IsInitialized())
-				{
-					DispatchKeyEvent(SelectedKey, IE_Released);
-				}
-				return false;
-			}),
-			DelaySeconds);
-		PIEState->RegisterInputTickerHandle(Handle);
+		ScheduleKeyRelease(PIEState, SelectedKey, /*bKeepFocus=*/false, DelaySeconds);
 
 		TArray<TSharedPtr<FJsonValue>> KeyValues;
 		for (const FKey& Key : MappedKeys)
@@ -1895,7 +1919,15 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 	const uint32 CallbackId = PIEState->RegisterPendingInputCallback(MoveTemp(DeferredCallback));
 	const double SequenceStartTime = FPlatformTime::Seconds();
 
-	const auto CompleteIfDone = [CompletedSteps, TotalSteps, MaxAtMs, bCompleted, CallbackId, SequenceStartTime](
+	struct FHeldKey
+	{
+		TSharedPtr<FJsonObject> Step;
+		uint32 ReleaseId = 0;
+	};
+	/** Keys by name that a step pressed and no later step has released yet. A tap releases itself. */
+	const TSharedRef<TMap<FString, FHeldKey>> HeldKeys = MakeShared<TMap<FString, FHeldKey>>();
+
+	const auto CompleteIfDone = [CompletedSteps, TotalSteps, MaxAtMs, bCompleted, CallbackId, SequenceStartTime, HeldKeys](
 		const TSharedPtr<FCortexEditorPIEState>& ActivePIEState)
 	{
 		if (!ActivePIEState.IsValid() || *bCompleted || *CompletedSteps < TotalSteps)
@@ -1904,6 +1936,11 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 		}
 
 		*bCompleted = true;
+		// The sequence ran to its end, so a key it still holds is meant to stay pressed.
+		for (const TPair<FString, FHeldKey>& Held : *HeldKeys)
+		{
+			ActivePIEState->ForgetPendingInputRelease(Held.Value.ReleaseId);
+		}
 		const double ActualDurationMs = (FPlatformTime::Seconds() - SequenceStartTime) * 1000.0;
 
 		FCortexCommandResult Final;
@@ -1915,8 +1952,6 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 		ActivePIEState->CompletePendingInputCallback(CallbackId, Final);
 	};
 	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
-	/** Key name to the step that pressed it, for keys that no later step has released yet. A tap releases itself. */
-	const TSharedRef<TMap<FString, TSharedPtr<FJsonObject>>> HeldKeys = MakeShared<TMap<FString, TSharedPtr<FJsonObject>>>();
 
 	for (const FCortexValidatedSequenceStep& Step : ValidatedSteps)
 	{
@@ -1960,7 +1995,11 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 						StepObj->TryGetStringField(TEXT("action"), KeyAction);
 						if (StepResult.bSuccess && KeyAction == TEXT("press"))
 						{
-							HeldKeys->Add(StepObj->GetStringField(TEXT("key")), StepObj);
+							const FString KeyName = StepObj->GetStringField(TEXT("key"));
+							const uint32 ReleaseId = ActivePIEState->AddPendingInputRelease(
+								FKey(*KeyName),
+								[WeakPIEState, KeyName, StepObj]() { ReleaseHeldKey(WeakPIEState.Pin(), KeyName, StepObj); });
+							HeldKeys->Add(KeyName, FHeldKey{ StepObj, ReleaseId });
 						}
 						else if (StepResult.bSuccess && KeyAction == TEXT("release"))
 						{
@@ -1981,21 +2020,10 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 					{
 						*bCompleted = true;
 						// Release what earlier steps still hold, before the reply lets the caller send new input.
-						// The game goes first, because a widget that took the focus after the press can consume the release.
-						// If the game does not have the key, a widget took the press, and keep leaves the focus where it is.
-						for (const TPair<FString, TSharedPtr<FJsonObject>>& Held : *HeldKeys)
+						for (const TPair<FString, FHeldKey>& Held : *HeldKeys)
 						{
-							FSlateApplication& Slate = FSlateApplication::Get();
-							const FKeyEvent KeyEvent(
-								FKey(*Held.Key), Slate.GetModifierKeys(), Slate.GetUserIndexForKeyboard(), false, 0, 0);
-							if (ReleaseKeyInPIEViewports(KeyEvent))
-							{
-								continue;
-							}
-							const TSharedPtr<FJsonObject> Release = MakeShared<FJsonObject>(*Held.Value);
-							Release->SetStringField(TEXT("action"), TEXT("release"));
-							Release->SetStringField(TEXT("focus"), TEXT("keep"));
-							FCortexEditorInputOps::InjectKey(ActivePIEState, Release);
+							ActivePIEState->ForgetPendingInputRelease(Held.Value.ReleaseId);
+							ReleaseHeldKey(ActivePIEState, Held.Key, Held.Value.Step);
 						}
 						HeldKeys->Empty();
 						ActivePIEState->CompletePendingInputCallback(CallbackId, StepResult);
