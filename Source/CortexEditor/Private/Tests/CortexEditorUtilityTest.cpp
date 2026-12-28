@@ -238,6 +238,8 @@ bool FCortexEditorExecuteConsoleEditorWorldCVarTest::RunTest(const FString& Para
 	const FCortexCommandResult Unknown = Handler.Execute(TEXT("execute_console_command"), Params);
 	TestFalse(TEXT("an unknown command still fails in the editor world"), Unknown.bSuccess);
 	TestEqual(TEXT("unknown command code"), Unknown.ErrorCode, FString(TEXT("CONSOLE_COMMAND_FAILED")));
+	TestTrue(TEXT("the editor-world error names the routes tried"),
+		Unknown.ErrorMessage.Contains(TEXT("world Exec, the console manager or engine Exec")));
 	return true;
 }
 
@@ -1197,5 +1199,31 @@ bool FCortexEditorLogCaptureNegativeDurationTest::RunTest(const FString& Paramet
 	TestFalse(TEXT("minus two refuses"), Refused.bSuccess);
 	TestEqual(TEXT("minus two refusal uses INVALID_FIELD"), Refused.ErrorCode, CortexErrorCodes::InvalidField);
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorRunPythonNamesStructuredCommandsTest,
+	"Cortex.Editor.Utility.RunPython.DescriptionNamesStructuredCommands",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorRunPythonNamesStructuredCommandsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FCortexEditorCommandHandler Handler;
+	const TArray<FCortexCommandInfo> Commands = Handler.GetSupportedCommands();
+	const FCortexCommandInfo* RunPython = Commands.FindByPredicate(
+		[](const FCortexCommandInfo& Command) { return Command.Name == TEXT("run_python"); });
+	if (RunPython == nullptr)
+	{
+		AddError(TEXT("run_python is not declared"));
+		return false;
+	}
+	for (const TCHAR* Alternative : { TEXT("umg.find_live"), TEXT("umg.act"), TEXT("qa.wait_for"),
+		TEXT("editor.execute_console_command"), TEXT("editor.capture_screenshot") })
+	{
+		TestTrue(*FString::Printf(TEXT("run_python names %s"), Alternative), RunPython->Description.Contains(Alternative));
+	}
 	return true;
 }

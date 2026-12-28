@@ -5,9 +5,14 @@
 #include "CortexEditorCommandHandler.h"
 #include "CortexEditorModule.h"
 #include "Editor.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/CheatManager.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/WorldSettings.h"
 #include "HAL/IConsoleManager.h"
+#include "ShowFlags.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
 
@@ -137,6 +142,8 @@ public:
 			Test->AddError(TEXT("TRACETAGALL already registered; cannot safely test collision precedence"));
 		}
 
+		CheckPlayerExecRoutes(World);
+
 		Params->SetStringField(TEXT("command"), TEXT("CortexTest.UnrecognizedConsoleDispatch_173"));
 		const FCortexCommandResult UnknownResult = Handler->Execute(TEXT("execute_console_command"), Params);
 		Test->TestFalse(TEXT("Unknown command fails"), UnknownResult.bSuccess);
@@ -144,6 +151,8 @@ public:
 			FString(TEXT("CONSOLE_COMMAND_FAILED")));
 		Test->TestTrue(TEXT("Unknown error identifies rejected command"),
 			UnknownResult.ErrorMessage.Contains(TEXT("CortexTest.UnrecognizedConsoleDispatch_173")));
+		Test->TestTrue(TEXT("Unknown error names the routes tried"),
+			UnknownResult.ErrorMessage.Contains(TEXT("world Exec, the console manager or the first local player")));
 		Test->TestEqual(TEXT("Unknown command has no fixture callback effect"), GConsoleDispatchObservation.Count, 1);
 
 		const FCortexCommandResult MissingResult = Handler->Execute(TEXT("execute_console_command"), MakeShared<FJsonObject>());
@@ -155,6 +164,57 @@ public:
 	}
 
 private:
+	// Exec handlers the in-game console reaches only through the local player: cheat manager and viewport client.
+	void CheckPlayerExecRoutes(UWorld* World)
+	{
+		APlayerController* Controller = World->GetFirstPlayerController();
+		Controller->AddCheats(true);
+		UGameViewportClient* Viewport = World->GetGameViewport();
+		if (!Controller->CheatManager || !Viewport)
+		{
+			Test->AddError(TEXT("Player exec fixture requires a cheat manager and a game viewport"));
+			return;
+		}
+
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		AWorldSettings* Settings = World->GetWorldSettings();
+		const float OriginalDilation = Settings->TimeDilation;
+		Params->SetStringField(TEXT("command"), TEXT("slomo 0.5"));
+		const FCortexCommandResult Cheat = Handler->Execute(TEXT("execute_console_command"), Params);
+		Test->TestTrue(TEXT("Cheat manager command succeeds"), Cheat.bSuccess);
+		if (Cheat.Data.IsValid())
+		{
+			Test->TestEqual(TEXT("Cheat manager command reports the local_player route"), Cheat.Data->GetStringField(TEXT("route")), FString(TEXT("local_player")));
+		}
+		Test->TestEqual(TEXT("Cheat manager command takes effect"), Settings->TimeDilation, 0.5f);
+		Settings->SetTimeDilation(OriginalDilation);
+
+		const int32 OriginalViewMode = Viewport->ViewModeIndex;
+		Params->SetStringField(TEXT("command"), TEXT("viewmode unlit"));
+		const FCortexCommandResult View = Handler->Execute(TEXT("execute_console_command"), Params);
+		Test->TestTrue(TEXT("Viewport command succeeds"), View.bSuccess);
+		Test->TestEqual(TEXT("Viewport command takes effect"), Viewport->ViewModeIndex, static_cast<int32>(VMI_Unlit));
+		if (View.Data.IsValid())
+		{
+			Test->TestEqual(TEXT("Viewport command reports the local_player route"), View.Data->GetStringField(TEXT("route")), FString(TEXT("local_player")));
+		}
+		Viewport->ViewModeIndex = OriginalViewMode;
+		ApplyViewMode(static_cast<EViewModeIndex>(OriginalViewMode), true, Viewport->EngineShowFlags);
+
+		// APlayerController::FOV is a UFUNCTION(Exec), the same path a game's own exec functions take.
+		APlayerCameraManager* Camera = Controller->PlayerCameraManager;
+		if (!Camera)
+		{
+			Test->AddError(TEXT("Player exec fixture requires a player camera manager"));
+			return;
+		}
+		Params->SetStringField(TEXT("command"), TEXT("FOV 70"));
+		const FCortexCommandResult Exec = Handler->Execute(TEXT("execute_console_command"), Params);
+		Test->TestTrue(TEXT("UFUNCTION(Exec) command succeeds"), Exec.bSuccess);
+		Test->TestEqual(TEXT("UFUNCTION(Exec) command takes effect"), Camera->GetFOVAngle(), 70.0f);
+		Camera->UnlockFOV();
+	}
+
 	void CheckObservation(UWorld* World, const TCHAR* Route)
 	{
 		Test->TestEqual(*FString::Printf(TEXT("%s invokes once"), Route), GConsoleDispatchObservation.Count, 1);

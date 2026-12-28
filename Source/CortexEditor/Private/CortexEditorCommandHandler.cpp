@@ -282,7 +282,7 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 			.Optional(TEXT("graph_guid"), TEXT("string"), TEXT("Optional GraphGuid of the graph holding the node, any graph of the Blueprint including nested graphs; GRAPH_NOT_FOUND when unknown, INVALID_FIELD when malformed or shared by several graphs")),
 		FCortexCommandInfo{ TEXT("set_viewport_mode"), TEXT("Change view mode") }
 			.Required(TEXT("mode"), TEXT("string"), TEXT("Viewport mode name")),
-		FCortexCommandInfo{ TEXT("execute_console_command"), TEXT("Run a console command in the PIE world while PIE is active, else in the editor world (EDITOR_NOT_READY only when neither exists). Dispatch order: world Exec, console manager, engine Exec (handles stat). The response reports world (pie or editor) and route (world_exec, console, engine_exec)") }
+		FCortexCommandInfo{ TEXT("execute_console_command"), TEXT("Run a console command in the PIE world while PIE is active, else in the editor world (EDITOR_NOT_READY only when neither exists). Dispatch order: world Exec, console manager, then in PIE the first local player as the in-game console does (cheat manager, viewport and exec functions of the player controller, pawn and HUD), otherwise engine Exec (handles stat). The response reports world (pie or editor) and route (world_exec, console, local_player, engine_exec)") }
 			.Required(TEXT("command"), TEXT("string"), TEXT("Console command to execute")),
 		FCortexCommandInfo{ TEXT("get_cvar"), TEXT("Get an editor console variable") }
 			.Required(TEXT("name"), TEXT("string"), TEXT("Console variable name")),
@@ -315,7 +315,7 @@ TArray<FCortexCommandInfo> FCortexEditorCommandHandler::GetSupportedCommands() c
 			.Optional(TEXT("disable_breakpoints"), TEXT("boolean"), TEXT("Disable every enabled breakpoint before resuming (default true); false resumes and keeps them armed"))
 			.SafeWhilePaused(),
 		FCortexCommandInfo{ TEXT("get_world_info"), TEXT("Get PIE world metadata") },
-		FCortexCommandInfo{ TEXT("run_python"), TEXT("Run trusted editor Python as a high-trust escape hatch; prefer structured Cortex commands; can mutate assets/files") }
+		FCortexCommandInfo{ TEXT("run_python"), TEXT("Run trusted editor Python as a high-trust escape hatch; prefer structured Cortex commands; can mutate assets/files. Use these instead for: live widgets (umg.find_live, umg.get_live_tree, umg.act), waits and sleeps (qa.wait_for), console commands (editor.execute_console_command), screenshots (editor.capture_screenshot)") }
 			.Required(TEXT("code"), TEXT("string"), TEXT("Python code to execute inside the local editor process"))
 			.Optional(TEXT("run_next_tick"), TEXT("boolean"), TEXT("Run on the next core ticker tick; requires deferred callback")),
 		FCortexCommandInfo{ TEXT("live_coding_compile"), TEXT("Trigger a Live Coding patch and answer when it completes (success, no_changes, failure, cancelled, in_progress); NOT_AVAILABLE when the build has no Live Coding or it is not started for this session (it is never started by this command). The patch build blocks the editor until it finishes, so the MCP/transport timeout must cover the compile time (the server allows up to 1800 s). New reflected types (UCLASS/USTRUCT/UPROPERTY changes) need a full editor build instead")}
