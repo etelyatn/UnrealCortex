@@ -84,6 +84,25 @@ public:
 	 */
 	uint32 GetDispatchingClientId() const { return DispatchingClientId; }
 
+	/** Server id of the request whose command is being dispatched, or 0 outside one. */
+	int32 GetDispatchingDeferredId() const { return DispatchingDeferredId; }
+
+	/** True while a deferred request still waits for its answer: not answered, timed out, disconnected or stopped. */
+	bool IsDeferredPending(int32 DeferredId) const;
+
+	/** Makes GetDispatchingClientId report ClientId while in scope, for work a request continues on later ticks. */
+	class FDispatchClientScope
+	{
+	public:
+		FDispatchClientScope(FCortexTcpServer& Server, uint32 ClientId)
+			: Guard(Server.DispatchingClientId, ClientId)
+		{
+		}
+
+	private:
+		TGuardValue<uint32> Guard;
+	};
+
 	/** One entry per active client, in connection order. Clients that sent no client_hello have empty fields. Game-thread-only. */
 	TArray<FCortexClientInfo> GetClientInfos() const;
 
@@ -179,6 +198,7 @@ private:
 	/** Never reset: a closed connection's id must not match a later one. */
 	uint32 LastClientId = 0;  // Wraps at UINT32_MAX; collision unreachable in practice
 	uint32 DispatchingClientId = 0;
+	int32 DispatchingDeferredId = 0;
 	/**
 	 * The request whose dispatcher is on the stack right now, per socket. A Blueprint breakpoint pauses the
 	 * game thread inside such a dispatcher; the paused pass answers it, and the dispatch that eventually

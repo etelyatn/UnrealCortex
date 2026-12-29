@@ -120,6 +120,10 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
     "reflect.class_detail": _REFLECT_DETAIL_SELECTOR,
     "query_class_context": _REFLECT_CONTEXT_SELECTOR,
     "reflect.class_context": _REFLECT_CONTEXT_SELECTOR,
+    "run_steps": (
+        "The steps have already run and must not be re-sent; its response could not be "
+        "snapshotted for paging, so check the editor state with read-only queries."
+    ),
     "batch_query": (
         "The batch has already executed and must not be re-run; its response could not be "
         "snapshotted for paging, so narrow the steps of a new, read-only query instead."

@@ -1,4 +1,5 @@
 #include "CortexRedirectorOps.h"
+#include "CortexStrictParams.h"
 
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -35,30 +36,7 @@ namespace
 		TWeakObjectPtr<UObjectRedirector> Redirector;
 	};
 
-	bool ReadStrictBool(
-		const TSharedPtr<FJsonObject>& Params,
-		const TCHAR* Field,
-		const bool DefaultValue,
-		bool& OutValue,
-		FCortexCommandResult& OutError)
-	{
-		OutValue = DefaultValue;
-		if (!Params.IsValid() || !Params->HasField(Field))
-		{
-			return true;
-		}
-		const TSharedPtr<FJsonValue> Value = Params->TryGetField(Field);
-		bool bParsed = false;
-		if (!Value.IsValid() || Value->Type != EJson::Boolean || !Value->TryGetBool(bParsed))
-		{
-			OutError = FCortexCommandRouter::Error(
-				CortexErrorCodes::InvalidField,
-				FString::Printf(TEXT("'%s' must be a boolean"), Field));
-			return false;
-		}
-		OutValue = bParsed;
-		return true;
-	}
+	using CortexStrictParams::ReadStrictBool;
 
 	void CollectMatchingSoftTargets(
 		const FProperty* Property,
