@@ -29,6 +29,10 @@ _PERF_CAPTURE_DEFAULT_SECONDS = 30.0
 _TRACE_STOP_DEFAULT_SECONDS = 15.0
 _WAIT_FOR_TRANSITIONS_DEFAULT_SECONDS = 5.0
 _NIAGARA_COMPILE_DEFAULT_SECONDS = 60.0
+# `observe`: the native chain allows the action 60 s on top of its wait (default 5 s) or settle (0.3 s).
+_OBSERVED_ACTION_SECONDS = 60.0
+_WAIT_FOR_DEFAULT_SECONDS = 5.0
+_OBSERVE_SETTLE_DEFAULT_SECONDS = 0.3
 _DEFERRED_TIMEOUT_MARGIN = 30.0
 _LIVE_CODING_COMPILE_WINDOW = 1830.0
 _LONG_SYNCHRONOUS_WINDOW = 1800.0
@@ -54,6 +58,15 @@ _LONG_SYNCHRONOUS_COMMANDS = frozenset({
 
 def dispatch_timeout(qualified: str, params: dict) -> float | None:
     """Per-command receive window in seconds, or None to keep the connection default."""
+    observe = params.get("observe")
+    if isinstance(observe, dict):
+        # An observed command answers after the action and then its wait or settle.
+        wait = observe.get("wait")
+        if isinstance(wait, dict):
+            budget = requested_seconds(wait.get("timeout"), _WAIT_FOR_DEFAULT_SECONDS)
+        else:
+            budget = requested_seconds(observe.get("settle"), _OBSERVE_SETTLE_DEFAULT_SECONDS)
+        return _OBSERVED_ACTION_SECONDS + budget + _DEFERRED_TIMEOUT_MARGIN
     if qualified in ("run_steps", "core.run_steps"):
         return requested_seconds(params.get("timeout_seconds"), _RUN_STEPS_DEFAULT_SECONDS) + _DEFERRED_TIMEOUT_MARGIN
     if qualified == "editor.live_coding_compile":

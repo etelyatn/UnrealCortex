@@ -2,6 +2,7 @@
 
 #include "CortexQAConditionUtils.h"
 #include "CortexQAUtils.h"
+#include "CortexLogSummary.h"
 #include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"
 #include "Components/PrimitiveComponent.h"
@@ -14,10 +15,6 @@
 
 namespace
 {
-    constexpr int32 LogPageLimit = 2000;
-    constexpr int32 LogDistinctLimit = 10;
-    constexpr int32 LogMessageLimit = 300;
-
     /** Cursor the next log window starts after; -1 reads from the start of the buffer. */
     int64 GLogWindowStart = -1;
     FDelegateHandle GPreBeginPIEHandle;
@@ -36,28 +33,6 @@ namespace
         Params->SetNumberField(TEXT("max_nodes"), MaxWidgets);
         return FCortexQAUtils::Dispatch(TEXT("umg.get_live_tree"), Params);
     }
-
-    struct FLogLine
-    {
-        FString Severity;
-        FString Category;
-        FString Message;
-        int32 Count = 0;
-        int32 LastIndex = 0;
-    };
-
-    /** FString map keys ignore case; log lines that differ only in case are different messages. */
-    struct FLogLineKeyFuncs : TDefaultMapKeyFuncs<FString, FLogLine, false>
-    {
-        static bool Matches(const FString& A, const FString& B)
-        {
-            return A.Equals(B, ESearchCase::CaseSensitive);
-        }
-        static uint32 GetKeyHash(const FString& Key)
-        {
-            return FCrc::StrCrc32(*Key);
-        }
-    };
 }
 
 void FCortexQASnapshotOps::Startup()
@@ -156,82 +131,13 @@ TSharedPtr<FJsonObject> FCortexQASnapshotOps::BuildAim(APlayerController* Contro
 
 TSharedPtr<FJsonObject> FCortexQASnapshotOps::BuildLogs(const TOptional<int64> SinceCursor)
 {
-    int64 Cursor = SinceCursor.Get(GLogWindowStart);
-    int64 WindowEnd = -1;
-    int32 Errors = 0;
-    int32 Warnings = 0;
-    int32 Index = 0;
-    bool bLost = false;
-    bool bHasMore = true;
-    TMap<FString, FLogLine, FDefaultSetAllocator, FLogLineKeyFuncs> Lines;
-    while (bHasMore)
+    const FCortexCommandResult Logs = FCortexLogSummary::Read(
+        [](const TSharedRef<FJsonObject>& Query) { return FCortexQAUtils::Dispatch(TEXT("editor.get_recent_logs"), Query); },
+        SinceCursor.Get(GLogWindowStart));
+    if (!Logs.bSuccess || !Logs.Data.IsValid())
     {
-        const TSharedRef<FJsonObject> Query = MakeShared<FJsonObject>();
-        Query->SetStringField(TEXT("severity"), TEXT("warning"));
-        Query->SetNumberField(TEXT("since_seconds"), -1);
-        Query->SetNumberField(TEXT("since_cursor"), static_cast<double>(Cursor));
-        Query->SetNumberField(TEXT("limit"), LogPageLimit);
-        if (WindowEnd >= 0)
-        {
-            Query->SetNumberField(TEXT("until_cursor"), static_cast<double>(WindowEnd));
-        }
-        const FCortexCommandResult Page = FCortexQAUtils::Dispatch(TEXT("editor.get_recent_logs"), Query);
-        if (!Page.bSuccess || !Page.Data.IsValid())
-        {
-            return Refusal(Page);
-        }
-
-        if (WindowEnd < 0)
-        {
-            WindowEnd = static_cast<int64>(Page.Data->GetNumberField(TEXT("window_end_cursor")));
-            bLost = Page.Data->GetBoolField(TEXT("lost_before_cursor"));
-        }
-        for (const TSharedPtr<FJsonValue>& Value : Page.Data->GetArrayField(TEXT("entries")))
-        {
-            const TSharedPtr<FJsonObject> Entry = Value->AsObject();
-            const FString Severity = Entry->GetStringField(TEXT("severity"));
-            const FString Category = Entry->GetStringField(TEXT("category"));
-            const FString Message = Entry->GetStringField(TEXT("message")).Left(LogMessageLimit);
-            (Severity == TEXT("error") ? Errors : Warnings) += 1;
-            FLogLine& Line = Lines.FindOrAdd(Severity + TEXT("|") + Category + TEXT("|") + Message);
-            Line.Severity = Severity;
-            Line.Category = Category;
-            Line.Message = Message;
-            ++Line.Count;
-            Line.LastIndex = ++Index;
-        }
-        const int64 Next = static_cast<int64>(Page.Data->GetNumberField(TEXT("next_cursor")));
-        bHasMore = Page.Data->GetBoolField(TEXT("has_more")) && Next > Cursor;
-        Cursor = Next;
+        return Refusal(Logs);
     }
-    // An empty buffer has no window end; the window then stays where it was.
-    GLogWindowStart = WindowEnd >= 0 ? WindowEnd : Cursor;
-
-    TArray<FLogLine> Newest;
-    Lines.GenerateValueArray(Newest);
-    Newest.Sort([](const FLogLine& A, const FLogLine& B) { return A.LastIndex > B.LastIndex; });
-    Newest.SetNum(FMath::Min(Newest.Num(), LogDistinctLimit));
-
-    TArray<TSharedPtr<FJsonValue>> Entries;
-    for (int32 LineIndex = Newest.Num() - 1; LineIndex >= 0; --LineIndex)
-    {
-        const FLogLine& Line = Newest[LineIndex];
-        TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
-        Entry->SetStringField(TEXT("severity"), Line.Severity);
-        Entry->SetStringField(TEXT("category"), Line.Category);
-        Entry->SetStringField(TEXT("message"), Line.Message);
-        Entry->SetNumberField(TEXT("count"), Line.Count);
-        Entries.Add(MakeShared<FJsonValueObject>(Entry));
-    }
-
-    TSharedPtr<FJsonObject> Logs = MakeShared<FJsonObject>();
-    Logs->SetNumberField(TEXT("errors"), Errors);
-    Logs->SetNumberField(TEXT("warnings"), Warnings);
-    Logs->SetArrayField(TEXT("entries"), Entries);
-    Logs->SetNumberField(TEXT("cursor"), static_cast<double>(GLogWindowStart));
-    if (bLost)
-    {
-        Logs->SetBoolField(TEXT("lost"), true);
-    }
-    return Logs;
+    GLogWindowStart = static_cast<int64>(Logs.Data->GetNumberField(TEXT("cursor")));
+    return Logs.Data;
 }

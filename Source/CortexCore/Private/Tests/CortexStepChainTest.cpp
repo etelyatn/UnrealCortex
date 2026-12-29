@@ -76,7 +76,8 @@ namespace
 
 		virtual TArray<FCortexCommandInfo> GetSupportedCommands() const override
 		{
-			return {};
+			return { FCortexCommandInfo{ TEXT("later"), TEXT("Answers later") }
+				.Optional(TEXT("observe"), TEXT("object"), TEXT("Report what changed")) };
 		}
 	};
 
@@ -549,6 +550,34 @@ bool FCortexStepChainRetiredTest::RunTest(const FString& Parameters)
 		TestEqual(bStopServer ? TEXT("A stopped server ends the chain") : TEXT("A disconnect ends the chain"),
 			Served.Chain.Handler->Calls.Num(), 1);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStepChainRetiredObserveTest,
+	"Cortex.Core.StepChain.RetiredRequestEndsAnObservedStep",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexStepChainRetiredObserveTest::RunTest(const FString& Parameters)
+{
+	FCortexChainServerHarness Served;
+	if (!TestTrue(TEXT("The client sends the request"), Served.Connect(
+		"{\"command\":\"run_steps\",\"params\":{\"steps\":[{\"command\":\"t.later\",\"params\":{\"observe\":{\"wait\":{\"type\":\"delay\"}}}}]}}\n")))
+	{
+		return true;
+	}
+	Served.TickUntil([&]() { return Served.Chain.Handler->Deferred.Num() == 1; });
+	if (!TestEqual(TEXT("The observed command is waiting"), Served.Chain.Handler->Deferred.Num(), 1))
+	{
+		return true;
+	}
+	const int32 Calls = Served.Chain.Handler->Calls.Num();
+	Served.CloseClient();
+	Served.TickUntil([&]() { return Served.bDisconnected; });
+	Served.Chain.Handler->Deferred[0](FCortexCommandRouter::Success(MakeShared<FJsonObject>()));
+	Served.Chain.Tick(3);
+	TestEqual(TEXT("No wait runs for a client that left"), Served.Chain.Handler->Calls.Num(), Calls);
 	return true;
 }
 

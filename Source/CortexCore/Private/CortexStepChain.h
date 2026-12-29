@@ -21,12 +21,31 @@ public:
 		const TSharedPtr<FJsonObject>& Params,
 		FDeferredResponseCallback Callback);
 
+	/**
+	 * A command sent with `observe`: the command, then a settle or wait, answered as the command's reply
+	 * plus what changed. Params still hold observe.
+	 */
+	static FCortexCommandResult StartObserved(
+		FCortexCommandRouter& Router,
+		const FString& Command,
+		const TSharedPtr<FJsonObject>& Params,
+		FDeferredResponseCallback Callback);
+
 private:
 	struct FStep
 	{
 		FString Command;
 		TSharedPtr<FJsonObject> Params;
+		/** At least 0: no command, this many real seconds pass, also while the game is paused. */
+		double SettleSeconds = -1.0;
 	};
+
+	/** Ties the chain to the request that asked and starts ticking it. */
+	static FCortexCommandResult Launch(
+		const TSharedRef<FCortexStepChain>& Chain,
+		FCortexCommandRouter& Router,
+		FDeferredResponseCallback Callback,
+		double BudgetSeconds);
 
 	bool Tick(float DeltaTime);
 	void Dispatch();
@@ -45,6 +64,11 @@ private:
 	TArray<TSharedPtr<FJsonValue>> Results;
 	FDeferredResponseCallback Callback;
 	FCortexCommandResult Arrived;
+	TArray<FCortexCommandResult> StepResults;
+	/** Set for an observed command: runs right before the first step, in the same frame. */
+	TFunction<void()> BeforeFirstStep;
+	/** Set for an observed command: builds the answer instead of the run_steps result list. */
+	TFunction<FCortexCommandResult(const TArray<FCortexCommandResult>&)> Compose;
 
 	/** Server ids of the request that started the chain; both 0 when no server dispatched it. */
 	int32 DeferredId = 0;
@@ -53,6 +77,7 @@ private:
 	double StartTime = 0.0;
 	double Deadline = 0.0;
 	double StepStartTime = 0.0;
+	double SettleUntil = 0.0;
 	/** Log position before the latest command step, where a following log_contains wait starts reading. */
 	int64 LogCursor = -1;
 	int32 Index = 0;

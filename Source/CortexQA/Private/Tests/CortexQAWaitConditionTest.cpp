@@ -168,6 +168,39 @@ namespace CortexQAWaitTest
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexQAWaitCheckOnlyTest,
+	"Cortex.QA.PIE.WaitFor.CheckOnly",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexQAWaitCheckOnlyTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexQAWaitTest;
+	BeginPIE(this);
+	Then([this]()
+	{
+		const auto Check = [](const TSharedRef<FJsonObject>& Params)
+		{
+			Params->SetBoolField(TEXT("_check_only"), true);
+			return StartWait(Params)->Immediate;
+		};
+
+		const FCortexCommandResult Unknown = Check(Condition(TEXT("nonsense")));
+		TestEqual(TEXT("An unknown type is refused"), Unknown.ErrorCode, CortexErrorCodes::InvalidCondition);
+		TestFalse(TEXT("And answers at once"), Unknown.bIsDeferred);
+
+		const TSharedRef<FJsonObject> Log = Condition(TEXT("log_contains"));
+		Log->SetStringField(TEXT("text"), TEXT("never"));
+		const FCortexCommandResult Valid = Check(Log);
+		TestTrue(TEXT("A valid condition passes without waiting"), Valid.bSuccess && !Valid.bIsDeferred);
+
+		TestTrue(TEXT("delay passes"), Check(Condition(TEXT("delay"))).bSuccess);
+	});
+	EndPIE();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexQAWaitLogContainsTest,
 	"Cortex.QA.PIE.WaitFor.LogContains",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter

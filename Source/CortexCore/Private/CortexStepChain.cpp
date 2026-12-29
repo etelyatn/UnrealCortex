@@ -3,6 +3,7 @@
 #include "Containers/Ticker.h"
 #include "CortexCommandRouter.h"
 #include "CortexEngineCompat.h"
+#include "CortexObserve.h"
 #include "CortexTcpServer.h"
 
 namespace
@@ -23,6 +24,9 @@ namespace
 			&& !Params->HasField(TEXT("since_cursor"));
 	}
 
+	/** The request of the chain that is dispatching a step; a chain started by that step ends with it. */
+	int32 GOuterChainDeferredId = 0;
+
 	/** A successful reply can still say that the step did not do its job. */
 	bool IsUnsatisfied(const TSharedPtr<FJsonObject>& Data, FString& OutCode, FString& OutMessage)
 	{
@@ -31,7 +35,10 @@ namespace
 		{
 			return false;
 		}
-		if (Data->TryGetBoolField(TEXT("condition_met"), bValue) && !bValue)
+		const TSharedPtr<FJsonObject>* Changes = nullptr;
+		const bool bObservedUnmet = Data->TryGetObjectField(TEXT("changes"), Changes)
+			&& (*Changes)->TryGetBoolField(TEXT("condition_met"), bValue) && !bValue;
+		if (bObservedUnmet || (Data->TryGetBoolField(TEXT("condition_met"), bValue) && !bValue))
 		{
 			OutCode = CortexErrorCodes::ConditionTimeout;
 			OutMessage = TEXT("The wait condition was not met before its timeout");
@@ -203,6 +210,89 @@ FCortexCommandResult FCortexStepChain::Start(
 			TEXT("run_steps answers after its steps have run, so it cannot run inside a batch or on a route without a deferred answer"));
 	}
 
+	return Launch(Chain, Router, MoveTemp(Callback), BudgetSeconds);
+}
+
+FCortexCommandResult FCortexStepChain::StartObserved(
+	FCortexCommandRouter& Router,
+	const FString& Command,
+	const TSharedPtr<FJsonObject>& Params,
+	FDeferredResponseCallback Callback)
+{
+	FCortexObserveSpec Spec;
+	FCortexCommandResult Refusal;
+	if (!FCortexObserve::Parse(Params->TryGetField(TEXT("observe")), Spec, Refusal))
+	{
+		return Refusal;
+	}
+	if (!Callback)
+	{
+		return FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			TEXT("observe answers after the screen settles, so it cannot run inside a batch or on a route without a deferred answer"));
+	}
+	if (Spec.Wait.IsValid())
+	{
+		const FCortexCommandResult Check = FCortexObserve::CheckWait(Router, Spec.Wait);
+		if (!Check.bSuccess)
+		{
+			return Check;
+		}
+	}
+
+	const TSharedRef<FCortexStepChain> Chain = MakeShared<FCortexStepChain>();
+	FStep& Action = Chain->Steps.AddDefaulted_GetRef();
+	Action.Command = Command;
+	Action.Params = MakeShared<FJsonObject>();
+	Action.Params->Values = Params->Values;
+	Action.Params->RemoveField(TEXT("observe"));
+
+	// A tap answers before its release, which lands duration_ms later; the settle starts after it.
+	double PressMs = 0.0;
+	Params->TryGetNumberField(TEXT("duration_ms"), PressMs);
+	const double PressSeconds = FMath::Clamp(PressMs / 1000.0, 0.0, MaxChainSeconds / 2.0);
+
+	FStep& After = Chain->Steps.AddDefaulted_GetRef();
+	if (Spec.Wait.IsValid())
+	{
+		After.Command = WaitCommand;
+		After.Params = Spec.Wait;
+		Chain->bNeedsLogCursor = IsLogWaitWithoutCursor(After.Command, After.Params);
+	}
+	else
+	{
+		After.SettleSeconds = Spec.SettleSeconds + PressSeconds;
+	}
+
+	struct FBefore
+	{
+		FCortexCommandResult Screen;
+		int64 LogCursor = -1;
+	};
+	const TSharedRef<FBefore> Before = MakeShared<FBefore>();
+	// The chain owns both functions, so a raw pointer to it cannot dangle.
+	FCortexStepChain* const Self = &Chain.Get();
+	Chain->BeforeFirstStep = [Self, Before]()
+	{
+		Before->Screen = FCortexObserve::ReadScreen(*Self->Router);
+		Before->LogCursor = Self->ReadLogCursor();
+	};
+	Chain->Compose = [Self, Before](const TArray<FCortexCommandResult>& Results)
+	{
+		return FCortexObserve::Compose(*Self->Router, Results, Before->Screen, Before->LogCursor);
+	};
+
+	// The action itself gets the run_steps default on top of the settle or wait.
+	const double BudgetSeconds = DefaultChainSeconds + Spec.BudgetSeconds + PressSeconds;
+	return Launch(Chain, Router, MoveTemp(Callback), BudgetSeconds);
+}
+
+FCortexCommandResult FCortexStepChain::Launch(
+	const TSharedRef<FCortexStepChain>& Chain,
+	FCortexCommandRouter& Router,
+	FDeferredResponseCallback Callback,
+	const double BudgetSeconds)
+{
 	Chain->Router = &Router;
 	Chain->RouterAlive = Router.AliveToken;
 	Chain->Callback = MoveTemp(Callback);
@@ -212,6 +302,10 @@ FCortexCommandResult FCortexStepChain::Start(
 	{
 		Chain->DeferredId = Router.TcpServer->GetDispatchingDeferredId();
 		Chain->ClientId = Router.TcpServer->GetDispatchingClientId();
+	}
+	if (Chain->DeferredId == 0)
+	{
+		Chain->DeferredId = GOuterChainDeferredId;
 	}
 
 	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
@@ -266,7 +360,21 @@ bool FCortexStepChain::Tick(float DeltaTime)
 
 	if (!bInFlight)
 	{
-		Dispatch();
+		const double SettleSeconds = Steps[Index].SettleSeconds;
+		if (SettleSeconds < 0.0)
+		{
+			Dispatch();
+		}
+		else if (SettleUntil <= 0.0)
+		{
+			StepStartTime = FPlatformTime::Seconds();
+			SettleUntil = StepStartTime + SettleSeconds;
+		}
+		else if (FPlatformTime::Seconds() >= SettleUntil)
+		{
+			SettleUntil = 0.0;
+			Record(FCortexCommandRouter::Success(MakeShared<FJsonObject>()));
+		}
 	}
 	return !bDone;
 }
@@ -276,12 +384,18 @@ void FCortexStepChain::Dispatch()
 	const FStep& Step = Steps[Index];
 	StepStartTime = FPlatformTime::Seconds();
 	TGuardValue<bool> DispatchingGuard(bDispatching, true);
+	TGuardValue<int32> ChainRequestGuard(GOuterChainDeferredId, DeferredId);
 
 	// The step runs for the connection that asked, so input it injects is released if that client leaves.
 	TOptional<FCortexTcpServer::FDispatchClientScope> ClientScope;
 	if (Router->TcpServer != nullptr)
 	{
 		ClientScope.Emplace(*Router->TcpServer, ClientId);
+	}
+
+	if (Index == 0 && BeforeFirstStep)
+	{
+		BeforeFirstStep();
 	}
 
 	if (bNeedsLogCursor && (LogCursor < 0 || Step.Command != WaitCommand))
@@ -369,6 +483,7 @@ void FCortexStepChain::Record(const FCortexCommandResult& Result)
 		}
 	}
 	Results.Add(MakeShared<FJsonValueObject>(Entry));
+	StepResults.Add(Result);
 	++Index;
 
 	if (Index >= Steps.Num() || (!bSucceeded && bStopOnError))
@@ -380,6 +495,13 @@ void FCortexStepChain::Record(const FCortexCommandResult& Result)
 void FCortexStepChain::Finish()
 {
 	bDone = true;
+
+	if (Compose)
+	{
+		const FDeferredResponseCallback ObservedAnswer = MoveTemp(Callback);
+		ObservedAnswer(Compose(StepResults));
+		return;
+	}
 
 	const TSharedRef<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetArrayField(TEXT("results"), Results);
