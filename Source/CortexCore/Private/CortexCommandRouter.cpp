@@ -1,5 +1,6 @@
 
 #include "CortexCommandRouter.h"
+#include "CortexStepChain.h"
 #include "CortexBatchScope.h"
 #include "CortexCoreModule.h"
 #include "CortexPluginIdentity.h"
@@ -504,6 +505,10 @@ FCortexCommandResult FCortexCommandRouter::Execute(
 	if (Command == TEXT("batch") || Command == TEXT("batch_query"))
 	{
 		return HandleBatch(Params);
+	}
+	if (Command == TEXT("run_steps") || Command == TEXT("core.run_steps"))
+	{
+		return FCortexStepChain::Start(*this, Params, MoveTemp(DeferredCallback));
 	}
 
 	// Namespace routing: "data.list_datatables" -> domain "data", command "list_datatables"

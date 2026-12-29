@@ -592,6 +592,7 @@ bool FCortexTcpServer::ProcessSingleClient(FSocket* InClientSocket)
 			InFlight.RequestId = RequestId;
 			InFlight.Command = Command;
 			const TGuardValue<uint32> DispatchingClientGuard(DispatchingClientId, ClientIds.FindRef(InClientSocket));
+			const TGuardValue<int32> DispatchingDeferredGuard(DispatchingDeferredId, DeferredId);
 
 			// client_hello is per-connection state, so it is handled here instead of by the router.
 			Result = Command == TEXT("client_hello")
@@ -1049,6 +1050,12 @@ void FCortexTcpServer::DestroyClientSocket(FSocket* InClientSocket)
 	{
 		ClientDisconnectCallback(ClientId);
 	}
+}
+
+bool FCortexTcpServer::IsDeferredPending(int32 DeferredId) const
+{
+	const FCortexPendingDeferred* Pending = PendingDeferred.Find(DeferredId);
+	return Pending != nullptr && !PendingClientDisconnects.Contains(Pending->ClientSocket);
 }
 
 void FCortexTcpServer::SendDeferredResponse(int32 DeferredId, const FCortexCommandResult& Result)

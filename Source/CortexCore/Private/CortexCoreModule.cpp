@@ -28,6 +28,7 @@ void FCortexCoreModule::StartupModule()
             return CommandRouter->Execute(Command, Params, MoveTemp(DeferredCallback));
         }
     );
+    CommandRouter->SetTcpServer(TcpServer.Get());
     // Which commands may run while a Blueprint breakpoint holds the game thread comes from each
     // command's SafeWhilePaused() declaration; the router outlives the server (see ShutdownModule).
     TcpServer->SetPausedCommandPredicate(
@@ -59,6 +60,7 @@ void FCortexCoreModule::ShutdownModule()
 
     if (TcpServer.IsValid())
     {
+        CommandRouter->SetTcpServer(nullptr);
         TcpServer->Stop();
         TcpServer.Reset();
     }
