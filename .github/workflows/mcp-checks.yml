@@ -7,7 +7,8 @@ on:
     paths:
       - ".github/workflows/mcp-checks.yml"
       - "MCP/**"
-      - "docs/wiki/**"
+      - "docs/**"
+      - "**.md"
       - "Source/**"
       - "UnrealCortex.uplugin"
 
