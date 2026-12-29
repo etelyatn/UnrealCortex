@@ -33,7 +33,7 @@ FCortexCommandResult FCortexQACommandHandler::Execute(
     }
     if (Command == TEXT("look_at"))
     {
-        return FCortexQAActionOps::LookAt(Params);
+        return FCortexQAActionOps::LookAt(Params, MoveTemp(DeferredCallback));
     }
     if (Command == TEXT("interact"))
     {
@@ -105,8 +105,10 @@ TArray<FCortexCommandInfo> FCortexQACommandHandler::GetSupportedCommands() const
         FCortexCommandInfo{ TEXT("get_actor_state"), TEXT("Get detailed state for a specific actor in PIE") }
             .Required(TEXT("actor"), TEXT("string"), TEXT("Actor identifier")),
         FCortexCommandInfo{ TEXT("get_player_state"), TEXT("Get detailed player pawn/controller state in PIE") },
-        FCortexCommandInfo{ TEXT("look_at"), TEXT("Rotate player control to face a target actor or world location. Aims from the camera viewpoint (PlayerCameraManager camera location, else the pawn view location), not the pawn origin; the response reports control_rotation and view_origin [x,y,z]") }
-            .Required(TEXT("target"), TEXT("object"), TEXT("Target actor name or world-space [x,y,z] location")),
+        FCortexCommandInfo{ TEXT("look_at"), TEXT("Rotate player control to face a target actor or world location. Aims from the camera viewpoint (PlayerCameraManager camera location, else the pawn view location), not the pawn origin; the response reports control_rotation and view_origin [x,y,z]. Takes exactly one of target or points. With duration_ms the view turns over that PIE game time and the answer is deferred (adds duration_seconds); the call owns the control rotation meanwhile and the newest look_at wins") }
+            .Optional(TEXT("target"), TEXT("object"), TEXT("Target actor name or world-space [x,y,z] location"))
+            .Optional(TEXT("points"), TEXT("array"), TEXT("Actor names or [x,y,z] to sweep through in order, each taking an equal share of duration_ms; repeat a point to stay on it. Requires duration_ms"))
+            .Optional(TEXT("duration_ms"), TEXT("number"), TEXT("Turn at an even rate over this time (above 0, at most 30000); omit to turn at once")),
         FCortexCommandInfo{ TEXT("interact"), TEXT("Press and release a key (default E) for gameplay interaction. Does not aim: use look_at or move_to first") }
             .Optional(TEXT("key"), TEXT("string"), TEXT("Interaction key"))
             .Optional(TEXT("duration"), TEXT("number"), TEXT("Interaction hold duration")),

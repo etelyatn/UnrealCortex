@@ -19,54 +19,245 @@
 
 namespace
 {
-    bool TryParseTarget(const TSharedPtr<FJsonObject>& Params, UWorld* World, FVector& OutTarget, FCortexCommandResult& OutError)
+    constexpr double MaxLookAtDurationMs = 30000.0;
+    // Below the 5 s the transport waits past the operation (FCortexPIEUtils::StartDeferredPIEPoll).
+    constexpr double LookAtOverrunSeconds = 4.0;
+
+    /** Bumped by every accepted look_at, so a newer call ends the turn still running. Game thread only. */
+    uint32 LookAtGeneration = 0;
+
+    /** A place to aim at or move to: a fixed location, or an actor followed where it is now. */
+    struct FAimPoint
     {
-        if (!Params.IsValid())
-        {
-            OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing params"));
-            return false;
-        }
+        TWeakObjectPtr<AActor> Actor;
+        FVector Location = FVector::ZeroVector;
+        bool bIsActor = false;
 
-        const TSharedPtr<FJsonValue> TargetValue = Params->TryGetField(TEXT("target"));
-        if (!TargetValue.IsValid())
+        bool TryGetLocation(FVector& OutLocation) const
         {
-            OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: target"));
-            return false;
+            if (!bIsActor)
+            {
+                OutLocation = Location;
+                return true;
+            }
+            const AActor* Target = Actor.Get();
+            if (Target == nullptr)
+            {
+                return false;
+            }
+            OutLocation = Target->GetActorLocation();
+            return true;
         }
+    };
 
-        if (TargetValue->Type == EJson::String)
+    bool TryParseAimPoint(
+        const TSharedPtr<FJsonValue>& Value,
+        const FString& Name,
+        UWorld* World,
+        FAimPoint& OutPoint,
+        FCortexCommandResult& OutError)
+    {
+        if (Value.IsValid() && Value->Type == EJson::String)
         {
-            const FString ActorId = TargetValue->AsString();
-            AActor* Actor = FCortexEditorUtils::FindActor(World, ActorId, OutError);
+            AActor* Actor = FCortexEditorUtils::FindActor(World, Value->AsString(), OutError);
             if (Actor == nullptr)
             {
                 return false;
             }
-            OutTarget = Actor->GetActorLocation();
+            OutPoint.Actor = Actor;
+            OutPoint.bIsActor = true;
             return true;
         }
 
-        if (TargetValue->Type == EJson::Array)
+        if (Value.IsValid() && Value->Type == EJson::Array)
         {
-            const TArray<TSharedPtr<FJsonValue>>& Array = TargetValue->AsArray();
+            const TArray<TSharedPtr<FJsonValue>>& Array = Value->AsArray();
             if (Array.Num() != 3)
             {
-                OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("target array must have 3 elements"));
+                OutError = FCortexCommandRouter::Error(
+                    CortexErrorCodes::InvalidField, FString::Printf(TEXT("%s array must have 3 elements"), *Name));
                 return false;
             }
-            OutTarget = FVector(
+            OutPoint.Location = FVector(
                 static_cast<float>(Array[0]->AsNumber()),
                 static_cast<float>(Array[1]->AsNumber()),
                 static_cast<float>(Array[2]->AsNumber()));
             return true;
         }
 
-        OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("target must be actor name or [x,y,z]"));
+        OutError = FCortexCommandRouter::Error(
+            CortexErrorCodes::InvalidField, FString::Printf(TEXT("%s must be actor name or [x,y,z]"), *Name));
         return false;
+    }
+
+    bool TryParseTarget(const TSharedPtr<FJsonObject>& Params, UWorld* World, FAimPoint& OutPoint, FCortexCommandResult& OutError)
+    {
+        const TSharedPtr<FJsonValue> TargetValue = Params.IsValid() ? Params->TryGetField(TEXT("target")) : nullptr;
+        if (!TargetValue.IsValid())
+        {
+            OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: target"));
+            return false;
+        }
+        return TryParseAimPoint(TargetValue, TEXT("target"), World, OutPoint, OutError);
+    }
+
+    /** look_at takes one target or a list of points to sweep through, never both. */
+    bool TryParseLookAtPoints(
+        const TSharedPtr<FJsonObject>& Params,
+        UWorld* World,
+        TArray<FAimPoint>& OutPoints,
+        FCortexCommandResult& OutError)
+    {
+        const bool bHasTarget = Params.IsValid() && Params->HasField(TEXT("target"));
+        const bool bHasPoints = Params.IsValid() && Params->HasField(TEXT("points"));
+        if (bHasTarget == bHasPoints)
+        {
+            OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Pass exactly one of target or points"));
+            return false;
+        }
+        if (bHasTarget)
+        {
+            return TryParseTarget(Params, World, OutPoints.AddDefaulted_GetRef(), OutError);
+        }
+
+        const TArray<TSharedPtr<FJsonValue>>* Points = nullptr;
+        if (!Params->TryGetArrayField(TEXT("points"), Points) || Points->IsEmpty())
+        {
+            OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("points must be a non-empty array"));
+            return false;
+        }
+        for (int32 Index = 0; Index < Points->Num(); ++Index)
+        {
+            if (!TryParseAimPoint((*Points)[Index], FString::Printf(TEXT("points[%d]"), Index), World,
+                    OutPoints.AddDefaulted_GetRef(), OutError))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Aim from the viewpoint (the camera the player sees through), not the pawn origin: a camera offset from the
+     * pawn (first-person eye height, third-person boom) would otherwise be pitched from the wrong point.
+     */
+    FVector ViewOriginOf(const APlayerController& PC)
+    {
+        if (PC.PlayerCameraManager != nullptr)
+        {
+            return PC.PlayerCameraManager->GetCameraLocation();
+        }
+        const APawn* Pawn = PC.GetPawn();
+        return Pawn != nullptr ? Pawn->GetPawnViewLocation() : FVector::ZeroVector;
+    }
+
+    TSharedPtr<FJsonObject> MakeLookAtData(const FRotator& Rotation, const FVector& ViewOrigin)
+    {
+        TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+        Data->SetBoolField(TEXT("success"), true);
+        FCortexQAUtils::SetRotatorArray(Data, TEXT("control_rotation"), Rotation);
+        FCortexQAUtils::SetVectorArray(Data, TEXT("view_origin"), ViewOrigin);
+        return Data;
+    }
+
+    /**
+     * The view Progress shares into a sweep (0..Points.Num()): each share turns from the previous point (the
+     * starting rotation for the first) to its own. Both ends are aimed from where the player is now, so moving
+     * actors and a walking player are followed, and a repeated point keeps the view on it.
+     */
+    bool TrySweepRotation(
+        const TArray<FAimPoint>& Points,
+        const FRotator& StartRotation,
+        const FVector& ViewOrigin,
+        const double Progress,
+        FRotator& OutRotation)
+    {
+        const int32 Index = FMath::Min(FMath::FloorToInt32(Progress), Points.Num() - 1);
+        const double Alpha = FMath::Clamp(Progress - Index, 0.0, 1.0);
+
+        FVector To = FVector::ZeroVector;
+        if (!Points[Index].TryGetLocation(To))
+        {
+            return false;
+        }
+        FRotator FromRotation = StartRotation;
+        if (Index > 0)
+        {
+            FVector From = FVector::ZeroVector;
+            if (!Points[Index - 1].TryGetLocation(From))
+            {
+                return false;
+            }
+            FromRotation = (From - ViewOrigin).Rotation();
+        }
+        OutRotation = (FromRotation + ((To - ViewOrigin).Rotation() - FromRotation).GetNormalized() * Alpha).GetNormalized();
+        return true;
+    }
+
+    FCortexCommandResult StartTimedLookAt(
+        UWorld& World,
+        APlayerController& PC,
+        TArray<FAimPoint> Points,
+        const double DurationSeconds,
+        FDeferredResponseCallback DeferredCallback)
+    {
+        const TWeakObjectPtr<APlayerController> WeakPC = &PC;
+        const FRotator StartRotation = PC.GetControlRotation();
+        const double StartGameTime = World.GetTimeSeconds();
+        const double StartRealTime = FPlatformTime::Seconds();
+        const uint32 Generation = ++LookAtGeneration;
+
+        // Every frame, and also while paused: a turn that cannot finish must answer before the transport gives up.
+        return FCortexPIEUtils::StartDeferredPIEPoll(
+            &World, 0.0f, DurationSeconds, TEXT("look_at"), MoveTemp(DeferredCallback),
+            [Points = MoveTemp(Points), WeakPC, StartRotation, StartGameTime, StartRealTime, DurationSeconds, Generation](
+                UWorld& PollWorld) -> TOptional<FCortexCommandResult>
+            {
+                if (Generation != LookAtGeneration)
+                {
+                    return FCortexCommandRouter::Error(
+                        CortexErrorCodes::InvalidOperation, TEXT("A newer qa.look_at replaced this turn"));
+                }
+
+                APlayerController* Controller = WeakPC.Get();
+                if (Controller == nullptr)
+                {
+                    return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, TEXT("Player controller no longer valid"));
+                }
+
+                if (!PollWorld.IsPaused())
+                {
+                    const double Elapsed = PollWorld.GetTimeSeconds() - StartGameTime;
+                    const double Progress = FMath::Min(Elapsed / DurationSeconds, 1.0) * Points.Num();
+                    const FVector ViewOrigin = ViewOriginOf(*Controller);
+                    FRotator Rotation = FRotator::ZeroRotator;
+                    if (!TrySweepRotation(Points, StartRotation, ViewOrigin, Progress, Rotation))
+                    {
+                        return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, TEXT("A look_at target no longer exists"));
+                    }
+                    Controller->SetControlRotation(Rotation);
+
+                    if (Elapsed >= DurationSeconds)
+                    {
+                        TSharedPtr<FJsonObject> Data = MakeLookAtData(Rotation, ViewOrigin);
+                        Data->SetNumberField(TEXT("duration_seconds"), Elapsed);
+                        return FCortexCommandRouter::Success(Data);
+                    }
+                }
+
+                if (FPlatformTime::Seconds() - StartRealTime >= DurationSeconds + LookAtOverrunSeconds)
+                {
+                    return FCortexCommandRouter::Error(
+                        CortexErrorCodes::Timeout,
+                        TEXT("look_at did not finish: PIE is paused or runs slower than real time"));
+                }
+                return NullOpt;
+            },
+            /*bPollWhilePaused*/ true);
     }
 }
 
-FCortexCommandResult FCortexQAActionOps::LookAt(const TSharedPtr<FJsonObject>& Params)
+FCortexCommandResult FCortexQAActionOps::LookAt(const TSharedPtr<FJsonObject>& Params, FDeferredResponseCallback DeferredCallback)
 {
     UWorld* PIEWorld = FCortexQAUtils::GetPIEWorld();
     if (PIEWorld == nullptr)
@@ -81,27 +272,51 @@ FCortexCommandResult FCortexQAActionOps::LookAt(const TSharedPtr<FJsonObject>& P
         return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, TEXT("No player controller or pawn"));
     }
 
-    FVector TargetLocation = FVector::ZeroVector;
+    TOptional<double> DurationSeconds;
+    if (Params.IsValid() && Params->HasField(TEXT("duration_ms")))
+    {
+        const TSharedPtr<FJsonValue> Duration = Params->TryGetField(TEXT("duration_ms"));
+        const double DurationMs = Duration->Type == EJson::Number ? Duration->AsNumber() : 0.0;
+        if (!(DurationMs > 0.0 && DurationMs <= MaxLookAtDurationMs))
+        {
+            return FCortexCommandRouter::Error(
+                CortexErrorCodes::InvalidValue,
+                FString::Printf(TEXT("duration_ms must be a number above 0 and at most %.0f"), MaxLookAtDurationMs));
+        }
+        DurationSeconds = DurationMs / 1000.0;
+    }
+
+    TArray<FAimPoint> Points;
     FCortexCommandResult ParseError;
-    if (!TryParseTarget(Params, PIEWorld, TargetLocation, ParseError))
+    if (!TryParseLookAtPoints(Params, PIEWorld, Points, ParseError))
     {
         return ParseError;
     }
 
-    // Aim from the viewpoint (the camera the player sees through), not the pawn origin: a camera offset from the
-    // pawn (first-person eye height, third-person boom) would otherwise be pitched from the wrong point.
-    const FVector ViewOrigin = PC->PlayerCameraManager != nullptr
-        ? PC->PlayerCameraManager->GetCameraLocation()
-        : Pawn->GetPawnViewLocation();
-    const FVector Direction = TargetLocation - ViewOrigin;
-    const FRotator LookRotation = Direction.Rotation();
-    PC->SetControlRotation(LookRotation);
+    if (DurationSeconds.IsSet())
+    {
+        if (!DeferredCallback)
+        {
+            return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Deferred callback is required"));
+        }
+        return StartTimedLookAt(*PIEWorld, *PC, MoveTemp(Points), DurationSeconds.GetValue(), MoveTemp(DeferredCallback));
+    }
 
-    TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-    Data->SetBoolField(TEXT("success"), true);
-    FCortexQAUtils::SetRotatorArray(Data, TEXT("control_rotation"), LookRotation);
-    FCortexQAUtils::SetVectorArray(Data, TEXT("view_origin"), ViewOrigin);
-    return FCortexCommandRouter::Success(Data);
+    if (Params->HasField(TEXT("points")))
+    {
+        return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("points requires duration_ms"));
+    }
+
+    FVector TargetLocation = FVector::ZeroVector;
+    if (!Points[0].TryGetLocation(TargetLocation))
+    {
+        return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, TEXT("The look_at target no longer exists"));
+    }
+    const FVector ViewOrigin = ViewOriginOf(*PC);
+    const FRotator LookRotation = (TargetLocation - ViewOrigin).Rotation();
+    ++LookAtGeneration;
+    PC->SetControlRotation(LookRotation);
+    return FCortexCommandRouter::Success(MakeLookAtData(LookRotation, ViewOrigin));
 }
 
 FCortexCommandResult FCortexQAActionOps::Interact(const TSharedPtr<FJsonObject>& Params, FDeferredResponseCallback DeferredCallback)
@@ -193,12 +408,15 @@ FCortexCommandResult FCortexQAActionOps::MoveTo(const TSharedPtr<FJsonObject>& P
         return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, TEXT("No player controller or pawn"));
     }
 
-    FVector TargetLocation = FVector::ZeroVector;
+    FAimPoint Target;
     FCortexCommandResult ParseError;
-    if (!TryParseTarget(Params, PIEWorld, TargetLocation, ParseError))
+    if (!TryParseTarget(Params, PIEWorld, Target, ParseError))
     {
         return ParseError;
     }
+    // move_to heads for where the target is now; it does not follow a moving actor.
+    FVector TargetLocation = FVector::ZeroVector;
+    Target.TryGetLocation(TargetLocation);
 
     double TimeoutSeconds = 10.0;
     double AcceptanceRadius = 75.0;

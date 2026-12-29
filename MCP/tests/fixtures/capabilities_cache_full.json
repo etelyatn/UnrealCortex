@@ -10124,13 +10124,25 @@
         },
         {
           "name": "look_at",
-          "description": "Rotate player control to face a target actor or world location. Aims from the camera viewpoint (PlayerCameraManager camera location, else the pawn view location), not the pawn origin; the response reports control_rotation and view_origin [x,y,z]",
+          "description": "Rotate player control to face a target actor or world location. Aims from the camera viewpoint (PlayerCameraManager camera location, else the pawn view location), not the pawn origin; the response reports control_rotation and view_origin [x,y,z]. Takes exactly one of target or points. With duration_ms the view turns over that PIE game time and the answer is deferred (adds duration_seconds); the call owns the control rotation meanwhile and the newest look_at wins",
           "params": [
             {
               "name": "target",
               "type": "object",
-              "required": true,
+              "required": false,
               "description": "Target actor name or world-space [x,y,z] location"
+            },
+            {
+              "name": "points",
+              "type": "array",
+              "required": false,
+              "description": "Actor names or [x,y,z] to sweep through in order, each taking an equal share of duration_ms; repeat a point to stay on it. Requires duration_ms"
+            },
+            {
+              "name": "duration_ms",
+              "type": "number",
+              "required": false,
+              "description": "Turn at an even rate over this time (above 0, at most 30000); omit to turn at once"
             }
           ]
         },

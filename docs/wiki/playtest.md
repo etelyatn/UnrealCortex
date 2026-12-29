@@ -29,6 +29,16 @@ Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `press`, `re
 (`action_name`: the asset path of an Enhanced Input action, preferred over keys when you know it; a
 bare name works only once the action is loaded).
 
+Turn the view over time, here while a key is held:
+```
+core_cmd(command="run_steps", params={"steps": [
+  {"command": "editor.inject_key", "params": {"key": "E", "action": "press"}},
+  {"command": "qa.look_at", "params": {"points": [[500,-200,0], [500,200,0]], "duration_ms": 2000}},
+  {"command": "editor.inject_key", "params": {"key": "E", "action": "release"}}]})
+```
+`qa.look_at` takes `target` or `points` (actor names or `[x,y,z]`). Each point gets an equal share of
+`duration_ms`; repeat one to stay on it.
+
 Read and drive game objects:
 ```
 object_cmd(command="find", params={"class": "CharacterMovementComponent",
