@@ -23,7 +23,8 @@ discovery, and have reached the wrong editor through stale or hard-coded ports.
   this client exists to prevent. `CORTEX_EDITOR_PID` picks between editors of the project.
 - **`--file` runs on the client**, one command at a time, and times each step. Chains that need
   input and waits close to frame time already have `core.run_steps`.
-- **The file is validated as a whole** before the first send.
+- **The shape of the whole file is validated** before the first send; command names and params are
+  checked by the editor as each step runs.
 
 ## Excluded
 

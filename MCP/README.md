@@ -9,7 +9,7 @@ cd Plugins/UnrealCortex/MCP
 uv run python -m cortex_mcp
 ```
 
-Port is auto-discovered from `Saved/CortexPort-{PID}.txt` (written by CortexCore on editor startup; one file per running editor instance). Override with `CORTEX_PORT=8742` env var.
+Port is auto-discovered from `Saved/CortexPort-{PID}.txt` (written by CortexCore on editor startup; one file per running editor instance). Override the server's port with `CORTEX_PORT=8742` env var.
 
 ## Scripting
 
@@ -23,6 +23,7 @@ MCP/
 │   ├── server.py           # FastMCP server + explicit tool registration
 │   ├── tool_output.py      # Single result-representation adapter for every public tool
 │   ├── tcp_client.py       # TCP connection to CortexCore
+│   ├── timeouts.py         # Per-command receive windows
 │   ├── client.py, cli.py   # Scripting client and the `cortex-call` command
 │   ├── cache.py            # Response caching
 │   ├── response.py         # JSON formatting helpers

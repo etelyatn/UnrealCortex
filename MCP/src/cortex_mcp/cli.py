@@ -38,7 +38,7 @@ def _seconds(text: str) -> float:
 
 
 def _read_steps(path: str) -> list[dict]:
-    """The whole file is checked first, so a typo in a late step does not leave half a run behind."""
+    """The shape of the whole file is checked first, so a malformed late step leaves no half run behind."""
     steps = _load_json(path if path == "-" else f"@{path}")
     if not isinstance(steps, list) or not steps:
         raise ValueError("the steps file must hold a non-empty JSON array")
