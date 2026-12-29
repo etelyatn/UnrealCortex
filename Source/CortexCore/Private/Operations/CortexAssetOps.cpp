@@ -851,6 +851,20 @@ FCortexCommandResult FCortexAssetOps::ReloadAsset(const TSharedPtr<FJsonObject>&
 		Info.AssetPath = AssetData.GetObjectPathString();
 		Info.AssetType = AssetData.AssetClassPath.GetAssetName().ToString();
 
+		// Checked before the asset is loaded: when the engine fails to load a package it keeps the file
+		// open until the editor exits, and a reload replaces the loaded copy with an empty one.
+		FString Filename;
+		if (FPackageName::DoesPackageExist(AssetData.PackageName.ToString(), &Filename) && !HasPackageFileTag(Filename))
+		{
+			const UPackage* Loaded = FindPackage(nullptr, *AssetData.PackageName.ToString());
+			Info.PackageName = AssetData.PackageName.ToString();
+			Info.bWasDirty = Loaded != nullptr && Loaded->IsDirty();
+			Info.bHasDiskFile = true;
+			Info.bUnreadableDiskFile = true;
+			ReloadInfos.Add(Info);
+			continue;
+		}
+
 		UObject* Asset = LoadAssetWithFallbacks(AssetData, Info.AssetPath);
 		if (Asset == nullptr)
 		{
@@ -864,13 +878,9 @@ FCortexCommandResult FCortexAssetOps::ReloadAsset(const TSharedPtr<FJsonObject>&
 		Info.PackageName = Package != nullptr ? Package->GetName() : FString();
 		Info.bWasDirty = Package != nullptr && Package->IsDirty();
 		Info.bWasOpen = AssetEditorSubsystem->FindEditorsForAsset(Asset).Num() > 0;
-		FString Filename;
-		Info.bHasDiskFile = Package != nullptr && FPackageName::DoesPackageExist(Package->GetName(), &Filename);
-		// The engine keeps the file open until the editor exits when it fails to load a package, and it
-		// replaces the loaded copy with an empty one, so such a file must not reach the reload.
-		Info.bUnreadableDiskFile = Info.bHasDiskFile && !HasPackageFileTag(Filename);
+		Info.bHasDiskFile = Package != nullptr && FPackageName::DoesPackageExist(Package->GetName());
 
-		if (Info.bHasDiskFile && !Info.bUnreadableDiskFile && !bDryRun)
+		if (Info.bHasDiskFile && !bDryRun)
 		{
 			if (Info.bWasOpen)
 			{
@@ -943,20 +953,20 @@ FCortexCommandResult FCortexAssetOps::ReloadAsset(const TSharedPtr<FJsonObject>&
 			continue;
 		}
 
-		if (bDryRun)
-		{
-			Entry->SetBoolField(TEXT("has_disk_file"), true);
-			ResultsArray.Add(MakeShared<FJsonValueObject>(Entry));
-			continue;
-		}
-
 		if (Info.bUnreadableDiskFile)
 		{
 			Entry->SetBoolField(TEXT("reloaded"), false);
 			Entry->SetBoolField(TEXT("discarded_changes"), false);
 			Entry->SetStringField(TEXT("error"), CortexErrorCodes::SerializationError);
 			Entry->SetStringField(TEXT("message"), FString::Printf(
-				TEXT("Package file is not a readable Unreal package, the loaded copy was kept: %s"), *Info.AssetPath));
+				TEXT("Package file does not start with the Unreal package tag, nothing was reloaded: %s"), *Info.AssetPath));
+			ResultsArray.Add(MakeShared<FJsonValueObject>(Entry));
+			continue;
+		}
+
+		if (bDryRun)
+		{
+			Entry->SetBoolField(TEXT("has_disk_file"), true);
 			ResultsArray.Add(MakeShared<FJsonValueObject>(Entry));
 			continue;
 		}

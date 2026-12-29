@@ -1117,6 +1117,47 @@ bool FCortexCoreBlockedCorruptReloadKeepsBlockTest::RunTest(const FString& Param
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexCoreUnloadedCorruptReloadTest,
+	"Cortex.Core.Asset.ReloadAsset.UnloadedCorruptFile",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexCoreUnloadedCorruptReloadTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FString PackageName = TEXT("/Game/Temp/CortexCoreTest_CorruptUnloaded/CT_CorruptUnloaded");
+	const FString AssetPath = PackageName + TEXT(".CT_CorruptUnloaded");
+	const FString Filename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	IFileManager::Get().Delete(*Filename, false, true, true);
+	UPackage* Package = CreatePackage(*PackageName);
+	UCurveTable* Asset = NewObject<UCurveTable>(Package, TEXT("CT_CorruptUnloaded"), RF_Public | RF_Standalone);
+	FAssetRegistryModule::AssetCreated(Asset);
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Filename), true);
+	TestTrue(TEXT("fixture saved to disk"), UPackage::SavePackage(Package, Asset, *Filename, SaveArgs));
+	// The registry must know the saved file, so that the asset still resolves once it is unloaded.
+	IAssetRegistry::GetChecked().ScanFilesSynchronous({ Filename }, true);
+	TestTrue(TEXT("fixture unloaded"), UPackageTools::UnloadPackages({ Package }));
+	TestNull(TEXT("fixture package is gone from memory"), FindPackage(nullptr, *PackageName));
+
+	TArray<uint8> Garbage;
+	Garbage.Init(0xAB, 64);
+	TestTrue(TEXT("fixture file corrupted"), FFileHelper::SaveArrayToFile(Garbage, *Filename));
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), AssetPath);
+	const FCortexCommandResult Result = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"))
+		.GetCommandRouter().Execute(TEXT("core.reload_asset"), Params);
+
+	FString ErrorCode;
+	TestTrue(TEXT("the unreadable file is reported as a serialization error"), Result.Data.IsValid()
+		&& Result.Data->TryGetStringField(TEXT("error"), ErrorCode) && ErrorCode == CortexErrorCodes::SerializationError);
+	TestNull(TEXT("the unreadable file is not loaded"), FindPackage(nullptr, *PackageName));
+	TestTrue(TEXT("corrupt fixture file deleted"), IFileManager::Get().Delete(*Filename, false, true, true));
+	IAssetRegistry::GetChecked().ScanPathsSynchronous({ TEXT("/Game/Temp/CortexCoreTest_CorruptUnloaded") }, true);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexCoreBlockedBatchSaveDispatchTest,
 	"Cortex.Core.ZBlockedBatchSaveDispatch",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
