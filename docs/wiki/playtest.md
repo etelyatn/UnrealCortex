@@ -59,7 +59,8 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
 - `editor.get_recent_logs` keeps only the last 30 s even with `since_cursor`; pass
   `since_seconds: -1`, with `contains` or `category` to keep the reply small.
 - `object.call` reaches BlueprintCallable and BlueprintPure functions of play-session objects.
-  Only inputs with a C++ default may be left out. Vectors and structs are text, in and out. It has
+  Only inputs with a C++ default may be left out. Vectors and structs come back as engine text; inputs take
+  text or JSON. It has
   no undo; a batch refuses it, `run_steps` takes it.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
 - `qa.interact` ignores `target`: walk and look there first; it only presses a key (default `E`).
