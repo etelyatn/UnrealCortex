@@ -204,3 +204,27 @@ def test_invalid_sheet_options_are_refused_before_capture(tmp_path, clock, param
     assert payload["_error"] == "INVALID_FIELD"
     assert not images
     assert editor.calls == []
+
+
+def test_surrounding_whitespace_in_output_path_is_trimmed_like_the_editor_does(tmp_path, clock):
+    target = tmp_path / "shot.png"
+
+    payload, _ = _split(_call(_FakeEditor(tmp_path), {"frames": 2, "output_path": f" {target} "}))
+
+    assert Path(payload["path"]) == target
+    assert target.is_file()
+    assert (tmp_path / "shot_frame01.png").is_file()
+
+
+def test_a_directory_as_sheet_path_is_refused_without_leaving_frames(tmp_path, clock):
+    directory = tmp_path / "shots"
+    directory.mkdir()
+    editor = _FakeEditor(tmp_path)
+
+    result = _call(editor, {"frames": 3, "output_path": str(directory)})
+
+    payload, _ = _split(result)
+    assert result.isError is True
+    assert payload["_error"] == "INVALID_FIELD"
+    assert len(editor.calls) == 1
+    assert list(tmp_path.glob("shots_frame*")) == []

@@ -8,6 +8,7 @@ only when they differ, so nobody has to open each picture or script the composit
 from __future__ import annotations
 
 import math
+import os
 import time
 import uuid
 from collections.abc import Callable
@@ -103,13 +104,18 @@ def _new_output_path(prefix: str) -> str:
     return f"Saved/CortexScreenshots/{prefix}_{stamp}_{uuid.uuid4().hex[:6]}.png"
 
 
-def _split_output_path(params: dict) -> tuple[str, str]:
-    """``(stem, suffix)`` of the sheet file the caller asked for, or of a new one."""
+def _requested_output_path(params: dict) -> str:
     requested = params.get("output_path", "")
     if not isinstance(requested, str):
         raise CaptureOptionError("output_path must be a string")
-    if requested == "":
-        requested = _new_output_path("sheet")
+    return requested
+
+
+def _split_output_path(params: dict) -> tuple[str, str]:
+    """``(stem, suffix)`` of the sheet file the caller asked for, or of a new one."""
+    # Trimmed as the editor trims it, so the sheet lands next to the frames.
+    requested = _requested_output_path(params)
+    requested = requested.strip() if requested else _new_output_path("sheet")
     name = requested.replace("\\", "/").rsplit("/", 1)[-1]
     if name.strip() in ("", ".", ".."):
         raise CaptureOptionError(f"output_path must include a file name: {requested}")
@@ -141,6 +147,18 @@ def _label(draw: ImageDraw.ImageDraw, origin: tuple[int, int], text: str) -> Non
     draw.text((left, origin[1] + 2), text, fill=(255, 255, 255))
 
 
+def _sheet_stem(first_frame_path: str, suffix: str) -> str:
+    """The editor resolved the path, so the sheet goes next to the frames it wrote."""
+    frame_tail = _FRAME_SUFFIX.format(0) + suffix
+    if not first_frame_path.endswith(frame_tail):
+        raise ComposeError(f"the editor wrote an unexpected frame path: {first_frame_path}")
+    stem = first_frame_path[: len(first_frame_path) - len(frame_tail)]
+    if os.path.isdir(stem + suffix):
+        os.remove(first_frame_path)
+        raise CaptureOptionError(f"output_path must be a file path, not a directory: {stem + suffix}")
+    return stem
+
+
 def capture_sheet(
     capture: Callable[[dict], dict], params: dict, options: SheetOptions, max_width: int
 ) -> dict:
@@ -157,12 +175,9 @@ def capture_sheet(
         times.append(time.monotonic())
         data = capture({**params, "output_path": stem + _FRAME_SUFFIX.format(index) + suffix})
         frames.append(_read_frame(data.get("path")))
-        first_data = first_data or data
-
-    # The editor resolved the path, so the sheet goes next to the frames it wrote.
-    first_path = first_data["path"]
-    frame_tail = _FRAME_SUFFIX.format(0) + suffix
-    absolute_stem = first_path[: len(first_path) - len(frame_tail)]
+        if index == 0:
+            first_data = data
+            absolute_stem = _sheet_stem(data["path"], suffix)
     sheet_path = absolute_stem + suffix
 
     columns = math.ceil(math.sqrt(len(frames)))
@@ -255,7 +270,7 @@ def capture_comparison(
     capture: Callable[[dict], dict], params: dict, options: CompareOptions, max_width: int
 ) -> dict:
     """Capture once and compare with the baseline; ``comparison_path`` is set only for a change."""
-    if not params.get("output_path"):
+    if not _requested_output_path(params):
         params = {**params, "output_path": _new_output_path("cortex")}
     data = capture(params)
     current = _read_frame(data.get("path"))
@@ -285,7 +300,8 @@ def capture_comparison(
                 "width": box[2] - box[0],
                 "height": box[3] - box[1],
             },
-            "changed_ratio": round(mask.histogram()[255] / (mask.width * mask.height), 4),
+            # Six places: one changed pixel of a large viewport must not read as 0.
+            "changed_ratio": round(mask.histogram()[255] / (mask.width * mask.height), 6),
             "comparison_path": comparison_path,
             "cell_width": cell_width,
         }

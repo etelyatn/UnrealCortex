@@ -173,3 +173,25 @@ def test_invalid_compare_options_are_refused_before_capture(tmp_path, extra):
     assert payload["_error"] == "INVALID_FIELD"
     assert not images
     assert editor.calls == []
+
+
+@pytest.mark.parametrize("output_path", [None, False, 0, [], 5])
+def test_a_non_string_output_path_is_refused_before_capture(tmp_path, output_path):
+    editor = _FakeEditor(tmp_path)
+
+    result = _call(editor, {"compare_to": _baseline(tmp_path), "output_path": output_path})
+
+    payload, _ = _split(result)
+    assert result.isError is True
+    assert payload["_error"] == "INVALID_FIELD"
+    assert editor.calls == []
+
+
+def test_a_one_pixel_change_has_a_non_zero_ratio(tmp_path):
+    before = _baseline(tmp_path, _scene(size=(1200, 700)))
+    after = _scene((5, 5, 1, 1, (0, 0, 0)), size=(1200, 700))
+
+    payload, _ = _split(_call(_FakeEditor(tmp_path, [after]), {"compare_to": before}))
+
+    assert payload["changed"] is True
+    assert payload["changed_ratio"] > 0
