@@ -8,7 +8,9 @@
 #include "CortexUMGCommandHandler.h"
 #include "CortexUMGCompactTreeTestTypes.h"
 #include "CortexUMGLiveInteractionTestTypes.h"
+#include "CortexTestRetire.h"
 #include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -23,9 +25,11 @@
 #include "Dom/JsonValue.h"
 #include "Editor.h"
 #include "Engine/World.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/App.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
+#include "WidgetBlueprint.h"
 #include "Widgets/SWidget.h"
 
 namespace CortexUMGCompactTreeTest
@@ -38,6 +42,7 @@ namespace CortexUMGCompactTreeTest
 		TStrongObjectPtr<UUserWidget> Host;
 		TSharedPtr<SWidget> SlateHold;
 		bool bSkipped = false;
+		TStrongObjectPtr<UWidgetBlueprint> EntryBlueprint;
 	};
 
 	FCortexCommandResult Run(const TSharedRef<FJsonObject>& Params)
@@ -104,6 +109,24 @@ namespace CortexUMGCompactTreeTest
 		return Widget;
 	}
 
+	/** A list view refuses a native entry class in the editor, so the entry is a Widget Blueprint of one. */
+	UClass* MakeEntryClass(FState& State)
+	{
+		UPackage* Package = CreatePackage(*FString::Printf(
+			TEXT("/Game/Temp/CortexUMGCompact_%s/WBP_CompactEntry"),
+			*FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8)));
+		UWidgetBlueprint* Blueprint = Cast<UWidgetBlueprint>(FKismetEditorUtilities::CreateBlueprint(
+			UCortexUMGCompactTreeEntryWidget::StaticClass(), Package, FName("WBP_CompactEntry"), BPTYPE_Normal,
+			UWidgetBlueprint::StaticClass(), UWidgetBlueprintGeneratedClass::StaticClass()));
+		if (Blueprint == nullptr)
+		{
+			return nullptr;
+		}
+		FKismetEditorUtilities::CompileBlueprint(Blueprint);
+		State.EntryBlueprint.Reset(Blueprint);
+		return Blueprint->GeneratedClass;
+	}
+
 	void BuildScreen(FAutomationTestBase& Test, FState& State)
 	{
 		UWorld* World = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
@@ -119,6 +142,13 @@ namespace CortexUMGCompactTreeTest
 			return;
 		}
 		State.Host.Reset(Host);
+		UClass* EntryClass = MakeEntryClass(State);
+		if (EntryClass == nullptr)
+		{
+			Test.AddError(TEXT("No entry widget blueprint"));
+			State.bSkipped = true;
+			return;
+		}
 
 		Place(Canvas, MakeText(Host, TEXT("Title"), TEXT("Main Menu")), 0.0f);
 		UButton* Start = Place(Canvas, Make<UButton>(Host, TEXT("Start")), 50.0f);
@@ -139,12 +169,12 @@ namespace CortexUMGCompactTreeTest
 		Pages->SetActiveWidgetIndex(0);
 
 		UDynamicEntryBox* Box = Place(Canvas, Make<UDynamicEntryBox>(Host, TEXT("Box")), 500.0f);
-		Box->CreateEntry<UUserWidget>(UCortexUMGCompactTreeEntryWidget::StaticClass());
+		Box->CreateEntry<UUserWidget>(EntryClass);
 
 		UListView* List = Make<UListView>(Host, TEXT("List"));
-		if (FClassProperty* EntryClass = FindFProperty<FClassProperty>(UListViewBase::StaticClass(), TEXT("EntryWidgetClass")))
+		if (FClassProperty* Property = FindFProperty<FClassProperty>(UListViewBase::StaticClass(), TEXT("EntryWidgetClass")))
 		{
-			EntryClass->SetPropertyValue_InContainer(List, UCortexUMGCompactTreeEntryWidget::StaticClass());
+			Property->SetPropertyValue_InContainer(List, EntryClass);
 		}
 		if (UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Canvas->AddChild(List)))
 		{
@@ -316,6 +346,11 @@ bool FCortexUMGCompactTreeTest::RunTest(const FString& Parameters)
 		}
 		State->SlateHold.Reset();
 		State->Host.Reset();
+		if (State->EntryBlueprint.IsValid())
+		{
+			CortexTest::Retire(State->EntryBlueprint);
+			State->EntryBlueprint.Reset();
+		}
 		return true;
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
