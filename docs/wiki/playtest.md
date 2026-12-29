@@ -52,7 +52,7 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
 ## Traps
 - Called alone, a timed-out wait still succeeds with `condition_met: false`; a failed assert has
   `passed: false`; `move_to` has `arrived: false`. `run_steps`, `qa_test_step` and
-  `scenario_compose` count these as failed steps.
+  `scenario_compose` count these, and `refused: true`, as failed steps.
 - Compare with `value`. `expected` is only echoed. `"1"` never equals `1`.
 - `log_contains` sees lines logged after the wait began. Put the click and the wait in one
   `run_steps`, or pass `since_cursor`.

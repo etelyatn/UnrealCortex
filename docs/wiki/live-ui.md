@@ -16,7 +16,7 @@ Read a subtree: `umg.get_live_tree {depth: 4, max_nodes: 100}`.
 
 ## Comes back
 `find_live` returns matches with a `ref`. `act` returns what it did, or `refused: true` with the
-reason: it still counts as success, so read the field.
+reason: called alone it still counts as success, so read the field.
 
 ## Traps
 - A ref stays valid until its widget is destroyed, then answers `WIDGET_REF_STALE`: find again.

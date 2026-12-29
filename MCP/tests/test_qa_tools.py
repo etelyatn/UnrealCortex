@@ -560,7 +560,7 @@ UNSATISFIED_REPLIES = [
     ("qa.assert_state", {"passed": False}),
     ("qa.wait_for", {"condition_met": False}),
     ("qa.move_to", {"arrived": False, "reason": "timeout"}),
-    ("umg.click", {"refused": True}),
+    ("umg.act", {"refused": True, "refused_reason": "occluded"}),
 ]
 
 
