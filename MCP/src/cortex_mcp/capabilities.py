@@ -94,10 +94,9 @@ _ROUTER_SUMMARIES: dict[str, str] = {
     "core": (
         "Core asset lifecycle, redirectors, undo, batch_query, run_steps and shutdown. Every *_cmd uses "
         "the `{command, params}` envelope (operation fields go inside params). "
-        "Discover with "
-        'core_cmd(command="capabilities", params={"domain":"<d>", "format":"text"}) '
-        "(text is smallest; domain adds notes/specs; Saved cache works offline). capabilities "
-        "alone lists commands and required params. "
+        'Start here: core_cmd(command="capabilities") returns the wiki index (which command for '
+        'which goal, safety rules, pages); params={"page":"<name>"} opens a page; '
+        'params={"domain":"<d>", "format":"text"} lists a domain\'s commands. '
         "core.get_operation_schema {operation: \"domain.command\"} is the live contract; a "
         "cache never proves a command is executable. Python-side core commands: get_status, "
         "switch_editor, schema_status, get_data_catalog, get_capabilities. Use "

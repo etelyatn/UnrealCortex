@@ -16,7 +16,7 @@ _BLUEPRINT_COMPOSE_DESCRIPTION = (
     "save, allow_noop, expected_validation_hash}. Preview with dry_run=true, then apply with "
     "matching expected_validation_hash. prune_island and retire_entries need a complete reviewed "
     "preview hash one-shot apply; after an unclear apply, read back and re-preview first. Legacy "
-    'fields are refused; the removed batch route is never a fallback. Specs: core_cmd capabilities {domain:"blueprint"}.'
+    'fields are refused; the removed batch route is never a fallback. Specs: wiki page "spec-blueprint_compose".'
 )
 
 # Declared defaults of the legacy create-mode fields. A caller that supplies one of these values

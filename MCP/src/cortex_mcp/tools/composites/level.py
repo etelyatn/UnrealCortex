@@ -9,7 +9,7 @@ _LEVEL_COMPOSE_DESCRIPTION = (
     "one round-trip. operations use op and per-op fields; $ops[id].name references earlier "
     "spawns/duplicates; component keys are <component>.<property>; stop_on_error defaults false; "
     "save=true calls save_level by default; dry_run previews without modifying. "
-    'Specs: core_cmd capabilities {domain:"level"}.'
+    'Specs: wiki page "spec-level_compose".'
 )
 
 

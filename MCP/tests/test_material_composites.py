@@ -13,7 +13,7 @@ tools_dir = Path(__file__).parent.parent / "tools"
 sys.path.insert(0, str(tools_dir))
 
 from cortex_mcp.material_expressions import resolve_expression_class
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 from material.composites import (
     _validate_spec,
     _build_batch_commands,
@@ -1312,7 +1312,7 @@ class TestCreateMaterialInstanceTool:
         batch_commands = mock_conn.send_command.call_args_list[0].args[1]["commands"]
         assert batch_commands[0]["command"] == "material.create_instance"
         assert batch_commands[0]["params"]["parent_material"] == "/Game/UI/Materials/MI_Example"
-        assert "umaterialinstanceconstant" in TOOL_GUIDES["material_instance_compose"].lower()
+        assert "umaterialinstanceconstant" in wiki.page_body("spec-material_instance_compose").lower()
 
     def test_unknown_parameter_all_failed_surfaces_diagnostic_and_cleans_up(self):
         """A failed set_parameters step surfaces its entry diagnostic and deletes the instance."""
@@ -2097,3 +2097,14 @@ class TestComposeCompileInstance:
         assert result["success"] is True
         assert calls == []
         assert "compile_status" not in result
+
+
+@pytest.mark.parametrize("node_class", ["TextureSample", "TextureParameter"])
+def test_texture_coordinate_pin_uses_the_engine_name(node_class):
+    """The editor shows "UVs"; ``material.connect`` matches the engine name "Coordinates"."""
+    nodes = [{"class": "TextureCoordinate", "name": "UV"}, {"class": node_class, "name": "Tex"}]
+
+    _validate_spec("M_Test", "/Game/", nodes, [{"from": "UV.0", "to": "Tex.Coordinates"}])
+
+    with pytest.raises(ValueError, match="Coordinates"):
+        _validate_spec("M_Test", "/Game/", nodes, [{"from": "UV.0", "to": "Tex.UVs"}])

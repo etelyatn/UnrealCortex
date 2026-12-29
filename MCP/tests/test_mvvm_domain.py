@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 
 
 MVVM_COMMANDS = {
@@ -56,7 +56,7 @@ def test_mvvm_router_summary_and_guide_cover_core_contract() -> None:
     assert 'More: core_cmd capabilities {domain:"mvvm"}.' in summary
     assert "CONVERSION_REQUIRED" in summary
 
-    guide = TOOL_GUIDES["mvvm_cmd"]
+    guide = wiki.page_body("umg")
     for command in (
         "create_viewmodel", "add_property", "attach", "bind_property",
         "bind_event", "add_condition", "list_bindings", "repair",

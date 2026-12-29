@@ -39,7 +39,14 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-mcp = FastMCP("cortex")
+_INSTRUCTIONS = (
+    "Cortex drives the Unreal Editor through <domain>_cmd tools. Before a task, read the wiki: "
+    'core_cmd(command="capabilities") returns the index (which command for which goal, safety '
+    'rules, pages), and params={"page": "<name>"} opens a task page with copy-ready examples and '
+    "traps. A failed call may carry `help`: the call that opens the page with the way out."
+)
+
+mcp = FastMCP("cortex", instructions=_INSTRUCTIONS)
 
 # Build connection: CORTEX_PORT env var overrides port file discovery
 _port_override = os.environ.get("CORTEX_PORT")
@@ -101,17 +108,16 @@ def _register_explicit_tools(mcp_server, connection) -> None:
     register_reflect_tools(registrar, connection)
 
 
-def _register_capability_resource(mcp_server, connection) -> None:
-    """Register the cacheable command index resource for the full tool surface.
+def _register_capability_resource(mcp_server) -> None:
+    """Register the cacheable wiki index resource for the full tool surface.
 
     Resources sit outside the tool allowlist, so a narrowed ``CORTEX_TOOLSET`` surface (which exists
-    to keep a task's token budget small) does not get the whole command index through a resource
-    it never asked for. The default ``all`` toolset registers it.
+    to keep a task's token budget small) does not get a resource it never asked for. The default ``all`` toolset registers it.
     """
     capabilities = load_capabilities_cache()
     if _resolve_toolset(get_registered_domains(capabilities)) is not None:
         return
-    register_capability_resource(mcp_server, connection)
+    register_capability_resource(mcp_server)
 
 
 def get_status() -> str:
@@ -158,7 +164,7 @@ def get_call_count_metrics() -> str:
 
 # Register explicit consolidated tools only.
 _register_explicit_tools(mcp, _connection)
-_register_capability_resource(mcp, _connection)
+_register_capability_resource(mcp)
 
 _project_root = _resolve_project_dir()
 if _project_root:

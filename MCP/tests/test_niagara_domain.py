@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 from cortex_mcp.tools.routers import make_router
 
 
@@ -59,7 +59,7 @@ def test_niagara_router_summary_and_guide_cover_core_contract() -> None:
     assert "fingerprint-guarded" in summary
     assert "save defaults to false" in summary
 
-    guide = TOOL_GUIDES["niagara_cmd"]
+    guide = wiki.page_body("materials")
     assert "expected_fingerprint" in guide
     for term in ("get_system", "get_emitter", "compile", "get_compile_state"):
         assert term in guide

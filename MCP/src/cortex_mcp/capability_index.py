@@ -1,13 +1,12 @@
 """Compact command index projected from the authoritative capabilities document.
 
-The index answers "what is possible here, and which inputs must I have ready" in one bounded
-read. It is not a schema: optional parameters and descriptions stay in the live operation schema
+The command map answers "what is possible here, and which inputs must I have ready" in one
+bounded read. How to do a task is in the wiki pages (``wiki.py``). It is not a schema: optional parameters and descriptions stay in the live operation schema
 (``core.get_operation_schema``), and every entry is projected from the same ``get_capabilities``
 document that the schema is built from, so the two cannot disagree about required parameters.
 
-The same projection serves the ``cortex://capabilities`` MCP resource, including when no editor is
-connected: the Saved capabilities cache and then the generated fallback metadata keep the map
-readable, and the payload reports which source produced it.
+When no editor is connected, the Saved capabilities cache and then the generated fallback metadata
+keep the map readable, and the payload reports which source produced it.
 """
 
 from __future__ import annotations
@@ -15,12 +14,14 @@ from __future__ import annotations
 from itertools import groupby
 from typing import Any
 
+from . import wiki
 from ._fallback_generated import FALLBACK_COMMANDS
-from .capabilities import TOOL_DOMAINS, anim_notes, load_capabilities_cache
-from .tool_guides import TOOL_GUIDES
+from .capabilities import anim_notes, load_capabilities_cache
 
 INDEX_FORMATS = ("json", "text")
-INDEX_PARAMS = frozenset({"domain", "format"})
+INDEX_PARAMS = frozenset({"page", "domain", "format"})
+# The page name that returns the command map instead of a wiki page.
+COMMANDS_PAGE = "commands"
 LIVE_READ_TTL = 300.0
 
 
@@ -93,19 +94,11 @@ def _command_count(projected: dict[str, list[dict]]) -> int:
 
 
 def domain_notes(domain: str, document: Any) -> dict[str, str]:
-    """Static workflow notes and moved composite specs for one domain (issue #432)."""
-    notes: dict[str, str] = {}
-    if domain == "anim":
-        commands = project_commands(document, domain).get(domain, [])
-        notes["anim_cmd"] = anim_notes([command["name"] for command in commands])
-    else:
-        router_guide = TOOL_GUIDES.get(f"{domain}_cmd")
-        if router_guide:
-            notes[f"{domain}_cmd"] = router_guide
-    for tool_name, owner in TOOL_DOMAINS.items():
-        if owner == domain and tool_name in TOOL_GUIDES:
-            notes[tool_name] = TOOL_GUIDES[tool_name]
-    return notes
+    """Notes computed from the live commands; written guidance lives in the wiki pages."""
+    if domain != "anim":
+        return {}
+    commands = project_commands(document, domain).get(domain, [])
+    return {"anim_cmd": anim_notes([command["name"] for command in commands])}
 
 
 def _header(source: str, editor_available: bool, plugin_version: str | None) -> str:
@@ -125,6 +118,7 @@ def render_text(
     plugin_version: str | None,
     domain: str | None = None,
     notes: dict[str, str] | None = None,
+    pages: list[str] | None = None,
 ) -> str:
     """The minimum-token map: command names with their required params, no descriptions.
 
@@ -144,9 +138,9 @@ def render_text(
     )
     lines.append('# exact contracts: core.get_operation_schema {operation: "domain.command"}')
     if domain is None:
-        lines.append(
-            '# workflow notes and composite specs: core.capabilities {domain: "<domain>"}'
-        )
+        lines.append('# how to do a task: core.capabilities (wiki index), then {page: "<name>"}')
+    elif pages:
+        lines.append(f'# wiki pages (core.capabilities {{page: "<name>"}}): {", ".join(pages)}')
 
     for name, commands in projected.items():
         lines.append(f"{name}:")
@@ -184,7 +178,8 @@ def build_payload(
         "domain_count": len(projected),
         "command_count": _command_count(projected),
     }
-    notes = domain_notes(domain, document) if domain is not None else None
+    notes = domain_notes(domain, document) if domain is not None else {}
+    pages = wiki.pages_for_domain(domain) if domain is not None else []
     if domain is not None:
         payload["domain"] = domain
     if format == "text":
@@ -195,11 +190,14 @@ def build_payload(
             plugin_version=plugin_version,
             domain=domain,
             notes=notes,
+            pages=pages,
         )
     else:
         payload["domains"] = {
             name: {"commands": commands} for name, commands in projected.items()
         }
-        if notes is not None:
+        if domain is not None:
+            payload["pages"] = pages
+        if notes:
             payload["notes"] = notes
     return payload

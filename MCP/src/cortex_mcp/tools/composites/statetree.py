@@ -9,7 +9,7 @@ from tools.statetree.composites import register_statetree_composite_tools
 _STATETREE_COMPOSE_DESCRIPTION = (
     "COMPOSITE: create (schema_class) or update (expected_fingerprint) a StateTree: states, "
     "transitions, nodes, bindings, removals; preflighted, aliases name new ids; validate/compile/"
-    'save gates. Specs: core_cmd capabilities {domain:"statetree"}.'
+    'save gates. Specs: wiki page "spec-statetree_compose".'
 )
 
 

@@ -721,11 +721,14 @@ def test_tools_list_uses_the_capabilities_cache_description_path(tmp_path):
     _run(scenario)
 
 
-def test_core_capabilities_domain_notes_work_without_an_editor(tmp_path):
+def test_core_capabilities_serves_pages_and_domain_maps_without_an_editor(tmp_path):
     project = _write_project(tmp_path, cache=False)
 
     async def scenario():
         async with open_test_client(project) as session:
+            index = await session.call_tool("core_cmd", {"command": "capabilities", "params": {}})
+            assert _single_text(index).startswith("Cortex wiki, plugin ")
+
             result = await session.call_tool(
                 "core_cmd",
                 {
@@ -735,10 +738,7 @@ def test_core_capabilities_domain_notes_work_without_an_editor(tmp_path):
             )
             payload = json.loads(_single_text(result))
             assert payload["source"] == "fallback"
-            assert "# notes" in payload["text"]
-            assert "## blueprint_compose" in payload["text"]
-            assert "mode='update'" in payload["text"]
-            assert "expected_validation_hash" in payload["text"]
+            assert "spec-blueprint_compose" in payload["text"]
 
     _run(scenario)
 
@@ -900,3 +900,54 @@ def test_strip_schema_titles_keeps_a_property_named_title():
     }
     assert schema["title"] == "Args"
 
+
+
+# --------------------------------------------------------------------------------------
+# Failures name the wiki page with the way out (issue #528)
+# --------------------------------------------------------------------------------------
+
+
+def _call_probe(payload: dict) -> dict:
+    result_text = []
+
+    async def scenario():
+        mcp, _recorder, registrar = _probe_server()
+
+        @registrar.tool(name="probe_help", description="probe help")
+        def probe_help() -> str:
+            return json.dumps(payload)
+
+        result_text.append(_single_text(await mcp.call_tool("probe_help", {})))
+
+    _run(scenario)
+    return json.loads(result_text[0])
+
+
+def test_failure_in_the_error_table_carries_the_fix_and_the_page():
+    failure = {"success": False, "_error": "UNSAVED_CHANGES", "_message": "dirty"}
+
+    assert _call_probe(failure)["help"] == (
+        'Save, or `force: true` to discard. More: core_cmd(command="capabilities", params={"page":"saving"})'
+    )
+
+
+def test_failure_without_a_page_carries_the_fix_alone():
+    failure = {"success": False, "_error": "INVALID_FIELD", "_message": "m"}
+
+    assert _call_probe(failure)["help"] == "`core.get_operation_schema`"
+
+
+def test_failure_with_an_unlisted_code_is_left_as_it_is():
+    failure = {"success": False, "_error": "NOT_A_LISTED_CODE", "_message": "no"}
+
+    assert _call_probe(failure) == failure
+
+
+def test_success_reply_never_gains_help():
+    assert _call_probe({"success": True, "data": 1}) == {"success": True, "data": 1}
+
+
+def test_help_already_in_a_failure_is_kept():
+    failure = {"success": False, "_error": "UNSAVED_CHANGES", "_message": "m", "help": "native"}
+
+    assert _call_probe(failure)["help"] == "native"

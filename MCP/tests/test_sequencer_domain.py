@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 
 
 SEQUENCER_COMMANDS = {
@@ -43,7 +43,7 @@ def test_sequencer_router_summary_and_guide_cover_core_contract() -> None:
     assert "time_unit" in summary
     assert "fingerprint-guarded" in summary
 
-    guide = TOOL_GUIDES["sequencer_cmd"]
+    guide = wiki.page_body("animation")
     assert "expected_fingerprint" in guide
     assert "time_unit" in guide
     assert "validate" in guide

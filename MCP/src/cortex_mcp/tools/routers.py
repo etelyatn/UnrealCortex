@@ -19,7 +19,9 @@ from cortex_mcp.editor_capture import (
     inline_delivery_failure,
     split_capture_params,
 )
+from cortex_mcp import wiki
 from cortex_mcp.capability_index import (
+    COMMANDS_PAGE,
     INDEX_FORMATS,
     INDEX_PARAMS,
     LIVE_READ_TTL,
@@ -1601,33 +1603,51 @@ def _get_capabilities(connection, params: dict) -> str:
 
 
 def _capabilities(connection, params: dict) -> str:
-    """The compact whole-surface command index (``core.capabilities``).
+    """The wiki pages and the command map (``core.capabilities``).
 
-    ``domain`` and ``format`` are Python-owned presentation over the same authoritative
-    ``get_capabilities`` document ``get_capabilities`` reads; the native command never receives
-    them. The text form is one line per command with its required params. With ``domain``, JSON
-    adds static workflow ``notes`` and composite specs, and text embeds them under ``# notes``.
-    When no editor is connected the projection is served from the Saved cache or the generated
-    fallback, marked unavailable.
+    With no selector this returns the wiki index, and ``page`` returns one page, both as plain
+    Markdown and without an editor. ``page="commands"`` and ``domain`` return the command map
+    projected from the same authoritative ``get_capabilities`` document ``get_capabilities``
+    reads; the native command never receives the selectors. When no editor is connected the map is
+    served from the Saved cache or the generated fallback, marked unavailable.
     """
-    output_format = params.get("format", "json")
-    if output_format not in INDEX_FORMATS:
-        return json.dumps(canonical_failure(
-            "INVALID_FIELD", "format must be 'json' (default) or 'text'."
-        ))
-
     # Router-owned parameters (a leading underscore) are never refused by the native contract.
     allowed = INDEX_PARAMS | {key for key in params if key.startswith("_")}
     unknown = sorted(set(params) - allowed)
     if unknown:
         return json.dumps(canonical_failure(
             "INVALID_FIELD",
-            f"capabilities takes only domain and format; unexpected: {', '.join(unknown)}.",
+            f"capabilities takes only page, domain and format; unexpected: {', '.join(unknown)}.",
+        ))
+
+    page = params.get("page")
+    domain = params.get("domain")
+    if page is not None and domain is not None:
+        return json.dumps(canonical_failure("INVALID_FIELD", "pass page or domain, not both."))
+
+    if page is None and domain is None:
+        page = "index"
+    if page is not None and page != COMMANDS_PAGE:
+        if "format" in params:
+            return json.dumps(canonical_failure(
+                "INVALID_FIELD", "format applies to page 'commands' or a domain."
+            ))
+        names = wiki.page_names()
+        if not isinstance(page, str) or page not in names:
+            return json.dumps(canonical_failure(
+                "INVALID_FIELD",
+                f"page must be '{COMMANDS_PAGE}' or one of: {', '.join(names)}.",
+            ))
+        return wiki.render_page(page)
+
+    output_format = params.get("format", "json")
+    if output_format not in INDEX_FORMATS:
+        return json.dumps(canonical_failure(
+            "INVALID_FIELD", "format must be 'json' (default) or 'text'."
         ))
 
     document, source, editor_available = load_capability_document(connection, LIVE_READ_TTL)
 
-    domain = params.get("domain")
     if domain is not None:
         registered = available_domains(document)
         if not isinstance(domain, str) or domain not in registered:
@@ -1649,16 +1669,6 @@ def _capabilities(connection, params: dict) -> str:
         qualified_command="core.capabilities",
         request_params=params,
     )
-
-
-def capability_index_text(connection) -> str:
-    """The text command index for the ``cortex://capabilities`` MCP resource.
-
-    Shares the router command's source ladder and refusals; an error payload is returned as its
-    JSON text so a resource read never invents an empty command list.
-    """
-    payload = json.loads(_capabilities(connection, {"format": "text"}))
-    return payload.get("text") or json.dumps(payload)
 
 
 def _switch_editor(connection, params: dict) -> str:

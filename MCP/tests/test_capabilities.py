@@ -19,7 +19,7 @@ from cortex_mcp.capabilities import (
     router_descriptions,
 )
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS as _FALLBACK_STRUCTURED
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 from cortex_mcp.tools.routers import make_router
 
 
@@ -92,10 +92,9 @@ def test_router_descriptions_are_fixed_and_point_to_capability_discovery():
         assert " = optional" not in descriptions[domain]
         assert _PARAMETER_SIGNATURE.search(descriptions[domain]) is None
         if domain == "core":
-            assert (
-                'core_cmd(command="capabilities", params={"domain":"<d>", "format":"text"})'
-                in descriptions["core"]
-            )
+            assert 'core_cmd(command="capabilities") returns the wiki index' in descriptions["core"]
+            assert 'params={"page":"<name>"}' in descriptions["core"]
+            assert 'params={"domain":"<d>", "format":"text"}' in descriptions["core"]
             assert "never proves a command is executable" in descriptions["core"]
             assert "graph.describe_node before graph.add_node" in descriptions["core"]
             assert "umg.set_widget_variable" in descriptions["core"]
@@ -109,7 +108,7 @@ def test_router_descriptions_are_fixed_and_point_to_capability_discovery():
 
 
 def test_data_router_guide_keeps_large_read_guidance():
-    guide = TOOL_GUIDES["data_cmd"]
+    guide = wiki.page_body("data")
     assert "For large raw DataTable, StringTable, or DataAsset reads" in guide
     for command in (
         "export_datatable_json", "export_string_table_json", "export_data_assets_json",
@@ -260,10 +259,10 @@ def test_get_registered_domains_returns_core_when_malformed():
 
 
 def test_statetree_is_core_domain():
-    """StateTree is a core domain backed by an on-demand statetree_compose guide."""
+    """StateTree is a core domain backed by an on-demand statetree_compose page."""
     assert "statetree" in CORE_DOMAINS
     assert "statetree_compose" in router_descriptions(CORE_DOMAINS)["statetree"]
-    assert "statetree_compose" in TOOL_GUIDES
+    assert "spec-statetree_compose" in wiki.page_names()
 
 
 # --- Minimal router docstrings tests ---
@@ -735,10 +734,8 @@ class TestDescriptionToolReferences:
                     f"router summary '{domain}' references unknown tool '{tool_name}'"
                 )
 
-    def test_guides_reference_existing_tools(self):
+    def test_pages_reference_existing_tools(self):
         known = self._known_tools()
-        for guide_name, guide in TOOL_GUIDES.items():
-            for tool_name in re.findall(r"(\w+_(?:cmd|compose))", guide):
-                assert tool_name in known, (
-                    f"TOOL_GUIDES['{guide_name}'] references unknown tool '{tool_name}'"
-                )
+        for page in wiki.page_names():
+            for tool_name in re.findall(r"(\w+_(?:cmd|compose))", wiki.page_body(page)):
+                assert tool_name in known, f"page '{page}' references unknown tool '{tool_name}'"
