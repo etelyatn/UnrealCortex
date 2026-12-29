@@ -11,6 +11,7 @@
 #include "Misc/Paths.h"
 #include "UObject/GarbageCollection.h"
 #include "UObject/Interface.h"
+#include "CortexTestRetire.h"
 
 namespace CortexBPToolbarClassificationTest
 {
@@ -106,11 +107,11 @@ namespace CortexBPToolbarClassificationTest
 		// early failure returns.
 		if (Blueprint)
 		{
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 		}
 		if (Package)
 		{
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 		}
 		// Marking alone leaves both objects findable by name until a collection happens, so the
 		// fixed names could only be reused after an unrelated GC. Reclaim them now:

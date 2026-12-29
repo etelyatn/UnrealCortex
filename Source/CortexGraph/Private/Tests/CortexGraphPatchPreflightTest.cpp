@@ -57,10 +57,8 @@ static void Cleanup(UPackage* Package, UObject* Asset)
 	Package->SetDirtyFlag(false);
 	if (Asset)
 	{
-		Asset->ClearFlags(RF_Standalone);
 		CortexTest::Retire(Asset);
 	}
-	Package->ClearFlags(RF_Standalone);
 	CortexTest::Retire(Package);
 }
 

@@ -19,6 +19,7 @@
 #include "UObject/Class.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectHash.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -49,7 +50,7 @@ namespace
 			UBlueprintGeneratedClass::StaticClass());
 		if (!Blueprint)
 		{
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			return nullptr;
 		}
 
@@ -57,9 +58,8 @@ namespace
 		return Blueprint;
 	}
 
-	// Retires ONLY the dedicated package created for a token-read fixture. Generated classes and
-	// CDOs keep their reflection metadata for the engine's own later GC pass; only public/standalone
-	// flags and non-metadata objects are released. No global GC is requested here.
+	// Retires ONLY the dedicated package created for a token-read fixture: it releases the keep-alive flags and
+	// leaves collection to the engine's own later GC pass. No global GC is requested here.
 	void RetireTokenReadFixture(UBlueprint* Blueprint)
 	{
 		if (!Blueprint)
@@ -73,15 +73,7 @@ namespace
 			return;
 		}
 
-		ForEachObjectWithOuter(Package, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			if (!Object->IsA<UField>() || Object->IsA<UClass>())
-			{
-				Object->MarkAsGarbage();
-			}
-		});
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 
 	struct FTokenReadScopedFixture
@@ -765,7 +757,7 @@ bool FCortexBPTokenReadInvalidControlsTest::RunTest(const FString&)
 		{
 			if (RawPackage)
 			{
-				RawPackage->MarkAsGarbage();
+				CortexTest::Retire(RawPackage);
 			}
 		}
 		else

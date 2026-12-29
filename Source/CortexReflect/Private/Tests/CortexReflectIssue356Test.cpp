@@ -21,6 +21,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -53,20 +54,11 @@ namespace CortexReflectIssue356Test
 			return;
 		}
 		ResetUndoHistory();
-		if (Blueprint->GeneratedClass)
-		{
-			Blueprint->GeneratedClass->MarkAsGarbage();
-		}
-		if (Blueprint->SkeletonGeneratedClass)
-		{
-			Blueprint->SkeletonGeneratedClass->MarkAsGarbage();
-		}
 		Blueprint->ClearFlags(RF_Public | RF_Standalone);
 		if (UPackage* Package = Blueprint->GetOutermost())
 		{
-			Package->ClearDirtyFlag();
-			Blueprint->MarkAsGarbage();
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
+			CortexTest::Retire(Package);
 		}
 	}
 

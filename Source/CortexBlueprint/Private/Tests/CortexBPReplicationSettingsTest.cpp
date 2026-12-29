@@ -6,6 +6,7 @@
 #include "GameFramework/Actor.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -75,7 +76,7 @@ bool FCortexBPSetReplicationBasicTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("net_dormancy is DORM_Awake"), Dormancy, FString(TEXT("DORM_Awake")));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -104,7 +105,7 @@ bool FCortexBPSetReplicationNonActorTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Returns failure for non-Actor Blueprint"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidBlueprintType"), Result.ErrorCode, CortexErrorCodes::InvalidBlueprintType);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -134,6 +135,6 @@ bool FCortexBPSetReplicationInvalidDormancyTest::RunTest(const FString& Paramete
 	TestFalse(TEXT("Returns failure for invalid dormancy"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidValue"), Result.ErrorCode, CortexErrorCodes::InvalidValue);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

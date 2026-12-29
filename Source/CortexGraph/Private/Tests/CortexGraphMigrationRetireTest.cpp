@@ -1023,9 +1023,7 @@ struct FExternalCallerFixture
 			GEditor->Trans->Reset(FText::FromString(TEXT("CortexGraphMigrationRetireReferencerUnload")));
 		}
 		Blueprint->ClearEditorReferences();
-		Blueprint->ClearFlags(RF_Standalone);
 		CortexTest::Retire(Blueprint);
-		Package->ClearFlags(RF_Standalone);
 		CortexTest::Retire(Package);
 		ResetLoaders(Package);
 		Blueprint = nullptr;
@@ -1113,8 +1111,6 @@ void PurgeReferencerPackage(const FString& PackageName)
 		{
 			if (Object && Object->HasAnyFlags(RF_Standalone)) Object->ClearFlags(RF_Standalone);
 		}
-		Resident->ClearFlags(RF_Standalone);
-		Resident->SetDirtyFlag(false);
 		CortexTest::Retire(Resident);
 		ResetLoaders(Resident);
 	}
@@ -2792,7 +2788,6 @@ bool FCortexGraphMigrationRetireSaveCleanStartTest::RunTest(const FString& Param
 	UPackage* PackageToCleanup = ReloadedPackage ? ReloadedPackage : PackageBeforeReload;
 	if (PackageToCleanup)
 	{
-		PackageToCleanup->ClearFlags(RF_Standalone);
 		CortexTest::Retire(PackageToCleanup);
 		ResetLoaders(PackageToCleanup);
 	}

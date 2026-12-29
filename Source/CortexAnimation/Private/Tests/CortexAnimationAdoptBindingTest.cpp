@@ -23,6 +23,7 @@
 #include "UObject/UnrealType.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -316,14 +317,6 @@ bool FCortexAnimationAdoptMemberBindingsTest::RunTest(const FString& Parameters)
 	{
 		GEditor->Trans->Reset(FText::FromString(TEXT("Retire anim adopt fixture")));
 	}
-	if (AnimBlueprint->GeneratedClass != nullptr)
-	{
-		AnimBlueprint->GeneratedClass->MarkAsGarbage();
-	}
-	if (AnimBlueprint->SkeletonGeneratedClass != nullptr)
-	{
-		AnimBlueprint->SkeletonGeneratedClass->MarkAsGarbage();
-	}
-	AnimBlueprint->MarkAsGarbage();
+	CortexTest::Retire(AnimBlueprint);
 	return true;
 }

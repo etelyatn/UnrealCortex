@@ -14,6 +14,7 @@
 #include "GameFramework/Actor.h"
 #include "Components/ActorComponent.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPCompileFailTest,
@@ -99,7 +100,7 @@ bool FCortexBPCompileFailTest::RunTest(const FString& Parameters)
 	UObject* CreatedBP = LoadObject<UBlueprint>(nullptr, *BlueprintPath);
 	if (CreatedBP)
 	{
-		CreatedBP->MarkAsGarbage();
+		CortexTest::Retire(CreatedBP);
 	}
 
 	return true;
@@ -123,7 +124,7 @@ bool FCortexBPCompileDiagnosticsReferenceTest::RunTest(const FString& Parameters
 		UObject* CreatedBP = LoadObject<UBlueprint>(nullptr, *BlueprintPath);
 		if (CreatedBP)
 		{
-			CreatedBP->MarkAsGarbage();
+			CortexTest::Retire(CreatedBP);
 		}
 	};
 

@@ -4,6 +4,7 @@
 #include "Engine/Blueprint.h"
 #include "CortexBPCommandHandler.h"
 #include "CortexTypes.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPCreateWidgetTest,
@@ -53,7 +54,7 @@ bool FCortexBPCreateWidgetTest::RunTest(const FString& Parameters)
 	// Cleanup
 	if (LoadedAsset)
 	{
-		LoadedAsset->MarkAsGarbage();
+		CortexTest::Retire(LoadedAsset);
 	}
 
 	return true;
@@ -141,7 +142,7 @@ bool FCortexBPCreateDuplicateTest::RunTest(const FString& Parameters)
 	UObject* LoadedAsset = LoadObject<UBlueprint>(nullptr, *BlueprintPath);
 	if (LoadedAsset)
 	{
-		LoadedAsset->MarkAsGarbage();
+		CortexTest::Retire(LoadedAsset);
 	}
 
 	return true;

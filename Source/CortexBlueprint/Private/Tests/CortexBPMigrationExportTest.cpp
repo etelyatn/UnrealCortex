@@ -35,6 +35,7 @@
 #include "K2Node_IfThenElse.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "CortexTestRetire.h"
 
 namespace CortexBPMigrationExportTestSupport
 {
@@ -235,8 +236,7 @@ namespace CortexBPMigrationExportTestSupport
 				if (Asset && Asset->IsAsset() && Asset->GetOutermost()->GetName().StartsWith(Dir))
 				{
 					Asset->GetOutermost()->ClearDirtyFlag();
-					Asset->ClearFlags(RF_Public | RF_Standalone);
-					Asset->MarkAsGarbage();
+					CortexTest::Retire(Asset);
 				}
 			}
 			CollectGarbage(RF_NoFlags);

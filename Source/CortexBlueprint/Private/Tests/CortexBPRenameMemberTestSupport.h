@@ -21,6 +21,7 @@
 #include "PackageTools.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectHash.h"
+#include "CortexTestRetire.h"
 
 /** Fixture helpers shared by the Cortex.Blueprint.RenameMember test files. */
 namespace CortexRenameTest
@@ -96,8 +97,8 @@ namespace CortexRenameTest
 	}
 
 	/**
-	 * Retires a fixture the way MarkFixtureGarbage (CortexBPRemoveGraphPersistenceTest) does: every object of the package is
-	 * released together, so a later compile-triggered GC never scans a graph whose Blueprint was retired alone.
+	 * Retires a fixture's whole package: every object of it is released together, so a later collection never scans a graph
+	 * whose Blueprint was retired alone.
 	 */
 	inline void RetireBlueprint(UBlueprint* Blueprint)
 	{
@@ -108,15 +109,7 @@ namespace CortexRenameTest
 		// Invariant: the undo history that names this package's objects is emptied before they are retired (see ResetUndoHistory).
 		CortexAdoptTest::ResetUndoHistory();
 		UPackage* Package = Blueprint->GetOutermost();
-		ForEachObjectWithOuter(Package, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			if (!Object->IsA<UField>() || Object->IsA<UClass>())
-			{
-				Object->MarkAsGarbage();
-			}
-		});
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 
 	/**

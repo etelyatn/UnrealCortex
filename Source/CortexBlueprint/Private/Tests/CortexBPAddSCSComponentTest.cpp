@@ -15,6 +15,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -50,7 +51,7 @@ bool FCortexBPAddSCSComponentBasicTest::RunTest(const FString& Parameters)
 
 	USimpleConstructionScript* SCS = TestBP->SimpleConstructionScript;
 	TestNotNull(TEXT("SCS exists"), SCS);
-	if (!SCS) { TestBP->MarkAsGarbage(); return false; }
+	if (!SCS) { CortexTest::Retire(TestBP); return false; }
 
 	const int32 NodeCountBefore = SCS->GetAllNodes().Num();
 
@@ -113,7 +114,7 @@ bool FCortexBPAddSCSComponentBasicTest::RunTest(const FString& Parameters)
 			AddedNode->ComponentTemplate->IsA<UStaticMeshComponent>());
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -136,7 +137,7 @@ bool FCortexBPAddSCSComponentAsChildTest::RunTest(const FString& Parameters)
 
 	USimpleConstructionScript* SCS = TestBP->SimpleConstructionScript;
 	TestNotNull(TEXT("SCS exists"), SCS);
-	if (!SCS) { TestBP->MarkAsGarbage(); return false; }
+	if (!SCS) { CortexTest::Retire(TestBP); return false; }
 
 	// Create a parent node first
 	USCS_Node* ParentNode = SCS->CreateNode(USceneComponent::StaticClass(), FName(TEXT("ParentComp")));
@@ -169,7 +170,7 @@ bool FCortexBPAddSCSComponentAsChildTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -192,7 +193,7 @@ bool FCortexBPAddSCSComponentAutoNameTest::RunTest(const FString& Parameters)
 
 	USimpleConstructionScript* SCS = TestBP->SimpleConstructionScript;
 	TestNotNull(TEXT("SCS exists"), SCS);
-	if (!SCS) { TestBP->MarkAsGarbage(); return false; }
+	if (!SCS) { CortexTest::Retire(TestBP); return false; }
 
 	// Don't specify component_name — should auto-generate
 	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
@@ -218,7 +219,7 @@ bool FCortexBPAddSCSComponentAutoNameTest::RunTest(const FString& Parameters)
 			}));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -249,7 +250,7 @@ bool FCortexBPAddSCSComponentInvalidClassTest::RunTest(const FString& Parameters
 	TestFalse(TEXT("Returns failure for invalid class"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidField"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -283,7 +284,7 @@ bool FCortexBPAddSCSComponentNoSCSTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Returns failure when no SCS"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidField"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -315,7 +316,7 @@ bool FCortexBPAddSCSComponentParentNotFoundTest::RunTest(const FString& Paramete
 	TestFalse(TEXT("Returns failure for missing parent"), Result.bSuccess);
 	TestEqual(TEXT("Error code is ComponentNotFound"), Result.ErrorCode, CortexErrorCodes::ComponentNotFound);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -338,7 +339,7 @@ bool FCortexBPAddSCSComponentNonSceneWithParentTest::RunTest(const FString& Para
 
 	USimpleConstructionScript* SCS = TestBP->SimpleConstructionScript;
 	TestNotNull(TEXT("SCS exists"), SCS);
-	if (!SCS) { TestBP->MarkAsGarbage(); return false; }
+	if (!SCS) { CortexTest::Retire(TestBP); return false; }
 
 	// Create a parent scene component
 	USCS_Node* ParentNode = SCS->CreateNode(USceneComponent::StaticClass(), FName(TEXT("SceneRoot")));
@@ -357,7 +358,7 @@ bool FCortexBPAddSCSComponentNonSceneWithParentTest::RunTest(const FString& Para
 	TestFalse(TEXT("Returns failure for non-scene with parent"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidField"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -385,7 +386,7 @@ bool FCortexBPAddSCSComponentCompileFailureTest::RunTest(const FString& Paramete
 
 	USimpleConstructionScript* SCS = TestBP->SimpleConstructionScript;
 	TestNotNull(TEXT("SCS exists"), SCS);
-	if (!SCS) { TestBP->MarkAsGarbage(); return false; }
+	if (!SCS) { CortexTest::Retire(TestBP); return false; }
 
 	UEdGraph* EventGraph = nullptr;
 	if (TestBP->UbergraphPages.Num() > 0)
@@ -393,7 +394,7 @@ bool FCortexBPAddSCSComponentCompileFailureTest::RunTest(const FString& Paramete
 		EventGraph = TestBP->UbergraphPages[0];
 	}
 	TestNotNull(TEXT("Event graph exists"), EventGraph);
-	if (!EventGraph) { TestBP->MarkAsGarbage(); return false; }
+	if (!EventGraph) { CortexTest::Retire(TestBP); return false; }
 
 	// Two custom events with the same name are a guaranteed compile error.
 	for (int32 Index = 0; Index < 2; ++Index)
@@ -432,6 +433,6 @@ bool FCortexBPAddSCSComponentCompileFailureTest::RunTest(const FString& Paramete
 			return Node && Node->GetVariableName() == FName(TEXT("BrokenMesh"));
 		}));
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

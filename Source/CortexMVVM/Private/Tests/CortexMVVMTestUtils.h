@@ -17,6 +17,7 @@
 #include "UObject/Package.h"
 #include "WidgetBlueprint.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
+#include "CortexTestRetire.h"
 
 /** In-memory fixtures and JSON helpers for the mvvm domain tests (prefix MVVMTest avoids unity-build collisions). */
 namespace MVVMTest
@@ -148,13 +149,13 @@ namespace MVVMTest
 		{
 			if (UWidgetBlueprint* Blueprint = Widget.Get())
 			{
-				Blueprint->MarkAsGarbage();
-				Blueprint->GetPackage()->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
+				CortexTest::Retire(Blueprint->GetPackage());
 			}
 			if (UBlueprint* ViewModel = FindObject<UBlueprint>(nullptr, *(ViewModelPath + TEXT(".") + FPackageName::GetShortName(ViewModelPath))))
 			{
-				ViewModel->MarkAsGarbage();
-				ViewModel->GetPackage()->MarkAsGarbage();
+				CortexTest::Retire(ViewModel);
+				CortexTest::Retire(ViewModel->GetPackage());
 			}
 		}
 	};

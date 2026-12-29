@@ -8,6 +8,7 @@
 #include "Engine/SimpleConstructionScript.h"
 #include "GameFramework/Actor.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -111,7 +112,7 @@ bool FCortexBPAnalyzeMigrationCollisionCleanTest::RunTest(const FString& Paramet
 		TestEqual(TEXT("clean blueprint has no collisions"), Collisions ? Collisions->Num() : -1, 0);
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -136,7 +137,7 @@ bool FCortexBPAnalyzeMigrationCollisionAdoptableUPropertyTest::RunTest(const FSt
 	TestTrue(TEXT("analyze_for_migration succeeded"), Result.bSuccess);
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -174,7 +175,7 @@ bool FCortexBPAnalyzeMigrationCollisionAdoptableUPropertyTest::RunTest(const FSt
 		}
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -199,7 +200,7 @@ bool FCortexBPAnalyzeMigrationCollisionBlockingUPropertyTest::RunTest(const FStr
 	TestTrue(TEXT("analyze_for_migration succeeded"), Result.bSuccess);
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -232,7 +233,7 @@ bool FCortexBPAnalyzeMigrationCollisionBlockingUPropertyTest::RunTest(const FStr
 		}
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -256,7 +257,7 @@ bool FCortexBPAnalyzeMigrationCollisionInheritedSCSTest::RunTest(const FString& 
 	TestNotNull(TEXT("Parent class generated"), ParentClass);
 	if (!ParentClass)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -264,7 +265,7 @@ bool FCortexBPAnalyzeMigrationCollisionInheritedSCSTest::RunTest(const FString& 
 	TestNotNull(TEXT("Child blueprint created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -275,8 +276,8 @@ bool FCortexBPAnalyzeMigrationCollisionInheritedSCSTest::RunTest(const FString& 
 	TestTrue(TEXT("analyze_for_migration succeeded"), Result.bSuccess);
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		ChildBP->MarkAsGarbage();
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ChildBP);
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -285,8 +286,8 @@ bool FCortexBPAnalyzeMigrationCollisionInheritedSCSTest::RunTest(const FString& 
 	const TSharedPtr<FJsonObject> Collision = AnalyzeCollisionFindEntry(Collisions, TEXT("SharedComp"), TEXT("scs"));
 	TestTrue(TEXT("Inherited SCS collision found"), Collision.IsValid());
 
-	ChildBP->MarkAsGarbage();
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ChildBP);
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -311,7 +312,7 @@ bool FCortexBPAnalyzeMigrationCollisionDelegateTest::RunTest(const FString& Para
 	TestTrue(TEXT("analyze_for_migration succeeded"), Result.bSuccess);
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -332,6 +333,6 @@ bool FCortexBPAnalyzeMigrationCollisionDelegateTest::RunTest(const FString& Para
 		TestEqual(TEXT("tool is rename_scs_component"), Tool, FString(TEXT("blueprint.rename_scs_component")));
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }

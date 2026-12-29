@@ -8,6 +8,7 @@
 #include "Engine/SimpleConstructionScript.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -103,7 +104,7 @@ bool FCortexBPSetClassDefaultsResolverOwnSCSTest::RunTest(const FString& Paramet
 		ResolverMakeSetParams(BP, TEXT("OpenSeq"), TEXT("MyComp")));
 
 	TestTrue(TEXT("SetClassDefaults succeeds for own SCS bare-name"), Result.bSuccess);
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -127,7 +128,7 @@ bool FCortexBPSetClassDefaultsResolverParentSCSTest::RunTest(const FString& Para
 	TestNotNull(TEXT("Parent generated class exists"), ParentClass);
 	if (!ParentClass)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -135,7 +136,7 @@ bool FCortexBPSetClassDefaultsResolverParentSCSTest::RunTest(const FString& Para
 	TestNotNull(TEXT("Child blueprint created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 	FKismetEditorUtilities::CompileBlueprint(ChildBP);
@@ -144,8 +145,8 @@ bool FCortexBPSetClassDefaultsResolverParentSCSTest::RunTest(const FString& Para
 		ResolverMakeSetParams(ChildBP, TEXT("OpenSeq"), TEXT("ParentComp")));
 	TestTrue(TEXT("SetClassDefaults succeeds for parent SCS bare-name"), Result.bSuccess);
 
-	ChildBP->MarkAsGarbage();
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ChildBP);
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -168,7 +169,7 @@ bool FCortexBPSetClassDefaultsResolverNativeDefaultSubobjectTest::RunTest(const 
 		ResolverMakeSetParams(BP, TEXT("Mesh"), TEXT("Mesh")));
 
 	TestTrue(TEXT("SetClassDefaults succeeds for native default subobject bare-name"), Result.bSuccess);
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -190,7 +191,7 @@ bool FCortexBPSetClassDefaultsResolverFullPathCompatibilityTest::RunTest(const F
 	TestNotNull(TEXT("PathComp added"), Node);
 	if (!Node)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -201,7 +202,7 @@ bool FCortexBPSetClassDefaultsResolverFullPathCompatibilityTest::RunTest(const F
 	TestNotNull(TEXT("Template exists"), Template);
 	if (!Template)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -209,7 +210,7 @@ bool FCortexBPSetClassDefaultsResolverFullPathCompatibilityTest::RunTest(const F
 		ResolverMakeSetParams(BP, TEXT("OpenSeq"), Template->GetPathName()));
 	TestTrue(TEXT("Full object-path format still succeeds"), Result.bSuccess);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -245,7 +246,7 @@ bool FCortexBPSetClassDefaultsResolverAmbiguousShadowTest::RunTest(const FString
 			Candidates.Contains(FString::Printf(TEXT("OpenSeq@%s"), *ACortexBPTestLiftActor::StaticClass()->GetName())));
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -270,7 +271,7 @@ bool FCortexBPSetClassDefaultsResolverExplicitSelfQualifierTest::RunTest(const F
 		ResolverMakeSetParams(BP, TEXT("OpenSeq"), TEXT("OpenSeq@self")));
 
 	TestTrue(TEXT("Explicit @self qualifier resolves the owned SCS node"), Result.bSuccess);
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -304,7 +305,7 @@ bool FCortexBPSetClassDefaultsResolverTypeMismatchCloseMatchTest::RunTest(const 
 		TestTrue(TEXT("retry_with exists"), Result.ErrorDetails->HasField(TEXT("retry_with")));
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -338,6 +339,6 @@ bool FCortexBPSetClassDefaultsResolverTypeMismatchNoCloseMatchTest::RunTest(cons
 		TestFalse(TEXT("retry_with should be absent for no close match"), Result.ErrorDetails->HasField(TEXT("retry_with")));
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }

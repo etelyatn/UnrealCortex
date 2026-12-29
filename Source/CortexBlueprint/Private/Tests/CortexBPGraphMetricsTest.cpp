@@ -27,6 +27,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "UObject/UnrealType.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -50,7 +51,7 @@ namespace
 		{
 			if (Blueprint)
 			{
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 			}
 		}
 	};
@@ -871,7 +872,7 @@ bool FCortexBPGraphMetricsNonK2GraphSkippedTest::RunTest(const FString& Paramete
 	AddPrintString(AnimGraph);
 
 	const FCortexCommandResult Result = RunGraphMetrics(Blueprint);
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	if (!TestTrue(TEXT("graph_metrics succeeded"), Result.bSuccess) || !Result.Data.IsValid()) { return false; }
 
 	TestEqual(TEXT("non-K2 graph produces no unreachable rows"), UnreachableCountForGraph(Result.Data, AnimGraph->GetName()), 0);

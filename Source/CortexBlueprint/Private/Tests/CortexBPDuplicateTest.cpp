@@ -7,6 +7,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "GameFramework/Actor.h"
 #include "EdGraphSchema_K2.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPDuplicateTest,
@@ -101,13 +102,13 @@ bool FCortexBPDuplicateTest::RunTest(const FString& Parameters)
 	UObject* CreatedSource = LoadObject<UBlueprint>(nullptr, TEXT("/Game/Temp/CortexBPTest_Dup/BP_DupSource"));
 	if (CreatedSource)
 	{
-		CreatedSource->MarkAsGarbage();
+		CortexTest::Retire(CreatedSource);
 	}
 
 	UObject* CreatedCopy = LoadObject<UBlueprint>(nullptr, TEXT("/Game/Temp/CortexBPTest_Dup/BP_DupCopy"));
 	if (CreatedCopy)
 	{
-		CreatedCopy->MarkAsGarbage();
+		CortexTest::Retire(CreatedCopy);
 	}
 
 	return true;

@@ -15,6 +15,7 @@
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectHash.h"
+#include "CortexTestRetire.h"
 
 namespace CortexIssue277RemoveGraphHashOnlyTest
 {
@@ -36,15 +37,7 @@ namespace CortexIssue277RemoveGraphHashOnlyTest
 			return;
 		}
 		UPackage* Package = Blueprint->GetOutermost();
-		ForEachObjectWithOuter(Package, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			if (!Object->IsA<UField>() || Object->IsA<UClass>())
-			{
-				Object->MarkAsGarbage();
-			}
-		});
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 
 	TSharedPtr<FJsonObject> Request(const FString& AssetPath, const bool bDryRun)

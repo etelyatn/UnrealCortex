@@ -47,6 +47,7 @@
 #include "Tests/CortexSequencerTestUtils.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -457,7 +458,7 @@ bool FCortexSequencerAudioFieldsTest::RunTest(const FString& Parameters)
 		}
 	}
 	Attenuation->MarkAsGarbage();
-	Attenuation->GetPackage()->MarkAsGarbage();
+	CortexTest::Retire(Attenuation->GetPackage());
 	return true;
 }
 
@@ -693,7 +694,7 @@ bool FCortexSequencerAnimationTrackTest::RunTest(const FString& Parameters)
 	Fixture.Refused(TEXT("foreign skeleton"), TEXT("add_section"), Mismatch, TEXT("INVALID_VALUE"));
 	Foreign->MarkAsGarbage();
 	Skeleton->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Package);
 
 	TSharedPtr<FJsonObject> Section = Fixture.Section(Track, 0, 24, Binding);
 	Section->SetStringField(TEXT("animation"), Walk->GetPathName());
@@ -990,8 +991,8 @@ bool FCortexSequencerSpawnedBindingTest::RunTest(const FString& Parameters)
 			Fixture.Refused(TEXT("component of a spawned instance"), TEXT("add_binding"), Child, TEXT("INVALID_OPERATION"));
 		}
 	}
-	Blueprint->MarkAsGarbage();
-	Blueprint->GetPackage()->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
+	CortexTest::Retire(Blueprint->GetPackage());
 	return true;
 }
 

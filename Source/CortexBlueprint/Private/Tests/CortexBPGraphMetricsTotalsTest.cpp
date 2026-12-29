@@ -27,6 +27,7 @@
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "CortexTestRetire.h"
 
 // Unity-safe: block-scope using-declarations beat same-named anonymous-namespace helpers of other test files in one blob.
 #define CORTEX_277_METRICS_USE_HELPERS \
@@ -62,7 +63,7 @@ namespace CortexIssue277GraphMetricsTest
 		{
 			if (Blueprint != nullptr)
 			{
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 			}
 		}
 	};

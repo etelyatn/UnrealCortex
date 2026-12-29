@@ -19,6 +19,7 @@
 #include "CortexBPCommandHandler.h"
 #include "CortexBPEchoContractFixture.h"
 #include "CortexTypes.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -48,7 +49,7 @@ namespace
 		UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *AssetPath);
 		if (Blueprint)
 		{
-			Blueprint->GetOutermost()->MarkAsGarbage();
+			CortexTest::Retire(Blueprint->GetOutermost());
 		}
 	}
 
@@ -82,7 +83,7 @@ namespace
 			UBlueprintGeneratedClass::StaticClass());
 		if (!Blueprint)
 		{
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			return nullptr;
 		}
 
@@ -90,9 +91,8 @@ namespace
 		return Blueprint;
 	}
 
-	// Retires ONLY the dedicated package created for an echo fixture. Generated classes and CDOs keep
-	// their reflection metadata for the engine's own later GC pass; only public/standalone flags and
-	// non-metadata objects are released. No global GC is requested here.
+	// Retires ONLY the dedicated package created for an echo fixture: it releases the keep-alive flags and
+	// leaves collection to the engine's own later GC pass. No global GC is requested here.
 	void RetireEchoFixture(UBlueprint* Blueprint)
 	{
 		if (!Blueprint)
@@ -106,15 +106,7 @@ namespace
 			return;
 		}
 
-		ForEachObjectWithOuter(Package, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			if (!Object->IsA<UField>() || Object->IsA<UClass>())
-			{
-				Object->MarkAsGarbage();
-			}
-		});
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 
 	struct FEchoScopedFixture

@@ -15,6 +15,7 @@
 #include "UObject/UnrealType.h"
 #include "Internationalization/StringTable.h"
 #include "Internationalization/StringTableCore.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -57,7 +58,7 @@ namespace
 		{
 			if (UPackage* Package = Blueprint->GetOutermost())
 			{
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 			}
 		}
 	}
@@ -700,7 +701,7 @@ bool FCortexBPSearchPinTypedTextStringTableMatchTest::RunTest(const FString& Par
 
 	TestTrue(TEXT("search should match typed text pin StringTable key"), bFoundPinMatch);
 
-	TablePackage->MarkAsGarbage();
+	CortexTest::Retire(TablePackage);
 	CleanupSearchTestBlueprint(AssetPath);
 	return true;
 }

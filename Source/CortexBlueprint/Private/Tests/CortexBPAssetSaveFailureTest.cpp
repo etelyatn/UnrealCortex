@@ -8,6 +8,7 @@
 #include "Misc/Guid.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
+#include "CortexTestRetire.h"
 
 // bp.save persists the package itself, so a package the engine refuses to save is a save failure
 // (rule 3), not a serialization error.
@@ -57,6 +58,6 @@ bool FCortexBPSaveFailureTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("a refused package save fails bp.save"), Result.bSuccess);
 	TestEqual(TEXT("refused package save uses SAVE_FAILED"), Result.ErrorCode, CortexErrorCodes::SaveFailed);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

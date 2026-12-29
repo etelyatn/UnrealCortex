@@ -37,6 +37,7 @@
 #include "Misc/FileHelper.h"
 #include "Operations/CortexBPRemoveGraphOps.h"
 #include "CortexAssetMutationGuard.h"
+#include "CortexTestRetire.h"
  
 
 struct FPackageSaveObservation
@@ -185,24 +186,12 @@ static TSharedPtr<FJsonObject> ApplyFromPreview(
 	Apply->SetStringField(TEXT("expected_validation_hash"), PreviewData->GetStringField(TEXT("validation_hash")));
 	return Apply;
 }
-static void MarkFixtureGarbage(UBlueprint* BP)
+static void RetireFixture(UBlueprint* BP)
 {
 	if (BP)
 	{
-		// These fixtures own dedicated packages. Retire their classes and CDOs with the
-		// Blueprint so later compile-triggered GC never scans a partially retired graph.
-		UPackage* Package = BP->GetOutermost();
-		ForEachObjectWithOuter(Package, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			// CDO destruction still needs class reflection metadata (notably the
-			// ubergraph function). Release those fields to normal GC, not forced nulling.
-			if (!Object->IsA<UField>() || Object->IsA<UClass>())
-			{
-				Object->MarkAsGarbage();
-			}
-		});
-		Package->MarkAsGarbage();
+		// These fixtures own dedicated packages; the Blueprint, its classes and CDOs go together.
+		CortexTest::Retire(BP);
 	}
 }
 
@@ -272,7 +261,7 @@ bool FCortexBPRemoveGraphStrictFieldsTest::RunTest(const FString&)
 	if (!TestTrue(TEXT("guard preview target is created"),
 		Handler.Execute(TEXT("add_function"), AddFunction).bSuccess))
 	{
-		MarkFixtureGarbage(GuardBlueprint);
+		RetireFixture(GuardBlueprint);
 		return false;
 	}
 
@@ -293,7 +282,7 @@ bool FCortexBPRemoveGraphStrictFieldsTest::RunTest(const FString&)
 		TestEqual(FString::Printf(TEXT("preview %s returns INVALID_FIELD"), GuardField),
 			Result.ErrorCode, CortexErrorCodes::InvalidField);
 	}
-	MarkFixtureGarbage(GuardBlueprint);
+	RetireFixture(GuardBlueprint);
 	IFileManager::Get().Delete(*PackageFilename(GuardBlueprint->GetOutermost()), false, true);
 
 
@@ -322,7 +311,7 @@ bool FCortexBPRemoveGraphPreviewFunctionTest::RunTest(const FString&)
 	{
 		if (Graph && Graph->GetName() == TEXT("DeleteMe")) Selected = Graph;
 	}
-	if (!TestNotNull(TEXT("selected function graph"), Selected)) { MarkFixtureGarbage(BP); return false; }
+	if (!TestNotNull(TEXT("selected function graph"), Selected)) { RetireFixture(BP); return false; }
 
 	const FCortexCommandResult Result = Handler.Execute(TEXT("remove_graph"), PreviewParams(Path, TEXT("DeleteMe"), false));
 	TestTrue(TEXT("preview succeeds"), Result.bSuccess);
@@ -357,7 +346,7 @@ bool FCortexBPRemoveGraphPreviewFunctionTest::RunTest(const FString&)
 	TestTrue(TEXT("preview leaves function graph intact"), BP->FunctionGraphs.Contains(Selected));
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	const TSharedPtr<FJsonObject> PreviewRequest = PreviewParams(Path, TEXT("DeleteMe"), false);
@@ -369,7 +358,7 @@ bool FCortexBPRemoveGraphPreviewFunctionTest::RunTest(const FString&)
 	{
 		TestFalse(TEXT("validation hash is preview-only"), Applied.Data->HasField(TEXT("validation_hash")));
 	}
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -385,7 +374,7 @@ bool FCortexBPRemoveGraphPreviewCustomEventTest::RunTest(const FString&)
 	UBlueprint* BP = CreateRemoveGraphFixture(Handler, *Path);
 	if (!TestNotNull(TEXT("fixture Blueprint"), BP)) return false;
 	UEdGraph* Graph = BP->UbergraphPages.Num() ? BP->UbergraphPages[0] : nullptr;
-	if (!TestNotNull(TEXT("EventGraph"), Graph)) { MarkFixtureGarbage(BP); return false; }
+	if (!TestNotNull(TEXT("EventGraph"), Graph)) { RetireFixture(BP); return false; }
 
 	UK2Node_CustomEvent* EventA = NewObject<UK2Node_CustomEvent>(Graph);
 	EventA->CreateNewGuid(); EventA->CustomFunctionName = TEXT("EventA"); Graph->AddNode(EventA, false, false); EventA->AllocateDefaultPins();
@@ -429,7 +418,7 @@ bool FCortexBPRemoveGraphPreviewCustomEventTest::RunTest(const FString&)
 		}
 	}
 	TestTrue(TEXT("preview leaves all nodes intact"), Graph->Nodes.Contains(EventA) && Graph->Nodes.Contains(EventB) && Graph->Nodes.Contains(Reroute) && Graph->Nodes.Contains(Print));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -454,7 +443,7 @@ bool FCortexBPRemoveGraphPreviewDirtyFingerprintTest::RunTest(const FString&)
 	TestTrue(TEXT("fixture package filename resolved"), bHasPackageFilename);
 	if (!bHasPackageFilename)
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(PackageFilename), true);
@@ -463,7 +452,7 @@ bool FCortexBPRemoveGraphPreviewDirtyFingerprintTest::RunTest(const FString&)
 	if (!TestTrue(TEXT("fixture package saved"),
 		UPackage::SavePackage(BP->GetOutermost(), BP, *PackageFilename, SaveArgs)))
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		IFileManager::Get().Delete(*PackageFilename, false, true);
 		return false;
 	}
@@ -489,7 +478,7 @@ bool FCortexBPRemoveGraphPreviewDirtyFingerprintTest::RunTest(const FString&)
 	TestTrue(TEXT("current saved-package hash exists"), Current->TryGetStringField(TEXT("package_saved_hash"), CurrentSavedHash));
 	TestNotEqual(TEXT("unsaved graph mutation changes authoring hash"), CurrentHash, InitialHash);
 	TestEqual(TEXT("unsaved graph mutation preserves saved package hash"), CurrentSavedHash, InitialSavedHash);
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*PackageFilename, false, true);
 	return true;
 }
@@ -510,7 +499,7 @@ bool FCortexBPRemoveGraphInvalidIdentityTest::RunTest(const FString&)
 	Handler.Execute(TEXT("add_function"), Add);
 	UEdGraph* Selected = nullptr;
 	for (UEdGraph* Candidate : BP->FunctionGraphs) if (Candidate && Candidate->GetName() == TEXT("InvalidGraph")) Selected = Candidate;
-	if (!TestNotNull(TEXT("selected graph"), Selected)) { MarkFixtureGarbage(BP); return false; }
+	if (!TestNotNull(TEXT("selected graph"), Selected)) { RetireFixture(BP); return false; }
 	Selected->GraphGuid.Invalidate();
 	const FCortexCommandResult GraphResult = Handler.Execute(TEXT("remove_graph"), PreviewParams(Path, TEXT("InvalidGraph"), false));
 	TestFalse(TEXT("invalid graph identity refuses preview"), GraphResult.bSuccess);
@@ -525,7 +514,7 @@ bool FCortexBPRemoveGraphInvalidIdentityTest::RunTest(const FString&)
 	TestFalse(TEXT("invalid custom event identity refuses preview"), EventResult.bSuccess);
 	TestEqual(TEXT("invalid custom event identity is invalid operation"), EventResult.ErrorCode, CortexErrorCodes::InvalidOperation);
 	TestTrue(TEXT("invalid event identity leaves event node present"), EventGraph->Nodes.Contains(Event));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -563,7 +552,7 @@ bool FCortexBPRemoveGraphUnsavedFunctionDiskInvariantTest::RunTest(const FString
 	if (Applied.Data.IsValid())
 		TestEqual(TEXT("save was not requested"), Applied.Data->GetStringField(TEXT("save_status")), FString(TEXT("not_requested")));
 	TestEqual(TEXT("package bytes unchanged"), FileHash(Filename), HashBefore);
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*Filename, false, true);
 	return true;
 }
@@ -606,7 +595,7 @@ bool FCortexBPRemoveGraphUnsavedCustomEventDiskInvariantTest::RunTest(const FStr
 	TestTrue(TEXT("unrelated event preserved"), Graph->Nodes.Contains(PreservedEvent));
 	TestTrue(TEXT("package dirty"), BP->GetOutermost()->IsDirty());
 	TestEqual(TEXT("package bytes unchanged"), FileHash(Filename), HashBefore);
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*Filename, false, true);
 	return true;
 }
@@ -628,7 +617,7 @@ bool FCortexBPRemoveGraphCanonicalPathTokenTest::RunTest(const FString&)
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), PreviewRequest);
 	if (!TestTrue(TEXT("canonical preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	TSharedPtr<FJsonObject> Apply = ApplyFromPreview(PreviewRequest, Preview.Data, false);
@@ -638,7 +627,7 @@ bool FCortexBPRemoveGraphCanonicalPathTokenTest::RunTest(const FString&)
 	TestEqual(TEXT("same package target is removed"),
 		BP->FunctionGraphs.ContainsByPredicate([](const UEdGraph* Graph)
 			{ return Graph && Graph->GetName() == TEXT("DeleteMe"); }), false);
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -662,7 +651,7 @@ bool FCortexBPRemoveGraphStaleFingerprintDirtyEditTest::RunTest(const FString&)
 	const TSharedPtr<FJsonObject> Request = PreviewParams(Path, TEXT("DeleteMe"), false);
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 	TestTrue(TEXT("preview succeeds"), Preview.bSuccess);
-	if (!Preview.bSuccess || !Preview.Data.IsValid()) { MarkFixtureGarbage(BP); return false; }
+	if (!Preview.bSuccess || !Preview.Data.IsValid()) { RetireFixture(BP); return false; }
 	UK2Node_CustomEvent* LaterEdit = NewObject<UK2Node_CustomEvent>(Graph);
 	LaterEdit->CreateNewGuid(); LaterEdit->CustomFunctionName = TEXT("LaterEdit"); Graph->AddNode(LaterEdit, false, false); LaterEdit->AllocateDefaultPins();
 	const FCortexCommandResult Applied = Handler.Execute(TEXT("remove_graph"), ApplyFromPreview(Request, Preview.Data, false));
@@ -671,7 +660,7 @@ bool FCortexBPRemoveGraphStaleFingerprintDirtyEditTest::RunTest(const FString&)
 	TestTrue(TEXT("target function survives"), BP->FunctionGraphs.ContainsByPredicate(
 		[](const UEdGraph* Candidate) { return Candidate && Candidate->GetName() == TEXT("DeleteMe"); }));
 	TestTrue(TEXT("later edit survives"), Graph->Nodes.Contains(LaterEdit));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -693,7 +682,7 @@ bool FCortexBPRemoveGraphWholeGraphUndoTest::RunTest(const FString&)
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), PreviewRequest);
 	if (!TestTrue(TEXT("preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	if (GEditor && GEditor->Trans)
@@ -715,7 +704,7 @@ bool FCortexBPRemoveGraphWholeGraphUndoTest::RunTest(const FString&)
 	{
 		GEditor->Trans->Reset(FText::FromString(TEXT("RemoveGraphWholeGraphUndoCleanup")));
 	}
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -767,7 +756,7 @@ bool FCortexBPRemoveGraphBlueprintStateRecoveryTest::RunTest(const FString&)
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 	if (!TestTrue(TEXT("Blueprint state preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	FCortexBPRemoveGraphOps::SetFaultPointForTesting(TEXT("after_mutation"));
@@ -787,8 +776,9 @@ bool FCortexBPRemoveGraphBlueprintStateRecoveryTest::RunTest(const FString&)
 	TestEqual(TEXT("FieldNotify variable metadata survives recovery"),
 		BP->NewVariables.Num() ? BP->NewVariables[0].GetMetaData(FBlueprintMetadata::MD_FieldNotify) : FString(),
 		FString(TEXT("DeleteMe|RetainedFunction")));
-	MarkFixtureGarbage(BP);
-	TestFalse(TEXT("discarded recovery fixture is no longer eligible for editor compilation"), IsValid(BP));
+	RetireFixture(BP);
+	TestTrue(TEXT("discarded recovery fixture is released and not left for recompilation"),
+		!BP->HasAnyFlags(RF_Public | RF_Standalone) && BP->Status == BS_UpToDate);
 	return true;
 }
 
@@ -847,7 +837,7 @@ bool FCortexBPRemoveGraphTemplateRecoveryTest::RunTest(const FString&)
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 	if (!TestTrue(TEXT("template recovery preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	FCortexBPRemoveGraphOps::SetFaultPointForTesting(TEXT("after_mutation"));
@@ -871,7 +861,7 @@ bool FCortexBPRemoveGraphTemplateRecoveryTest::RunTest(const FString&)
 	TestTrue(TEXT("component template restored"),
 		ComponentTemplate && BP->ComponentTemplates.Contains(ComponentTemplate));
 	TestNotNull(TEXT("AddComponent node restored"), FindNodeByGuid(Graph, ComponentNodeGuid));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*PackageFilename(BP->GetOutermost()), false, true);
 	return true;
 }
@@ -904,7 +894,7 @@ bool FCortexBPRemoveGraphCompileInvalidCleanupTest::RunTest(const FString&)
 	TestTrue(TEXT("compile=false leaves the skeleton uncompiled"),
 		BP->SkeletonGeneratedClass && BP->SkeletonGeneratedClass->FindFunctionByName(TEXT("DeleteMe")));
 	TestEqual(TEXT("saved package bytes unchanged"), FileHash(Filename), HashBefore);
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*Filename, false, true);
 	return true;
 }
@@ -922,7 +912,7 @@ bool FCortexBPRemoveGraphCustomEventCompileFalseTest::RunTest(const FString&)
 	UEdGraph* Graph = BP->UbergraphPages.IsEmpty() ? nullptr : BP->UbergraphPages[0];
 	if (!TestNotNull(TEXT("event graph exists"), Graph))
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	UK2Node_CustomEvent* Event = NewObject<UK2Node_CustomEvent>(Graph);
@@ -935,7 +925,7 @@ bool FCortexBPRemoveGraphCustomEventCompileFalseTest::RunTest(const FString&)
 		BP->SkeletonGeneratedClass && BP->SkeletonGeneratedClass->FindFunctionByName(TEXT("DeleteEvent")));
 	if (!TestTrue(TEXT("fixture saved"), SaveFixture(BP)))
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 
@@ -944,7 +934,7 @@ bool FCortexBPRemoveGraphCustomEventCompileFalseTest::RunTest(const FString&)
 	TestTrue(TEXT("custom-event preview succeeds"), Preview.bSuccess);
 	if (!Preview.bSuccess || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	const FCortexCommandResult Applied = Handler.Execute(
@@ -952,7 +942,7 @@ bool FCortexBPRemoveGraphCustomEventCompileFalseTest::RunTest(const FString&)
 	TestTrue(TEXT("compile=false custom-event apply succeeds"), Applied.bSuccess);
 	TestTrue(TEXT("compile=false preserves the pre-apply skeleton function"),
 		BP->SkeletonGeneratedClass && BP->SkeletonGeneratedClass->FindFunctionByName(TEXT("DeleteEvent")));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*PackageFilename(BP->GetOutermost()), false, true);
 	return true;
 }
@@ -977,7 +967,7 @@ bool FCortexBPRemoveGraphRecoveryFaultTest::RunTest(const FString&)
 	UEdGraph* EventGraph = BP->UbergraphPages[0];
 	if (!TestTrue(TEXT("fixture has an unrelated stable graph node"), EventGraph && EventGraph->Nodes.Num() > 0))
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	UEdGraphNode* UnrelatedEdit = EventGraph->Nodes[0];
@@ -1052,7 +1042,7 @@ bool FCortexBPRemoveGraphRecoveryFaultTest::RunTest(const FString&)
 		}
 		else TestTrue(TEXT("failure includes operation statuses"), false);
 	}
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*Filename, false, true);
 	return true;
 }
@@ -1095,7 +1085,7 @@ bool FCortexBPRemoveGraphRollbackUnverifiedBlocksTest::RunTest(const FString&)
 		TestFalse(TEXT("second mutation is refused"), Second.bSuccess);
 	}
 	else TestFalse(TEXT("blocked target remains previewable for refusal test"), SecondPreview.bSuccess);
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -1129,7 +1119,7 @@ bool FCortexBPRemoveGraphNameReboundTest::RunTest(const FString&)
 	TestFalse(TEXT("old prepared graph identity refused"), Applied.bSuccess);
 	TestEqual(TEXT("stale precondition reported"), Applied.ErrorCode, CortexErrorCodes::StalePrecondition);
 	TestTrue(TEXT("replacement survives"), BP->FunctionGraphs.Contains(Replacement));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -1148,7 +1138,7 @@ bool FCortexBPRemoveGraphMissingTargetStaleTest::RunTest(const FString&)
 	if (!TestTrue(TEXT("function target is created"),
 		Handler.Execute(TEXT("add_function"), Add).bSuccess))
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	UEdGraph* Target = nullptr;
@@ -1159,14 +1149,14 @@ bool FCortexBPRemoveGraphMissingTargetStaleTest::RunTest(const FString&)
 	}
 	if (!TestNotNull(TEXT("function target exists before preview"), Target))
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	const TSharedPtr<FJsonObject> Request = PreviewParams(Path, TEXT("DeleteMe"), false);
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 	if (!TestTrue(TEXT("target preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	FBlueprintEditorUtils::RemoveGraph(BP, Target, EGraphRemoveFlags::MarkTransient);
@@ -1181,7 +1171,7 @@ bool FCortexBPRemoveGraphMissingTargetStaleTest::RunTest(const FString&)
 		{
 			return Graph && Graph->GetName() == TEXT("DeleteMe");
 		}));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -1218,7 +1208,7 @@ bool FCortexBPRemoveGraphCascadeSetChangedTest::RunTest(const FString&)
 	TestTrue(TEXT("original event survives"), Graph->Nodes.Contains(EventA));
 	TestTrue(TEXT("new external event survives"), Graph->Nodes.Contains(EventB));
 	TestTrue(TEXT("shared call survives"), Graph->Nodes.Contains(Call));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -1264,7 +1254,7 @@ bool FCortexBPRemoveGraphCustomEventRecoveryTest::RunTest(const FString&)
 		if (!Event || !Reroute || !PreservedEvent || !Print)
 		{
 			TestFalse(FString::Printf(TEXT("%s compiled fixture retains graph nodes"), Fault), true);
-			MarkFixtureGarbage(BP);
+			RetireFixture(BP);
 			continue;
 		}
 		const int32 EventIndexBefore = Graph->Nodes.IndexOfByKey(Event);
@@ -1281,7 +1271,7 @@ bool FCortexBPRemoveGraphCustomEventRecoveryTest::RunTest(const FString&)
 		const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 		if (!TestTrue(FString::Printf(TEXT("%s preview succeeds"), Fault), Preview.bSuccess) || !Preview.Data.IsValid())
 		{
-			MarkFixtureGarbage(BP);
+			RetireFixture(BP);
 			continue;
 		}
 		FCortexBPRemoveGraphOps::SetFaultPointForTesting(FName(Fault));
@@ -1334,7 +1324,7 @@ bool FCortexBPRemoveGraphCustomEventRecoveryTest::RunTest(const FString&)
 			RestoredRerouteOutput && RestoredPrintInput && RestoredRerouteOutput->LinkedTo.Contains(RestoredPrintInput));
 		TestTrue(FString::Printf(TEXT("%s preserves unrelated event link"), Fault),
 			RestoredPreservedOutput && RestoredPrintInput && RestoredPreservedOutput->LinkedTo.Contains(RestoredPrintInput));
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 	}
 	return true;
 }
@@ -1352,7 +1342,7 @@ bool FCortexBPRemoveGraphCompositeCascadeRecoveryTest::RunTest(const FString&)
 	UEdGraph* HostGraph = BP->UbergraphPages.IsEmpty() ? nullptr : BP->UbergraphPages[0];
 	if (!TestNotNull(TEXT("event host graph exists"), HostGraph))
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	UK2Node_CustomEvent* Event = NewObject<UK2Node_CustomEvent>(HostGraph);
@@ -1375,7 +1365,7 @@ bool FCortexBPRemoveGraphCompositeCascadeRecoveryTest::RunTest(const FString&)
 		BoundGraphs[Index] = Composites[Index]->BoundGraph;
 		if (!TestNotNull(TEXT("composite bound graph exists"), BoundGraphs[Index]))
 		{
-			MarkFixtureGarbage(BP);
+			RetireFixture(BP);
 			return false;
 		}
 	}
@@ -1407,7 +1397,7 @@ bool FCortexBPRemoveGraphCompositeCascadeRecoveryTest::RunTest(const FString&)
 	if (!EventOutput || !LowInput || !HighInput)
 	{
 		BoundGraphs[1]->RemoveFromRoot();
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	EventOutput->MakeLinkTo(LowInput);
@@ -1426,7 +1416,7 @@ bool FCortexBPRemoveGraphCompositeCascadeRecoveryTest::RunTest(const FString&)
 	if (!TestTrue(TEXT("composite cascade preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
 		BoundGraphs[1]->RemoveFromRoot();
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 
@@ -1511,7 +1501,7 @@ bool FCortexBPRemoveGraphCompositeCascadeRecoveryTest::RunTest(const FString&)
 		FString(TEXT("high-index composite content")));
 	TestTrue(TEXT("recovered composite package saves"), SaveFixture(BP));
 	BoundGraphs[1]->RemoveFromRoot();
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*PackageFilename(BP->GetOutermost()), false, true);
 	return true;
 }
@@ -1543,7 +1533,7 @@ bool FCortexBPRemoveGraphCompositeWholeGraphRecoveryTest::RunTest(const FString&
 		CompositeGuids[Index] = Composites[Index]->NodeGuid;
 		if (!TestNotNull(TEXT("composite bound graph exists"), BoundGraphs[Index]))
 		{
-			MarkFixtureGarbage(BP);
+			RetireFixture(BP);
 			return false;
 		}
 	}
@@ -1583,7 +1573,7 @@ bool FCortexBPRemoveGraphCompositeWholeGraphRecoveryTest::RunTest(const FString&
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 	if (!TestTrue(TEXT("whole-graph preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	FCortexBPRemoveGraphOps::SetFaultPointForTesting(TEXT("after_mutation"));
@@ -1627,7 +1617,7 @@ bool FCortexBPRemoveGraphCompositeWholeGraphRecoveryTest::RunTest(const FString&
 		}
 	}
 	TestTrue(TEXT("recovered whole-graph package saves"), SaveFixture(BP));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*PackageFilename(BP->GetOutermost()), false, true);
 	return true;
 }
@@ -1648,7 +1638,7 @@ bool FCortexBPRemoveGraphMacroCompileFalseTest::RunTest(const FString&)
 	UEdGraph* HostGraph = BP->UbergraphPages.IsEmpty() ? nullptr : BP->UbergraphPages[0];
 	if (!TestNotNull(TEXT("macro host graph exists"), HostGraph))
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	UK2Node_MacroInstance* Instance = NewObject<UK2Node_MacroInstance>(HostGraph);
@@ -1661,7 +1651,7 @@ bool FCortexBPRemoveGraphMacroCompileFalseTest::RunTest(const FString&)
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 	if (!TestTrue(TEXT("macro preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	int32 ChangedNotifications = 0;
@@ -1675,7 +1665,7 @@ bool FCortexBPRemoveGraphMacroCompileFalseTest::RunTest(const FString&)
 	TestFalse(TEXT("dependent macro instance is removed"), HostGraph->Nodes.Contains(Instance));
 	TestEqual(TEXT("compile=false does not broadcast structural Blueprint change"),
 		ChangedNotifications, 0);
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -1709,7 +1699,7 @@ bool FCortexBPRemoveGraphMacroInstanceRecoveryTest::RunTest(const FString&)
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 	if (!TestTrue(TEXT("macro preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	FCortexBPRemoveGraphOps::SetFaultPointForTesting(TEXT("after_mutation"));
@@ -1740,7 +1730,7 @@ bool FCortexBPRemoveGraphMacroInstanceRecoveryTest::RunTest(const FString&)
 			return Info.SavedZoomAmount == 2.25f
 				&& Info.EditedObjectPath.ToString().Contains(TEXT("DeleteMacro"));
 		}));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -1802,7 +1792,7 @@ bool FCortexBPRemoveGraphMacroGraphCollectionRecoveryTest::RunTest(const FString
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 	if (!TestTrue(TEXT("macro collection preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	FCortexBPRemoveGraphOps::SetFaultPointForTesting(TEXT("after_mutation"));
@@ -1843,7 +1833,7 @@ bool FCortexBPRemoveGraphMacroGraphCollectionRecoveryTest::RunTest(const FString
 		TestEqual(TEXT("bound-subgraph node metadata restored"), RestoredBound->NodeComment,
 			FString(TEXT("bound-subgraph-hosted")));
 	}
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	return true;
 }
 
@@ -1869,7 +1859,7 @@ bool FCortexBPRemoveGraphExplicitSaveTest::RunTest(const FString&)
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
 	if (!TestTrue(TEXT("preview succeeds"), Preview.bSuccess) || !Preview.Data.IsValid())
 	{
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		return false;
 	}
 	FPackageSaveObservation SaveObservation;
@@ -1899,7 +1889,7 @@ bool FCortexBPRemoveGraphExplicitSaveTest::RunTest(const FString&)
 	TestNotEqual(TEXT("package bytes changed"), FileHash(Filename), HashBefore);
 	TestFalse(TEXT("target remains absent"), BP->FunctionGraphs.ContainsByPredicate(
 		[](const UEdGraph* Graph) { return Graph && Graph->GetName() == TEXT("DeleteMe"); }));
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*Filename, false, true);
 	return true;
 }
@@ -1929,7 +1919,7 @@ bool FCortexBPRemoveGraphSaveFaultsTest::RunTest(const FString&)
 		if (!TestTrue(FString::Printf(TEXT("%s preview succeeds"), Fault),
 			Preview.bSuccess && Preview.Data.IsValid()))
 		{
-			MarkFixtureGarbage(BP);
+			RetireFixture(BP);
 			return false;
 		}
 		TWeakObjectPtr<UBlueprint> BlueprintBeforeApply(BP);
@@ -1971,7 +1961,7 @@ bool FCortexBPRemoveGraphSaveFaultsTest::RunTest(const FString&)
 		}
 		TestFalse(TEXT("removed target remains absent in memory"), BP->FunctionGraphs.ContainsByPredicate(
 			[](const UEdGraph* Graph) { return Graph && Graph->GetName() == TEXT("DeleteMe"); }));
-		MarkFixtureGarbage(BP);
+		RetireFixture(BP);
 		IFileManager::Get().Delete(*Filename, false, true);
 	}
 	return true;
@@ -1999,7 +1989,7 @@ bool FCortexBPRemoveGraphSavePreconditionTest::RunTest(const FString&)
 	BP->GetOutermost()->SetDirtyFlag(true);
 	const TSharedPtr<FJsonObject> Request = PreviewParams(Path, TEXT("DeleteMe"), true);
 	const FCortexCommandResult Preview = Handler.Execute(TEXT("remove_graph"), Request);
-	if (!Preview.bSuccess || !Preview.Data.IsValid()) { MarkFixtureGarbage(BP); return false; }
+	if (!Preview.bSuccess || !Preview.Data.IsValid()) { RetireFixture(BP); return false; }
 	const FCortexCommandResult DirtyApply = Handler.Execute(
 		TEXT("remove_graph"), ApplyFromPreview(Request, Preview.Data, true));
 	TestFalse(TEXT("dirty-start save refused"), DirtyApply.bSuccess);
@@ -2023,7 +2013,7 @@ bool FCortexBPRemoveGraphSavePreconditionTest::RunTest(const FString&)
 		TestTrue(TEXT("contradictory request leaves target"), BP->FunctionGraphs.ContainsByPredicate(
 			[](const UEdGraph* Graph) { return Graph && Graph->GetName() == TEXT("DeleteMe"); }));
 	}
-	MarkFixtureGarbage(BP);
+	RetireFixture(BP);
 	IFileManager::Get().Delete(*Filename, false, true);
 	return true;
 }
@@ -2042,8 +2032,8 @@ bool FCortexBPRemoveGraphFixtureRetirementTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("retirement fixture"), Retired)
 		|| !TestNotNull(TEXT("unrelated compilation fixture"), Retained))
 	{
-		MarkFixtureGarbage(Retired);
-		MarkFixtureGarbage(Retained);
+		RetireFixture(Retired);
+		RetireFixture(Retained);
 		return false;
 	}
 	UEdGraph* EventGraph = Retired->UbergraphPages[0];
@@ -2064,8 +2054,8 @@ bool FCortexBPRemoveGraphFixtureRetirementTest::RunTest(const FString&)
 		|| !TestNotNull(TEXT("generated CDO exists before retirement"), GeneratedDefault)
 		|| !TestNotNull(TEXT("skeleton CDO exists before retirement"), SkeletonDefault))
 	{
-		MarkFixtureGarbage(Retired);
-		MarkFixtureGarbage(Retained);
+		RetireFixture(Retired);
+		RetireFixture(Retained);
 		return false;
 	}
 	UFunction* UbergraphFunction = GeneratedClass->UberGraphFunction;
@@ -2074,54 +2064,28 @@ bool FCortexBPRemoveGraphFixtureRetirementTest::RunTest(const FString&)
 	const TWeakObjectPtr<UClass> SkeletonWeak(SkeletonClass);
 	const TWeakObjectPtr<UObject> GeneratedDefaultWeak(GeneratedDefault);
 	const TWeakObjectPtr<UObject> SkeletonDefaultWeak(SkeletonDefault);
-	UPackage* RetiredPackage = Retired->GetOutermost();
 	UPackage* RetainedPackage = Retained->GetOutermost();
 
-	MarkFixtureGarbage(Retired);
-	const bool bGeneratedRetired = TestFalse(
-		TEXT("retired Blueprint does not leave its generated class eligible for GC scanning"), IsValid(GeneratedClass));
-	const bool bSkeletonRetired = TestFalse(
-		TEXT("retired Blueprint does not leave its skeleton class eligible for GC scanning"), IsValid(SkeletonClass));
-	const bool bGeneratedDefaultRetired = TestFalse(
-		TEXT("retired generated class does not leave its CDO live"), IsValid(GeneratedDefault));
-	const bool bSkeletonDefaultRetired = TestFalse(
-		TEXT("retired skeleton class does not leave its CDO live"), IsValid(SkeletonDefault));
-	TestTrue(TEXT("unrelated Blueprint remains valid"), IsValid(Retained));
+	RetireFixture(Retired);
+	// Nothing is marked garbage, so no class is left with a garbage owner for garbage collection to clear.
+	TestTrue(TEXT("retired generated class keeps a live Blueprint owner"),
+		IsValid(GeneratedClass) && IsValid(GeneratedClass->ClassGeneratedBy));
+	TestTrue(TEXT("retired skeleton class keeps a live Blueprint owner"),
+		IsValid(SkeletonClass) && IsValid(SkeletonClass->ClassGeneratedBy));
 	TestTrue(TEXT("unrelated generated class retains its Blueprint owner"),
 		Retained->GeneratedClass && Retained->GeneratedClass->ClassGeneratedBy == Retained);
-	if (bGeneratedRetired && bSkeletonRetired && bGeneratedDefaultRetired && bSkeletonDefaultRetired)
-	{
-		// Exercise the consumer that previously collected partially retired fixture graphs.
-		FKismetEditorUtilities::CompileBlueprint(Retained);
-		TestEqual(TEXT("subsequent unrelated Blueprint compiles"), Retained->Status, BS_UpToDate);
-		// Ignore garbage flags: prove these objects are actually gone, not just retired.
-		TestFalse(TEXT("generated class is collected by normal post-compile GC"), GeneratedWeak.IsValid(false, true));
-		TestFalse(TEXT("skeleton class is collected by normal post-compile GC"), SkeletonWeak.IsValid(false, true));
-		TestFalse(TEXT("generated CDO is collected by normal post-compile GC"), GeneratedDefaultWeak.IsValid(false, true));
-		TestFalse(TEXT("skeleton CDO is collected by normal post-compile GC"), SkeletonDefaultWeak.IsValid(false, true));
-		TestTrue(TEXT("subsequent compile preserves the unrelated Blueprint"), IsValid(Retained));
-	}
-	else
-	{
-		// Isolate a failing-before run without collecting the partially retired graph.
-		ForEachObjectWithOuter(RetiredPackage, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			if (!Object->IsA<UField>() || Object->IsA<UClass>())
-			{
-				Object->MarkAsGarbage();
-			}
-		});
-	}
 
-	ForEachObjectWithOuter(RetainedPackage, [](UObject* Object)
-	{
-		Object->ClearFlags(RF_Public | RF_Standalone);
-		if (!Object->IsA<UField>() || Object->IsA<UClass>())
-		{
-			Object->MarkAsGarbage();
-		}
-	});
-	RetainedPackage->MarkAsGarbage();
+	// Exercise the consumer that previously collected partially retired fixture graphs.
+	FKismetEditorUtilities::CompileBlueprint(Retained);
+	TestEqual(TEXT("subsequent unrelated Blueprint compiles"), Retained->Status, BS_UpToDate);
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	// Ignore garbage flags: prove these objects are actually gone.
+	TestFalse(TEXT("generated class is collected by normal GC"), GeneratedWeak.IsValid(false, true));
+	TestFalse(TEXT("skeleton class is collected by normal GC"), SkeletonWeak.IsValid(false, true));
+	TestFalse(TEXT("generated CDO is collected by normal GC"), GeneratedDefaultWeak.IsValid(false, true));
+	TestFalse(TEXT("skeleton CDO is collected by normal GC"), SkeletonDefaultWeak.IsValid(false, true));
+	TestTrue(TEXT("subsequent compile preserves the unrelated Blueprint"), IsValid(Retained));
+
+	CortexTest::Retire(RetainedPackage);
 	return true;
 }

@@ -22,6 +22,7 @@
 #include "Operations/CortexBPRemoveGraphOps.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectHash.h"
+#include "CortexTestRetire.h"
 
 // Tests of blueprint.remove_graph with names[]: one preview and one validation hash over the set, and an
 // apply that removes every graph or none of them. Helpers carry an RGBatch prefix so unity builds never
@@ -63,15 +64,7 @@ void RGBatchRetire(UBlueprint* Blueprint)
 		return;
 	}
 	UPackage* Package = Blueprint->GetOutermost();
-	ForEachObjectWithOuter(Package, [](UObject* Object)
-	{
-		Object->ClearFlags(RF_Public | RF_Standalone);
-		if (!Object->IsA<UField>() || Object->IsA<UClass>())
-		{
-			Object->MarkAsGarbage();
-		}
-	});
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Package);
 }
 
 UEdGraphNode* RGBatchFindNode(UEdGraph* Graph, const FGuid& Guid)

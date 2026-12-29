@@ -7,6 +7,7 @@
 #include "GameFramework/Actor.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -67,7 +68,7 @@ bool FCortexBPAddInterfaceBasicTest::RunTest(const FString& Parameters)
 			Result.Data->TryGetBoolField(TEXT("compiled"), bCompiled));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -100,7 +101,7 @@ bool FCortexBPAddInterfaceDuplicateTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Duplicate add fails"), Result2.bSuccess);
 	TestEqual(TEXT("Error code is InvalidOperation"), Result2.ErrorCode, CortexErrorCodes::InvalidOperation);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -130,7 +131,7 @@ bool FCortexBPAddInterfaceInvalidClassTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Returns failure for invalid interface"), Result.bSuccess);
 	TestEqual(TEXT("Error code is ClassNotFound"), Result.ErrorCode, CortexErrorCodes::ClassNotFound);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -160,7 +161,7 @@ bool FCortexBPAddInterfaceNotInterfaceTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Returns failure for non-interface class"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidOperation"), Result.ErrorCode, CortexErrorCodes::InvalidOperation);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 

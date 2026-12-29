@@ -24,6 +24,7 @@
 #include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -61,7 +62,7 @@ namespace
 				if (Package && RenameIsPackageUnderRoot(Package->GetName(), Root))
 				{
 					FAssetRegistryModule::AssetDeleted(Asset);
-					Asset->MarkAsGarbage();
+					CortexTest::Retire(Asset);
 				}
 			}
 
@@ -72,7 +73,7 @@ namespace
 				{
 					Package->SetDirtyFlag(false);
 					FAssetRegistryModule::PackageDeleted(Package);
-					Package->MarkAsGarbage();
+					CortexTest::Retire(Package);
 				}
 			}
 			CollectGarbage(RF_NoFlags);
@@ -118,7 +119,7 @@ namespace
 				if (Package && RenameIsPackageUnderRoot(Package->GetName(), Root))
 				{
 					FAssetRegistryModule::AssetDeleted(Asset);
-					Asset->MarkAsGarbage();
+					CortexTest::Retire(Asset);
 				}
 			}
 
@@ -129,7 +130,7 @@ namespace
 				{
 					Package->SetDirtyFlag(false);
 					FAssetRegistryModule::PackageDeleted(Package);
-					Package->MarkAsGarbage();
+					CortexTest::Retire(Package);
 				}
 			}
 			CollectGarbage(RF_NoFlags);
@@ -354,7 +355,7 @@ bool FCortexBPRenameSCSComponentHappyPathTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("OldComp node added"), Node);
 	if (!Node)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -384,7 +385,7 @@ bool FCortexBPRenameSCSComponentHappyPathTest::RunTest(const FString& Parameters
 	TestFalse(TEXT("OldComp no longer exists"), RenameHasSCSNode(BP, TEXT("OldComp")));
 	TestTrue(TEXT("NewComp exists"), RenameHasSCSNode(BP, TEXT("NewComp")));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -410,7 +411,7 @@ bool FCortexBPRenameSCSComponentCollisionSCSTest::RunTest(const FString& Paramet
 	TestFalse(TEXT("Rename refused on existing SCS node collision"), Result.bSuccess);
 	TestEqual(TEXT("Error code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -437,7 +438,7 @@ bool FCortexBPRenameSCSComponentCollisionVariableTest::RunTest(const FString& Pa
 	TestFalse(TEXT("Rename refused on Blueprint variable collision"), Result.bSuccess);
 	TestEqual(TEXT("Error code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -462,7 +463,7 @@ bool FCortexBPRenameSCSComponentCollisionInheritedUPropertyTest::RunTest(const F
 	TestFalse(TEXT("Rename refused on inherited UPROPERTY collision"), Result.bSuccess);
 	TestEqual(TEXT("Error code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -485,7 +486,7 @@ bool FCortexBPRenameSCSComponentInheritedTargetRefusalTest::RunTest(const FStrin
 	TestNotNull(TEXT("Parent generated class"), ParentClass);
 	if (!ParentClass)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -493,7 +494,7 @@ bool FCortexBPRenameSCSComponentInheritedTargetRefusalTest::RunTest(const FStrin
 	TestNotNull(TEXT("Child BP created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -503,8 +504,8 @@ bool FCortexBPRenameSCSComponentInheritedTargetRefusalTest::RunTest(const FStrin
 	TestEqual(TEXT("Error code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 	TestTrue(TEXT("Error mentions parent class"), Result.ErrorMessage.Contains(ParentClass->GetName()));
 
-	ChildBP->MarkAsGarbage();
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ChildBP);
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -527,7 +528,7 @@ bool FCortexBPRenameSCSComponentCollisionInheritedSCSTest::RunTest(const FString
 	TestNotNull(TEXT("Parent generated class"), ParentClass);
 	if (!ParentClass)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -535,7 +536,7 @@ bool FCortexBPRenameSCSComponentCollisionInheritedSCSTest::RunTest(const FString
 	TestNotNull(TEXT("Child BP created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -546,8 +547,8 @@ bool FCortexBPRenameSCSComponentCollisionInheritedSCSTest::RunTest(const FString
 	TestFalse(TEXT("Rename refused on inherited SCS collision"), Result.bSuccess);
 	TestEqual(TEXT("Error code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	ChildBP->MarkAsGarbage();
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ChildBP);
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -570,7 +571,7 @@ bool FCortexBPRenameSCSComponentDependentShadowRefusalTest::RunTest(const FStrin
 	TestNotNull(TEXT("Parent generated class"), ParentClass);
 	if (!ParentClass)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -578,7 +579,7 @@ bool FCortexBPRenameSCSComponentDependentShadowRefusalTest::RunTest(const FStrin
 	TestNotNull(TEXT("Child BP created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -590,8 +591,8 @@ bool FCortexBPRenameSCSComponentDependentShadowRefusalTest::RunTest(const FStrin
 	TestFalse(TEXT("Rename refused due to dependent shadow"), Result.bSuccess);
 	TestEqual(TEXT("Error code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	ChildBP->MarkAsGarbage();
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ChildBP);
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -621,7 +622,7 @@ bool FCortexBPRenameSCSComponentLocalReferencePatchTest::RunTest(const FString& 
 	TestTrue(TEXT("VariableGet references new name"), VariableGetNames.Contains(TEXT("NewComp")));
 	TestFalse(TEXT("VariableGet no longer references old name"), VariableGetNames.Contains(TEXT("OldComp")));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -644,7 +645,7 @@ bool FCortexBPRenameSCSComponentDependentRecompileAndPatchTest::RunTest(const FS
 	TestNotNull(TEXT("Parent generated class"), ParentClass);
 	if (!ParentClass)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -652,7 +653,7 @@ bool FCortexBPRenameSCSComponentDependentRecompileAndPatchTest::RunTest(const FS
 	TestNotNull(TEXT("Child BP created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -690,8 +691,8 @@ bool FCortexBPRenameSCSComponentDependentRecompileAndPatchTest::RunTest(const FS
 	TestTrue(TEXT("Child VariableGet references new name"), VariableGetNames.Contains(TEXT("NewComp")));
 	TestFalse(TEXT("Child VariableGet no longer references old name"), VariableGetNames.Contains(TEXT("OldComp")));
 
-	ChildBP->MarkAsGarbage();
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ChildBP);
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -716,7 +717,7 @@ bool FCortexBPRenameSCSComponentRejectsNonWritableDependentTest::RunTest(const F
 	TestNotNull(TEXT("Parent generated class"), ParentClass);
 	if (!ParentClass)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -727,7 +728,7 @@ bool FCortexBPRenameSCSComponentRejectsNonWritableDependentTest::RunTest(const F
 	TestNotNull(TEXT("Read-only child BP created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -744,7 +745,7 @@ bool FCortexBPRenameSCSComponentRejectsNonWritableDependentTest::RunTest(const F
 	TestFalse(TEXT("Parent was not renamed"), RenameHasSCSNode(ParentBP, TEXT("NewComp")));
 	TestEqual(TEXT("Child was not compiled"), ChildBP->Status, EBlueprintStatus::BS_Dirty);
 
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -766,7 +767,7 @@ bool FCortexBPRenameSCSComponentTimelineRefusalTest::RunTest(const FString& Para
 	if (!TimelineNode)
 	{
 		AddInfo(TEXT("UTimelineComponent SCS fixture could not be created in this test environment; skipping timeline refusal check."));
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return true;
 	}
 
@@ -775,7 +776,7 @@ bool FCortexBPRenameSCSComponentTimelineRefusalTest::RunTest(const FString& Para
 	TestFalse(TEXT("Timeline rename refused"), Result.bSuccess);
 	TestEqual(TEXT("Error code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -798,7 +799,7 @@ bool FCortexBPRenameSCSComponentTimelineReferenceRefusalTest::RunTest(const FStr
 	if (!TimelineNode || !HolderNode)
 	{
 		AddInfo(TEXT("Timeline-reference refusal fixture could not be created in this runtime; skipping."));
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return true;
 	}
 
@@ -808,7 +809,7 @@ bool FCortexBPRenameSCSComponentTimelineReferenceRefusalTest::RunTest(const FStr
 	TestNotNull(TEXT("Holder template exists"), HolderTemplate);
 	if (!TimelineTemplate || !HolderTemplate)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -820,7 +821,7 @@ bool FCortexBPRenameSCSComponentTimelineReferenceRefusalTest::RunTest(const FStr
 	TestEqual(TEXT("Error code"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 	TestTrue(TEXT("Error mentions timeline"), Result.ErrorMessage.Contains(TEXT("timeline")));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -843,7 +844,7 @@ bool FCortexBPRenameSCSComponentUndoTest::RunTest(const FString& Parameters)
 	if (!GEditor || !GEditor->Trans || !GEditor->CanTransact())
 	{
 		AddInfo(TEXT("Editor undo system unavailable; skipping undo verification."));
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return true;
 	}
 
@@ -860,7 +861,7 @@ bool FCortexBPRenameSCSComponentUndoTest::RunTest(const FString& Parameters)
 	if (FinalQueueLength <= InitialQueueLength || !GEditor->Trans->CanUndo())
 	{
 		GEditor->ResetTransaction(FText::FromString(TEXT("Cortex RenameSCS Undo Test Cleanup")));
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -870,7 +871,7 @@ bool FCortexBPRenameSCSComponentUndoTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("NewComp removed after undo"), RenameHasSCSNode(BP, TEXT("NewComp")));
 
 	GEditor->ResetTransaction(FText::FromString(TEXT("Cortex RenameSCS Undo Test Cleanup")));
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -909,7 +910,7 @@ bool FCortexBPRenameSCSComponentCompileFailureRollbackTest::RunTest(const FStrin
 	TestTrue(TEXT("OldComp restored after compile failure"), RenameHasSCSNode(BP, TEXT("OldComp")));
 	TestFalse(TEXT("NewComp rolled back after compile failure"), RenameHasSCSNode(BP, TEXT("NewComp")));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 #else
 	AddInfo(TEXT("WITH_DEV_AUTOMATION_TESTS disabled; skipping compile failure rollback test."));
@@ -933,7 +934,7 @@ bool FCortexBPRenameSCSComponentBlockedDependentTest::RunTest(const FString& Par
 	TestNotNull(TEXT("rename dependent created"), Child);
 	if (!Child)
 	{
-		Parent->MarkAsGarbage();
+		CortexTest::Retire(Parent);
 		return false;
 	}
 	FKismetEditorUtilities::CompileBlueprint(Child);
@@ -945,8 +946,8 @@ bool FCortexBPRenameSCSComponentBlockedDependentTest::RunTest(const FString& Par
 	TestTrue(TEXT("engine discovers compiled child before blocked dependent fanout"), bChildDiscovered);
 	if (!bChildDiscovered)
 	{
-		Child->MarkAsGarbage();
-		Parent->MarkAsGarbage();
+		CortexTest::Retire(Child);
+		CortexTest::Retire(Parent);
 		return false;
 	}
 	FCortexAssetMutationGuard::Block(Child, TEXT("forced recovery verification failure"));
@@ -967,9 +968,7 @@ bool FCortexBPRenameSCSComponentBlockedDependentTest::RunTest(const FString& Par
 	{
 		Parent->RemoveFromRoot();
 	}
-	Child->ClearFlags(RF_Standalone);
-	Parent->ClearFlags(RF_Standalone);
-	Child->MarkAsGarbage();
-	Parent->MarkAsGarbage();
+	CortexTest::Retire(Child);
+	CortexTest::Retire(Parent);
 	return true;
 }

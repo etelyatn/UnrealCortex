@@ -10,6 +10,7 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "GameFramework/Actor.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -80,11 +81,11 @@ bool FCortexBPSetClassDefaultsBatchTest::RunTest(const FString& Parameters)
 	{
 		if (BlueprintA)
 		{
-			BlueprintA->MarkAsGarbage();
+			CortexTest::Retire(BlueprintA);
 		}
 		if (BlueprintB)
 		{
-			BlueprintB->MarkAsGarbage();
+			CortexTest::Retire(BlueprintB);
 		}
 		return false;
 	}
@@ -106,8 +107,8 @@ bool FCortexBPSetClassDefaultsBatchTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	BlueprintA->MarkAsGarbage();
-	BlueprintB->MarkAsGarbage();
+	CortexTest::Retire(BlueprintA);
+	CortexTest::Retire(BlueprintB);
 	return true;
 }
 
@@ -139,6 +140,6 @@ bool FCortexBPBlockedDefaultsBatchTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult ComponentDefaults = FCortexBPComponentOps::SetComponentDefaults(ComponentParams);
 	TestFalse(TEXT("blocked set_component_defaults batch item refuses before component lookup"), ComponentDefaults.bSuccess);
 	TestFalse(TEXT("blocked component-defaults batch leaves package clean"), Blueprint->GetOutermost()->IsDirty());
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	return true;
 }

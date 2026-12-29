@@ -8,6 +8,7 @@
 #include "EdGraphSchema_K2.h"
 #include "GameFramework/Actor.h"
 #include "UObject/UnrealType.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPCompareIdenticalTest,
@@ -34,7 +35,7 @@ bool FCortexBPCompareIdenticalTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Target BP duplicated"), TargetBP);
 	if (!TargetBP)
 	{
-		SourceBP->MarkAsGarbage();
+		CortexTest::Retire(SourceBP);
 		return false;
 	}
 
@@ -54,8 +55,8 @@ bool FCortexBPCompareIdenticalTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Identical blueprints should match"), bMatch);
 
-	TargetBP->MarkAsGarbage();
-	SourceBP->MarkAsGarbage();
+	CortexTest::Retire(TargetBP);
+	CortexTest::Retire(SourceBP);
 	return true;
 }
 
@@ -84,7 +85,7 @@ bool FCortexBPCompareDifferentTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Target BP duplicated"), TargetBP);
 	if (!TargetBP)
 	{
-		SourceBP->MarkAsGarbage();
+		CortexTest::Retire(SourceBP);
 		return false;
 	}
 
@@ -119,8 +120,8 @@ bool FCortexBPCompareDifferentTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Different blueprints should not match"), bMatch);
 	TestTrue(TEXT("Different blueprints should report at least one difference"), DifferenceCount > 0);
 
-	TargetBP->MarkAsGarbage();
-	SourceBP->MarkAsGarbage();
+	CortexTest::Retire(TargetBP);
+	CortexTest::Retire(SourceBP);
 	return true;
 }
 
@@ -162,7 +163,7 @@ bool FCortexBPCompareDanglingRefTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Target BP created"), TargetBP);
 	if (!TargetBP)
 	{
-		SourceBP->MarkAsGarbage();
+		CortexTest::Retire(SourceBP);
 		return false;
 	}
 
@@ -191,7 +192,7 @@ bool FCortexBPCompareDanglingRefTest::RunTest(const FString& Parameters)
 	const FCortexCommandResult Result = FCortexBPCompareOps::CompareBlueprints(Params);
 	TestTrue(TEXT("compare_blueprints should succeed even with dangling refs"), Result.bSuccess);
 
-	TargetBP->MarkAsGarbage();
-	SourceBP->MarkAsGarbage();
+	CortexTest::Retire(TargetBP);
+	CortexTest::Retire(SourceBP);
 	return true;
 }

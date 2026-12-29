@@ -25,6 +25,7 @@
 #include "Misc/Paths.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/SavePackage.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPCompileTest,
@@ -275,14 +276,12 @@ bool FCortexBPBlockedMutationDispatchTest::RunTest(const FString& Parameters)
 	{
 		Blueprint->RemoveFromRoot();
 	}
-	Blueprint->ClearFlags(RF_Standalone);
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	if (Package->IsRooted())
 	{
 		Package->RemoveFromRoot();
 	}
-	Package->ClearFlags(RF_Standalone);
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Package);
 	return true;
 }
 
@@ -341,10 +340,8 @@ bool FCortexBPCompileIgnoresSaveOnCompileTest::RunTest(const FString& Parameters
 	{
 		GEditor->Trans->Reset(FText::FromString(TEXT("CortexBPCompileSaveOnCompileCleanup")));
 	}
-	Blueprint->ClearFlags(RF_Public | RF_Standalone);
-	Blueprint->MarkAsGarbage();
-	Package->ClearFlags(RF_Standalone);
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
+	CortexTest::Retire(Package);
 	IFileManager::Get().Delete(*Filename, false, true, true);
 	return true;
 }
@@ -367,7 +364,7 @@ bool FCortexBPCompileWarningContractTest::RunTest(const FString& Parameters)
 		UObject* CreatedBP = LoadObject<UBlueprint>(nullptr, *BlueprintPath);
 		if (CreatedBP)
 		{
-			CreatedBP->MarkAsGarbage();
+			CortexTest::Retire(CreatedBP);
 		}
 	};
 

@@ -62,12 +62,10 @@ static void Cleanup(UPackage* Package, UBlueprint* Blueprint)
 	}
 	if (Blueprint)
 	{
-		Blueprint->ClearFlags(RF_Standalone);
 		CortexTest::Retire(Blueprint);
 	}
 	if (Package)
 	{
-		Package->ClearFlags(RF_Standalone);
 		CortexTest::Retire(Package);
 	}
 }
@@ -237,7 +235,6 @@ struct FStringTableFixture
 		}
 		if (Package)
 		{
-			Package->ClearFlags(RF_Standalone);
 			CortexTest::Retire(Package);
 		}
 	}

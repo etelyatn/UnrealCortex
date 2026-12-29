@@ -17,6 +17,7 @@
 #include "GameFramework/Actor.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -70,7 +71,7 @@ namespace
 			}
 			if (Package != nullptr)
 			{
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 			}
 		}
 	};

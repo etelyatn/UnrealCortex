@@ -25,6 +25,7 @@
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#include "CortexTestRetire.h"
 
 /**
  * Issue 341 item 1: a loaded Blueprint in an error state makes the engine open its modal "Blueprints have
@@ -117,7 +118,7 @@ namespace CortexEditorIssue341Test
 			{
 				Blueprint->Status = BS_UpToDate;
 				Blueprint->ClearFlags(RF_Standalone | RF_Public);
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 			}
 		}
 		UPackage* Packages[] = { Fixture.ErroredPackage, Fixture.CleanPackage };
@@ -125,8 +126,7 @@ namespace CortexEditorIssue341Test
 		{
 			if (Package)
 			{
-				Package->ClearFlags(RF_Standalone);
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 			}
 		}
 	}
@@ -577,11 +577,9 @@ bool FCortexEditorIssue476CompilesWithoutSavingTest::RunTest(const FString& Para
 		IFileManager::Get().DeleteDirectory(*FPaths::GetPath(Filename), false, true);
 		if (Blueprint != nullptr)
 		{
-			Blueprint->ClearFlags(RF_Public | RF_Standalone);
-			Blueprint->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
 		}
-		Package->SetDirtyFlag(false);
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	};
 	FSavePackageArgs SaveArgs;
 	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;

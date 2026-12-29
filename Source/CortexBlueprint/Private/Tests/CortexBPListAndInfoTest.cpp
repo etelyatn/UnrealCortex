@@ -5,6 +5,7 @@
 #include "CortexBPCommandHandler.h"
 #include "CortexTypes.h"
 #include "CortexBPList119TestUtils.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPListTest,
@@ -82,7 +83,7 @@ bool FCortexBPListTest::RunTest(const FString& Parameters)
 	UObject* LoadedAsset = LoadObject<UBlueprint>(nullptr, *BlueprintPath);
 	if (LoadedAsset)
 	{
-		LoadedAsset->MarkAsGarbage();
+		CortexTest::Retire(LoadedAsset);
 	}
 
 	return true;
@@ -138,7 +139,7 @@ bool FCortexBPListFilterPathTest::RunTest(const FString& Parameters)
 	UObject* LoadedAsset = LoadObject<UBlueprint>(nullptr, *BlueprintPath);
 	if (LoadedAsset)
 	{
-		LoadedAsset->MarkAsGarbage();
+		CortexTest::Retire(LoadedAsset);
 	}
 
 	return true;

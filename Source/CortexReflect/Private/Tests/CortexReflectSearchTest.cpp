@@ -15,6 +15,7 @@
 #include "Modules/ModuleManager.h"
 #include "UObject/GarbageCollection.h"
 #include "UObject/SavePackage.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexReflectProjectPluginBlueprintClassificationTest,
@@ -66,11 +67,11 @@ bool FCortexReflectProjectPluginBlueprintClassificationTest::RunTest(const FStri
 		FCortexReflectOps::IsProjectClass(AActor::StaticClass()));
 	if (Blueprint)
 	{
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 	}
 	if (Package)
 	{
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 	CollectGarbage(RF_NoFlags);
 	FPackageName::UnRegisterMountPoint(MountRoot, Directory);
@@ -537,14 +538,14 @@ namespace CortexReflectProjectPluginBlueprintTest
 			}
 			if (Blueprint)
 			{
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 				Blueprint = nullptr;
 			}
 			if (Package)
 			{
 				Package->SetDirtyFlag(false);
 				FAssetRegistryModule::PackageDeleted(Package);
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 				Package = nullptr;
 			}
 

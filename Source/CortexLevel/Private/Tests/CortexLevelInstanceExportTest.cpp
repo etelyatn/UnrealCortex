@@ -32,6 +32,7 @@
 #include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -101,9 +102,7 @@ namespace
 			World->DestroyWorld(false);
 			World->ClearFlags(RF_Standalone | RF_Public);
 			World->MarkAsGarbage();
-			Package->ClearFlags(RF_Standalone);
-			Package->ClearDirtyFlag();
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			ResetLoaders(Package);
 			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 			return bSaved && FindPackage(nullptr, *PackageName) == nullptr;
@@ -452,8 +451,7 @@ bool FCortexLevelExportClassInstancesExternalActorsTest::RunTest(const FString& 
 				HeldWorld->ClearFlags(RF_Standalone | RF_Public);
 				HeldWorld->MarkAsGarbage();
 			}
-			Held->ClearFlags(RF_Standalone);
-			Held->MarkAsGarbage();
+			CortexTest::Retire(Held);
 			ResetLoaders(Held);
 			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 		}
@@ -515,9 +513,7 @@ bool FCortexLevelExportClassInstancesBlueprintComponentsTest::RunTest(const FStr
 	UPackage* BlueprintPackage = CreatePackage(*BlueprintPackageName);
 	ON_SCOPE_EXIT
 	{
-		BlueprintPackage->ClearDirtyFlag();
-		BlueprintPackage->ClearFlags(RF_Standalone);
-		BlueprintPackage->MarkAsGarbage();
+		CortexTest::Retire(BlueprintPackage);
 		Map.Cleanup();
 		IFileManager::Get().Delete(*OutPath, false, true);
 	};

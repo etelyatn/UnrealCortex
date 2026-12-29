@@ -23,6 +23,7 @@
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
 #include "UObject/SavePackage.h"
+#include "CortexTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -53,22 +54,10 @@ namespace CortexBPIssue335Test
 		{
 			return;
 		}
-		if (UBlueprint* Blueprint = Cast<UBlueprint>(Asset))
-		{
-			if (Blueprint->GeneratedClass != nullptr)
-			{
-				Blueprint->GeneratedClass->MarkAsGarbage();
-			}
-			if (Blueprint->SkeletonGeneratedClass != nullptr)
-			{
-				Blueprint->SkeletonGeneratedClass->MarkAsGarbage();
-			}
-		}
 		UPackage* Package = Asset->GetOutermost();
 		if (Package != nullptr)
 		{
-			Package->ClearDirtyFlag();
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 		}
 	}
 

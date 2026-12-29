@@ -59,13 +59,11 @@ struct FFixture
 	{
 		if (Blueprint)
 		{
-			Blueprint->ClearFlags(RF_Standalone);
 			CortexTest::Retire(Blueprint);
 			Blueprint = nullptr;
 		}
 		if (Package)
 		{
-			Package->ClearFlags(RF_Standalone);
 			CortexTest::Retire(Package);
 			Package = nullptr;
 		}
@@ -99,7 +97,6 @@ struct FTable
 		}
 		if (Package)
 		{
-			Package->ClearFlags(RF_Standalone);
 			CortexTest::Retire(Package);
 			Package = nullptr;
 		}

@@ -15,6 +15,7 @@
 #include "K2Node_FunctionResult.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 /**
  * Issue 354: an overridable function with a return value must be implemented as an override
@@ -75,10 +76,8 @@ static void Discard(UBlueprint* Blueprint)
 	}
 	if (UPackage* Package = Blueprint->GetOutermost())
 	{
-		Blueprint->ClearFlags(RF_Standalone);
-		Blueprint->MarkAsGarbage();
-		Package->ClearFlags(RF_Standalone);
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
+		CortexTest::Retire(Package);
 	}
 }
 

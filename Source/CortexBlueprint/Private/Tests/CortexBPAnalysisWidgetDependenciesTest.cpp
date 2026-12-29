@@ -16,6 +16,7 @@
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -64,10 +65,9 @@ namespace
 			if (UObject* Asset = FindObject<UObject>(nullptr, *ObjectPath))
 			{
 				FAssetRegistryModule::AssetDeleted(Asset);
-				Asset->ClearFlags(RF_Public | RF_Standalone);
-				Asset->MarkAsGarbage();
+				CortexTest::Retire(Asset);
 			}
-			Pkg->MarkAsGarbage();
+			CortexTest::Retire(Pkg);
 		}
 	}
 }

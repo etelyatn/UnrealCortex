@@ -23,6 +23,7 @@
 #include "Misc/Guid.h"
 #include "UObject/UObjectIterator.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -47,7 +48,7 @@ namespace
 		{
 			if (Blueprint)
 			{
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 			}
 		}
 	};
@@ -619,7 +620,7 @@ bool FCortexBPAnalysisAnimGraphNodesUnsupportedTest::RunTest(const FString& Para
 	AnimNode->AllocateDefaultPins();
 
 	const TSharedPtr<FJsonObject> Data = RunAnalysis(*this, Blueprint);
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	if (!Data.IsValid()) { return false; }
 
 	const TSharedPtr<FJsonObject>* Metrics = nullptr;

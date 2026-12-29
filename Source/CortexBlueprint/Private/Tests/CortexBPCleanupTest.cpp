@@ -23,6 +23,7 @@
 #include "Misc/PackageName.h"
 #include "HAL/FileManager.h"
 #include "UObject/UnrealType.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -120,7 +121,7 @@ bool FCortexBPCleanupSaveContractTest::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("Error fixture has an event graph"), EventGraph))
 	{
 		IFileManager::Get().Delete(*Filename);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 		return false;
 	}
 	UK2Node_CustomEvent* Trigger = NewObject<UK2Node_CustomEvent>(EventGraph);
@@ -140,7 +141,7 @@ bool FCortexBPCleanupSaveContractTest::RunTest(const FString& Parameters)
 		|| !TestNotNull(TEXT("Missing call exposes execution"), Execute))
 	{
 		IFileManager::Get().Delete(*Filename);
-		Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
 		return false;
 	}
 	Then->MakeLinkTo(Execute);
@@ -182,7 +183,7 @@ bool FCortexBPCleanupSaveContractTest::RunTest(const FString& Parameters)
 	// The asset is blocked now (the pre-existing fault made the recovery unverifiable), so the repaired save runs on a
 	// fresh Blueprint rather than on a blocked one.
 	IFileManager::Get().Delete(*Filename);
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 
 	UBlueprint* Repaired = FKismetEditorUtilities::CreateBlueprint(AActor::StaticClass(),
 		CreateWritableCleanupTestPackage(TEXT("BP_CleanupSaveRepaired")), TEXT("BP_CleanupSaveRepaired"),
@@ -214,7 +215,7 @@ bool FCortexBPCleanupSaveContractTest::RunTest(const FString& Parameters)
 			[](const FBPVariableDescription& Variable) { return Variable.VarName == TEXT("RepairedVariable"); }));
 	}
 	IFileManager::Get().Delete(*RepairedFilename);
-	Repaired->MarkAsGarbage();
+	CortexTest::Retire(Repaired);
 	return true;
 }
 
@@ -265,7 +266,7 @@ bool FCortexBPCleanupRemoveVariableTest::RunTest(const FString& Parameters)
 			return V.VarName == TEXT("Health");
 		}));
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -311,7 +312,7 @@ bool FCortexBPCleanupRemoveFunctionTest::RunTest(const FString& Parameters)
 			return Graph && Graph->GetName() == TEXT("CleanupTargetFunc");
 		}));
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -355,7 +356,7 @@ bool FCortexBPCleanupRejectsInvalidReparentTest::RunTest(const FString& Paramete
 		UBlueprintGeneratedClass::StaticClass());
 	if (!TestNotNull(TEXT("Ordinary object Blueprint is created"), ObjectBP))
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 	Params->SetStringField(TEXT("asset_path"), ObjectBP->GetPathName());
@@ -370,9 +371,9 @@ bool FCortexBPCleanupRejectsInvalidReparentTest::RunTest(const FString& Paramete
 	TestFalse(TEXT("Object model cannot become an Actor asset"), ObjectToActor.bSuccess);
 	TestTrue(TEXT("Rejected family change preserves object model parent"),
 		ObjectBP->ParentClass == USaveGame::StaticClass());
-	ObjectBP->MarkAsGarbage();
+	CortexTest::Retire(ObjectBP);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -416,7 +417,7 @@ bool FCortexBPCleanupWidgetReparentTypeFamilyTest::RunTest(const FString& Parame
 	TestFalse(TEXT("Widget->Actor reparent is rejected"), BadResult.bSuccess);
 	TestEqual(TEXT("Invalid field code"), BadResult.ErrorCode, CortexErrorCodes::InvalidField);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -478,7 +479,7 @@ bool FCortexBPCleanupWidgetPreservationTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("WidgetTree must survive cleanup"), WidgetTreeAfter);
 	TestTrue(TEXT("Widget BP has no SCS"), TestBP->SimpleConstructionScript == nullptr);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -505,7 +506,7 @@ bool FCortexBPRemoveSCSComponentLeafTest::RunTest(const FString& Parameters)
 
 	USimpleConstructionScript* SCS = TestBP->SimpleConstructionScript;
 	TestNotNull(TEXT("SCS exists"), SCS);
-	if (!SCS) { TestBP->MarkAsGarbage(); return false; }
+	if (!SCS) { CortexTest::Retire(TestBP); return false; }
 
 	USCS_Node* LeafNode = SCS->CreateNode(USceneComponent::StaticClass(), FName(TEXT("LeafComp")));
 	SCS->AddNode(LeafNode);
@@ -535,7 +536,7 @@ bool FCortexBPRemoveSCSComponentLeafTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("compile_status is UpToDate"), CompileStatus, FString(TEXT("UpToDate")));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -558,7 +559,7 @@ bool FCortexBPRemoveSCSComponentChildrenPromotedTest::RunTest(const FString& Par
 
 	USimpleConstructionScript* SCS = TestBP->SimpleConstructionScript;
 	TestNotNull(TEXT("SCS exists"), SCS);
-	if (!SCS) { TestBP->MarkAsGarbage(); return false; }
+	if (!SCS) { CortexTest::Retire(TestBP); return false; }
 
 	// Build hierarchy: ParentComp → MiddleComp → ChildComp
 	USCS_Node* ParentNode = SCS->CreateNode(USceneComponent::StaticClass(), FName(TEXT("ParentComp")));
@@ -593,7 +594,7 @@ bool FCortexBPRemoveSCSComponentChildrenPromotedTest::RunTest(const FString& Par
 			return N && N->GetVariableName() == FName(TEXT("ChildComp"));
 		}));
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -623,7 +624,7 @@ bool FCortexBPRemoveSCSComponentNotFoundTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Returns failure for missing component"), Result.bSuccess);
 	TestEqual(TEXT("Error code is ComponentNotFound"), Result.ErrorCode, CortexErrorCodes::ComponentNotFound);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -656,6 +657,6 @@ bool FCortexBPRemoveSCSComponentNoSCSTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Returns failure when no SCS"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidField"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
