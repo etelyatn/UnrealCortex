@@ -17,7 +17,7 @@ CustomEvent, CallFunction, Branch, Sequence, VariableGet, VariableSet, SpawnActo
 Timeline (params.timeline_name), AddDelegate/BindEvent
 (params.delegate_name + optional params.delegate_class; RemoveDelegate/UnbindEvent and
 ClearDelegate/UnbindAllEvents take the same params), CreateDelegate/CreateEvent
-(params.function_name — bare name, not Class.Function). ForEach is UK2Node_MacroInstance with params.macro_path
+(params.function_name — bare name, not Class.Function). ForEach is MacroInstance with params.macro_path
 "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ForEachLoop". pin_text_values is a map keyed by pin
 name: {"InText": {"type": "FText", "source_kind": "string_table", "value": "Pay",
 "string_table": {"table_id": "/Game/UI/ST_UI.ST_UI", "key": "Mail.Button.Pay"}}}.

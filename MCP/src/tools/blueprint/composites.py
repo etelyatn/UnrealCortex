@@ -44,6 +44,7 @@ _BP_CLASS_MAP = {
     "CreateDelegate": "UK2Node_CreateDelegate",
     "CreateEvent": "UK2Node_CreateDelegate",  # Create Delegate object, NOT CustomEvent
     "Composite": "UK2Node_Composite",
+    "MacroInstance": "UK2Node_MacroInstance",
 }
 
 _VALID_BP_TYPES = {"Actor", "Component", "Interface", "FunctionLibrary"}

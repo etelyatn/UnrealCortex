@@ -374,8 +374,8 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 	Commands.Last()
 		.Required(TEXT("name"), TEXT("string"), TEXT("Blueprint asset name"))
 		.Required(TEXT("path"), TEXT("string"), TEXT("Destination content path"))
-		.Required(TEXT("type"), TEXT("string"), TEXT("Blueprint type"))
-		.Required(TEXT("parent_class"), TEXT("string"), TEXT("Parent class name"));
+		.Optional(TEXT("type"), TEXT("string"), TEXT("Actor, Component, Widget, Interface or FunctionLibrary; required without parent_class"))
+		.Optional(TEXT("parent_class"), TEXT("string"), TEXT("Parent class name or path; when given it decides the parent and type is not needed"));
 	Commands.Add(FCortexCommandInfo{TEXT("list"), TEXT("List Blueprint assets")}
 		.Optional(TEXT("path"), TEXT("string"), TEXT("Optional content path filter"))
 		.Optional(TEXT("type"), TEXT("string"),
@@ -591,9 +591,9 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Required(TEXT("source_path"), TEXT("string"), TEXT("Source Blueprint asset path"))
 		.Required(TEXT("target_path"), TEXT("string"), TEXT("Target Blueprint asset path"))
 		.Optional(TEXT("sections"), TEXT("array"), TEXT("Sections to compare")));
-	Commands.Add(FCortexCommandInfo{TEXT("delete_orphaned_nodes"), TEXT("Delete orphaned nodes from a Blueprint graph")}
+	Commands.Add(FCortexCommandInfo{TEXT("delete_orphaned_nodes"), TEXT("Delete orphaned nodes from a Blueprint event graph")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
-		.Optional(TEXT("graph_name"), TEXT("string"), TEXT("Optional graph name"))
+		.Required(TEXT("graph_name"), TEXT("string"), TEXT("Event graph name"))
 		.Optional(TEXT("compile"), TEXT("boolean"), TEXT("Compile after cleanup")));
 	Commands.Add(FCortexCommandInfo{TEXT("search"), TEXT("Search a Blueprint for values across graphs (including graphs nested below them; a match inside a nested graph carries graph_guid), node names/titles, class defaults, and widget tree. search_in areas: pins (pin defaults), nodes (variable get/set member name, call function name, multicast-delegate member name (add/assign/remove/clear/call delegate node types), macro/composite graph name, and the node title as node_title (the full title, so the 'Target is <Interface>' context line matches); one match per node, member before title), cdo, widgets; default all four. searched lists the areas actually inspected, so 0 is scoped. Node matches carry location = <graph>/<node>, node_id, graph_name and graph_guid for nested graphs")}
 		.Required(TEXT("asset_path"), TEXT("string"), TEXT("Blueprint asset path"))
