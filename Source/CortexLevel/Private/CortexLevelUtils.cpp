@@ -367,7 +367,7 @@ AActor* FCortexLevelUtils::FindActorByLabelOrPath(UWorld* World, const FString& 
     }
 
     TArray<AActor*> LabelMatches;
-    AActor* NameMatch = nullptr;
+    TArray<AActor*> NameMatches;
     AActor* PathMatch = nullptr;
 
     for (TActorIterator<AActor> It(World); It; ++It)
@@ -383,9 +383,9 @@ AActor* FCortexLevelUtils::FindActorByLabelOrPath(UWorld* World, const FString& 
             LabelMatches.Add(Actor);
         }
 
-        if (!NameMatch && Actor->GetFName().ToString() == ActorIdentifier)
+        if (Actor->GetFName().ToString() == ActorIdentifier)
         {
-            NameMatch = Actor;
+            NameMatches.Add(Actor);
         }
 
         if (!PathMatch && Actor->GetPathName() == ActorIdentifier)
@@ -394,11 +394,16 @@ AActor* FCortexLevelUtils::FindActorByLabelOrPath(UWorld* World, const FString& 
         }
     }
 
-    if (LabelMatches.Num() > 1)
+    // A label wins over an internal name. Either one shared by several actors is refused:
+    // internal names are unique only inside their level.
+    const bool bByLabel = LabelMatches.Num() > 0;
+    const TArray<AActor*>& SharedMatches = bByLabel ? LabelMatches : NameMatches;
+
+    if (SharedMatches.Num() > 1)
     {
         TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
         TArray<TSharedPtr<FJsonValue>> Matches;
-        for (AActor* Match : LabelMatches)
+        for (AActor* Match : SharedMatches)
         {
             Matches.Add(MakeShared<FJsonValueString>(Match->GetPathName()));
         }
@@ -406,20 +411,16 @@ AActor* FCortexLevelUtils::FindActorByLabelOrPath(UWorld* World, const FString& 
 
         OutError = FCortexCommandRouter::Error(
             CortexErrorCodes::AmbiguousActor,
-            FString::Printf(TEXT("Multiple actors found with label: %s"), *ActorIdentifier),
+            FString::Printf(TEXT("Multiple actors found with %s: %s"),
+                bByLabel ? TEXT("label") : TEXT("name"), *ActorIdentifier),
             Details
         );
         return nullptr;
     }
 
-    if (LabelMatches.Num() == 1)
+    if (SharedMatches.Num() == 1)
     {
-        return LabelMatches[0];
-    }
-
-    if (NameMatch)
-    {
-        return NameMatch;
+        return SharedMatches[0];
     }
 
     if (PathMatch)

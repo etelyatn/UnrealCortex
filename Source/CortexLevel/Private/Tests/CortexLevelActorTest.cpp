@@ -163,6 +163,10 @@ bool FCortexLevelDuplicateActorTest::RunTest(const FString& Parameters)
     if (DupResult.bSuccess && DupResult.Data.IsValid())
     {
         const FString DupName = DupResult.Data->GetStringField(TEXT("name"));
+        FString DupPath;
+        TestTrue(TEXT("Duplicate returns object_path"),
+            DupResult.Data->TryGetStringField(TEXT("object_path"), DupPath)
+                && DupPath.EndsWith(TEXT(".") + DupName));
         TSharedPtr<FJsonObject> Del1 = MakeShared<FJsonObject>();
         Del1->SetStringField(TEXT("actor"), DupName);
         Router.Execute(TEXT("level.delete_actor"), Del1);
