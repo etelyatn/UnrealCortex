@@ -323,6 +323,84 @@
           ]
         },
         {
+          "name": "import_files",
+          "description": "Import asset files from disk (fbx, gltf, glb and obj meshes and animations, images, sounds) into a content folder. A wrong file, name or option, or an existing asset without replace_existing, refuses the whole call before anything is imported; an importer failure is reported per file. Not undoable; refused inside batch_query unless dry_run",
+          "params": [
+            {
+              "name": "files",
+              "type": "array",
+              "required": true,
+              "description": "Source file paths: absolute, or relative to the project directory"
+            },
+            {
+              "name": "destination",
+              "type": "string",
+              "required": true,
+              "description": "Writable content folder, for example /Game/Textures"
+            },
+            {
+              "name": "asset_name",
+              "type": "string",
+              "required": false,
+              "description": "Asset name; only with one file (default: the file name)"
+            },
+            {
+              "name": "replace_existing",
+              "type": "boolean",
+              "required": false,
+              "description": "Overwrite assets that already exist (default false)"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Report target asset paths and whether they exist; import nothing"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the imported packages (default false)"
+            },
+            {
+              "name": "texture",
+              "type": "object",
+              "required": false,
+              "description": "For the image files: {compression: TC_*, srgb: bool, lod_group: TEXTUREGROUP_*}"
+            },
+            {
+              "name": "fbx",
+              "type": "object",
+              "required": false,
+              "description": "For the FBX files: {mesh_type: static|skeletal|animation (required), skeleton (asset path, required for animation), import_materials, import_textures, import_animations, combine_meshes}"
+            }
+          ]
+        },
+        {
+          "name": "reimport",
+          "description": "Reimport an asset from its recorded source file. Refused when the asset has no import source or the file is missing. Not undoable; refused inside batch_query unless dry_run",
+          "params": [
+            {
+              "name": "asset_path",
+              "type": "string",
+              "required": true,
+              "description": "Asset to reimport"
+            },
+            {
+              "name": "dry_run",
+              "type": "boolean",
+              "required": false,
+              "description": "Report the source files; reimport nothing"
+            },
+            {
+              "name": "save",
+              "type": "boolean",
+              "required": false,
+              "description": "Save the asset afterwards (default false)"
+            }
+          ]
+        },
+        {
           "name": "delete_asset",
           "description": "Delete one asset and its package file. Refuses non-writable content mounts and, without force, assets that other packages still reference",
           "params": [

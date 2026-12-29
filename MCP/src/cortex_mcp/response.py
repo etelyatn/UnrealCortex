@@ -874,6 +874,45 @@ def _bound_replace_node_outcome(data: dict) -> str:
     return compact_json(finalized())
 
 
+def format_import_outcome(data: dict) -> str:
+    """Bound a core.import_files or core.reimport reply, success or failure, without replacing it.
+
+    Assets shrink to their paths and messages to the first lines; then whole files are dropped from the
+    end, failed ones last, and counted in `files_omitted`.
+    """
+    text = compact_json(data)
+    if len(text) <= MAX_RESPONSE_CHARS:
+        return text
+
+    def shorten(entry: dict) -> dict:
+        short = dict(entry)
+        if isinstance(short.get("assets"), list):
+            short["assets"] = [asset.get("asset_path") for asset in short["assets"]]
+        for key in ("warnings", "errors"):
+            if key in short:
+                short[key] = [str(line)[:300] for line in short[key][:2]]
+        return short
+
+    bounded = shorten(data)
+    if data.get("dry_run") is True:
+        bounded["_message"] = "Nothing changed (dry_run); pass fewer files to see the omitted detail."
+    elif not data.get("_error"):
+        bounded["_message"] = (
+            "The import already ran; do not re-run it for the omitted detail (only entries with "
+            "ok=false produced nothing). Read an asset with object.describe."
+        )
+    files = [shorten(entry) for entry in data.get("files") or []]
+    if files:
+        bounded["files"] = files
+        omitted = 0
+        while files and len(compact_json(bounded)) > MAX_RESPONSE_CHARS:
+            index = next((i for i in range(len(files) - 1, -1, -1) if files[i].get("ok")), len(files) - 1)
+            del files[index]
+            omitted += 1
+            bounded["files_omitted"] = omitted
+    return compact_json(bounded)
+
+
 def format_object_call_outcome(data: dict) -> str:
     """Bound an executed object.call result without ever replacing it by an error.
 
