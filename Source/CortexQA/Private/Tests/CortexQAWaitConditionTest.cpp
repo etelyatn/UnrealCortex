@@ -201,6 +201,8 @@ bool FCortexQAWaitCheckOnlyTest::RunTest(const FString& Parameters)
 		NoProperty->SetStringField(TEXT("actor"), TEXT("NoSuchActor"));
 		TestEqual(TEXT("A missing field is refused though the actor is absent"),
 			Check(NoProperty).ErrorCode, CortexErrorCodes::InvalidCondition);
+		TestEqual(TEXT("player_near without actor is refused before the pawn is looked for"),
+			Check(Condition(TEXT("player_near"))).ErrorCode, CortexErrorCodes::InvalidCondition);
 	});
 	EndPIE();
 	return true;

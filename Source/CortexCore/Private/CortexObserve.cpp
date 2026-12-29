@@ -29,7 +29,7 @@ namespace
 
 		bool LooksLike(const FCortexScreenWidget& Other) const
 		{
-			return Text == Other.Text && bEnabled == Other.bEnabled && bFocused == Other.bFocused;
+			return Text.Equals(Other.Text, ESearchCase::CaseSensitive) && bEnabled == Other.bEnabled && bFocused == Other.bFocused;
 		}
 	};
 
@@ -117,7 +117,7 @@ namespace
 		{
 			Json->SetStringField(TEXT("ref"), New.Ref);
 		}
-		if (Old.Text != New.Text)
+		if (!Old.Text.Equals(New.Text, ESearchCase::CaseSensitive))
 		{
 			SetFromTo(*Json, TEXT("text"),
 				MakeShared<FJsonValueString>(Old.Text.Left(ObserveTextLimit)),

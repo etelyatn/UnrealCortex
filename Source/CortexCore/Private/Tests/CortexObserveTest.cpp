@@ -2,6 +2,7 @@
 #include "Containers/Ticker.h"
 #include "CortexCommandRouter.h"
 #include "CortexCoreModule.h"
+#include "CortexObserve.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -644,6 +645,70 @@ bool FCortexObserveListCapTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("Capped"), Changes->GetArrayField(TEXT("added")).Num(), 40);
 			TestEqual(TEXT("The rest is counted"), Changes->GetIntegerField(TEXT("added_more")), 13);
 			TestTrue(TEXT("A cut screen read is flagged"), Changes->GetBoolField(TEXT("truncated")));
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexObserveCaseTest,
+	"Cortex.Core.Observe.ATextThatChangesOnlyItsCaseIsReported",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexObserveCaseTest::RunTest(const FString& Parameters)
+{
+	FCortexObserveHarness Harness;
+	Harness.Handler->Screens = {
+		TEXT("{\"screens\":[{\"class\":\"S\",\"widgets\":[{\"ref\":\"w1\",\"name\":\"State\",\"text\":\"Off\"}]}]}"),
+		TEXT("{\"screens\":[{\"class\":\"S\",\"widgets\":[{\"ref\":\"w1\",\"name\":\"State\",\"text\":\"OFF\"}]}]}") };
+	Harness.Run(TEXT("t.act"), TEXT("{\"observe\":{\"settle\":0}}"));
+	if (TestTrue(TEXT("Answers"), Harness.TickUntilAnswered()))
+	{
+		const TSharedPtr<FJsonObject> Changed = FirstOf(Harness.Changes(), TEXT("changed"));
+		if (TestNotNull(TEXT("changed"), Changed.Get()))
+		{
+			TestTrue(TEXT("New text"), Changed->GetObjectField(TEXT("text"))->GetStringField(TEXT("to"))
+				.Equals(TEXT("OFF"), ESearchCase::CaseSensitive));
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexObserveTimedOutTest,
+	"Cortex.Core.Observe.AnUnfinishedWaitIsTimedOutAndFailsItsStep",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexObserveTimedOutTest::RunTest(const FString& Parameters)
+{
+	{
+		// Only the action has a result when the deadline cuts the wait.
+		FCortexObserveHarness Harness;
+		Harness.Handler->Screens = { HudBefore };
+		const FCortexCommandResult Composed = FCortexObserve::Compose(Harness.Router,
+			{ FCortexCommandRouter::Success(ObserveJson(TEXT("{\"value\":7}"))) },
+			FCortexCommandRouter::Success(ObserveJson(HudBefore)), -1);
+		TestTrue(TEXT("The action still succeeded"), Composed.bSuccess);
+		if (TestTrue(TEXT("changes"), Composed.Data.IsValid() && Composed.Data->HasField(TEXT("changes"))))
+		{
+			TestEqual(TEXT("The action's reply is kept"), Composed.Data->GetIntegerField(TEXT("value")), 7);
+			TestTrue(TEXT("timed_out"), Composed.Data->GetObjectField(TEXT("changes"))->GetBoolField(TEXT("timed_out")));
+		}
+	}
+	{
+		FCortexObserveHarness Harness;
+		Harness.Run(TEXT("run_steps"), TEXT("{\"steps\":[{\"command\":\"t.later\"},{\"command\":\"t.plain\"}]}"));
+		Harness.Tick(2);
+		if (TestEqual(TEXT("The step holds a callback"), Harness.Handler->Deferred.Num(), 1))
+		{
+			Harness.Handler->Deferred[0](FCortexCommandRouter::Success(ObserveJson(TEXT("{\"changes\":{\"timed_out\":true}}"))));
+			if (TestTrue(TEXT("Answers"), Harness.TickUntilAnswered()))
+			{
+				TestFalse(TEXT("The chain failed"), Harness.Final->Data->GetBoolField(TEXT("succeeded")));
+				TestFalse(TEXT("Later steps do not run"), Harness.Handler->Calls.Contains(TEXT("plain")));
+			}
 		}
 	}
 	return true;
