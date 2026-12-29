@@ -189,5 +189,13 @@ bool FCortexEditorFocusActorSharedLabelTest::RunTest(const FString& Parameters)
 	Params->SetStringField(TEXT("actor_path"), Second->GetPathName());
 	TestTrue(TEXT("The object path still focuses one of them"),
 		Handler.Execute(TEXT("focus_actor"), Params).bSuccess);
+
+	Params->SetStringField(TEXT("actor_path"), Second->GetName());
+	TestTrue(TEXT("A unique internal name focuses its actor"),
+		Handler.Execute(TEXT("focus_actor"), Params).bSuccess);
+
+	Params->SetStringField(TEXT("actor_path"), TEXT("CortexFocusNoSuchActor"));
+	TestEqual(TEXT("A missing actor is reported"),
+		Handler.Execute(TEXT("focus_actor"), Params).ErrorCode, CortexErrorCodes::ActorNotFound);
 	return true;
 }

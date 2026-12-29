@@ -996,7 +996,8 @@ FCortexCommandResult FCortexEditorViewportOps::FocusActor(const TSharedPtr<FJson
 	}
 
 	// A full object path may name an actor outside the editor world; anything else is looked up there.
-	AActor* Actor = FindObject<AActor>(nullptr, *ActorPath);
+	// Labels and names always go through the shared lookup, which refuses the ambiguous ones.
+	AActor* Actor = ActorPath.StartsWith(TEXT("/")) ? FindObject<AActor>(nullptr, *ActorPath) : nullptr;
 	if (Actor == nullptr)
 	{
 		UWorld* EditorWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
