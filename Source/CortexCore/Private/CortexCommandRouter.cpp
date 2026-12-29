@@ -536,6 +536,14 @@ FCortexCommandResult FCortexCommandRouter::Execute(
 						Domain.Handler->DecorateParamRefusal(SubCommand, SafeParams, Refusal);
 						return Refusal;
 					}
+					// Only a command that declares observe reaches here with it; the chain runs the command
+					// again without it, between two reads of the screen.
+					if (SafeParams->HasField(TEXT("observe"))
+						&& Info->Params.ContainsByPredicate(
+							[](const FCortexParamInfo& Param) { return Param.Name == TEXT("observe"); }))
+					{
+						return FCortexStepChain::StartObserved(*this, Command, SafeParams, MoveTemp(DeferredCallback));
+					}
 				}
 				FCortexCommandResult Result = Domain.Handler->Execute(SubCommand, SafeParams, MoveTemp(DeferredCallback));
 				if (!Result.bSuccess && Result.ErrorCode == CortexErrorCodes::UnknownCommand

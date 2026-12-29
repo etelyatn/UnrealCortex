@@ -168,6 +168,47 @@ namespace CortexQAWaitTest
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexQAWaitCheckOnlyTest,
+	"Cortex.QA.PIE.WaitFor.CheckOnly",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexQAWaitCheckOnlyTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexQAWaitTest;
+	BeginPIE(this);
+	Then([this]()
+	{
+		const auto Check = [](const TSharedRef<FJsonObject>& Params)
+		{
+			Params->SetBoolField(TEXT("_check_only"), true);
+			return StartWait(Params)->Immediate;
+		};
+
+		const FCortexCommandResult Unknown = Check(Condition(TEXT("nonsense")));
+		TestEqual(TEXT("An unknown type is refused"), Unknown.ErrorCode, CortexErrorCodes::InvalidCondition);
+		TestFalse(TEXT("And answers at once"), Unknown.bIsDeferred);
+
+		const TSharedRef<FJsonObject> Log = Condition(TEXT("log_contains"));
+		Log->SetStringField(TEXT("text"), TEXT("never"));
+		const FCortexCommandResult Valid = Check(Log);
+		TestTrue(TEXT("A valid condition passes without waiting"), Valid.bSuccess && !Valid.bIsDeferred);
+
+		TestTrue(TEXT("delay passes"), Check(Condition(TEXT("delay"))).bSuccess);
+
+		// The actor may not exist yet, but a missing field stays missing.
+		const TSharedRef<FJsonObject> NoProperty = Condition(TEXT("actor_property"));
+		NoProperty->SetStringField(TEXT("actor"), TEXT("NoSuchActor"));
+		TestEqual(TEXT("A missing field is refused though the actor is absent"),
+			Check(NoProperty).ErrorCode, CortexErrorCodes::InvalidCondition);
+		TestEqual(TEXT("player_near without actor is refused before the pawn is looked for"),
+			Check(Condition(TEXT("player_near"))).ErrorCode, CortexErrorCodes::InvalidCondition);
+	});
+	EndPIE();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexQAWaitLogContainsTest,
 	"Cortex.QA.PIE.WaitFor.LogContains",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter

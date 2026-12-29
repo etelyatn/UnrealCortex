@@ -29,15 +29,15 @@ Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `press`, `re
 (`action_name`: the asset path of an Enhanced Input action, preferred over keys when you know it; a
 bare name works only once the action is loaded).
 
-Turn the view over time, here while a key is held:
+Turn the view with a key held:
 ```
 core_cmd(command="run_steps", params={"steps": [
   {"command": "editor.inject_key", "params": {"key": "E", "action": "press"}},
   {"command": "qa.look_at", "params": {"points": [[500,-200,0], [500,200,0]], "duration_ms": 2000}},
   {"command": "editor.inject_key", "params": {"key": "E", "action": "release"}}]})
 ```
-`qa.look_at` takes `target` or `points` (actor names or `[x,y,z]`). Each point gets an equal share of
-`duration_ms`; repeat one to stay on it.
+`qa.look_at` takes `target` or `points` (actor names or `[x,y,z]`). Points share `duration_ms`
+equally; repeat one to stay on it.
 
 Read and drive game objects:
 ```
@@ -50,37 +50,40 @@ object_cmd(command="call", params={"object_path": "pawn", "function": "SetActorL
 `subsystem:<Class>`.
 
 ## Comes back
-`start_pie` answers once PIE runs; no sleep needed. `run_steps` returns one result per step and
+`start_pie` answers once PIE runs. `run_steps` returns one result per step and
 stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`; the budget is 60 s
 (`timeout_seconds`, max 600).
+
+`observe: {}` on `inject_key`, `inject_mouse`, `umg.act` or `qa.interact` adds
+`changes`: viewport widgets added, removed or changed, and new errors and warnings. `{wait: {...}}` replaces
+the 0.3 s settle.
 
 ## Waits and assertions
 `qa.wait_for` types: `delay`, `log_contains`, `widget_exists`, `widget_visible`, `object_property`,
 `actor_visible`, `actor_hidden`, `actor_property`, `player_near`, `player_stopped`. Default timeout
 5 s. `qa.assert_state` takes the actor and player types only: it refuses `name`, `text` and
-`object_path`, so check widgets, objects and log lines with `wait_for`.
+`object_path`: check those with `wait_for`.
 
 ## Traps
 - Called alone, a timed-out wait still succeeds with `condition_met: false`; a failed assert has
   `passed: false`; `move_to` has `arrived: false`. `run_steps`, `qa_test_step` and
   `scenario_compose` count these, and `refused: true`, as failed steps.
 - Compare with `value`. `"1"` never equals `1`.
-- `log_contains` sees lines logged after the wait began. Put the click and the wait in one
-  `run_steps`, or pass `since_cursor`.
-- Actor and player waits count game time (frozen while paused); the others count wall clock.
-- `editor.get_recent_logs` keeps only the last 30 s even with `since_cursor`; pass
-  `since_seconds: -1`, with `contains` or `category` to keep the reply small.
+- `log_contains` sees lines logged after the wait began: put the click and the wait in one
+  `run_steps`, or pass `since_cursor`. `editor.get_recent_logs` keeps only 30 s unless
+  `since_seconds: -1`.
+- Actor and player waits count game time (frozen while paused); others count wall clock.
 - `object.call` reaches BlueprintCallable and BlueprintPure functions of play-session objects.
   Only inputs with a C++ default may be left out. Vectors and structs come back as engine text; inputs take
-  text or JSON. It has
-  no undo; a batch refuses it, `run_steps` takes it.
+  text or JSON. No
+  undo; a batch refuses it, `run_steps` takes it.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
 
 ## Instead of
-A screenshot to check state: `qa.observe_state` or an `object_property` wait (a picture for visuals,
+A screenshot to check state: `observe`, `qa.observe_state` or an `object_property` wait (a picture for visuals,
 Canvas HUD or Slate-only UI). UI clicks: [live-ui](live-ui.md). `max_width`, `widget` or `region`
 shrink a picture; `inline: false` returns only the path.
 Motion: `frames` returns one contact sheet. A visual change: pass an earlier capture's `path` as
 `compare_to`; a moving sky or particles count, so add `region`. The picture and both options need a
 direct `editor_cmd` call, not `run_steps` or a batch.
-`capture_editor_panel` captures an editor panel instead of the game.
+`capture_editor_panel`: editor panels.

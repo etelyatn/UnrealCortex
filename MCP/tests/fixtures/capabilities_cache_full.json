@@ -6839,6 +6839,12 @@
               "type": "boolean",
               "required": false,
               "description": "Include the complete Slate hit path (hit_path, window root to leaf) when the hit test ran; omitted by default, ignored for release_held"
+            },
+            {
+              "name": "observe",
+              "type": "object",
+              "required": false,
+              "description": "After the command, settle and add changes to the reply: added, removed and changed viewport widgets, new errors and warnings. {} or {settle: seconds, default 0.3} or {wait: qa.wait_for params}"
             }
           ]
         }
@@ -6945,6 +6951,12 @@
               "type": "string",
               "required": false,
               "description": "viewport (default: move focus to PIE viewport) or keep (preserve current Slate keyboard focus)"
+            },
+            {
+              "name": "observe",
+              "type": "object",
+              "required": false,
+              "description": "After the command, settle and add changes to the reply: added, removed and changed viewport widgets, new errors and warnings. {} or {settle: seconds, default 0.3} or {wait: qa.wait_for params}"
             }
           ]
         },
@@ -6999,6 +7011,12 @@
               "type": "string",
               "required": false,
               "description": "auto (default: Slate hit-testing, which a covering window can win) or pie_window (route the pointer event inside the PIE window's Slate hierarchy without moving the OS cursor; a click can focus/capture the PIE viewport as a real click does)"
+            },
+            {
+              "name": "observe",
+              "type": "object",
+              "required": false,
+              "description": "After the command, settle and add changes to the reply: added, removed and changed viewport widgets, new errors and warnings. {} or {settle: seconds, default 0.3} or {wait: qa.wait_for params}"
             }
           ]
         },
@@ -10215,6 +10233,12 @@
               "type": "number",
               "required": false,
               "description": "Interaction hold duration"
+            },
+            {
+              "name": "observe",
+              "type": "object",
+              "required": false,
+              "description": "After the command, settle and add changes to the reply: added, removed and changed viewport widgets, new errors and warnings. {} or {settle: seconds, default 0.3} or {wait: qa.wait_for params}"
             }
           ]
         },

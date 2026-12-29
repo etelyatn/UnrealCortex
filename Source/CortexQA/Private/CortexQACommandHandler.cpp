@@ -115,7 +115,8 @@ TArray<FCortexCommandInfo> FCortexQACommandHandler::GetSupportedCommands() const
             .Optional(TEXT("duration_ms"), TEXT("number"), TEXT("Turn at an even rate over this time (above 0, at most 30000); omit to turn at once")),
         FCortexCommandInfo{ TEXT("interact"), TEXT("Press and release a key (default E) for gameplay interaction. Does not aim: use look_at or move_to first") }
             .Optional(TEXT("key"), TEXT("string"), TEXT("Interaction key"))
-            .Optional(TEXT("duration"), TEXT("number"), TEXT("Interaction hold duration")),
+            .Optional(TEXT("duration"), TEXT("number"), TEXT("Interaction hold duration"))
+            .Optional(TEXT("observe"), TEXT("object"), TEXT("After the command, settle and add changes to the reply: added, removed and changed viewport widgets, new errors and warnings. {} or {settle: seconds, default 0.3} or {wait: qa.wait_for params}")),
         FCortexCommandInfo{ TEXT("move_to"), TEXT("Move player to a target actor/location using deferred response") }
             .Required(TEXT("target"), TEXT("object"), TEXT("Target actor or world-space location"))
             .Optional(TEXT("timeout"), TEXT("number"), TEXT("Movement timeout in seconds"))

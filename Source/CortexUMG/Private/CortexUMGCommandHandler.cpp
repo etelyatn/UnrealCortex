@@ -477,6 +477,7 @@ const TArray<FCortexCommandInfo>& UMGCommandInfos()
             .Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Resolve and hit-test without sending input (default false)"))
             .Optional(TEXT("player"), TEXT("number"), TEXT("PIE local player index 0-255 (default 0)"))
             .Optional(TEXT("include_hit_path"), TEXT("boolean"), TEXT("Include the complete Slate hit path (hit_path, window root to leaf) when the hit test ran; omitted by default, ignored for release_held"))
+            .Optional(TEXT("observe"), TEXT("object"), TEXT("After the command, settle and add changes to the reply: added, removed and changed viewport widgets, new errors and warnings. {} or {settle: seconds, default 0.3} or {wait: qa.wait_for params}"))
             .StrictParams(),
     };
     return Infos;

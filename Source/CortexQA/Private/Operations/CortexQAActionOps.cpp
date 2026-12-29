@@ -495,6 +495,23 @@ FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& 
         return FCortexQAUtils::PIENotActiveError();
     }
 
+    // Router-owned: `observe` asks whether the condition can be evaluated before it sends the input.
+    bool bCheckOnly = false;
+    if (Params.IsValid() && Params->TryGetBoolField(TEXT("_check_only"), bCheckOnly) && bCheckOnly)
+    {
+        const TSharedRef<FJsonObject> Probe = MakeShared<FJsonObject>();
+        Probe->Values = Params->Values;
+        if (!Probe->HasField(TEXT("since_cursor")))
+        {
+            // log_contains is evaluated from a cursor the wait sets itself; any one will do here.
+            Probe->SetNumberField(TEXT("since_cursor"), -1.0);
+        }
+        const FCortexQAConditionEvalResult Check = FCortexQAConditionUtils::Evaluate(PIEWorld, Probe);
+        return Check.bValid
+            ? FCortexCommandRouter::Success(MakeShared<FJsonObject>())
+            : FCortexCommandRouter::Error(Check.ErrorCode, Check.ErrorMessage, Check.ErrorDetails);
+    }
+
     if (!DeferredCallback)
     {
         return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Deferred callback is required"));

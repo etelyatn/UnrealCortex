@@ -9,14 +9,15 @@ Read and drive widgets while PIE runs. Replaces guessing screen coordinates.
 ## Example
 ```
 umg_cmd(command="find_live", params={"text": "Start", "visible_only": true})
-umg_cmd(command="act", params={"ref": "<ref from find_live>", "action": "click"})
-qa_cmd(command="wait_for", params={"type": "widget_visible", "name": "<widget>", "timeout": 5})
+umg_cmd(command="act", params={"ref": "<ref from find_live>", "action": "click", "observe": {}})
 ```
-Read the screen: `umg.get_live_tree {compact: true}`; a subtree: `{depth: 4, max_nodes: 100}`.
+Read the screen: `umg.get_live_tree {compact: true}`. The full tree is very large: narrow it with
+`depth` and `max_nodes`, or write it to a file with `out_path`.
 
 ## Comes back
 `find_live` returns matches with a `ref`, and `text` for text widgets. `act` returns what it did, or `refused: true` with the
-reason: called alone it still counts as success, so read the field.
+reason: called alone it still counts as success, so read the field. `observe`:
+[playtest](playtest.md).
 
 ## Traps
 - A ref stays valid until its widget is destroyed, then answers `WIDGET_REF_STALE`: find again.
@@ -31,7 +32,3 @@ reason: called alone it still counts as success, so read the field.
   handled it.
 - To drag, or to hold longer than `click`'s `hold_ms` allows: `editor.inject_mouse` `press`,
   then `move`, then `release` (without x/y it lets go where the pointer is).
-
-## Cost
-The full `get_live_tree` is very large; prefer `compact`. Else narrow with `depth` and `max_nodes`, or write it to a file with
-`out_path`.
