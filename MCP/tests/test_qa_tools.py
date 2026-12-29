@@ -316,6 +316,32 @@ def test_run_scenario_inline_interact_duration_timeout():
     assert parsed["steps"][0]["success"] is True
 
 
+@pytest.mark.parametrize("tool", ["test_step", "run_scenario_inline"])
+def test_composite_timeout_covers_timed_look_at(tool):
+    """A qa.look_at turn runs for duration_ms, so the composite must not give up before it answers."""
+    connection = FakeLogWindowConnection([])
+    mcp = _register_composites(connection)
+    delegate = connection.send_command
+    timeouts = []
+
+    def send_command(command, params=None, timeout=None):
+        if command == "qa.look_at":
+            timeouts.append(timeout)
+            return {"success": True, "data": {"success": True}}
+        return delegate(command, params, timeout)
+
+    connection.send_command = send_command
+    step = {"command": "qa.look_at", "params": {"target": [1, 0, 0], "duration_ms": 30000}}
+
+    with patch("qa.composites.write_report_bundle", return_value={"finding_count": 0}):
+        if tool == "test_step":
+            mcp.tools[tool](action=step)
+        else:
+            mcp.tools[tool](scenario_name="turn", steps=[step])
+
+    assert timeouts == [35.0]
+
+
 def test_detector_finds_multiple_issue_types():
     findings = detect_structural_issues(
         observed_state={

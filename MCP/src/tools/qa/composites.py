@@ -134,6 +134,15 @@ def _step_succeeded(response):
     )
 
 
+def _step_timeout(params: dict) -> float:
+    """Receive window for one QA step: the longest span its params ask the editor for, plus a margin."""
+    return max(
+        float(params.get("duration", 0)),
+        float(params.get("duration_ms", 0)) / 1000.0,
+        float(params.get("timeout", 5.0)),
+    ) + 5.0
+
+
 def register_qa_composite_tools(mcp, connection: UEConnection):
     """Register QA composite tools."""
 
@@ -155,8 +164,7 @@ def register_qa_composite_tools(mcp, connection: UEConnection):
                     "INVALID_FIELD", f"{label}.command is required.",
                 ))
         try:
-            action_duration = float(action_params.get("duration", 0))
-            action_timeout = float(action_params.get("timeout", 5.0))
+            action_timeout = _step_timeout(action_params)
             wait_timeout = (
                 float(wait.get("params", {}).get("timeout", 5.0)) + 5.0
                 if wait is not None
@@ -164,13 +172,13 @@ def register_qa_composite_tools(mcp, connection: UEConnection):
             )
         except (TypeError, ValueError):
             return json.dumps(canonical_failure(
-                "INVALID_FIELD", "duration and timeout params must be numbers.",
+                "INVALID_FIELD", "duration, duration_ms and timeout params must be numbers.",
             ))
 
         start_cursor, baseline_failure = _log_window_baseline(connection)
 
         action_response = connection.send_command(
-            action_command, action_params, timeout=max(action_duration, action_timeout) + 5.0
+            action_command, action_params, timeout=action_timeout
         )
 
         wait_response = None
@@ -233,11 +241,10 @@ def register_qa_composite_tools(mcp, connection: UEConnection):
                     "INVALID_FIELD", f"Step {index} params must be an object.",
                 ))
             try:
-                float(step_params.get("duration", 0))
-                float(step_params.get("timeout", 5.0))
+                _step_timeout(step_params)
             except (TypeError, ValueError):
                 return json.dumps(canonical_failure(
-                    "INVALID_FIELD", f"Step {index} duration and timeout must be numbers.",
+                    "INVALID_FIELD", f"Step {index} duration, duration_ms and timeout must be numbers.",
                 ))
 
         results: list[dict] = []
@@ -251,11 +258,7 @@ def register_qa_composite_tools(mcp, connection: UEConnection):
         for index, step in enumerate(steps):
             command = step.get("command", "")
             params = step.get("params", {})
-            duration = float(params.get("duration", 0))
-            base_timeout = float(params.get("timeout", 5.0))
-            timeout = max(duration, base_timeout) + 5.0
-
-            response = connection.send_command(command, params, timeout=timeout)
+            response = connection.send_command(command, params, timeout=_step_timeout(params))
             observed = connection.send_command("qa.observe_state", {})
             log_entries, log_coverage = _read_log_window(
                 connection,

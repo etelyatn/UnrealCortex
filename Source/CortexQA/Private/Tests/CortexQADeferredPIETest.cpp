@@ -95,7 +95,7 @@ bool FCortexQAPIEDeferredOpsLifecycleTest::RunTest(const FString& Parameters)
     ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
 
-    // Start interact/move_to/wait_for with spans at or past the transport's 30 s default.
+    // Start interact/move_to/wait_for/look_at with spans at or past the transport's 30 s default.
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Ops]()
     {
         UWorld* PlayWorld = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
@@ -125,10 +125,15 @@ bool FCortexQAPIEDeferredOpsLifecycleTest::RunTest(const FString& Parameters)
         WaitParams->SetStringField(TEXT("type"), TEXT("delay"));
         WaitParams->SetNumberField(TEXT("timeout"), 60.0);
 
+        TSharedPtr<FJsonObject> LookParams = MakeShared<FJsonObject>();
+        LookParams->SetArrayField(TEXT("target"), TargetArray);
+        LookParams->SetNumberField(TEXT("duration_ms"), 30000.0);
+
         const TArray<TTuple<FString, double, TSharedPtr<FJsonObject>>> Requests = {
             MakeTuple(FString(TEXT("qa.interact")), 30.0, InteractParams),
             MakeTuple(FString(TEXT("qa.move_to")), 45.0, MoveParams),
             MakeTuple(FString(TEXT("qa.wait_for")), 60.0, WaitParams),
+            MakeTuple(FString(TEXT("qa.look_at")), 30.0, LookParams),
         };
 
         FCortexCommandRouter Router = CreateQARouterDeferredPIE();
