@@ -63,6 +63,39 @@ namespace CortexEditorIssue520Test
 		bool bSequenceReplied = false;
 	};
 
+	/** Ends the test only once PIE is gone, so its deferred cleanup does not run into the next test. */
+	class FWaitForPIEStopped : public IAutomationLatentCommand
+	{
+	public:
+		explicit FWaitForPIEStopped(FAutomationTestBase* InTest)
+			: Test(InTest)
+		{
+		}
+
+		virtual bool Update() override
+		{
+			if (Limit == 0.0)
+			{
+				Limit = FPlatformTime::Seconds() + 15.0;
+				return false;
+			}
+			if (GEditor == nullptr || GEditor->PlayWorld == nullptr)
+			{
+				return true;
+			}
+			if (FPlatformTime::Seconds() > Limit)
+			{
+				Test->AddError(TEXT("Timed out waiting for PIE to stop"));
+				return true;
+			}
+			return false;
+		}
+
+	private:
+		FAutomationTestBase* Test;
+		double Limit = 0.0;
+	};
+
 	bool IsKeyDownInGame(const FKey& Key)
 	{
 		const UWorld* const World = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
@@ -108,6 +141,7 @@ bool FCortexEditorIssue520PIEEndDrainsRenderingTest::RunTest(const FString& Para
 		TestTrue(TEXT("rendering queued before the end of PIE has finished when the session tears down"), bRenderedAtEnd);
 		return true;
 	}));
+	ADD_LATENT_AUTOMATION_COMMAND(CortexEditorIssue520Test::FWaitForPIEStopped(this));
 	return true;
 }
 
@@ -207,5 +241,6 @@ bool FCortexEditorIssue520SlowFrameKeepsHoldsTest::RunTest(const FString& Parame
 		return true;
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPIEStopped(this));
 	return true;
 }

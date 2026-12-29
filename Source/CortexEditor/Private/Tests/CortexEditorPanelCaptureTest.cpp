@@ -285,7 +285,7 @@ bool FCortexEditorCaptureEditorPanelWindowTest::RunTest(const FString& Parameter
 
 	// A new tab needs a few frames before Slate has laid its contents out.
 	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, TabManager, DetailsTab, bHadDetails]()
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, DetailsTab, bHadDetails]()
 	{
 		FCortexEditorCommandHandler Handler;
 		const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
