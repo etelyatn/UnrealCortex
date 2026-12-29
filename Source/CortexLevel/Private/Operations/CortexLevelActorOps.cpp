@@ -576,6 +576,7 @@ FCortexCommandResult FCortexLevelActorOps::DuplicateActor(const TSharedPtr<FJson
     Data->SetStringField(TEXT("name"), DuplicatedActor->GetName());
     Data->SetStringField(TEXT("label"), DuplicatedActor->GetActorLabel());
     Data->SetStringField(TEXT("class"), DuplicatedActor->GetClass()->GetName());
+    Data->SetStringField(TEXT("object_path"), DuplicatedActor->GetPathName());
     FCortexLevelUtils::SetVectorArray(Data, TEXT("location"), DuplicatedActor->GetActorLocation());
     return FCortexCommandRouter::Success(Data);
 }

@@ -246,7 +246,7 @@ class TestBuildLevelBatchCommands:
             save=False,
         )
         modify_cmd = next(c for c in commands if c["command"] == "level.set_folder")
-        assert "$steps[0].data.name" == modify_cmd["params"]["actor"]
+        assert "$steps[0].data.object_path" == modify_cmd["params"]["actor"]
 
     def test_duplicate_with_ops_ref(self):
         commands, _, _ = _build_level_batch_commands(
@@ -257,7 +257,7 @@ class TestBuildLevelBatchCommands:
             save=False,
         )
         dup_cmd = next(c for c in commands if c["command"] == "level.duplicate_actor")
-        assert "$steps[0].data.name" == dup_cmd["params"]["actor"]
+        assert "$steps[0].data.object_path" == dup_cmd["params"]["actor"]
 
     def test_delete_produces_delete_command(self):
         commands, _, _ = _build_level_batch_commands(
@@ -367,9 +367,27 @@ class TestBuildLevelBatchCommands:
         assert commands[1]["params"]["actor"] == "$steps[0].data.object_path"
         assert commands[2]["params"]["actor"] == "$steps[0].data.object_path"
 
+    def test_spawn_and_duplicate_are_referenced_by_path(self):
+        """A bare name can also belong to an actor in another level."""
+        commands, _, _ = _build_level_batch_commands(
+            [
+                {"op": "spawn", "id": "lamp", "class": "PointLight", "folder": "Lamps"},
+                {"op": "duplicate", "actor": "$ops[lamp].name", "id": "copy"},
+                {"op": "modify", "actor": "$ops[copy].name", "tags": ["a"]},
+            ],
+            save=False,
+        )
+
+        assert commands[1]["params"]["actor"] == "$steps[0].data.object_path"
+        assert commands[2]["params"]["actor"] == "$steps[0].data.object_path"
+        assert commands[3]["params"]["actor"] == "$steps[2].data.object_path"
+
     def test_non_string_level_is_rejected(self):
         with pytest.raises(ValueError, match="'level' must be a string"):
             _validate_level_batch_spec([{"op": "spawn", "class": "PointLight", "level": 3}])
+
+
+_PATH = "/Game/Maps/Demo.Demo:PersistentLevel.PointLight_0"
 
 
 class TestLevelBatchTool:
@@ -409,7 +427,7 @@ class TestLevelBatchTool:
                         "success": True,
                         "index": 0,
                         "command": "level.spawn_actor",
-                        "data": {"name": "PointLight_0"},
+                        "data": {"name": "PointLight_0", "object_path": _PATH},
                         "timing_ms": 10,
                     },
                 ],
@@ -426,7 +444,7 @@ class TestLevelBatchTool:
         )
         assert result["success"] is True
         assert result["actor_count"] == 1
-        assert "PointLight_0" in result["spawned_actors"]
+        assert result["spawned_actors"] == [_PATH]
         assert result["completed_steps"] == result["total_steps"]
 
     def test_success_surfaces_native_step_warnings(self):

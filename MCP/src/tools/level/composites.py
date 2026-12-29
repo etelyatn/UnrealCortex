@@ -185,20 +185,16 @@ def _validate_level_batch_spec(operations):
             defined_ids.add(op_id)
 
 
-def _actor_ref(commands, step):
-    """Batch ref to the actor a step produced.
-
-    Actor names repeat across levels, so a sublevel spawn is referenced by path.
-    """
-    field = "object_path" if commands[step]["params"].get("level") else "name"
-    return f"$steps[{step}].data.{field}"
+def _actor_ref(step):
+    """Batch ref to the actor a step produced. Actor names repeat across levels, paths do not."""
+    return f"$steps[{step}].data.object_path"
 
 
-def _resolve_ref(ref, id_to_step, commands):
+def _resolve_ref(ref, id_to_step):
     """Resolve $ops[id].name to the producing step's actor ref, or return ref unchanged."""
     if isinstance(ref, str) and ref.startswith("$ops["):
         ref_id = ref[len("$ops[") : ref.index("]")]
-        return _actor_ref(commands, id_to_step[ref_id])
+        return _actor_ref(id_to_step[ref_id])
     return ref
 
 
@@ -265,7 +261,7 @@ def _build_level_batch_commands(operations, save):
             if op_id:
                 id_to_step[op_id] = first_step
 
-            actor_ref = _actor_ref(commands, first_step)
+            actor_ref = _actor_ref(first_step)
             if "folder" in op:
                 commands.append(
                     {
@@ -284,7 +280,7 @@ def _build_level_batch_commands(operations, save):
                 _append_property_command(commands, actor_ref, prop_path, value)
 
         elif op_type == "modify":
-            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
+            actor_ref = _resolve_ref(op["actor"], id_to_step)
             if "transform" in op:
                 commands.append(
                     {
@@ -324,14 +320,14 @@ def _build_level_batch_commands(operations, save):
                 _append_property_command(commands, actor_ref, prop_path, value)
 
         elif op_type == "delete":
-            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
+            actor_ref = _resolve_ref(op["actor"], id_to_step)
             params = {"actor": actor_ref}
             if "confirm_class" in op:
                 params["confirm_class"] = op["confirm_class"]
             commands.append({"command": "level.delete_actor", "params": params})
 
         elif op_type == "duplicate":
-            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
+            actor_ref = _resolve_ref(op["actor"], id_to_step)
             params = {"actor": actor_ref}
             if "offset" in op:
                 params["offset"] = op["offset"]
@@ -340,15 +336,15 @@ def _build_level_batch_commands(operations, save):
                 id_to_step[op_id] = first_step
 
         elif op_type == "attach":
-            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
-            parent_ref = _resolve_ref(op["parent"], id_to_step, commands)
+            actor_ref = _resolve_ref(op["actor"], id_to_step)
+            parent_ref = _resolve_ref(op["parent"], id_to_step)
             params = {"actor": actor_ref, "parent": parent_ref}
             if "socket" in op:
                 params["socket"] = op["socket"]
             commands.append({"command": "level.attach_actor", "params": params})
 
         elif op_type == "detach":
-            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
+            actor_ref = _resolve_ref(op["actor"], id_to_step)
             commands.append({"command": "level.detach_actor", "params": {"actor": actor_ref}})
 
     if save:
@@ -417,9 +413,9 @@ def register_level_composite_tools(mcp, connection: UEConnection):
             if entry.get("success"):
                 completed_count += 1
                 if entry.get("command") in ("level.spawn_actor", "level.duplicate_actor"):
-                    name = (entry.get("data") or {}).get("name", "")
-                    if name:
-                        spawned_actors.append(name)
+                    actor_path = (entry.get("data") or {}).get("object_path", "")
+                    if actor_path:
+                        spawned_actors.append(actor_path)
             else:
                 step_index = entry.get("index", -1)
                 # Map step index back to the op that owns it.
