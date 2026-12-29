@@ -654,6 +654,10 @@ FCortexCommandResult FCortexLevelLifecycleOps::DeleteLevel(const TSharedPtr<FJso
 
 		TArray<FAssetIdentifier> Referencers;
 		AssetRegistry.GetReferencers(FAssetIdentifier(FName(*Path)), Referencers);
+		for (const FName& Referencer : FCortexEditorUtils::GetUnsavedReferencers({FName(*FPackageName::ObjectPathToPackageName(Path))}))
+		{
+			Referencers.AddUnique(FAssetIdentifier(Referencer));
+		}
 
 		if (Referencers.Num() > 0)
 		{

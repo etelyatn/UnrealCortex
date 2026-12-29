@@ -16,9 +16,90 @@
 #include "UObject/ObjectRedirector.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
+#include "Engine/DataTable.h"
+#include "Serialization/ArchiveUObject.h"
+#include "UObject/SoftObjectPtr.h"
+#include "UObject/UObjectHash.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
+/** Walks one object the way a package save would, looking for a hard, weak or soft reference into the
+ *  target packages. */
+class FPackageReferenceArchive final : public FArchiveUObject
+{
+public:
+	explicit FPackageReferenceArchive(const TSet<FName>& InTargets)
+		: Targets(InTargets)
+	{
+		ArIsObjectReferenceCollector = true;
+		ArShouldSkipBulkData = true;
+		// Persistent: transient properties are skipped and soft pointers are visited.
+		SetIsPersistent(true);
+	}
+
+	bool References(UObject* Object)
+	{
+		bFound = false;
+		Check(Object->GetClass());
+		Object->Serialize(*this);
+
+		// Rows are only serialized while loading or saving, so walk them here.
+		const UDataTable* Table = Cast<UDataTable>(Object);
+		if (const UScriptStruct* RowStruct = Table ? Table->GetRowStruct() : nullptr)
+		{
+			for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+			{
+				if (Row.Value != nullptr)
+				{
+					const_cast<UScriptStruct*>(RowStruct)->SerializeBin(*this, Row.Value);
+				}
+			}
+		}
+		return bFound;
+	}
+
+	using FArchiveUObject::operator<<;
+
+	virtual FArchive& operator<<(UObject*& Value) override
+	{
+		Check(Value);
+		return *this;
+	}
+
+	virtual FArchive& operator<<(FWeakObjectPtr& Value) override
+	{
+		Check(Value.Get());
+		return *this;
+	}
+
+	virtual FArchive& operator<<(FSoftObjectPtr& Value) override
+	{
+		Check(Value.ToSoftObjectPath());
+		return *this;
+	}
+
+	virtual FArchive& operator<<(FSoftObjectPath& Value) override
+	{
+		Check(Value);
+		return *this;
+	}
+
+private:
+	void Check(const UObject* Object)
+	{
+		bFound = bFound || (Object != nullptr && Targets.Contains(Object->GetPackage()->GetFName()));
+	}
+
+	void Check(const FSoftObjectPath& Path)
+	{
+		bFound = bFound || Targets.Contains(Path.GetLongPackageFName());
+	}
+
+	const TSet<FName>& Targets;
+	bool bFound = false;
+};
+
 FString TrimTrailingSlashExceptRoot(FString Path)
 {
 	while (Path.Len() > 1 && Path.EndsWith(TEXT("/")))
@@ -550,8 +631,47 @@ TArray<FString> FCortexEditorUtils::GetExternalReferencers(const TArray<FName>& 
 		}
 	}
 
+	for (const FName& Referencer : GetUnsavedReferencers(PackageNames))
+	{
+		ExternalReferencers.AddUnique(Referencer.ToString());
+	}
+
 	ExternalReferencers.Sort();
 	return ExternalReferencers;
+}
+
+TArray<FName> FCortexEditorUtils::GetUnsavedReferencers(const TArray<FName>& PackageNames)
+{
+	const TSet<FName> Targets(PackageNames);
+	TArray<FName> Referencers;
+	FPackageReferenceArchive Archive(Targets);
+
+	for (TObjectIterator<UPackage> It; It; ++It)
+	{
+		UPackage* Package = *It;
+		if (!Package->IsDirty() || Package == GetTransientPackage() || Targets.Contains(Package->GetFName())
+			|| Package->HasAnyFlags(RF_Transient) || Package->HasAnyPackageFlags(PKG_CompiledIn | PKG_PlayInEditor))
+		{
+			continue;
+		}
+
+		// Collected first: serializing may create objects, which the object hash iteration forbids.
+		TArray<UObject*> Objects;
+		GetObjectsWithPackage(Package, Objects);
+		for (UObject* Object : Objects)
+		{
+			// An external package of a target (a map's actor packages) is part of the target itself.
+			if (IsValid(Object) && !Object->HasAnyFlags(RF_Transient)
+				&& !Targets.Contains(Object->GetOutermost()->GetFName()) && Archive.References(Object))
+			{
+				Referencers.Add(Package->GetFName());
+				break;
+			}
+		}
+	}
+
+	Referencers.Sort(FNameLexicalLess());
+	return Referencers;
 }
 
 bool FCortexEditorUtils::CheckAssetDeletable(

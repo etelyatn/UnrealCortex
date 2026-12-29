@@ -3,6 +3,9 @@
 #include "CortexCommandRouter.h"
 #include "CortexEditorUtils.h"
 #include "CortexTypes.h"
+#include "CortexAssetHygieneTestTypes.h"
+#include "CortexListRedirectorsTestTypes.h"
+#include "CortexSerializerTypeSafetyTestTypes.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Editor.h"
 #include "Engine/ObjectLibrary.h"
@@ -197,6 +200,19 @@ struct FIssue218Fixture
 		FAssetRegistryModule& AssetRegistryModule =
 			FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
 		AssetRegistryModule.Get().ScanFilesSynchronous(SavedFiles, true);
+	}
+
+	/** Creates a never-saved asset in its own dirty package, so only memory knows what it references. */
+	template <typename TAsset>
+	TAsset* CreateUnsaved(const FString& RelativePath)
+	{
+		const FString PackageName = MakePackageName(RelativePath);
+		UPackage* Package = CreatePackage(*PackageName);
+		TAsset* Asset = NewObject<TAsset>(
+			Package, *FPackageName::GetShortName(PackageName), RF_Public | RF_Standalone);
+		CreatedObjects.Add(Asset);
+		Package->SetDirtyFlag(true);
+		return Asset;
 	}
 
 	static FCortexCommandResult RunDeleteAsset(
@@ -500,6 +516,183 @@ bool FCortexDeleteFolderRefusesExternalReferencesWithoutForceTest::RunTest(const
 	const TArray<FString> Referencers = FIssue218Fixture::ReadReferencers(Result);
 	TestTrue(TEXT("The external referencer package is reported"), Referencers.Contains(ReferencerPackage));
 	TestTrue(TEXT("The asset file survives the refusal"), IFileManager::Get().FileExists(*TargetFilename));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDeleteAssetRefusesUnsavedReferenceTest,
+	"Cortex.Core.AssetDeletion.DeleteAsset.RefusesUnsavedReference",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDeleteAssetRefusesUnsavedReferenceTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAssetDeletionTest;
+
+	FCortexCommandRouter TestRouter;
+	FCortexCoreCommandHandler Handler(&TestRouter);
+	FIssue218Fixture Fixture;
+
+	UObjectLibrary* Target = Fixture.CreateLibrary(TEXT("Targets/B"), nullptr);
+	if (!TestNotNull(TEXT("Target asset"), Target))
+	{
+		return false;
+	}
+	UObjectLibrary* Referencer = Fixture.CreateLibrary(TEXT("Referrers/A"), nullptr);
+	if (!TestNotNull(TEXT("Referencing asset"), Referencer))
+	{
+		return false;
+	}
+	Fixture.ScanSavedFiles();
+	Referencer->AddObject(Target);
+	Referencer->MarkPackageDirty();
+	const FString TargetPath = Target->GetPathName();
+
+	const FCortexCommandResult Refused = FIssue218Fixture::RunDeleteAsset(Handler, TargetPath, /*bForce=*/false);
+	TestFalse(TEXT("An unsaved reference refuses the delete"), Refused.bSuccess);
+	TestEqual(TEXT("Error code should be HAS_REFERENCES"), Refused.ErrorCode, CortexErrorCodes::HasReferences);
+	TestTrue(TEXT("The unsaved referencer is reported"),
+		FIssue218Fixture::ReadReferencers(Refused).Contains(Fixture.MakePackageName(TEXT("Referrers/A"))));
+
+	const FCortexCommandResult Forced = FIssue218Fixture::RunDeleteAsset(Handler, TargetPath, /*bForce=*/true);
+	TestTrue(TEXT("The forced delete succeeds"), Forced.bSuccess);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDeleteAssetRefusesUnsavedSoftReferenceTest,
+	"Cortex.Core.AssetDeletion.DeleteAsset.RefusesUnsavedSoftReference",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDeleteAssetRefusesUnsavedSoftReferenceTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAssetDeletionTest;
+
+	FCortexCommandRouter TestRouter;
+	FCortexCoreCommandHandler Handler(&TestRouter);
+	FIssue218Fixture Fixture;
+
+	UObjectLibrary* Target = Fixture.CreateLibrary(TEXT("Targets/B"), nullptr);
+	if (!TestNotNull(TEXT("Target asset"), Target))
+	{
+		return false;
+	}
+	UCortexListRedirectorsTestReferencer* Referencer =
+		Fixture.CreateUnsaved<UCortexListRedirectorsTestReferencer>(TEXT("Referrers/A"));
+	Referencer->Target = Target;
+
+	const FCortexCommandResult Refused = FIssue218Fixture::RunDeleteAsset(Handler, Target->GetPathName(), /*bForce=*/false);
+	TestFalse(TEXT("An unsaved reference refuses the delete"), Refused.bSuccess);
+	TestEqual(TEXT("Error code should be HAS_REFERENCES"), Refused.ErrorCode, CortexErrorCodes::HasReferences);
+	TestTrue(TEXT("The unsaved referencer is reported"),
+		FIssue218Fixture::ReadReferencers(Refused).Contains(Fixture.MakePackageName(TEXT("Referrers/A"))));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDeleteAssetRefusesUnsavedRowReferenceTest,
+	"Cortex.Core.AssetDeletion.DeleteAsset.RefusesUnsavedRowReference",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDeleteAssetRefusesUnsavedRowReferenceTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAssetDeletionTest;
+
+	FCortexCommandRouter TestRouter;
+	FCortexCoreCommandHandler Handler(&TestRouter);
+	FIssue218Fixture Fixture;
+
+	UObjectLibrary* Target = Fixture.CreateLibrary(TEXT("Targets/B"), nullptr);
+	if (!TestNotNull(TEXT("Target asset"), Target))
+	{
+		return false;
+	}
+	UDataTable* Table = Fixture.CreateUnsaved<UDataTable>(TEXT("Referrers/A"));
+	Table->RowStruct = FCortexAssetHygieneTestRow::StaticStruct();
+	FCortexAssetHygieneTestRow Row;
+	Row.SoftRef = Target;
+	Table->AddRow(TEXT("First"), Row);
+
+	const FCortexCommandResult Refused = FIssue218Fixture::RunDeleteAsset(Handler, Target->GetPathName(), /*bForce=*/false);
+	TestFalse(TEXT("An unsaved reference refuses the delete"), Refused.bSuccess);
+	TestEqual(TEXT("Error code should be HAS_REFERENCES"), Refused.ErrorCode, CortexErrorCodes::HasReferences);
+	TestTrue(TEXT("The unsaved referencer is reported"),
+		FIssue218Fixture::ReadReferencers(Refused).Contains(Fixture.MakePackageName(TEXT("Referrers/A"))));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDeleteFolderRefusesUnsavedReferenceTest,
+	"Cortex.Core.AssetDeletion.DeleteFolder.RefusesUnsavedReference",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDeleteFolderRefusesUnsavedReferenceTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAssetDeletionTest;
+
+	FCortexCommandRouter TestRouter;
+	FCortexCoreCommandHandler Handler(&TestRouter);
+	FIssue218Fixture Fixture;
+
+	UObjectLibrary* Target = Fixture.CreateLibrary(TEXT("Folder/B"), nullptr);
+	if (!TestNotNull(TEXT("Target asset"), Target))
+	{
+		return false;
+	}
+	UCortexListRedirectorsTestReferencer* Inside =
+		Fixture.CreateUnsaved<UCortexListRedirectorsTestReferencer>(TEXT("Folder/A"));
+	Inside->Target = Target;
+	UCortexListRedirectorsTestReferencer* Outside =
+		Fixture.CreateUnsaved<UCortexListRedirectorsTestReferencer>(TEXT("Outside/A"));
+	Outside->Target = Target;
+
+	const FCortexCommandResult Refused =
+		FIssue218Fixture::RunDeleteFolder(Handler, Fixture.MakePackageName(TEXT("Folder")), /*bForce=*/false);
+	TestFalse(TEXT("An unsaved reference from outside refuses the folder delete"), Refused.bSuccess);
+	TestEqual(TEXT("Error code should be HAS_REFERENCES"), Refused.ErrorCode, CortexErrorCodes::HasReferences);
+	const TArray<FString> Referencers = FIssue218Fixture::ReadReferencers(Refused);
+	TestEqual(TEXT("Only the referencer outside the folder is reported"), Referencers.Num(), 1);
+	TestTrue(TEXT("The outside referencer is reported"),
+		Referencers.Contains(Fixture.MakePackageName(TEXT("Outside/A"))));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDeleteAssetRefusesUnsavedSoftPathTest,
+	"Cortex.Core.AssetDeletion.DeleteAsset.RefusesUnsavedSoftPath",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDeleteAssetRefusesUnsavedSoftPathTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAssetDeletionTest;
+
+	FCortexCommandRouter TestRouter;
+	FCortexCoreCommandHandler Handler(&TestRouter);
+	FIssue218Fixture Fixture;
+
+	UObjectLibrary* Target = Fixture.CreateLibrary(TEXT("Targets/B"), nullptr);
+	if (!TestNotNull(TEXT("Target asset"), Target))
+	{
+		return false;
+	}
+	UCortexSerializerTypeSafetyTestObject* Referencer =
+		Fixture.CreateUnsaved<UCortexSerializerTypeSafetyTestObject>(TEXT("Referrers/A"));
+	Referencer->SoftPathValue = FSoftObjectPath(Target);
+
+	const FCortexCommandResult Refused = FIssue218Fixture::RunDeleteAsset(Handler, Target->GetPathName(), /*bForce=*/false);
+	TestFalse(TEXT("An unsaved reference refuses the delete"), Refused.bSuccess);
+	TestEqual(TEXT("Error code should be HAS_REFERENCES"), Refused.ErrorCode, CortexErrorCodes::HasReferences);
+	TestTrue(TEXT("The unsaved referencer is reported"),
+		FIssue218Fixture::ReadReferencers(Refused).Contains(Fixture.MakePackageName(TEXT("Referrers/A"))));
 
 	return true;
 }

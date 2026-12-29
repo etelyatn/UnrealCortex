@@ -48,7 +48,7 @@ level_cmd(command="save_all")
 - `level.open_level` with `save_current: true` saves every dirty package, unchecked.
 - After a `run_python` edit that did not call `modify()`, pass `force: true` to `save_asset`.
 - Save a map with `save_asset` or `level.save_level`, not `close_asset {save: true}`.
-- Delete commands see only saved references: save the referencing assets first.
+- Delete commands also count references held in unsaved packages; save, or `force` past them.
 
 ## What discards work
 `core.shutdown` and `editor_restart` refuse with `UNSAVED_CHANGES`; `force: true` discards.
