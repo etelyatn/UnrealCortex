@@ -14,6 +14,7 @@ import logging
 import threading
 import time
 import uuid
+from typing import Any
 
 from .cache import ResponseCache
 from .project import resolve_project_dir, resolve_saved_dir
@@ -86,6 +87,26 @@ CALL_TIMEOUT: contextvars.ContextVar[float | None] = contextvars.ContextVar(
 def _effective_timeout(timeout: float | None) -> float | None:
     override = CALL_TIMEOUT.get()
     return override if override is not None else timeout
+
+
+def response_data(response) -> Any:
+    """A native success envelope's data with non-empty envelope warnings forwarded.
+
+    The native router reports recoverable problems beside ``data`` (a property write that could not
+    apply every member, a value that fell back to a default); formatting ``data`` alone would hide
+    them. A data-level ``warnings`` array always wins, and an empty envelope array adds nothing.
+    """
+    data = response.get("data") if isinstance(response, dict) else None
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        return data
+    envelope_warnings = response.get("warnings")
+    if not isinstance(envelope_warnings, list) or not envelope_warnings or "warnings" in data:
+        return data
+    forwarded = dict(data)
+    forwarded["warnings"] = envelope_warnings
+    return forwarded
 
 
 class UECommandError(RuntimeError):

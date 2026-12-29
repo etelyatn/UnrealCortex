@@ -12,6 +12,7 @@ dependencies = [
 
 [project.scripts]
 cortex-mcp = "cortex_mcp.server:main"
+cortex-call = "cortex_mcp.cli:main"
 
 [build-system]
 requires = ["hatchling"]
