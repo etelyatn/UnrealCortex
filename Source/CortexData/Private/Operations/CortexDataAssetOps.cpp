@@ -14,12 +14,10 @@
 #include "Dom/JsonValue.h"
 #include "ScopedTransaction.h"
 #include "CortexEditorUtils.h"
-#include "ObjectTools.h"
 #include "Misc/PackageName.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UObjectHash.h"
-#include "Misc/TextBuffer.h"
 
 UDataAsset* FCortexDataAssetOps::LoadDataAsset(const FString& AssetPath, FCortexCommandResult& OutError)
 {
@@ -684,77 +682,21 @@ FCortexCommandResult FCortexDataAssetOps::DeleteDataAsset(const TSharedPtr<FJson
 		);
 	}
 
-	const FString AssetName = DataAsset->GetName();
-
-	// ForceDeleteObjects purges undo buffer, transaction effect is limited.
-	FScopedTransaction Transaction(FText::FromString(
-		FString::Printf(TEXT("Cortex: Delete DataAsset %s"), *AssetName)
-	));
-
-	UPackage* Package = DataAsset->GetOutermost();
-	const FString PackageFilename = FPackageName::LongPackageNameToFilename(
-		Package->GetName(),
-		FPackageName::GetAssetPackageExtension());
-
-	const auto TryDeletePackageFile = [&PackageFilename](int32 MaxAttempts) -> bool
+	// Refuse before anything touches the package file.
+	bool bForce = false;
+	Params->TryGetBoolField(TEXT("force"), bForce);
+	FCortexCommandResult DeleteRefusal;
+	if (!FCortexEditorUtils::CheckAssetDeletable(AssetPath, DataAsset, bForce, DeleteRefusal))
 	{
-		for (int32 Attempt = 0; Attempt < MaxAttempts; ++Attempt)
-		{
-			if (!FPlatformFileManager::Get().GetPlatformFile().FileExists(*PackageFilename))
-			{
-				return true;
-			}
-			if (IFileManager::Get().Delete(*PackageFilename, false, false, true))
-			{
-				return true;
-			}
-			FPlatformProcess::Sleep(0.01f);
-		}
-		return !FPlatformFileManager::Get().GetPlatformFile().FileExists(*PackageFilename);
-	};
-
-	// Delete on-disk package first to avoid file watcher race warnings.
-	if (FPlatformFileManager::Get().GetPlatformFile().FileExists(*PackageFilename))
-	{
-		TryDeletePackageFile(20);
+		return DeleteRefusal;
 	}
 
-	// Guard object prevents false-positive "package marked deleted but modified on disk" warnings
-	// if a queued file watcher event races with ForceDeleteObjects.
-	UTextBuffer* DeleteGuard = nullptr;
-	if (IsValid(Package))
-	{
-		DeleteGuard = NewObject<UTextBuffer>(Package, TEXT("__CortexDeleteGuard__"), RF_Public);
-	}
-
-	TArray<UObject*> ObjectsToDelete;
-	ObjectsToDelete.Add(DataAsset);
-	const int32 DeletedCount = ObjectTools::ForceDeleteObjects(ObjectsToDelete, false);
-
-	if (DeleteGuard != nullptr)
-	{
-		DeleteGuard->ClearFlags(RF_Public | RF_Standalone);
-	}
-
-	// Retry file deletion after object destruction if file still exists on disk.
-	if (FPlatformFileManager::Get().GetPlatformFile().FileExists(*PackageFilename))
-	{
-		TryDeletePackageFile(20);
-	}
-
-	if (FPlatformFileManager::Get().GetPlatformFile().FileExists(*PackageFilename))
+	const TArray<FString> DeleteErrors = FCortexEditorUtils::DeleteLoadedAssets({DataAsset});
+	if (!DeleteErrors[0].IsEmpty())
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::SerializationError,
-			FString::Printf(TEXT("Failed to delete DataAsset file: %s"), *PackageFilename)
-		);
-	}
-
-	if (DeletedCount == 0)
-	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::SerializationError,
-			FString::Printf(TEXT("Failed to delete DataAsset: %s (may have references)"), *AssetPath)
+			FString::Printf(TEXT("%s (asset_path: %s)"), *DeleteErrors[0], *AssetPath)
 		);
 	}
 

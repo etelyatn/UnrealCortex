@@ -2,9 +2,12 @@
 #include "Operations/CortexDataAssetOps.h"
 #include "CortexCommandRouter.h"
 #include "CortexDataCommandHandler.h"
+#include "CortexEditorUtils.h"
 #include "Dom/JsonObject.h"
 #include "Engine/DataAsset.h"
+#include "Engine/ObjectLibrary.h"
 #include "Misc/PackageName.h"
+#include "UObject/ObjectRedirector.h"
 #include "UObject/SavePackage.h"
 #include "ObjectTools.h"
 #include "HAL/PlatformFileManager.h"
@@ -301,6 +304,102 @@ bool FCortexDeleteDataAssetNotFoundTest::RunTest(const FString& Parameters)
 
 	TestFalse(TEXT("Delete of non-existent asset should fail"), Result.bSuccess);
 	TestEqual(TEXT("Error code should be ASSET_NOT_FOUND"), Result.ErrorCode, TEXT("ASSET_NOT_FOUND"));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDeleteDataAssetRefusesReferencedTest,
+	"Cortex.Data.DataAsset.DeleteRefusesReferencedWithoutForce",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDeleteDataAssetRefusesReferencedTest::RunTest(const FString& Parameters)
+{
+	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+	const FString Dir = FString::Printf(TEXT("/Game/Temp/CortexDADelete_%s"), *Suffix);
+	const FString TargetPackageName = Dir / TEXT("DA_Target");
+	const FString ReferencerPackageName = Dir / TEXT("OL_Referencer");
+	const FString OldPackageName = Dir / TEXT("DA_Old");
+	const FString TargetFilename = FPackageName::LongPackageNameToFilename(
+		TargetPackageName, FPackageName::GetAssetPackageExtension());
+	const FString ReferencerFilename = FPackageName::LongPackageNameToFilename(
+		ReferencerPackageName, FPackageName::GetAssetPackageExtension());
+	const FString OldFilename = FPackageName::LongPackageNameToFilename(
+		OldPackageName, FPackageName::GetAssetPackageExtension());
+
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	SaveArgs.SaveFlags = SAVE_NoError;
+
+	UPackage* TargetPackage = CreatePackage(*TargetPackageName);
+	UCortexTestDataAsset* Target = NewObject<UCortexTestDataAsset>(
+		TargetPackage, TEXT("DA_Target"), RF_Public | RF_Standalone);
+	if (!TestTrue(TEXT("Setup: target saves"),
+		UPackage::SavePackage(TargetPackage, Target, *TargetFilename, SaveArgs)))
+	{
+		return false;
+	}
+
+	// A saved UObjectLibrary holding a strong reference gives the registry a real package dependency.
+	UPackage* ReferencerPackage = CreatePackage(*ReferencerPackageName);
+	UObjectLibrary* Referencer = NewObject<UObjectLibrary>(
+		ReferencerPackage, TEXT("OL_Referencer"), RF_Public | RF_Standalone);
+	Referencer->ObjectBaseClass = UObject::StaticClass();
+	Referencer->UseWeakReferences(false);
+	Referencer->AddObject(Target);
+	TestTrue(TEXT("Setup: referencer saves"),
+		UPackage::SavePackage(ReferencerPackage, Referencer, *ReferencerFilename, SaveArgs));
+
+	// A rename leaves a saved redirector package at the old path; serialize the same shape here.
+	UPackage* OldPackage = CreatePackage(*OldPackageName);
+	UObjectRedirector* Redirector = NewObject<UObjectRedirector>(OldPackage, TEXT("DA_Old"), RF_Public | RF_Standalone);
+	Redirector->DestinationObject = Target;
+	TestTrue(TEXT("Setup: redirector saves"),
+		UPackage::SavePackage(OldPackage, Redirector, *OldFilename, SaveArgs));
+
+	FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"))
+		.Get().ScanFilesSynchronous({TargetFilename, ReferencerFilename, OldFilename}, true);
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), OldPackageName);
+	TestEqual(TEXT("A redirector path is refused"),
+		FCortexDataAssetOps::DeleteDataAsset(Params).ErrorCode, CortexErrorCodes::InvalidField);
+	TestTrue(TEXT("The redirector destination keeps its file"), IFileManager::Get().FileExists(*TargetFilename));
+
+	Params->SetStringField(TEXT("asset_path"), TargetPackageName);
+	const FCortexCommandResult Refused = FCortexDataAssetOps::DeleteDataAsset(Params);
+	TestEqual(TEXT("A referenced DataAsset is refused without force"),
+		Refused.ErrorCode, CortexErrorCodes::HasReferences);
+	const TArray<TSharedPtr<FJsonValue>>* Referencers = nullptr;
+	if (TestTrue(TEXT("The refusal reports referencers"),
+		Refused.ErrorDetails.IsValid() && Refused.ErrorDetails->TryGetArrayField(TEXT("referencers"), Referencers)))
+	{
+		TestTrue(TEXT("The referencing package is reported"),
+			Referencers->ContainsByPredicate([&ReferencerPackageName](const TSharedPtr<FJsonValue>& Value)
+			{
+				return Value->AsString() == ReferencerPackageName;
+			}));
+	}
+	TestTrue(TEXT("The refused DataAsset keeps its file"), IFileManager::Get().FileExists(*TargetFilename));
+
+	Params->SetBoolField(TEXT("force"), true);
+	const FCortexCommandResult Forced = FCortexDataAssetOps::DeleteDataAsset(Params);
+	TestTrue(*FString::Printf(TEXT("force deletes the referenced DataAsset %s %s"),
+		*Forced.ErrorCode, *Forced.ErrorMessage), Forced.bSuccess);
+	TestFalse(TEXT("The forced delete removes the file"), IFileManager::Get().FileExists(*TargetFilename));
+
+	TArray<UObject*> Leftovers;
+	for (const FString& PackageName : {OldPackageName, ReferencerPackageName})
+	{
+		if (UObject* Leftover = FindObject<UObject>(
+			nullptr, *(PackageName + TEXT(".") + FPackageName::GetShortName(PackageName))))
+		{
+			Leftovers.Add(Leftover);
+		}
+	}
+	FCortexEditorUtils::DeleteLoadedAssets(Leftovers);
+	IFileManager::Get().DeleteDirectory(*FPackageName::LongPackageNameToFilename(Dir), false, true);
 
 	return true;
 }

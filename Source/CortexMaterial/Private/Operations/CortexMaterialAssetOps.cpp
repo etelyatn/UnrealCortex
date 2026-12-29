@@ -18,7 +18,6 @@
 #include "AssetToolsModule.h"
 #include "IAssetTools.h"
 #include "UObject/SavePackage.h"
-#include "ObjectTools.h"
 #include "CortexSerializer.h"
 #include "CortexBatchScope.h"
 #include "CortexPropertyUtils.h"
@@ -686,34 +685,20 @@ FCortexCommandResult FCortexMaterialAssetOps::DeleteMaterial(const TSharedPtr<FJ
 		return LoadError;
 	}
 
-	FString MaterialName = Material->GetName();
+	bool bForce = false;
+	Params->TryGetBoolField(TEXT("force"), bForce);
+	if (!FCortexEditorUtils::CheckAssetDeletable(AssetPath, Material, bForce, LoadError))
+	{
+		return LoadError;
+	}
 
-	FScopedTransaction Transaction(FText::FromString(
-		FString::Printf(TEXT("Cortex: Delete Material %s"), *MaterialName)
-	));
-
-	// Get package file path before destroying
-	UPackage* Package = Material->GetOutermost();
-	FString PackageFilename = FPackageName::LongPackageNameToFilename(
-		Package->GetName(), FPackageName::GetAssetPackageExtension());
-
-	// Use ObjectTools for proper asset deletion (handles references and cleanup)
-	TArray<UObject*> ObjectsToDelete;
-	ObjectsToDelete.Add(Material);
-	int32 DeletedCount = ObjectTools::ForceDeleteObjects(ObjectsToDelete, false);
-
-	if (DeletedCount == 0)
+	const TArray<FString> DeleteErrors = FCortexEditorUtils::DeleteLoadedAssets({Material});
+	if (!DeleteErrors[0].IsEmpty())
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::SerializationError,
-			FString::Printf(TEXT("Failed to delete material: %s (may have references)"), *AssetPath)
+			FString::Printf(TEXT("%s (asset_path: %s)"), *DeleteErrors[0], *AssetPath)
 		);
-	}
-
-	// Delete the .uasset file from disk if it still exists
-	if (FPlatformFileManager::Get().GetPlatformFile().FileExists(*PackageFilename))
-	{
-		IFileManager::Get().Delete(*PackageFilename);
 	}
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
@@ -989,34 +974,20 @@ FCortexCommandResult FCortexMaterialAssetOps::DeleteInstance(const TSharedPtr<FJ
 		return LoadError;
 	}
 
-	FString InstanceName = Instance->GetName();
+	bool bForce = false;
+	Params->TryGetBoolField(TEXT("force"), bForce);
+	if (!FCortexEditorUtils::CheckAssetDeletable(AssetPath, Instance, bForce, LoadError))
+	{
+		return LoadError;
+	}
 
-	FScopedTransaction Transaction(FText::FromString(
-		FString::Printf(TEXT("Cortex: Delete Material Instance %s"), *InstanceName)
-	));
-
-	// Get package file path before destroying
-	UPackage* Package = Instance->GetOutermost();
-	FString PackageFilename = FPackageName::LongPackageNameToFilename(
-		Package->GetName(), FPackageName::GetAssetPackageExtension());
-
-	// Use ObjectTools for proper asset deletion
-	TArray<UObject*> ObjectsToDelete;
-	ObjectsToDelete.Add(Instance);
-	int32 DeletedCount = ObjectTools::ForceDeleteObjects(ObjectsToDelete, false);
-
-	if (DeletedCount == 0)
+	const TArray<FString> DeleteErrors = FCortexEditorUtils::DeleteLoadedAssets({Instance});
+	if (!DeleteErrors[0].IsEmpty())
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::SerializationError,
-			FString::Printf(TEXT("Failed to delete material instance: %s (may have references)"), *AssetPath)
+			FString::Printf(TEXT("%s (asset_path: %s)"), *DeleteErrors[0], *AssetPath)
 		);
-	}
-
-	// Delete the .uasset file from disk if it still exists
-	if (FPlatformFileManager::Get().GetPlatformFile().FileExists(*PackageFilename))
-	{
-		IFileManager::Get().Delete(*PackageFilename);
 	}
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
