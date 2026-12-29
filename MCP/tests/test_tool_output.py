@@ -900,3 +900,47 @@ def test_strip_schema_titles_keeps_a_property_named_title():
     }
     assert schema["title"] == "Args"
 
+
+
+# --------------------------------------------------------------------------------------
+# Failures name the wiki page with the way out (issue #528)
+# --------------------------------------------------------------------------------------
+
+
+def _call_probe(payload: dict) -> dict:
+    result_text = []
+
+    async def scenario():
+        mcp, _recorder, registrar = _probe_server()
+
+        @registrar.tool(name="probe_help", description="probe help")
+        def probe_help() -> str:
+            return json.dumps(payload)
+
+        result_text.append(_single_text(await mcp.call_tool("probe_help", {})))
+
+    _run(scenario)
+    return json.loads(result_text[0])
+
+
+def test_failure_with_a_page_in_the_error_table_carries_help():
+    failure = {"success": False, "_error": "UNSAVED_CHANGES", "_message": "dirty"}
+
+    assert _call_probe(failure)["help"] == 'core_cmd(command="capabilities", params={"page":"saving"})'
+
+
+@pytest.mark.parametrize("code", ["INVALID_FIELD", "NOT_A_LISTED_CODE"])
+def test_failure_without_a_page_is_left_as_it_is(code):
+    failure = {"success": False, "_error": code, "_message": "no"}
+
+    assert _call_probe(failure) == failure
+
+
+def test_success_reply_never_gains_help():
+    assert _call_probe({"success": True, "data": 1}) == {"success": True, "data": 1}
+
+
+def test_help_already_in_a_failure_is_kept():
+    failure = {"success": False, "_error": "UNSAVED_CHANGES", "_message": "m", "help": "native"}
+
+    assert _call_probe(failure)["help"] == "native"

@@ -21,8 +21,7 @@ Design: `2026-12-29-llm-wiki-design.md`. Plugin paths are relative to the plugin
    description (stays under its 900 cap). Test both.
 8. **Pages.** Write from plugin source plus the three toolkit harvest reports.
 9. **Content checks** (design "Checks") and `.github/workflows/mcp-checks.yml`.
-10. **Packaging.** `force-include` in `MCP/pyproject.toml`; verify both `uv run` (editable) and a
-    built wheel serve the index.
+10. **Packaging.** Nothing to do: the server runs from the source tree, where the pages are.
 11. **Live trial.** Run every example on a sandbox editor; fix pages from what happened.
 12. **Repository tidy.** README, `MCP/README.md`, remove `MCP/.pytest-merge/` and ignore it,
     patch version bump.

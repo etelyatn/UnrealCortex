@@ -474,52 +474,6 @@ uv sync
 
 ### Step 3 — Connect Your AI Assistant
 
-Choose one of the two installation paths below.
-
-#### Option A — Automatic Setup with Cortex Toolkit *(Claude Code, Codex, Cursor, OpenCode)*
-
-> [!NOTE]
-> **[Cortex Toolkit](https://github.com/etelyatn/cortex-toolkit)** adds domain-specific skills and project memory on top of UnrealCortex. It handles MCP configuration, editor auto-launch, and context injection automatically.
-
-**Install the toolkit:**
-
-Claude Code:
-
-```bash
-claude plugin marketplace add etelyatn/cortex-toolkit
-claude plugin install cortex-toolkit
-```
-
-Codex:
-
-```bash
-codex plugin marketplace add etelyatn/cortex-toolkit
-codex plugin add cortex-toolkit@cortex-toolkit
-```
-
-Then restart Codex if it was already running.
-
-OpenCode:
-
-Run `cortex-setup` in your project and select OpenCode when asked which assistants to configure. This writes the `plugin` and `cortex_mcp` MCP entries into `opencode.json`. See the [Cortex Toolkit README](https://github.com/etelyatn/cortex-toolkit) for details.
-
-Then restart OpenCode if it was already running.
-
-For Cursor setup, see the [Cortex Toolkit README](https://github.com/etelyatn/cortex-toolkit).
-
-**Start the assisted workflow** — run `/cortex-setup` (or `cortex-setup` in Codex/OpenCode) first. It handles onboarding, project initialization, schema refresh, and next-step guidance, and routes editor/MCP lifecycle work to `cortex-editor`.
-
-If you want only setup without the full guided flow, run `/cortex-setup` (or `cortex-setup`) directly. It will:
-
-1. Detect your Unreal Engine installation
-2. Scan the plugin for enabled domain modules
-3. Create `.mcp.json` with the correct MCP server configuration
-4. Set up `.cortex/` project memory directory with domain knowledge templates
-
-After init, use `cortex-setup` to regenerate `.cortex/schema/` from live editor data and to get contextual next-step suggestions. Codex and OpenCode users can also configure `.mcp.json` manually using Option B below; the toolkit plugin supplies skills and setup guidance while the project-local MCP config supplies the live UnrealCortex connection.
-
-#### Option B — Manual Setup *(Cursor, Windsurf, or any MCP client)*
-
 Create `.mcp.json` at your project root. Both paths must be **absolute** — relative paths fail when the MCP client's working directory doesn't match your project root, which is the default for most clients.
 
 ```json
@@ -546,31 +500,13 @@ Open your project in the Unreal Editor. CortexCore writes `Saved/CortexPort-{PID
 
 ---
 
-## Project Memory
+## Wiki for AI Agents
 
-> [!IMPORTANT]
-> Cortex Toolkit creates a `.cortex/` directory in your project root. Fill it with your project's conventions — table schemas, Blueprint naming rules, material hierarchies, screen inventory. Instead of explaining your conventions in every chat, write them once and every agent respects them automatically.
+[`docs/wiki/`](docs/wiki/index.md) is what an agent reads to use Cortex: which command serves which goal, one copy-ready example per task, the traps, the errors and what is not supported.
 
-The session-start hook injects `context.md` automatically. Domain agents read their specific file (e.g., `domains/blueprints.md`) before every task.
+An agent needs no file access to read it. `core_cmd(command="capabilities")` returns the index, `params={"page": "playtest"}` returns a page and `params={"page": "commands"}` lists every command. The MCP server instructions point there, and a failure that has a page carries it in `help`.
 
-```
-.cortex/
-├── config.yaml          ← shared engine defaults, active domains
-├── config.local.yaml    ← optional per-machine overrides, not committed
-├── context.md           ← shared project knowledge (read every session)
-└── domains/
-    ├── data.md          ← table schemas, balance rules
-    ├── blueprints.md    ← class hierarchy, conventions
-    ├── material.md      ← material conventions, instance hierarchies
-    ├── statetree.md     ← state hierarchy, transitions, validation rules
-    ├── umg.md           ← screen inventory, style guide
-    ├── level.md         ← actor conventions, level structure
-    ├── qa.md            ← test scenarios, assertion patterns
-    ├── reflect.md       ← class hierarchy notes, scan scope
-    └── gen.md           ← generation providers, import destinations, job patterns
-```
-
-Check `.cortex/config.yaml` into version control for shared project defaults. Put workstation-specific values, especially a local Unreal Engine install path, in `.cortex/config.local.yaml`. Cortex Toolkit merges the local file over the shared config when present, and editor helpers fall back to `UE_PATH` only when the effective Cortex config has no `engine.path`.
+Keep your project's own conventions (table schemas, naming rules) in your project's agent instructions file, for example `CLAUDE.md` or `AGENTS.md`.
 
 ---
 

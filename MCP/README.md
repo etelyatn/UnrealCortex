@@ -59,6 +59,14 @@ Keep domain command surfaces focused on real workflows. Do not add per-domain di
 
 Domain commands should do domain work, and composite tools should exist only when they reduce real multi-step workflows. Future placeholder commands or empty wrapper modules should wait until the underlying behavior is implemented and tested.
 
+## Wiki
+
+`docs/wiki/*.md` (plugin root) is the agent-facing documentation, served by `core.capabilities` through `cortex_mcp/wiki.py`. Each page has a `domains:` front matter line; `errors.md` maps error codes to the page a failure names in `help`.
+
+- Change a page in the same change that alters the behaviour it describes.
+- A new composite gets a `spec-<tool>` page, and its description points to it.
+- `tests/test_wiki.py` checks that pages name real commands and parameters, that links resolve and that pages stay within their size limits. It runs on pull requests.
+
 ## TCP Protocol
 
 Commands are line-delimited JSON sent to `127.0.0.1:{port}`:

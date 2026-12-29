@@ -1,0 +1,27 @@
+name: MCP checks
+
+# Editor-free checks only: the wiki pages against the registered commands, and the generated
+# fallback against its fixture.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/mcp-checks.yml"
+      - "MCP/**"
+      - "docs/wiki/**"
+      - "Source/**"
+      - "UnrealCortex.uplugin"
+
+permissions:
+  contents: read
+
+jobs:
+  wiki:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: MCP
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --frozen pytest tests/test_wiki.py -q
+      - run: uv run --frozen python scripts/sync_fallback.py --from-fixture --check

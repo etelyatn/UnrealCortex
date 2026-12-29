@@ -58,7 +58,8 @@ A domain with more text than one page allows is split; the size test enforces th
 
 New module `cortex_mcp/wiki.py`, the only reader of the pages:
 
-- Resolves the folder as `<plugin>/docs/wiki`; the wheel also carries it (`force-include`).
+- Reads `<plugin>/docs/wiki`. The server runs from the plugin's source tree, the only documented
+  install, so no packaged copy is made.
 - Page metadata is front matter (`domains:`), stripped before serving. No registry to keep in step.
 - Reads the plugin version from `UnrealCortex.uplugin` and prefixes it to served pages.
 

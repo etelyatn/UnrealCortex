@@ -28,6 +28,7 @@ from typing import Any, Callable
 import anyio.to_thread
 from mcp.types import CallToolResult, TextContent
 
+from . import wiki
 from .response import compact_json
 from .tcp_client import INVOCATION_COMMAND, UECommandError
 
@@ -239,6 +240,11 @@ class ToolOutputRegistrar:
             return self._with_metrics(tool_name, value, self._text_of(value), routed_command)
 
         data, text, decoded = self._normalize(value)
+        if decoded and isinstance(data, dict) and isinstance(data.get("_error"), str):
+            page = wiki.error_pages().get(data["_error"])
+            if page and "help" not in data:
+                data = {**data, "help": f'core_cmd(command="capabilities", params={{"page":"{page}"}})'}
+                text = compact_json(data)
         structured = (
             data if (decoded and isinstance(data, dict) and self._response_mode == _STRUCTURED_MODE) else None
         )

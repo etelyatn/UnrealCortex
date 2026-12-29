@@ -57,19 +57,6 @@ def test_unknown_page_is_an_error():
         wiki.render_page("../README")
 
 
-def test_packaged_copy_is_used_when_the_plugin_folder_has_no_wiki(tmp_path, monkeypatch):
-    packaged = tmp_path / "_wiki"
-    packaged.mkdir()
-    (packaged / "index.md").write_text("# Packaged\n", encoding="utf-8")
-    monkeypatch.setattr(wiki, "_CANDIDATE_DIRS", (tmp_path / "missing", packaged))
-    wiki.reload()
-    try:
-        assert wiki.page_names() == ["index"]
-    finally:
-        monkeypatch.undo()
-        wiki.reload()
-
-
 # --- checks that keep the pages truthful (issue #528) ------------------------------------
 
 FIXTURES_DIR = MCP_DIR / "tests" / "fixtures"
@@ -252,3 +239,11 @@ def test_every_error_code_in_the_errors_page_is_one_the_plugin_raises():
 
     assert listed
     assert [code for code in listed if code not in raised] == []
+
+
+def test_error_pages_come_from_the_error_table():
+    pages = wiki.error_pages()
+
+    assert pages["UNSAVED_CHANGES"] == "saving"
+    assert "INVALID_FIELD" not in pages
+    assert set(pages.values()) <= set(wiki.page_names())
