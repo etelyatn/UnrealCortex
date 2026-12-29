@@ -60,12 +60,12 @@ def test_unknown_page_is_an_error():
         wiki.render_page("../README")
 
 
-def test_error_pages_come_from_the_error_table():
-    pages = wiki.error_pages()
+def test_error_fixes_come_from_the_error_table():
+    fixes = wiki.error_fixes()
 
-    assert pages["UNSAVED_CHANGES"] == "saving"
-    assert "INVALID_FIELD" not in pages
-    assert set(pages.values()) <= set(wiki.page_names())
+    assert fixes["UNSAVED_CHANGES"] == ("Save, or `force: true` to discard", "saving")
+    assert fixes["INVALID_FIELD"] == ("`core.get_operation_schema`", "")
+    assert {page for _, page in fixes.values() if page} <= set(wiki.page_names())
 
 
 def test_the_wiki_folder_holds_only_pages():
@@ -88,6 +88,11 @@ def _task_page(body: str) -> str:
     "check, pages, expected",
     [
         ("check_commands", {"a": 'core_cmd(command="nope")'}, "core.nope"),
+        ("check_parameters", {"a": 'ai_cmd(command="get_tree", params={})'}, "omits asset_path"),
+        ("check_parameters", {"a": 'ai_cmd(command="get_tree")'}, "omits asset_path"),
+        ("check_errors", {"errors": "| `NO_SUCH_CODE` | c | w | |"}, "NO_SUCH_CODE"),
+        ("check_domains", {"a": ""}, "a: no domains line"),
+        ("check_spec_pages", {}, "spec-level_compose"),
         ("check_parameters", {"a": 'qa_cmd(command="wait_for", params={"nope": 1})'}, "no parameter nope"),
         ("check_tool_arguments", {"a": 'impact_analysis(nope="x")'}, "no argument nope"),
         ("check_links", {"index": "[b](b.md)"}, "b.md does not exist"),
@@ -114,6 +119,12 @@ def test_a_check_catches(check, pages, expected):
     problems = getattr(check_wiki, check)(pages)
 
     assert any(expected in problem for problem in problems), problems
+
+
+def test_an_unknown_domain_is_reported(monkeypatch):
+    monkeypatch.setattr(wiki, "page_domains", lambda name: ("nope",))
+
+    assert check_wiki.check_domains({"index": ""}) == ["index: unknown domain nope"]
 
 
 def test_repeats_ignore_code_and_the_copied_tool_specs():

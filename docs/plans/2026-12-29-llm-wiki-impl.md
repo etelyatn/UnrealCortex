@@ -8,7 +8,7 @@ Design: `2026-12-29-llm-wiki-design.md`. Plugin paths are relative to the plugin
    `feat/528-llm-wiki` in the plugin, add both documents under `docs/plans/`.
 2. **Baseline.** Run the playtest task headless on unchanged `main` (see Measurement).
 3. **Loader** `MCP/src/cortex_mcp/wiki.py`. Tests first in `MCP/tests/test_wiki.py`: page list,
-   front matter stripped, domain lookup, version header, unknown page, packaged fallback path.
+   front matter stripped, domain lookup, version header, unknown page.
 4. **Routing** in `capability_index.py` and `tools/routers.py`: `page` added to the accepted
    params; default reply is the index; `page: "commands"` is the former default; domain notes come
    from pages. Update `test_capabilities.py`, `test_tool_surface_budget.py` and the resource

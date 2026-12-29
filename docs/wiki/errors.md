@@ -4,7 +4,7 @@ domains: core
 # Errors
 
 ## Use it for
-A call failed. A failure that has a page carries it in `help`.
+A call failed. A failure with a code listed here carries the way out in `help`.
 
 | Code | Cause | Way out | Page |
 |---|---|---|---|
@@ -15,7 +15,7 @@ A call failed. A failure that has a page carries it in `help`.
 | `INVALID_FIELD` | Wrong or unknown parameter | `core.get_operation_schema` | |
 | `INVALID_INVOCATION_SHAPE` | Fields outside `params` | Use `{command, params}` | |
 | `UNSAVED_CHANGES` | Shutdown or restart would lose work | Save, or `force: true` to discard | saving |
-| `DIRTY_EDITOR_STATE` | Unsaved packages block the operation | `list_dirty_packages`, save | saving |
+| `DIRTY_EDITOR_STATE` | A save needs a clean package, or a rollback could not be verified | Clean package: save or discard first. After a rollback do not save: read back, then `core.reload_asset` | saving |
 | `SAVE_FAILED` | Package not written | Check file is writable, then retry | saving |
 | `STALE_PRECONDITION` | Fingerprint no longer matches | Read again, pass the new fingerprint | |
 | `HAS_REFERENCES` | Something still uses it | Check referencers, then `force` | code-analysis |
@@ -26,8 +26,8 @@ A call failed. A failure that has a page carries it in `help`.
 | `PIE_ALREADY_ACTIVE` | A play session exists | `editor.stop_pie` | playtest |
 | `PIE_TERMINATED` | Play ended during the call | Check `get_recent_logs`, start again | playtest |
 | `BLUEPRINT_BREAKPOINT_HIT` | Play is paused at a breakpoint | `editor.resume_blueprint_debugger` | playtest |
-| `WIDGET_REF_STALE` | The live tree changed | `umg.find_live` again | live-ui |
+| `WIDGET_REF_STALE` | The widget was destroyed | `umg.find_live` again | live-ui |
 | `EDITOR_BUSY` | Compile, automation or another job runs | Wait and retry | |
 | `EDITOR_NOT_READY` | Editor still loading | `editor.wait_ready` | connect |
 | `ASSET_NOT_FOUND` | Wrong path | `data.search_assets` | |
-| `NOT_AVAILABLE` | Needs an engine version or plugin this editor lacks | See the message | |
+| `NOT_AVAILABLE` | Needs an engine version or plugin this editor lacks | The message names what is missing | |

@@ -9,12 +9,12 @@ functions, graph nodes, pin values and connections. A partial asset is deleted w
 fails; this is recovery, not an atomic transaction. Fields: name, path, type (Actor,
 Component, Interface, FunctionLibrary — Widget Blueprints use widget_compose), parent_class
 (optional C++ class path, e.g. "/Script/Engine.Character"), graph_name (default
-"EventGraph"), variables ([{name, type, default_value?, is_exposed?, category?}]),
+"EventGraph"), variables ([{name, type, default_value?, category?}]),
 functions ([{name}]), nodes, connections.
 
 nodes: [{name, class, params?, pin_values?, pin_text_values?}]. Common classes: Event,
 CustomEvent, CallFunction, Branch, Sequence, VariableGet, VariableSet, SpawnActor, CastTo,
-Timeline (params.timeline_name), UK2Node_MacroInstance (params.macro_path), AddDelegate/BindEvent
+Timeline (params.timeline_name), AddDelegate/BindEvent
 (params.delegate_name + optional params.delegate_class; RemoveDelegate/UnbindEvent and
 ClearDelegate/UnbindAllEvents take the same params), CreateDelegate/CreateEvent
 (params.function_name — bare name, not Class.Function). ForEach is UK2Node_MacroInstance with params.macro_path
@@ -40,20 +40,10 @@ Example:
 
 Safe update mode:
 blueprint_compose(mode='update', asset_path='/Game/BP_X.BP_X', patch={...})
-Updates other than `prune_island` and `retire_entries` use the normal reviewed patch flow.
-`prune_island` and `retire_entries` are complete-approval migrations: their previews must be
-complete and fit the response budget, and their applies require the validation hash from a
-reviewed preview containing the exact approved GUID set, then use a bounded preflight
-followed by one one-shot apply; an initial partition preview hash is not sufficient. If the
-apply result is ambiguous, perform readback reconciliation and re-preview before any retry.
-The MCP boundary refuses `limit`, `cursor`, `offset`, and `page` on every `graph.apply_patch` before dispatch.
-The facade adds `asset_path` and sends `patch` unchanged, so native validation remains
-authoritative for remaining patch-envelope fields:
-  {'patch_id': <uuid>, 'target': {'graph_ref'|'implementation': ...},
-   'expected_fingerprint': <graph.get_authoring_context fingerprint>, 'nodes': [],
-   'connections': [], 'pin_updates': [], 'dry_run': true, 'compile': true, 'save': false,
-   'allow_noop': false, 'expected_validation_hash': <from a matching preview>}
-Legacy update fields (nodes, connections, variables, functions, expected_fingerprint, ...)
-are refused in update mode; the legacy batch update route was removed and is never a
-fallback.
+The facade adds `asset_path` and sends `patch` to `graph.apply_patch` unchanged; that command's
+schema lists the envelope. `prune_island`, `retire_entries` and `replace_call_output` are
+complete-approval migrations: the preview must be complete, and one apply takes its validation
+hash. If the result is ambiguous, read back and preview again before any retry. `limit`, `cursor`,
+`offset` and `page` are refused on every `graph.apply_patch`. Legacy update fields (nodes,
+connections, variables, ...) are refused: there is no fallback.
 ```

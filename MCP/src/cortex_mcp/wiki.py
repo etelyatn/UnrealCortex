@@ -55,14 +55,14 @@ def pages_for_domain(domain: str) -> list[str]:
     return [name for name in page_names() if name != "index" and domain in page_domains(name)]
 
 
-def error_pages() -> dict[str, str]:
-    """``{error code: page}`` from the rows of the error table that name a page."""
-    pages = {}
+def error_fixes() -> dict[str, tuple[str, str]]:
+    """``{error code: (way out, page or "")}`` from the rows of the error table."""
+    fixes = {}
     for line in page_body("errors").splitlines() if "errors" in _pages() else []:
         cells = [cell.strip() for cell in line.split("|")]
-        if len(cells) >= 3 and cells[1].startswith("`") and cells[-2]:
-            pages[cells[1].strip("`")] = cells[-2]
-    return pages
+        if len(cells) == 6 and cells[1].startswith("`"):
+            fixes[cells[1].strip("`")] = (cells[3], cells[4])
+    return fixes
 
 
 @lru_cache(maxsize=None)

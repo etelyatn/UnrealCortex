@@ -14,6 +14,8 @@ gen_cmd(command="start_mesh", params={"prompt": "a mossy stone pillar"})
 gen_cmd(command="job_status", params={"job_id": "<id>"})
 ```
 
+Textures: `start_image` and `start_texturing`.
+
 ## Comes back
 Submit returns a job. Poll `job_status` until `imported` or `failed`; it takes 30 to 180 seconds.
 

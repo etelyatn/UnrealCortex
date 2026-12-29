@@ -18,7 +18,8 @@ sequencer_cmd(command="validate", params={"asset_path": "/Game/Cine/LS_Intro"})
 
 ## Traps
 - `anim` authoring is per family: call only commands listed by `core.capabilities {domain:"anim"}`.
-  Saves need `core.save_asset`.
+- `sequencer.create` saves by default; other animation and sequencer edits need `save: true` or
+  `core.save_asset`. Run `validate` before saving.
 - Every sequencer frame input needs `time_unit` (`tick` or `display`); conversion is exact, never
   rounded, and readback reports both.
 - Event keys call an existing UFUNCTION on the bound object; give `payload` a value for every

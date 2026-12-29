@@ -25,7 +25,8 @@ nav_cmd(command="find_path", params={"start": [0,0,0], "end": [1000,0,0]})
   back.
 
 ## Behavior Tree and EQS traps
-- Writes need `expected_fingerprint` from a read or a `dry_run`; `save` defaults to false.
+- Writes need `expected_fingerprint` from a read or a `dry_run`, and return the next one; `save`
+  defaults to false. `get_blackboard` lists own and inherited keys.
 - `parent` is a node id or `"root"`. Children run in index order; in SimpleParallel index 0 is the
   main task, 1 the background branch.
 - `class` takes a name (`BTTask_MoveTo`), `/Script/` path or Blueprint path. A key selector takes
@@ -34,7 +35,8 @@ nav_cmd(command="find_path", params={"start": [0,0,0], "end": [1000,0,0]})
   Blueprint graphs or C++ are not detected. `save` is refused while key references are broken.
 - A tree without node ids (`has_graph` false) must be saved in its editor before writes.
 - EQS: `get_query` lists options with node ids; `add_option`, `remove_option`, `add_test`,
-  `remove_test` and `set_query_node_properties` edit them.
+  `remove_test` and `set_query_node_properties` edit them. An option id addresses its generator,
+  and a context property takes a class name or path.
 - EQS provider values take a literal or `{"DefaultValue", "DataBinding": {"_class":
   "AIDataProvider_QueryParams", "properties": {"ParamName": name}}}`.
 
@@ -44,3 +46,5 @@ Read only. Points are `[x,y,z]`; `world` is `auto`, `editor` or `pie`. Call `get
 error: `no_nav_data`, `no_navmesh_at_point`, `partial_path`, `search_limit_reached`,
 `path_not_found`, `sampling_failed`. `find_path` returns up to 512 points (`path_truncated`).
 `test_reachable` with `radius` accepts a partial path ending that close (`within_radius`).
+`random_point` samples reachable points, or any navigable one with `navigable_radius: true`.
+`agent` takes a name from the `supported_agents` of `get_info`.

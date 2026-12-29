@@ -15,10 +15,10 @@ automation_cmd(command="get_run", params={"job_id": "<id>", "field": "tests"})
 ```
 `run_tests` returns at once; poll until `succeeded`, `failed`, `cancelled` or `timed_out`.
 - Filters: `StartsWith:Name`, `^Prefix`, `Suffix$`, bare substring, `+` alternatives,
-  `Group:Name`, 1 to 32.
+  `Group:Name`, 1 to 32. `exclude` takes the same; `list_tests` also filters by `contains`.
 - Refused while automation or PIE is active.
 - `field: "tests"` pages state, duration, errors and warnings (10 messages of 512 characters each
-  at most). `field: "dirty_packages"` lists what the run left unsaved.
+  at most). `field: "dirty_packages"` lists unsaved packages, marking `preexisting` ones.
 - `cancel_run` returns partial counts and needs the direct connection; `list_reports` lists
   retained runs.
 - Unknown ids give `JOB_NOT_FOUND`. Timeouts are cooperative.

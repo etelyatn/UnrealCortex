@@ -923,15 +923,22 @@ def _call_probe(payload: dict) -> dict:
     return json.loads(result_text[0])
 
 
-def test_failure_with_a_page_in_the_error_table_carries_help():
+def test_failure_in_the_error_table_carries_the_fix_and_the_page():
     failure = {"success": False, "_error": "UNSAVED_CHANGES", "_message": "dirty"}
 
-    assert _call_probe(failure)["help"] == 'core_cmd(command="capabilities", params={"page":"saving"})'
+    assert _call_probe(failure)["help"] == (
+        'Save, or `force: true` to discard. More: core_cmd(command="capabilities", params={"page":"saving"})'
+    )
 
 
-@pytest.mark.parametrize("code", ["INVALID_FIELD", "NOT_A_LISTED_CODE"])
-def test_failure_without_a_page_is_left_as_it_is(code):
-    failure = {"success": False, "_error": code, "_message": "no"}
+def test_failure_without_a_page_carries_the_fix_alone():
+    failure = {"success": False, "_error": "INVALID_FIELD", "_message": "m"}
+
+    assert _call_probe(failure)["help"] == "`core.get_operation_schema`"
+
+
+def test_failure_with_an_unlisted_code_is_left_as_it_is():
+    failure = {"success": False, "_error": "NOT_A_LISTED_CODE", "_message": "no"}
 
     assert _call_probe(failure) == failure
 

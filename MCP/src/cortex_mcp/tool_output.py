@@ -241,9 +241,12 @@ class ToolOutputRegistrar:
 
         data, text, decoded = self._normalize(value)
         if decoded and isinstance(data, dict) and isinstance(data.get("_error"), str):
-            page = wiki.error_pages().get(data["_error"])
-            if page and "help" not in data:
-                data = {**data, "help": f'core_cmd(command="capabilities", params={{"page":"{page}"}})'}
+            fix = wiki.error_fixes().get(data["_error"])
+            if fix and "help" not in data:
+                way_out, page = fix
+                if page:
+                    way_out += f'. More: core_cmd(command="capabilities", params={{"page":"{page}"}})'
+                data = {**data, "help": way_out}
                 text = compact_json(data)
         structured = (
             data if (decoded and isinstance(data, dict) and self._response_mode == _STRUCTURED_MODE) else None

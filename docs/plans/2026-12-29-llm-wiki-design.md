@@ -128,3 +128,12 @@ fallback-drift check on pull requests.
 - Stale examples: the parameter-name test catches renames; behaviour changes rely on the
   "update the wiki page" rule in the workspace instructions.
 - Public repository: pages are written from plugin source and a sandbox editor only.
+
+## Measurement
+
+A headless agent with only the MCP tools ran "start a play session, confirm it, press jump, take a
+screenshot, stop" three times before and six times after. Before: 7 tool calls, 119k to 140k input
+tokens, 0.029 to 0.055 USD, 11 to 12 s. After: 7 to 9 calls, 114k to 167k input tokens, 0.027 to
+0.056 USD, 11 to 14 s. Three of the after runs opened the `playtest` page and finished from it.
+For a task this small the wiki saves nothing measurable; it is aimed at failed calls and at tasks
+where the agent would otherwise search for the command.

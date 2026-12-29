@@ -15,7 +15,7 @@ import pytest
 
 from cortex_mcp.response import MAX_RESPONSE_CHARS
 from cortex_mcp.tcp_client import UECommandError
-from cortex_mcp import wiki
+from cortex_mcp import graph_patch_boundary, wiki
 from cortex_mcp.tools.composites.blueprint import register_blueprint_compose_tools
 
 
@@ -587,18 +587,9 @@ def test_registered_description_explains_prune_dispatch_and_reconciliation():
     guide = wiki.page_body("spec-blueprint_compose")
 
     assert 'Specs: wiki page "spec-blueprint_compose".' in description
-    assert "non-prune" not in guide.lower()
-    assert (
-        "Updates other than `prune_island` and `retire_entries` use the normal reviewed patch flow."
-        in guide
-    )
-    assert (
-        "`prune_island` and `retire_entries` are complete-approval migrations"
-        in guide
-    )
-    assert "on every `graph.apply_patch` before dispatch" in guide
-    assert "bounded preflight" in guide
-    assert "one one-shot apply" in guide
-    assert "exact approved GUID set" in guide
-    assert "expected_validation_hash': <from a matching preview>" in guide
-    assert "readback reconciliation" in guide
+    prose = " ".join(guide.split())
+    for migration in graph_patch_boundary._COMPLETE_APPROVAL_MIGRATIONS:
+        assert f"`{migration}`" in prose
+    assert "complete-approval migrations" in prose
+    assert "read back and preview again before any retry" in prose
+    assert "refused on every `graph.apply_patch`" in prose

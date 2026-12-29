@@ -87,6 +87,16 @@ def known_commands() -> dict[str, dict[str, set[str] | None]]:
     return domains
 
 
+def required_parameters() -> dict[tuple[str, str], set[str]]:
+    from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
+
+    return {
+        (domain, command["name"]): {p["name"] for p in command.get("params") or [] if p.get("required")}
+        for domain, commands in FALLBACK_COMMANDS.items()
+        for command in commands
+    }
+
+
 def _without_link_targets(body: str) -> str:
     return re.sub(r"\]\([^)\s]*\)", "]", body)
 
@@ -164,10 +174,15 @@ def check_commands(pages: Pages) -> list[str]:
 
 def check_parameters(pages: Pages) -> list[str]:
     known = known_commands()
+    required = required_parameters()
     problems = []
     for name, body in pages.items():
         text = _without_link_targets(body)
         calls = list(_calls(text))
+        # A call shown with its tool is copied as it is, so it carries every required parameter.
+        for domain, command, params in calls:
+            missing = required.get((domain, command), set()) - set(params or {})
+            problems += [f"{name}: {domain}.{command} example omits {key}" for key in sorted(missing)]
         calls += [
             (m.group(1), m.group(2), _keys(text, m.end()))
             for m in re.finditer(_dotted(known) + r"\s*(?=\{)", text)
@@ -263,7 +278,7 @@ def check_domains(pages: Pages) -> list[str]:
     known = set(known_commands())
     problems = []
     for name in pages:
-        domains = wiki.page_domains(name)
+        domains = wiki.page_domains(name) if name in wiki.page_names() else ()
         if not domains and name not in ("index", "errors"):
             problems.append(f"{name}: no domains line")
         problems += [f"{name}: unknown domain {domain}" for domain in domains if domain not in known]

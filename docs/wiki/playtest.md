@@ -58,3 +58,5 @@ A screenshot to check state: use `qa.get_player_state`, `qa.observe_state` or `o
 UI clicks: [live-ui](live-ui.md). Reply cost: `capture_screenshot` returns the picture; `max_width`
 shrinks it, `widget` or `region` crops it. `inline: false` returns only the file path: use it when
 nobody has to look.
+The picture comes back only from a direct `editor_cmd` call, not from `run_steps` or a batch.
+`capture_editor_panel` captures an editor panel instead of the game.

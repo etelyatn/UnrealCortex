@@ -24,8 +24,8 @@ niagara_cmd(command="set_module_input", params={"asset_path": "/Game/FX/NS_Spark
     "expected_fingerprint": <from get_system>, "dry_run": true})
 niagara_cmd(command="compile", params={"asset_path": "/Game/FX/NS_Sparks", "wait": true})
 ```
-Every mutator takes the `fingerprint` of the last read as `expected_fingerprint` and defaults
-`save` to false. `get_emitter` reads one emitter; `get_compile_state` reports the last compile
+Emitter, module, input and user parameter edits take the `fingerprint` of the last read as
+`expected_fingerprint` and default `save` to false. `get_emitter` reads one emitter; `get_compile_state` reports the last compile
 result and whether a recompile is requested.
 
 ## Traps
