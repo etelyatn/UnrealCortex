@@ -85,6 +85,12 @@ public:
 	 *  not blocked by its own assets referencing each other. */
 	static TArray<FString> GetExternalReferencers(const TArray<FName>& PackageNames);
 
+	/** Guard for a delete command that loaded Asset from AssetPath. Refuses a redirector path, which
+	 *  would delete the destination, with INVALID_FIELD and, unless bForce, an asset that other packages
+	 *  reference with HAS_REFERENCES and their names in the 'referencers' detail. */
+	static bool CheckAssetDeletable(
+		const FString& AssetPath, const UObject& Asset, bool bForce, FCortexCommandResult& OutError);
+
 #if WITH_DEV_AUTOMATION_TESTS
 	static void AddTestWritableContentRoot(const FString& InRoot);
 	static void RemoveTestWritableContentRoot(const FString& InRoot);

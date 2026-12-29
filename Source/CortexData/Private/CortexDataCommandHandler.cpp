@@ -408,7 +408,8 @@ const TArray<FCortexCommandInfo>& DataCommandInfos()
             .Required(TEXT("asset_path"), TEXT("string"), TEXT("Target asset path"))
             .Optional(TEXT("properties"), TEXT("object"), TEXT("Initial property values")),
         FCortexCommandInfo{ TEXT("delete_data_asset"), TEXT("Delete DataAsset") }
-            .Required(TEXT("asset_path"), TEXT("string"), TEXT("DataAsset path")),
+            .Required(TEXT("asset_path"), TEXT("string"), TEXT("DataAsset path"))
+            .Optional(TEXT("force"), TEXT("boolean"), TEXT("Delete even when other packages reference the DataAsset")),
         FCortexCommandInfo{ TEXT("list_string_tables"), TEXT("List StringTables") }
             .Optional(TEXT("path_filter"), TEXT("string"), TEXT("Optional asset path prefix")),
         FCortexCommandInfo{ TEXT("create_string_table"), TEXT("Create a new StringTable asset") }

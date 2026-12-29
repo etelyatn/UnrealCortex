@@ -1,7 +1,9 @@
 #include "CortexEditorUtils.h"
+#include "CortexCommandRouter.h"
 #include "CortexCoreModule.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "HAL/FileManager.h"
 #include "Interfaces/IPluginManager.h"
@@ -550,6 +552,49 @@ TArray<FString> FCortexEditorUtils::GetExternalReferencers(const TArray<FName>& 
 
 	ExternalReferencers.Sort();
 	return ExternalReferencers;
+}
+
+bool FCortexEditorUtils::CheckAssetDeletable(
+	const FString& AssetPath, const UObject& Asset, const bool bForce, FCortexCommandResult& OutError)
+{
+	// Loading follows a redirector, so the loaded asset can live in another package than the requested one.
+	const FString PackageName = FPackageName::ObjectPathToPackageName(AssetPath);
+	const FString LoadedPackageName = Asset.GetOutermost()->GetName();
+	if (!LoadedPackageName.Equals(PackageName, ESearchCase::IgnoreCase))
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidField,
+			FString::Printf(TEXT("'%s' is a redirector to '%s'. Delete the destination by its own path."),
+				*PackageName, *LoadedPackageName));
+		return false;
+	}
+
+	if (bForce)
+	{
+		return true;
+	}
+
+	const TArray<FString> Referencers = GetExternalReferencers({FName(*PackageName)});
+	if (Referencers.Num() == 0)
+	{
+		return true;
+	}
+
+	TArray<TSharedPtr<FJsonValue>> Values;
+	Values.Reserve(Referencers.Num());
+	for (const FString& Referencer : Referencers)
+	{
+		Values.Add(MakeShared<FJsonValueString>(Referencer));
+	}
+	TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+	Details->SetArrayField(TEXT("referencers"), Values);
+
+	OutError = FCortexCommandRouter::Error(
+		CortexErrorCodes::HasReferences,
+		FString::Printf(TEXT("Asset '%s' is referenced by %d package(s). Use force=true to delete anyway."),
+			*AssetPath, Referencers.Num()),
+		Details);
+	return false;
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

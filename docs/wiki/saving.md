@@ -51,5 +51,5 @@ level_cmd(command="save_all")
 
 ## What discards work
 `core.shutdown` and `editor_restart` refuse with `UNSAVED_CHANGES`; `force: true` discards.
-`core.reload_asset` drops unsaved changes of that asset. `delete_material`, `delete_instance` and
-`delete_data_asset` do not check referencers: use `core.delete_asset`, which does.
+`core.reload_asset` drops unsaved changes of that asset. Delete commands see only saved
+references: save the referencing assets first.

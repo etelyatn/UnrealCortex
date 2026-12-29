@@ -146,7 +146,8 @@ TArray<FCortexCommandInfo> FCortexMaterialCommandHandler::GetSupportedCommands()
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Destination content path"))
 			.Required(TEXT("name"), TEXT("string"), TEXT("Material asset name")),
 		FCortexCommandInfo{ TEXT("delete_material"), TEXT("Delete a material asset") }
-			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material asset path")),
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material asset path"))
+			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Delete even when other packages reference the material")),
 		FCortexCommandInfo{ TEXT("set_material_property"), TEXT("Set an owned material property path, including EditorOnlyData fields; save explicitly") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material asset path"))
 			.Required(TEXT("property_name"), TEXT("string"), TEXT("Reflected owned property path, for example BlendMode or EditorOnlyData.OpacityMask.UseConstant"))
@@ -162,7 +163,8 @@ TArray<FCortexCommandInfo> FCortexMaterialCommandHandler::GetSupportedCommands()
 			.Required(TEXT("parent_material"), TEXT("string"), TEXT("Parent material or material instance asset path (alias: parent)"))
 			.Optional(TEXT("parent"), TEXT("string"), TEXT("Alias for parent_material")),
 		FCortexCommandInfo{ TEXT("delete_instance"), TEXT("Delete a material instance") }
-			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material instance asset path")),
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material instance asset path"))
+			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Delete even when other packages reference the instance")),
 		FCortexCommandInfo{ TEXT("get_statistics"), TEXT("Read compiled shader statistics for a material or material instance from the Material Editor Stats sources") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Material or material instance asset path"))
 			.Optional(TEXT("platform"), TEXT("string"), TEXT("EShaderPlatform name (for example PCD3D_SM6); defaults to the current maximum platform"))

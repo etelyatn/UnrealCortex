@@ -1377,6 +1377,12 @@
               "type": "string",
               "required": true,
               "description": "DataAsset path"
+            },
+            {
+              "name": "force",
+              "type": "boolean",
+              "required": false,
+              "description": "Delete even when other packages reference the DataAsset"
             }
           ]
         },
@@ -7699,6 +7705,12 @@
               "type": "string",
               "required": true,
               "description": "Material asset path"
+            },
+            {
+              "name": "force",
+              "type": "boolean",
+              "required": false,
+              "description": "Delete even when other packages reference the material"
             }
           ]
         },
@@ -7795,6 +7807,12 @@
               "type": "string",
               "required": true,
               "description": "Material instance asset path"
+            },
+            {
+              "name": "force",
+              "type": "boolean",
+              "required": false,
+              "description": "Delete even when other packages reference the instance"
             }
           ]
         },
