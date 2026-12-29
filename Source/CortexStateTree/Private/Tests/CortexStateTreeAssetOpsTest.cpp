@@ -2,6 +2,7 @@
 #include "CortexStateTreeCommandHandler.h"
 #include "CortexStateTreeTestUtils.h"
 #include "CortexStateTreeTestSchema.h"
+#include "CortexSTTypes.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
@@ -11,6 +12,7 @@
 #include "Misc/Paths.h"
 #include "StateTree.h"
 #include "UObject/Class.h"
+#include "UObject/ObjectRedirector.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -488,5 +490,56 @@ bool FCortexStateTreeDeleteWritableRootTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("delete outside writable roots is an invalid field"),
 			Result.ErrorCode, CortexErrorCodes::InvalidField);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStateTreeDeleteRedirectorTest,
+	"Cortex.StateTree.Asset.DeleteRedirector",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexStateTreeDeleteRedirectorTest::RunTest(const FString& Parameters)
+{
+	FCortexStateTreeCommandHandler Handler;
+	const FString TargetPath = CortexStateTreeTest::MakeAssetPath(TEXT("ST_RedirectTarget"));
+	const FString StubPath = CortexStateTreeTest::MakeAssetPath(TEXT("ST_RedirectStub"));
+	const FString StubPackageName = FPackageName::ObjectPathToPackageName(StubPath);
+
+	TSharedPtr<FJsonObject> CreateParams = CortexStateTreeTest::Params();
+	CreateParams->SetStringField(TEXT("asset_path"), TargetPath);
+	CreateParams->SetStringField(TEXT("schema_class"), CortexStateTreeTest::GetTestSchemaClassPath());
+	TestTrue(TEXT("target created"), Handler.Execute(TEXT("create_asset"), CreateParams).bSuccess);
+	UStateTree* Target = FindObject<UStateTree>(nullptr, *GetAssetObjectPath(TargetPath));
+	if (!TestNotNull(TEXT("target loaded"), Target))
+	{
+		return false;
+	}
+
+	UPackage* StubPackage = CreatePackage(*StubPackageName);
+	UObjectRedirector* Stub = NewObject<UObjectRedirector>(
+		StubPackage, FName(*FPackageName::GetShortName(StubPackageName)), RF_Public | RF_Standalone);
+	Stub->DestinationObject = Target;
+
+	// Loading follows the redirector, so the delete would land on a package the caller never named.
+	for (const bool bDryRun : {true, false})
+	{
+		TSharedPtr<FJsonObject> DeleteParams = CortexStateTreeTest::Params();
+		DeleteParams->SetStringField(TEXT("asset_path"), StubPath);
+		DeleteParams->SetBoolField(TEXT("dry_run"), bDryRun);
+		DeleteParams->SetBoolField(TEXT("force"), true);
+		DeleteParams->SetObjectField(TEXT("expected_fingerprint"), CortexST::MakeFingerprint(Target));
+		const FCortexCommandResult Result = Handler.Execute(TEXT("delete_asset"), DeleteParams);
+		TestFalse(TEXT("delete through a redirector fails"), Result.bSuccess);
+		TestEqual(TEXT("delete through a redirector is an invalid field"),
+			Result.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+	TestNotNull(TEXT("target survives"), FindObject<UStateTree>(nullptr, *GetAssetObjectPath(TargetPath)));
+
+	Stub->DestinationObject = nullptr;
+	Stub->ClearFlags(RF_Public | RF_Standalone);
+	Stub->MarkAsGarbage();
+	StubPackage->SetDirtyFlag(false);
+	CortexStateTreeTest::DeleteIfLoaded(TargetPath);
 	return true;
 }

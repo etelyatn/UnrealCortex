@@ -509,6 +509,11 @@ FCortexCommandResult FCortexSTAssetOps::DeleteAsset(const TSharedPtr<FJsonObject
 	{
 		return Error;
 	}
+	// Loading follows a redirector. Forced here: references are handled below.
+	if (!FCortexEditorUtils::CheckAssetDeletable(Context.AssetPath, Context.StateTree, true, Error))
+	{
+		return Error;
+	}
 
 	const bool bDryRun = CortexST::GetOptionalBool(Params, TEXT("dry_run"), false);
 	const bool bForce = CortexST::GetOptionalBool(Params, TEXT("force"), false);
