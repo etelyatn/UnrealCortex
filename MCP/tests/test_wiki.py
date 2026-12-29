@@ -151,6 +151,18 @@ def test_plugin_docs_hold_only_the_wiki():
     extra = sorted(
         path.relative_to(docs).as_posix()
         for path in docs.rglob("*")
-        if path.is_file() and WIKI_DIR not in path.parents and path.name != "wiki-rules.md"
+        if path.is_file() and WIKI_DIR not in path.parents and path != docs / "wiki-rules.md"
     )
     assert extra == []
+
+
+def test_plugin_holds_no_plan_documents():
+    skipped = {".venv", "Binaries", "Intermediate"}
+    plans = []
+    for path in PLUGIN_DIR.rglob("*.md"):
+        relative = path.relative_to(PLUGIN_DIR)
+        if skipped.intersection(relative.parts):
+            continue
+        if "plans" in relative.parts or path.stem.endswith(("-design", "-impl")):
+            plans.append(relative.as_posix())
+    assert plans == []

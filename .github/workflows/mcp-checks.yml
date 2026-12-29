@@ -8,6 +8,7 @@ on:
       - ".github/workflows/mcp-checks.yml"
       - "MCP/**"
       - "docs/**"
+      - "**.md"
       - "Source/**"
       - "UnrealCortex.uplugin"
 
