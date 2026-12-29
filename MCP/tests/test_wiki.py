@@ -247,3 +247,50 @@ def test_error_pages_come_from_the_error_table():
     assert pages["UNSAVED_CHANGES"] == "saving"
     assert "INVALID_FIELD" not in pages
     assert set(pages.values()) <= set(wiki.page_names())
+
+
+def test_direct_tool_calls_use_real_arguments():
+    """Examples such as ``impact_analysis(symbol=...)`` name arguments the tool declares."""
+    import asyncio
+
+    import cortex_mcp.server as server
+
+    schemas = {tool.name: tool.inputSchema for tool in asyncio.run(server.mcp.list_tools())}
+    wrong, seen = [], 0
+    for name in wiki.page_names():
+        body = wiki.page_body(name)
+        for match in re.finditer(r"\b([a-z_]+)\((?=\s*[a-z_]+=)", body):
+            tool = match.group(1)
+            if tool not in schemas or tool.endswith("_cmd"):
+                continue
+            seen += 1
+            text = _braced_parens(body, match.end() - 1)
+            used = {
+                part.split("=", 1)[0].strip()
+                for part in _split_top_level(text)
+                if re.match(r"\s*[a-z_]+\s*=", part)
+            }
+            wrong += [f"{name}: {tool} has no argument {key}" for key in sorted(used - set(schemas[tool]["properties"]))]
+            wrong += [
+                f"{name}: {tool} example omits {key}"
+                for key in sorted(set(schemas[tool].get("required", [])) - used)
+            ]
+    assert seen
+    assert wrong == []
+
+
+def _braced_parens(text: str, start: int) -> str:
+    """The text inside the parenthesis that opens at ``start``."""
+    depth, quote = 0, ""
+    for position in range(start, len(text)):
+        char = text[position]
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        else:
+            depth += char == "("
+            depth -= char == ")"
+            if depth == 0:
+                return text[start + 1:position]
+    raise AssertionError(f"unclosed parenthesis: {text[start:start + 60]!r}")

@@ -2097,3 +2097,14 @@ class TestComposeCompileInstance:
         assert result["success"] is True
         assert calls == []
         assert "compile_status" not in result
+
+
+@pytest.mark.parametrize("node_class", ["TextureSample", "TextureParameter"])
+def test_texture_coordinate_pin_uses_the_engine_name(node_class):
+    """The editor shows "UVs"; ``material.connect`` matches the engine name "Coordinates"."""
+    nodes = [{"class": "TextureCoordinate", "name": "UV"}, {"class": node_class, "name": "Tex"}]
+
+    _validate_spec("M_Test", "/Game/", nodes, [{"from": "UV.0", "to": "Tex.Coordinates"}])
+
+    with pytest.raises(ValueError, match="Coordinates"):
+        _validate_spec("M_Test", "/Game/", nodes, [{"from": "UV.0", "to": "Tex.UVs"}])

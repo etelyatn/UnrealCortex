@@ -22,6 +22,7 @@ metasound_cmd(command="audition", params={"asset_path": "/Game/Audio/MS_Beep", "
 window and reports `generator_created`.
 
 ## Traps
+- A new Source does not compile or audition until its audio output is connected.
 - Pass the `fingerprint` from `get_graph` to every mutator; `save` defaults to false.
 - Node classes are `Namespace.Name[.Variant]` or a unique bare name.
 - Nothing removes a node or an edge, and `connect` refuses an occupied input: use `dry_run` first.

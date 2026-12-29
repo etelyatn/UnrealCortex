@@ -32,7 +32,7 @@ Args:
         Most nodes have a single output — use "0" (e.g., "Time.0", "Multiply.0");
         texture nodes have named outputs "RGBA", "RGB", "R", "G", "B", "A".
         Inputs: math ops "A"/"B"; single-input ops "Input" (Normalize: "VectorInput"); Lerp "A"/"B"/"Alpha";
-        Clamp "Input"/"Min"/"Max"; Power "Base"/"Exp"; TextureSample "UVs"/"Tex";
+        Clamp "Input"/"Min"/"Max"; Power "Base"/"Exp"; TextureSample "Coordinates"/"TextureObject" (the editor shows "UVs"/"Tex");
         Panner "Coordinate"/"Time"/"Speed"; Fresnel "ExponentIn"/
         "BaseReflectFractionIn"/"Normal".
         Material result inputs: BaseColor, Normal, Metallic, Roughness, Specular,
@@ -64,7 +64,7 @@ Example:
             {"class": "TextureSample", "name": "Diffuse", "params": {"Texture": "/Game/T_Wood_D"}},
         ],
         connections=[
-            {"from": "UV.0", "to": "Diffuse.UVs"},
+            {"from": "UV.0", "to": "Diffuse.Coordinates"},
             {"from": "Diffuse.RGBA", "to": "Material.BaseColor"},
         ]
     )

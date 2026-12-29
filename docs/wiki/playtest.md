@@ -25,7 +25,8 @@ editor_cmd(command="inject_input_sequence", params={"steps": [
   {"at_ms": 800, "kind": "key", "key": "W", "action": "release"}]})
 ```
 Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `move`, `scroll`) or `action`
-(`action_name` of an Enhanced Input action, preferred over keys when you know it).
+(`action_name`: the asset path of an Enhanced Input action, preferred over keys when you know it; a
+bare name works only once the action is loaded).
 
 ## Comes back
 `start_pie` answers once PIE runs; no sleep needed. `run_steps` returns one result per step and
@@ -33,9 +34,10 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
 (`timeout_seconds`, max 600).
 
 ## Waits and assertions
-`qa.wait_for` and `qa.assert_state` types: `delay`, `log_contains`, `widget_exists`,
-`widget_visible`, `object_property`, `actor_visible`, `actor_hidden`, `actor_property`,
-`player_near`, `player_stopped`. Default timeout 5 s.
+`qa.wait_for` types: `delay`, `log_contains`, `widget_exists`, `widget_visible`, `object_property`,
+`actor_visible`, `actor_hidden`, `actor_property`, `player_near`, `player_stopped`. Default timeout
+5 s. `qa.assert_state` takes the actor and player types only: it refuses `name`, `text` and
+`object_path`, so check widgets, objects and log lines with `wait_for`.
 
 ## Traps
 - Called alone, a timed-out wait still succeeds with `condition_met: false`; a failed assert has
@@ -45,7 +47,7 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
   `run_steps`, or pass `since_cursor`.
 - Actor and player waits count game time (frozen while paused); the others count wall clock.
 - `editor.get_recent_logs` keeps only the last 30 s even with `since_cursor`; pass
-  `since_seconds: -1`.
+  `since_seconds: -1`, with `contains` or `category` to keep the reply small.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
 - `qa.interact` ignores `target`: walk and look there first; it only presses a key (default `E`).
 - `qa_test_step` and `scenario_compose` can report a failed assertion as passed. Prefer

@@ -24,9 +24,10 @@ reason: it still counts as success, so read the field.
   space UI (`WidgetComponent`) is invisible to them: read it with `umg.get_live_widgets` (by class)
   and click it with `qa.interact_widget`.
 - `run_steps` cannot take `matches[0].ref` from an earlier step: find first, then pass the ref.
-- A mouse click injected by coordinates needs `target: "pie_window"` to hover before pressing:
-  `editor.inject_mouse {action: "click", x, y, target: "pie_window"}`. The reply names the widget
-  that handled it.
+- To click by coordinates use `editor.inject_mouse {action: "click", x, y, space: "viewport",
+  target: "pie_window"}`: `viewport` makes x/y the pixels of `capture_screenshot` (the default is
+  screen coordinates) and `pie_window` hovers before pressing. The reply names the widget that
+  handled it.
 
 ## Cost
 `get_live_tree` can be very large. Narrow with `depth` and `max_nodes`, or write it to a file with

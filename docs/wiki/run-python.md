@@ -16,6 +16,8 @@ core_cmd(command="save_asset", params={"asset_path": "/Game/B", "force": true})
 `output` holds what was printed. `result` carries no expression value: `print()` what you need.
 
 ## Recipes
+`create_asset` returns `None` when the asset already exists.
+
 - Duplicate or rename an asset that is not a Blueprint: `unreal.EditorAssetLibrary.duplicate_asset`
   or `rename_asset`, then `core.fixup_redirectors` on the old folder.
 - New curve: `unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, folder,
