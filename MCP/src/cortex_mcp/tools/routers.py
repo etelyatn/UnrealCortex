@@ -43,6 +43,7 @@ from cortex_mcp.response import (
     format_object_call_outcome,
     format_response,
     format_validate_assets_fix_outcome,
+    format_import_outcome,
 )
 from cortex_mcp.schema_generator import (
     SCHEMA_VERSION,
@@ -1178,6 +1179,36 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                         request_params=route_params,
                     )
                 return format_object_call_outcome(_response_data(response))
+
+            # An import writes assets and cannot be undone: same rule as object.call.
+            if domain == "core" and command_key in {"import_files", "reimport"}:
+                try:
+                    response = connection.send_command_once(
+                        qualified, route_params, timeout=_dispatch_timeout(qualified, route_params)
+                    )
+                except UECommandNotDispatchedError as exc:
+                    return json.dumps(canonical_failure(
+                        "CONNECTION_ERROR",
+                        f"{qualified} was not dispatched; it is safe to retry. " + str(exc),
+                    ))
+                except UECommandError as exc:
+                    # The same bounding as a result: the messages of every file must survive.
+                    failure = _error_payload(exc.code, exc.message, exc.details)
+                    failure["_command"] = exc.command
+                    return format_import_outcome(failure)
+                except ConnectionError as exc:
+                    if route_params.get("dry_run") is True:
+                        return json.dumps(canonical_failure(
+                            "CONNECTION_ERROR",
+                            f"{qualified} got no reply; a dry run changes nothing, so it is safe to retry. " + str(exc),
+                        ))
+                    return json.dumps(canonical_failure(
+                        "UNKNOWN_OUTCOME",
+                        f"{qualified} was dispatched but its reply was lost, so assets may have been "
+                        "imported. Do not re-run it before reading the destination. " + str(exc),
+                    ))
+                failure = _native_failure_payload(response)
+                return format_import_outcome(failure or _response_data(response))
 
             # A real validate_assets fix is a one-shot mutation: never replay after dispatch, and
             # never replace its applied outcome with the read-page refusal/retry advice. Its

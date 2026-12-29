@@ -38,6 +38,12 @@ public class CortexCore : ModuleRules
             // Not used in production CortexCore code.
             "EnhancedInput",
             "InputCore",
+            // import_files and reimport.
+            "AssetTools",
+            "InterchangeCore",
+            "InterchangeEngine",
+            // Test-only: CortexAssetImportTest.cpp writes its own source images.
+            "ImageCore",
         });
 
         // StructUtils was deprecated in 5.5 — FInstancedStruct moved to CoreUObject

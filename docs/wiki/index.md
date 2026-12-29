@@ -18,6 +18,7 @@ Exact parameters of one command: `core.get_operation_schema {operation:"domain.c
 | Find game objects and call their functions | `object.find`, `object.call` | [playtest](playtest.md) |
 | Click a button in the running game | `umg.find_live`, `umg.act` | [live-ui](live-ui.md) |
 | Save, or find unsaved work | `core.save_asset`, `core.list_dirty_packages` | [saving](saving.md) |
+| Import or reimport FBX, image and sound files | `core.import_files`, `core.reimport` | [import](import.md) |
 | Read or edit data, tags, object properties | `data.*`, `object.describe/get/set` | [data](data.md) |
 | Read or edit Blueprint graphs | `graph.*`, `blueprint.*` | [blueprints](blueprints.md) |
 | Move Blueprint logic to C++ | `blueprint.analyze_for_migration` | [blueprint-migration](blueprint-migration.md) |
@@ -58,5 +59,5 @@ Full command list: page `commands` (large; prefer `{domain:"<d>"}`).
 - Building C++ (except `editor.live_coding_compile` for function bodies).
 - Making a Blueprint variable Instance Editable or Expose On Spawn.
 - Removing MetaSound nodes or edges, or Sequencer bindings, tracks and sections.
-- Creating curve assets, montages, or importing files from disk (see [run-python](run-python.md)).
+- Creating curve assets or montages (see [run-python](run-python.md)).
 - Editing StateTree parameter bags; editing composite decorator logic in Behavior Trees.

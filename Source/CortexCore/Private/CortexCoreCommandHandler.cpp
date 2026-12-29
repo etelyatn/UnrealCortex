@@ -4,6 +4,7 @@
 #include "CortexCommandRouter.h"
 #include "Operations/CortexAssetFingerprintOps.h"
 #include "Operations/CortexAssetHygieneOps.h"
+#include "Operations/CortexAssetImportOps.h"
 #include "Operations/CortexDirtyPackageOps.h"
 #include "Operations/CortexAssetDeletionOps.h"
 #include "Operations/CortexAssetOps.h"
@@ -98,6 +99,14 @@ FCortexCommandResult FCortexCoreCommandHandler::Execute(
 	if (Command == TEXT("asset_fingerprint"))
 	{
 		return FCortexAssetFingerprintOps::AssetFingerprint(Params);
+	}
+	if (Command == TEXT("import_files"))
+	{
+		return FCortexAssetImportOps::ImportFiles(Params);
+	}
+	if (Command == TEXT("reimport"))
+	{
+		return FCortexAssetImportOps::Reimport(Params);
 	}
 	if (Command == TEXT("delete_asset"))
 	{
@@ -624,6 +633,21 @@ TArray<FCortexCommandInfo> FCortexCoreCommandHandler::GetSupportedCommands() con
 			.StrictParams(),
 		FCortexCommandInfo{ TEXT("asset_fingerprint"), TEXT("Read fingerprint metadata for asset path(s)") }
 			.Required(TEXT("paths"), TEXT("array"), TEXT("Asset paths to fingerprint")),
+		FCortexCommandInfo{ TEXT("import_files"), TEXT("Import asset files from disk (fbx, gltf, glb and obj meshes and animations, images, sounds) into a content folder. A wrong file, name or option, or an existing asset without replace_existing, refuses the whole call before anything is imported; an importer failure is reported per file. Not undoable; refused inside batch_query unless dry_run") }
+			.Required(TEXT("files"), TEXT("array"), TEXT("Source file paths: absolute, or relative to the project directory"))
+			.Required(TEXT("destination"), TEXT("string"), TEXT("Writable content folder, for example /Game/Textures"))
+			.Optional(TEXT("asset_name"), TEXT("string"), TEXT("Asset name; only with one file (default: the file name)"))
+			.Optional(TEXT("replace_existing"), TEXT("boolean"), TEXT("Overwrite assets that already exist (default false)"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Report target asset paths and whether they exist; import nothing"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the imported packages (default false)"))
+			.Optional(TEXT("texture"), TEXT("object"), TEXT("For the image files: {compression: TC_*, srgb: bool, lod_group: TEXTUREGROUP_*}"))
+			.Optional(TEXT("fbx"), TEXT("object"), TEXT("For the FBX files: {mesh_type: static|skeletal|animation (required), skeleton (asset path, required for animation), import_materials, import_textures, import_animations, combine_meshes}"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("reimport"), TEXT("Reimport an asset from its recorded source file. Refused when the asset has no import source or the file is missing. Not undoable; refused inside batch_query unless dry_run") }
+			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Asset to reimport"))
+			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Report the source files; reimport nothing"))
+			.Optional(TEXT("save"), TEXT("boolean"), TEXT("Save the asset afterwards (default false)"))
+			.StrictParams(),
 		FCortexCommandInfo{ TEXT("delete_asset"), TEXT("Delete one asset and its package file. Refuses non-writable content mounts and, without force, assets that other packages still reference") }
 			.Required(TEXT("asset_path"), TEXT("string"), TEXT("Full asset path to delete"))
 			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Delete even when other packages reference the asset; their references become null")),
