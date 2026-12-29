@@ -13,16 +13,21 @@
 #include "CortexCoreModule.h"
 #include "CortexTypes.h"
 #include "CortexUMGCommandHandler.h"
+#include "CortexUMGTestRetire.h"
 #include "Modules/ModuleManager.h"
 #include "CortexUMGLiveInteractionTestTypes.h"
 #include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/ComboBoxString.h"
+#include "Components/DynamicEntryBox.h"
 #include "Components/EditableText.h"
 #include "Components/EditableTextBox.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -30,9 +35,13 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Kismet2/KismetEditorUtilities.h"
+#include "Misc/PackageName.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "Slate/SceneViewport.h"
+#include "UObject/UnrealType.h"
+#include "WidgetBlueprint.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 #include "Widgets/SWidget.h"
@@ -447,6 +456,53 @@ namespace CortexLiveActTest
 	bool IsDeferredDone(const TSharedRef<FDeferredAct>& State)
 	{
 		return State->bDone;
+	}
+
+	/** Transient CommonButtonBase Widget Blueprint whose content is a 200x80 hit-testable border. */
+	UWidgetBlueprint* CreateLiveCommonButtonBlueprint(UClass* ButtonBaseClass)
+	{
+		UPackage* Package = CreatePackage(*(FString(TEXT("/Temp/CortexLiveCommonButton_"))
+			+ FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+		UWidgetBlueprint* Blueprint = Cast<UWidgetBlueprint>(FKismetEditorUtilities::CreateBlueprint(
+			ButtonBaseClass, Package, FName(*FPackageName::GetLongPackageAssetName(Package->GetName())), BPTYPE_Normal,
+			UWidgetBlueprint::StaticClass(), UWidgetBlueprintGeneratedClass::StaticClass(), NAME_None));
+		if (Blueprint != nullptr && Blueprint->WidgetTree != nullptr)
+		{
+			USizeBox* Size = Blueprint->WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ContentSize"));
+			Size->SetWidthOverride(200.0f);
+			Size->SetHeightOverride(80.0f);
+			Size->AddChild(Blueprint->WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ContentFill")));
+			Blueprint->WidgetTree->RootWidget = Size;
+			FKismetEditorUtilities::CompileBlueprint(Blueprint);
+		}
+		return Blueprint;
+	}
+
+	void RetireLiveBlueprint(UBlueprint* Blueprint)
+	{
+		if (Blueprint != nullptr)
+		{
+			UPackage* Package = Blueprint->GetPackage();
+			ResetLoaders(Package);
+			Package->ClearDirtyFlag();
+			Blueprint->ClearFlags(RF_Standalone);
+			CortexUMGTest::Retire(Blueprint);
+			CortexUMGTest::Retire(Package);
+		}
+	}
+
+	bool BindCommonButtonDelegate(UUserWidget* Button, const TCHAR* DelegateName, UObject* Target, const FName Function)
+	{
+		const FMulticastDelegateProperty* Property = Button != nullptr
+			? FindFProperty<FMulticastDelegateProperty>(Button->GetClass(), DelegateName) : nullptr;
+		if (Property == nullptr)
+		{
+			return false;
+		}
+		FScriptDelegate Delegate;
+		Delegate.BindUFunction(Target, Function);
+		Property->AddDelegate(MoveTemp(Delegate), Button);
+		return true;
 	}
 
 	void ReportSkipIfHeadless(FAutomationTestBase& Test, FActTestState& State)
@@ -1942,5 +1998,195 @@ bool FCortexUMGLiveInteractionKeyboardNavigationTest::RunTest(const FString& Par
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionCommonButtonTest,
+	"Cortex.UMG.LiveInteraction.CommonButtonClick",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionCommonButtonTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+
+	UClass* ButtonBaseClass = FindObject<UClass>(nullptr, TEXT("/Script/CommonUI.CommonButtonBase"));
+	if (ButtonBaseClass == nullptr)
+	{
+		AddInfo(TEXT("Skipping CommonUI click test: CommonUI classes are not loaded (plugin disabled)"));
+		return true;
+	}
+	UWidgetBlueprint* Blueprint = CreateLiveCommonButtonBlueprint(ButtonBaseClass);
+	if (!TestNotNull(TEXT("button Blueprint"), Blueprint) || !TestNotNull(TEXT("button class"), Blueprint->GeneratedClass.Get()))
+	{
+		RetireLiveBlueprint(Blueprint);
+		return false;
+	}
+	TStrongObjectPtr<UWidgetBlueprint> BlueprintHold(Blueprint);
+
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+	TSharedRef<TMap<FString, FString>> Refs = MakeShared<TMap<FString, FString>>();
+	auto Host = [State]() -> UCortexUMGLiveInteractionHostWidget*
+	{
+		return State->Widgets.Num() > 0 ? Cast<UCortexUMGLiveInteractionHostWidget>(State->Widgets[0].Get()) : nullptr;
+	};
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, BlueprintHold]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCortexUMGLiveInteractionHostWidget* HostWidget = SpawnHost(*this, *State);
+		UCanvasPanel* Canvas = GetCanvas(*this, HostWidget);
+		if (Canvas == nullptr)
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		UClass* ButtonClass = BlueprintHold->GeneratedClass;
+
+		UUserWidget* Button = HostWidget->WidgetTree->ConstructWidget<UUserWidget>(ButtonClass, TEXT("CommonButton"));
+		UCanvasPanelSlot* ButtonSlot = Cast<UCanvasPanelSlot>(Canvas->AddChild(Button));
+		ButtonSlot->SetPosition(FVector2D(100.0, 100.0));
+		ButtonSlot->SetSize(FVector2D(200.0, 80.0));
+		TestTrue(TEXT("bind click"), BindCommonButtonDelegate(Button, TEXT("OnButtonBaseClicked"), HostWidget,
+			GET_FUNCTION_NAME_CHECKED(UCortexUMGLiveInteractionHostWidget, HandleTestCommonButtonClicked)));
+		TestTrue(TEXT("bind double click"), BindCommonButtonDelegate(Button, TEXT("OnButtonBaseDoubleClicked"), HostWidget,
+			GET_FUNCTION_NAME_CHECKED(UCortexUMGLiveInteractionHostWidget, HandleTestCommonButtonDoubleClicked)));
+
+		// An entry box's entries are not part of the addressable tree; a click on the box must not reach them.
+		UDynamicEntryBox* Box = AddWidget<UDynamicEntryBox>(*this, Canvas, TEXT("EntryBox"),
+			FVector2D(100.0, 250.0), FVector2D(200.0, 80.0));
+		UUserWidget* Entry = Box != nullptr ? Box->CreateEntry<UUserWidget>(ButtonClass) : nullptr;
+		TestTrue(TEXT("bind entry click"), BindCommonButtonDelegate(Entry, TEXT("OnButtonBaseClicked"), HostWidget,
+			GET_FUNCTION_NAME_CHECKED(UCortexUMGLiveInteractionHostWidget, HandleTestCommonButtonClicked)));
+
+		UComboBoxString* Combo = AddWidget<UComboBoxString>(*this, Canvas, TEXT("Combo"),
+			FVector2D(400.0, 100.0), FVector2D(200.0, 60.0));
+		if (Combo != nullptr)
+		{
+			Combo->AddOption(TEXT("First"));
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Refs]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		const FCortexCommandResult Tree = RunUMG(TEXT("umg.get_live_tree"), TreeParams());
+		if (!ExpectSuccess(*this, TEXT("tree for CommonUI click"), Tree))
+		{
+			State->bSkipped = true;
+			return true;
+		}
+		for (const TCHAR* Name : { TEXT("CommonButton"), TEXT("InternalRootButtonBase"), TEXT("EntryBox"), TEXT("Combo") })
+		{
+			const FString Ref = NodeRef(Tree, Name);
+			if (Ref.IsEmpty())
+			{
+				AddError(FString::Printf(TEXT("ref missing for %s"), Name));
+				State->bSkipped = true;
+			}
+			Refs->Add(Name, Ref);
+		}
+		return true;
+	}));
+
+	// Acts on one target and checks the public click delegates, not only the reply flags.
+	auto QueueAct = [this, State, Refs, Host](const TCHAR* What, const TCHAR* Action, const TCHAR* Target,
+		const int32 ExpectedClicks, const int32 ExpectedDoubleClicks)
+	{
+		TSharedRef<FDeferredAct> Act = MakeShared<FDeferredAct>();
+		const FString ActionName(Action);
+		const FString TargetName(Target);
+		const FString Label(What);
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, Refs, Act, ActionName, TargetName]()
+		{
+			if (!State->bSkipped)
+			{
+				BeginDeferredAct(ActParams(*ActionName, Refs->FindRef(TargetName)), Act);
+			}
+			return true;
+		}));
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Host, Act, Label, ExpectedClicks, ExpectedDoubleClicks]()
+		{
+			if (State->bSkipped)
+			{
+				return true;
+			}
+			if (!Act->bDone)
+			{
+				return false;
+			}
+			if (ExpectSuccess(*this, *Label, Act->Final))
+			{
+				TestFalse(Label + TEXT(": not refused"), Act->Final.Data->GetBoolField(TEXT("refused")));
+			}
+			const UCortexUMGLiveInteractionHostWidget* HostWidget = Host();
+			TestEqual(Label + TEXT(": clicks"), HostWidget != nullptr ? HostWidget->CommonClickCount : -1, ExpectedClicks);
+			TestEqual(Label + TEXT(": double clicks"),
+				HostWidget != nullptr ? HostWidget->CommonDoubleClickCount : -1, ExpectedDoubleClicks);
+			return true;
+		}));
+	};
+
+	QueueAct(TEXT("click on the CommonUI button"), TEXT("click"), TEXT("CommonButton"), 1, 0);
+	QueueAct(TEXT("click on its internal root button"), TEXT("click"), TEXT("InternalRootButtonBase"), 2, 0);
+	// As with a real mouse: down, up (click), double click, up (click).
+	QueueAct(TEXT("double click on the CommonUI button"), TEXT("double_click"), TEXT("CommonButton"), 4, 1);
+	QueueAct(TEXT("click on an entry box does not reach its entry"), TEXT("click"), TEXT("EntryBox"), 4, 1);
+	QueueAct(TEXT("click on a combo box"), TEXT("click"), TEXT("Combo"), 4, 1);
+
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Refs, Host]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		// The entry box guard is only meaningful while the entry really is under the box centre.
+		TSharedPtr<FJsonObject> Params = ActParams(TEXT("click"), Refs->FindRef(TEXT("EntryBox")), /*bDryRun=*/true);
+		Params->SetBoolField(TEXT("include_hit_path"), true);
+		const FCortexCommandResult DryRun = RunUMG(TEXT("umg.act"), Params);
+		bool bEntryUnderCentre = false;
+		if (const TArray<TSharedPtr<FJsonValue>>* Path = Array(DryRun.Data, TEXT("hit_path")))
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Path)
+			{
+				FString SlateType;
+				bEntryUnderCentre |= Value->AsObject()->TryGetStringField(TEXT("slate_type"), SlateType)
+					&& SlateType == TEXT("SCommonButton");
+			}
+		}
+		TestTrue(TEXT("entry is under the entry box centre"), bEntryUnderCentre);
+
+		const UCortexUMGLiveInteractionHostWidget* HostWidget = Host();
+		const UComboBoxString* Combo = HostWidget != nullptr
+			? Cast<UComboBoxString>(HostWidget->WidgetTree->FindWidget(TEXT("Combo"))) : nullptr;
+		TestTrue(TEXT("the combo box opened"), Combo != nullptr && Combo->IsOpen());
+		FSlateApplication::Get().DismissAllMenus();
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([BlueprintHold]() mutable
+	{
+		UWidgetBlueprint* Retired = BlueprintHold.Get();
+		BlueprintHold.Reset();
+		RetireLiveBlueprint(Retired);
+		return true;
+	}));
 	return true;
 }
