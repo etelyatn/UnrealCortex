@@ -7,6 +7,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/EngineVersionComparison.h"
 #include "CortexCommandRouter.h"
+#include "CortexViewportWidgetRect.h"
 #include "Framework/Application/SlateApplication.h"
 #include "LevelEditor.h"
 #include "Editor.h"
@@ -402,11 +403,68 @@ bool ParseScreenshotSource(const FString& Name, ECortexScreenshotSource& OutSour
 	return false;
 }
 
+/** Reads params.region ({x, y, width, height} whole viewport pixels) into OutRect. */
+bool ParseCropRegion(const TSharedPtr<FJsonObject>& Params, FIntRect& OutRect)
+{
+	const TSharedPtr<FJsonObject>* Region = nullptr;
+	if (!Params->TryGetObjectField(TEXT("region"), Region))
+	{
+		return false;
+	}
+	const TCHAR* const Fields[] = { TEXT("x"), TEXT("y"), TEXT("width"), TEXT("height") };
+	int32 Values[4] = {};
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		const TSharedPtr<FJsonValue> Value = (*Region)->TryGetField(Fields[Index]);
+		const double Number = Value.IsValid() && Value->Type == EJson::Number ? Value->AsNumber() : -1.0;
+		const double Minimum = Index < 2 ? 0.0 : 1.0;
+		if (Number < Minimum || Number > 1.0e6 || Number != FMath::FloorToDouble(Number))
+		{
+			return false;
+		}
+		Values[Index] = static_cast<int32>(Number);
+	}
+	OutRect = FIntRect(Values[0], Values[1], Values[0] + Values[2], Values[1] + Values[3]);
+	return true;
+}
+
+/** Cuts the image down to Crop clipped to its bounds, and reports the applied rectangle. */
+bool CropPixels(TArray<FColor>& Pixels, FIntPoint& Size, const FIntRect& Crop, TSharedPtr<FJsonObject>& OutApplied)
+{
+	FIntRect Applied = Crop;
+	Applied.Clip(FIntRect(FIntPoint::ZeroValue, Size));
+	if (Applied.Width() <= 0 || Applied.Height() <= 0)
+	{
+		return false;
+	}
+	TArray<FColor> Cropped;
+	Cropped.Reserve(Applied.Width() * Applied.Height());
+	for (int32 Row = Applied.Min.Y; Row < Applied.Max.Y; ++Row)
+	{
+		Cropped.Append(&Pixels[Row * Size.X + Applied.Min.X], Applied.Width());
+	}
+	Pixels = MoveTemp(Cropped);
+	Size = Applied.Size();
+
+	OutApplied = MakeShared<FJsonObject>();
+	OutApplied->SetNumberField(TEXT("x"), Applied.Min.X);
+	OutApplied->SetNumberField(TEXT("y"), Applied.Min.Y);
+	OutApplied->SetNumberField(TEXT("width"), Applied.Width());
+	OutApplied->SetNumberField(TEXT("height"), Applied.Height());
+	return true;
+}
+
+FCortexCommandResult CropOutsideImageError(const FIntPoint Size)
+{
+	return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+		FString::Printf(TEXT("The crop rectangle lies outside the %dx%d image"), Size.X, Size.Y));
+}
+
 /**
  * Captures the PIE viewport (selected-viewport and new-window PIE alike: GetPIEViewport covers both) through Slate,
  * so UMG is part of the image. The PIE game camera's pose is not known here, so it is reported as unavailable.
  */
-FCortexCommandResult CapturePIEViewport(const FString& OutputPath)
+FCortexCommandResult CapturePIEViewport(const FString& OutputPath, const TOptional<FIntRect>& Crop)
 {
 	if (!FSlateApplication::IsInitialized() || !FApp::CanEverRender())
 	{
@@ -438,8 +496,13 @@ FCortexCommandResult CapturePIEViewport(const FString& OutputPath)
 		return ReadbackError;
 	}
 
-	const FIntPoint Size(CapturedSize.X, CapturedSize.Y);
+	FIntPoint Size(CapturedSize.X, CapturedSize.Y);
 	Pixels.SetNum(Size.X * Size.Y);
+	TSharedPtr<FJsonObject> AppliedRegion;
+	if (Crop.IsSet() && !CropPixels(Pixels, Size, Crop.GetValue(), AppliedRegion))
+	{
+		return CropOutsideImageError(Size);
+	}
 	FString WriteError;
 	if (!WriteOpaquePng(Pixels, Size, OutputPath, WriteError))
 	{
@@ -459,6 +522,10 @@ FCortexCommandResult CapturePIEViewport(const FString& OutputPath)
 	Data->SetBoolField(TEXT("camera_available"), false);
 	Data->SetStringField(TEXT("camera_provenance"), TEXT("unavailable"));
 	Data->SetStringField(TEXT("window_title"), Window->GetTitle().ToString());
+	if (AppliedRegion.IsValid())
+	{
+		Data->SetObjectField(TEXT("region"), AppliedRegion);
+	}
 	return FCortexCommandRouter::Success(Data);
 }
 }
@@ -622,6 +689,40 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPt
 		}
 	}
 
+	TOptional<FIntRect> Crop;
+	FString WidgetRef;
+	const bool bHasRegion = Params.IsValid() && Params->HasField(TEXT("region"));
+	const bool bHasWidget = Params.IsValid() && Params->HasField(TEXT("widget"));
+	if (bHasRegion && bHasWidget)
+	{
+		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Pass region or widget, not both"));
+	}
+	if (bHasRegion)
+	{
+		FIntRect Region;
+		if (!ParseCropRegion(Params, Region))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("region must be {x, y, width, height} in whole viewport pixels, x and y >= 0, width and height >= 1"));
+		}
+		Crop = Region;
+	}
+	if (bHasWidget)
+	{
+		if (!Params->TryGetStringField(TEXT("widget"), WidgetRef) || WidgetRef.IsEmpty())
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("widget must be a live widget ref from umg.find_live"));
+		}
+		if (Source == ECortexScreenshotSource::Editor)
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				TEXT("widget crops the PIE viewport; omit source or pass source=pie"));
+		}
+		// The scene-only readback has no UI, so a widget crop never falls back to it.
+		Source = ECortexScreenshotSource::PIE;
+	}
+
 	// A live game viewport exists only while PIE plays: a Simulate-In-Editor session (or PIE ejected into SIE) keeps a
 	// play world but shows the editor camera, so it is not a PIE capture target.
 	const bool bPIERunning = GEditor != nullptr && GEditor->PlayWorld != nullptr && !GEditor->bIsSimulatingInEditor;
@@ -639,13 +740,29 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPt
 		return PathError;
 	}
 
+	if (bHasWidget)
+	{
+		// Lay the widgets out before measuring the one to crop to.
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().Tick(ESlateTickType::All);
+		}
+		FIntRect WidgetRect;
+		FCortexCommandResult WidgetError;
+		if (!FCortexViewportWidgetRect::Resolve(WidgetRef, WidgetRect, WidgetError))
+		{
+			return WidgetError;
+		}
+		Crop = WidgetRect;
+	}
+
 	// auto: the PIE viewport (UI included) while PIE plays. When the Slate capture is unavailable (a process that cannot
 	// render Slate windows, a minimized or hidden window, a background tab, a modal dialog) the previous scene-only viewport
 	// readback below is kept; the response reports which source was read and whether UI is in the image. An explicit
 	// source=pie keeps its refusal.
 	if (bPIERunning && (Source == ECortexScreenshotSource::PIE || Source == ECortexScreenshotSource::Auto))
 	{
-		FCortexCommandResult PIEResult = CapturePIEViewport(OutputPath);
+		FCortexCommandResult PIEResult = CapturePIEViewport(OutputPath, Crop);
 		if (PIEResult.bSuccess || Source == ECortexScreenshotSource::PIE)
 		{
 			return PIEResult;
@@ -694,10 +811,17 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPt
 			TEXT("Failed to read viewport pixels"));
 	}
 
+	FIntPoint ImageSize = Size;
+	TSharedPtr<FJsonObject> AppliedRegion;
+	if (Crop.IsSet() && !CropPixels(Pixels, ImageSize, Crop.GetValue(), AppliedRegion))
+	{
+		return CropOutsideImageError(ImageSize);
+	}
+
 	// UE viewport scene renders with alpha=0 (alpha channel is used for
 	// depth/stencil internally); WriteOpaquePng forces it opaque.
 	FString WriteError;
-	if (!WriteOpaquePng(Pixels, Size, OutputPath, WriteError))
+	if (!WriteOpaquePng(Pixels, ImageSize, OutputPath, WriteError))
 	{
 		return FCortexCommandRouter::Error(CortexErrorCodes::ScreenshotFailed, WriteError);
 	}
@@ -712,8 +836,12 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPt
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("path"), OutputPath);
-	Data->SetNumberField(TEXT("width"), Size.X);
-	Data->SetNumberField(TEXT("height"), Size.Y);
+	Data->SetNumberField(TEXT("width"), ImageSize.X);
+	Data->SetNumberField(TEXT("height"), ImageSize.Y);
+	if (AppliedRegion.IsValid())
+	{
+		Data->SetObjectField(TEXT("region"), AppliedRegion);
+	}
 	Data->SetNumberField(TEXT("file_size_bytes"), static_cast<double>(IFileManager::Get().FileSize(*OutputPath)));
 	Data->SetNumberField(TEXT("capture_time_ms"), CaptureTimeMs);
 	Data->SetStringField(TEXT("view"), bActiveGameViewport ? TEXT("pie_game_camera") : TEXT("editor_camera"));

@@ -4174,3 +4174,34 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::Act(
     Deferred.bIsDeferred = true;
     return Deferred;
 }
+
+bool FCortexUMGLiveWidgetOps::ResolveViewportRect(const FString& Ref, FIntRect& OutRect, FCortexCommandResult& OutError)
+{
+    FLiveViewportContext Viewport;
+    if (!LiveResolveViewport(nullptr, Viewport, OutError))
+    {
+        return false;
+    }
+    const UWidget* Widget = LiveResolveRef(Ref, Viewport.World, OutError);
+    if (Widget == nullptr)
+    {
+        return false;
+    }
+    const FGeometry& ViewportGeometry = Viewport.SceneViewport->GetCachedGeometry();
+    const FGeometry& Geometry = Widget->GetCachedGeometry();
+    const FVector2D LocalSize = ViewportGeometry.GetLocalSize();
+    if (!Widget->GetCachedWidget().IsValid() || !Widget->IsVisible() || Geometry.GetAbsoluteSize().X <= 0.0
+        || Geometry.GetAbsoluteSize().Y <= 0.0 || LocalSize.X <= 0.0 || LocalSize.Y <= 0.0)
+    {
+        OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
+            TEXT("The widget is hidden or has no laid-out rectangle in the PIE viewport"));
+        return false;
+    }
+    const FVector2D Scale = FVector2D(Viewport.ViewportSize.X, Viewport.ViewportSize.Y) / LocalSize;
+    const FVector2D Position = Geometry.GetAbsolutePosition();
+    const FVector2D Min = ViewportGeometry.AbsoluteToLocal(Position) * Scale;
+    const FVector2D Max = ViewportGeometry.AbsoluteToLocal(Position + Geometry.GetAbsoluteSize()) * Scale;
+    OutRect = FIntRect(FMath::FloorToInt32(Min.X), FMath::FloorToInt32(Min.Y),
+        FMath::CeilToInt32(Max.X), FMath::CeilToInt32(Max.Y));
+    return true;
+}

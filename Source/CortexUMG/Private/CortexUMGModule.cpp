@@ -3,6 +3,7 @@
 #include "ICortexCommandRegistry.h"
 #include "CortexUMGCommandHandler.h"
 #include "Operations/CortexUMGLiveWidgetOps.h"
+#include "CortexViewportWidgetRect.h"
 
 DEFINE_LOG_CATEGORY(LogCortexUMG);
 
@@ -21,11 +22,14 @@ void FCortexUMGModule::StartupModule()
         MakeShared<FCortexUMGCommandHandler>()
     );
 
+    FCortexViewportWidgetRect::SetResolver(&FCortexUMGLiveWidgetOps::ResolveViewportRect);
+
     UE_LOG(LogCortexUMG, Log, TEXT("CortexUMG registered with CortexCore"));
 }
 
 void FCortexUMGModule::ShutdownModule()
 {
+    FCortexViewportWidgetRect::SetResolver(nullptr);
     FCortexUMGLiveWidgetOps::Shutdown();
     UE_LOG(LogCortexUMG, Log, TEXT("CortexUMG module shutting down"));
 }

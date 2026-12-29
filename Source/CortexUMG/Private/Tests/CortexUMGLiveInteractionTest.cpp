@@ -3,10 +3,10 @@
 // CanvasPanel root fills the viewport; each test places buttons, text widgets and overlays with
 // explicit canvas slots so absolute geometry and occlusion are deterministic.
 
+#include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "HAL/FileManager.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "CortexCommandRouter.h"
@@ -540,6 +540,77 @@ bool FCortexUMGLiveInteractionRequiresPIETest::RunTest(const FString& Parameters
 	const FCortexCommandResult Act = RunUMG(
 		TEXT("umg.act"), ActParams(TEXT("click"), TEXT("uw-unknown"), /*bDryRun=*/true));
 	TestEqual(TEXT("act without PIE"), Act.ErrorCode, CortexErrorCodes::PIENotActive);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionScreenshotCropTest,
+	"Cortex.UMG.LiveInteraction.ScreenshotCropsToWidgetRef",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionScreenshotCropTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (!State->bSkipped)
+		{
+			UCanvasPanel* Canvas = GetCanvas(*this, SpawnHost(*this, *State));
+			AddWidget<UButton>(*this, Canvas, TEXT("CropButton"), FVector2D(40, 40), FVector2D(200, 60));
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		TSharedPtr<FJsonObject> FindParams = MakeShared<FJsonObject>();
+		FindParams->SetStringField(TEXT("name"), TEXT("CropButton"));
+		const FCortexCommandResult Found = RunUMG(TEXT("umg.find_live"), FindParams);
+		const TSharedPtr<FJsonObject> Match = FindMatch(Found, TEXT("CropButton"));
+		if (!TestNotNull(TEXT("button found"), Match.Get()))
+		{
+			return true;
+		}
+
+		FCortexCommandRouter& Router =
+			FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore")).GetCommandRouter();
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("widget"), Match->GetStringField(TEXT("ref")));
+		const FCortexCommandResult Shot = Router.Execute(TEXT("editor.capture_screenshot"), Params);
+		if (!TestTrue(FString::Printf(TEXT("widget capture succeeds: %s"), *Shot.ErrorMessage), Shot.bSuccess))
+		{
+			return true;
+		}
+		const TSharedPtr<FJsonObject> Geometry = Match->GetObjectField(TEXT("geometry"));
+		const TSharedPtr<FJsonObject> Position = Geometry->GetObjectField(TEXT("viewport_position"));
+		const TSharedPtr<FJsonObject> Region = Shot.Data->GetObjectField(TEXT("region"));
+		TestTrue(TEXT("crop starts at the widget"),
+			FMath::Abs(Region->GetNumberField(TEXT("x")) - Position->GetNumberField(TEXT("x"))) <= 1.0
+			&& FMath::Abs(Region->GetNumberField(TEXT("y")) - Position->GetNumberField(TEXT("y"))) <= 1.0);
+		const double AspectError = Region->GetNumberField(TEXT("width")) / Region->GetNumberField(TEXT("height")) - 200.0 / 60.0;
+		TestTrue(TEXT("crop has the widget's proportions"), FMath::Abs(AspectError) < 0.2);
+		TestEqual(TEXT("image width is the region width"), Shot.Data->GetNumberField(TEXT("width")), Region->GetNumberField(TEXT("width")));
+		TestEqual(TEXT("the UI is in the image"), Shot.Data->GetBoolField(TEXT("includes_ui")), true);
+		IFileManager::Get().Delete(*Shot.Data->GetStringField(TEXT("path")), false, true, true);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
 	return true;
 }
 
