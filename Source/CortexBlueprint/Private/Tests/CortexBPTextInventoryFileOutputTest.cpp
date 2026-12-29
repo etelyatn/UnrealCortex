@@ -24,6 +24,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/TextProperty.h"
 #include "UObject/UnrealType.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -69,8 +70,7 @@ namespace
 		if (Asset)
 		{
 			UPackage* Package = Asset->GetOutermost();
-			Package->ClearDirtyFlag();
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 		}
 	}
 

@@ -18,6 +18,7 @@
 #include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
+#include "CortexTestRetire.h"
 
 namespace CortexBPMountedPathTest
 {
@@ -40,7 +41,7 @@ namespace CortexBPMountedPathTest
 			if (Package && IsPackageUnderRoot(Package->GetName(), Root))
 			{
 				FAssetRegistryModule::AssetDeleted(Asset);
-				Asset->MarkAsGarbage();
+				CortexTest::Retire(Asset);
 			}
 		}
 
@@ -49,7 +50,7 @@ namespace CortexBPMountedPathTest
 			UPackage* Package = *It;
 			if (Package && IsPackageUnderRoot(Package->GetName(), Root))
 			{
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 			}
 		}
 	}
@@ -62,7 +63,7 @@ namespace CortexBPMountedPathTest
 			UPackage* Package = *It;
 			if (Package && (Package->GetName() == RewrittenRoot || Package->GetName().StartsWith(RewrittenRoot + TEXT("/"))))
 			{
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 			}
 		}
 
@@ -140,7 +141,7 @@ namespace CortexBPMountedPathTest
 		if (UObject* Asset = FindObject<UObject>(nullptr, *ObjectPath))
 		{
 			FAssetRegistryModule::AssetDeleted(Asset);
-			Asset->MarkAsGarbage();
+			CortexTest::Retire(Asset);
 		}
 	}
 
@@ -149,7 +150,7 @@ namespace CortexBPMountedPathTest
 		MarkAssetDeletedIfLoaded(AssetPath);
 		if (UPackage* Package = FindPackage(nullptr, *AssetPath))
 		{
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 		}
 		CollectGarbage(RF_NoFlags);
 		DeleteExactPackageFiles(AssetPath);

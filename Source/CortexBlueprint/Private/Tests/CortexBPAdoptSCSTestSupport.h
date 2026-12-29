@@ -15,6 +15,7 @@
 #include "Engine/InheritableComponentHandler.h"
 #include "Operations/CortexBPAdoptSCSOps.h"
 #include "Operations/CortexBPMigrationGuard.h"
+#include "CortexTestRetire.h"
 
 /** Fixture helpers shared by the Cortex.Blueprint.AdoptSCS and Cortex.Blueprint.SwapSCS test files. */
 namespace CortexAdoptSCSTest
@@ -34,15 +35,7 @@ namespace CortexAdoptSCSTest
 				continue;
 			}
 			UPackage* Package = Retired->GetOutermost();
-			ForEachObjectWithOuter(Package, [](UObject* Object)
-			{
-				Object->ClearFlags(RF_Public | RF_Standalone);
-				if (!Object->IsA<UField>() || Object->IsA<UClass>())
-				{
-					Object->MarkAsGarbage();
-				}
-			});
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 		}
 		CollectGarbage(RF_NoFlags);
 	}

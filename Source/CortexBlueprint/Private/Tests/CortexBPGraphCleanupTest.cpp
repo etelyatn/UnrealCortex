@@ -15,6 +15,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet/KismetStringLibrary.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -60,7 +61,7 @@ bool FCortexBPDeleteOrphanedNodesTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("EventGraph found"), EventGraph);
 	if (!EventGraph)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -102,7 +103,7 @@ bool FCortexBPDeleteOrphanedNodesTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Event entry nodes are preserved"), bEventNodeSurvived);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -141,7 +142,7 @@ bool FCortexBPDeleteOrphanedNodesConnectedTest::RunTest(const FString& Parameter
 	TestNotNull(TEXT("EventGraph found"), EventGraph);
 	if (!EventGraph)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -163,7 +164,7 @@ bool FCortexBPDeleteOrphanedNodesConnectedTest::RunTest(const FString& Parameter
 	TestEqual(TEXT("No nodes deleted from clean graph"), DeletedCount, 0);
 	TestEqual(TEXT("Node count unchanged"), EventGraph->Nodes.Num(), NodeCountBefore);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -200,7 +201,7 @@ bool FCortexBPDeleteOrphanedNodesPreservesDataDepsTest::RunTest(const FString& P
 	TestNotNull(TEXT("EventGraph found"), EventGraph);
 	if (!EventGraph)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -216,7 +217,7 @@ bool FCortexBPDeleteOrphanedNodesPreservesDataDepsTest::RunTest(const FString& P
 	TestNotNull(TEXT("Event node found"), BeginPlayEvent);
 	if (!BeginPlayEvent)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -255,7 +256,7 @@ bool FCortexBPDeleteOrphanedNodesPreservesDataDepsTest::RunTest(const FString& P
 	TestNotNull(TEXT("Print InString pin found"), PrintStringPin);
 	if (!EventThenPin || !PrintExecPin || !PureOutPin || !PrintStringPin)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -295,7 +296,7 @@ bool FCortexBPDeleteOrphanedNodesPreservesDataDepsTest::RunTest(const FString& P
 	TestTrue(TEXT("Pure node connected to live exec chain should be preserved"), bConnectedNodeExists);
 	TestFalse(TEXT("Unlinked pure node should be deleted"), bOrphanNodeExists);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -335,7 +336,7 @@ bool FCortexBPDeleteOrphanedNodesRejectsFunctionGraphTest::RunTest(const FString
 	TestFalse(TEXT("delete_orphaned_nodes should reject non-event graphs"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidField"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -372,7 +373,7 @@ bool FCortexBPDeleteOrphanedNodesPreservesInputAndCommentsTest::RunTest(const FS
 	TestNotNull(TEXT("EventGraph found"), EventGraph);
 	if (!EventGraph)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -411,7 +412,7 @@ bool FCortexBPDeleteOrphanedNodesPreservesInputAndCommentsTest::RunTest(const FS
 	TestNotNull(TEXT("Print exec pin found"), PrintExecPin);
 	if (!InputExecOutPin || !PrintExecPin)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 	InputExecOutPin->MakeLinkTo(PrintExecPin);
@@ -439,6 +440,6 @@ bool FCortexBPDeleteOrphanedNodesPreservesInputAndCommentsTest::RunTest(const FS
 	TestTrue(TEXT("Comment node is preserved"), GraphHasNode(CommentNode));
 	TestFalse(TEXT("Unconnected node is still deleted"), GraphHasNode(OrphanPrintNode));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }

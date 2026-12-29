@@ -18,6 +18,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 static FCortexCommandResult ExecuteRemoveGraphWithPreview(
 	FCortexBPCommandHandler& Handler,
@@ -395,7 +396,7 @@ bool FCortexBPRemoveGraphCascadeTest::RunTest(const FString& Parameters)
 	UEdGraph* EventGraph = (BP->UbergraphPages.Num() > 0) ? BP->UbergraphPages[0] : nullptr;
 	if (!TestNotNull(TEXT("EventGraph should exist"), EventGraph))
 	{
-		BP->GetOutermost()->MarkAsGarbage();
+		CortexTest::Retire(BP->GetOutermost());
 		return true;
 	}
 
@@ -480,7 +481,7 @@ bool FCortexBPRemoveGraphCascadeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Graph should have 2 fewer nodes"), EventGraph->Nodes.Num(), NodeCountBefore - 2);
 
 	// Cleanup
-	BP->GetOutermost()->MarkAsGarbage();
+	CortexTest::Retire(BP->GetOutermost());
 
 	return true;
 }
@@ -520,7 +521,7 @@ bool FCortexBPRemoveGraphSharedNodeTest::RunTest(const FString& Parameters)
 	UEdGraph* EventGraph = (BP->UbergraphPages.Num() > 0) ? BP->UbergraphPages[0] : nullptr;
 	if (!TestNotNull(TEXT("EventGraph should exist"), EventGraph))
 	{
-		BP->GetOutermost()->MarkAsGarbage();
+		CortexTest::Retire(BP->GetOutermost());
 		return true;
 	}
 
@@ -642,7 +643,7 @@ bool FCortexBPRemoveGraphSharedNodeTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("SharedPrint should still exist (orphaned)"), EventGraph->Nodes.Contains(SharedPrint));
 
 	// Cleanup
-	BP->GetOutermost()->MarkAsGarbage();
+	CortexTest::Retire(BP->GetOutermost());
 
 	return true;
 }
@@ -682,7 +683,7 @@ bool FCortexBPRemoveGraphRerouteTest::RunTest(const FString& Parameters)
 	UEdGraph* EventGraph = (BP->UbergraphPages.Num() > 0) ? BP->UbergraphPages[0] : nullptr;
 	if (!TestNotNull(TEXT("EventGraph should exist"), EventGraph))
 	{
-		BP->GetOutermost()->MarkAsGarbage();
+		CortexTest::Retire(BP->GetOutermost());
 		return true;
 	}
 
@@ -758,7 +759,7 @@ bool FCortexBPRemoveGraphRerouteTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Graph should have 3 fewer nodes"), EventGraph->Nodes.Num(), NodeCountBefore - 3);
 
 	// Cleanup
-	BP->GetOutermost()->MarkAsGarbage();
+	CortexTest::Retire(BP->GetOutermost());
 
 	return true;
 }
@@ -793,8 +794,8 @@ bool FCortexBPRemoveGraphOverrideEventTest::RunTest(const FString& Parameters)
 	{
 		if (Blueprint != nullptr)
 		{
-			Blueprint->MarkAsGarbage();
-			Blueprint->GetOutermost()->MarkAsGarbage();
+			CortexTest::Retire(Blueprint);
+			CortexTest::Retire(Blueprint->GetOutermost());
 		}
 		return false;
 	}
@@ -855,7 +856,7 @@ bool FCortexBPRemoveGraphOverrideEventTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Override event node is gone"), EventGraph->Nodes.Contains(Override));
 	TestFalse(TEXT("Its exclusive exec chain is gone"), EventGraph->Nodes.Contains(Print));
 
-	Blueprint->MarkAsGarbage();
-	Blueprint->GetOutermost()->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
+	CortexTest::Retire(Blueprint->GetOutermost());
 	return true;
 }

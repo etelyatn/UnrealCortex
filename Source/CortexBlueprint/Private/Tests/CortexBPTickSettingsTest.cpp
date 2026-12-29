@@ -6,6 +6,7 @@
 #include "GameFramework/Actor.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -73,7 +74,7 @@ bool FCortexBPSetTickSettingsBasicTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("tick_interval is 0.5"), TickInterval, 0.5);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -102,7 +103,7 @@ bool FCortexBPSetTickSettingsNonActorTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Returns failure for non-Actor Blueprint"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidBlueprintType"), Result.ErrorCode, CortexErrorCodes::InvalidBlueprintType);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -143,7 +144,7 @@ bool FCortexBPSetTickSettingsPartialTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -194,6 +195,6 @@ bool FCortexBPSetTickSettingsDisableTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

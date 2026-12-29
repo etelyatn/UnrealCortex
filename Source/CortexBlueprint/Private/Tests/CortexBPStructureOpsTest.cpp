@@ -4,6 +4,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Blueprint.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPStructureOpsTest,
@@ -238,7 +239,7 @@ bool FCortexBPStructureOpsTest::RunTest(const FString& Parameters)
 	UObject* CreatedBP = LoadObject<UBlueprint>(nullptr, *TestBPPath);
 	if (CreatedBP)
 	{
-		CreatedBP->GetOutermost()->MarkAsGarbage();
+		CortexTest::Retire(CreatedBP->GetOutermost());
 	}
 
 	return true;

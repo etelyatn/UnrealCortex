@@ -10,6 +10,7 @@
 #include "GameFramework/Actor.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Operations/CortexEditorViewportOps.h"
+#include "CortexTestRetire.h"
 
 namespace CortexEditorFocusNodeByGuidTestSupport
 {
@@ -187,6 +188,6 @@ bool FCortexEditorFocusNodeByGuidTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("focus_node disagreement code"), MismatchResult.ErrorCode, CortexErrorCodes::InvalidField);
 	}
 
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 	return true;
 }

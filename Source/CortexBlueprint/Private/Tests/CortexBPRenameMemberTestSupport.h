@@ -21,6 +21,7 @@
 #include "PackageTools.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectHash.h"
+#include "CortexTestRetire.h"
 
 /** Fixture helpers shared by the Cortex.Blueprint.RenameMember test files. */
 namespace CortexRenameTest
@@ -108,15 +109,7 @@ namespace CortexRenameTest
 		// Invariant: the undo history that names this package's objects is emptied before they are retired (see ResetUndoHistory).
 		CortexAdoptTest::ResetUndoHistory();
 		UPackage* Package = Blueprint->GetOutermost();
-		ForEachObjectWithOuter(Package, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			if (!Object->IsA<UField>() || Object->IsA<UClass>())
-			{
-				Object->MarkAsGarbage();
-			}
-		});
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 
 	/**

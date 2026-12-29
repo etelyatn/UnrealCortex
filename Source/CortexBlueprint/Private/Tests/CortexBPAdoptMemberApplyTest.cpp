@@ -10,6 +10,7 @@
 #include "Operations/CortexBPCompileSupport.h"
 #include "Operations/CortexBPGuardedRun.h"
 #include "Operations/CortexBPSnapshotOps.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -312,8 +313,8 @@ bool FCortexBPAdoptMemberTransferDefaultFalseTest::RunTest(const FString& Parame
 	}
 	TestFalse(TEXT("The variable is gone"), HasVariable(Blueprint, TEXT("bPowerOn")));
 	CortexAdoptTest::ResetUndoHistory();
-	if (OverridingAfter != nullptr) { OverridingAfter->MarkAsGarbage(); }
-	if (FollowingAfter != nullptr) { FollowingAfter->MarkAsGarbage(); }
+	if (OverridingAfter != nullptr) { CortexTest::Retire(OverridingAfter); }
+	if (FollowingAfter != nullptr) { CortexTest::Retire(FollowingAfter); }
 	Discard(Blueprint);
 	return true;
 }
@@ -615,8 +616,8 @@ bool FCortexBPAdoptMemberInstancesSurviveTest::RunTest(const FString& Parameters
 			}
 		}
 		CortexAdoptTest::ResetUndoHistory();
-		if (UObject* Found = FindObject<UObject>(nullptr, *OverridingPath)) { Found->MarkAsGarbage(); }
-		if (UObject* Found = FindObject<UObject>(nullptr, *FollowingPath)) { Found->MarkAsGarbage(); }
+		if (UObject* Found = FindObject<UObject>(nullptr, *OverridingPath)) { CortexTest::Retire(Found); }
+		if (UObject* Found = FindObject<UObject>(nullptr, *FollowingPath)) { CortexTest::Retire(Found); }
 		Discard(Child);
 		Discard(Blueprint);
 	}
@@ -674,8 +675,8 @@ bool FCortexBPAdoptMemberInstancesSurviveTest::RunTest(const FString& Parameters
 			TestTrue(TEXT("The old property is gone from the class"), Blueprint->GeneratedClass->FindPropertyByName(TEXT("bOpen")) == nullptr);
 		}
 		CortexAdoptTest::ResetUndoHistory();
-		if (UObject* Found = FindObject<UObject>(nullptr, *OverridingPath)) { Found->MarkAsGarbage(); }
-		if (UObject* Found = FindObject<UObject>(nullptr, *FollowingPath)) { Found->MarkAsGarbage(); }
+		if (UObject* Found = FindObject<UObject>(nullptr, *OverridingPath)) { CortexTest::Retire(Found); }
+		if (UObject* Found = FindObject<UObject>(nullptr, *FollowingPath)) { CortexTest::Retire(Found); }
 		Discard(Blueprint);
 	};
 
@@ -794,8 +795,8 @@ bool FCortexBPAdoptMemberNumericAndRollbackTest::RunTest(const FString& Paramete
 			TestTrue(TEXT("The default instance keeps the old default"), ReadBool(FollowAfter, TEXT("bOpen")));
 		}
 		CortexAdoptTest::ResetUndoHistory();
-		if (After != nullptr) { After->MarkAsGarbage(); }
-		if (FollowAfter != nullptr) { FollowAfter->MarkAsGarbage(); }
+		if (After != nullptr) { CortexTest::Retire(After); }
+		if (FollowAfter != nullptr) { CortexTest::Retire(FollowAfter); }
 		Discard(Blueprint);
 	}
 

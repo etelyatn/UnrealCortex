@@ -16,6 +16,7 @@
 #include "ObjectTools.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -383,7 +384,7 @@ bool FCortexListDataAssetClassesBlueprintTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("Blueprint DataAsset subclass created"), Blueprint);
 	if (Blueprint == nullptr)
 	{
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 		return true;
 	}
 
@@ -392,8 +393,8 @@ bool FCortexListDataAssetClassesBlueprintTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("Blueprint generated class exists"), GeneratedClass);
 	if (GeneratedClass == nullptr)
 	{
-		Blueprint->MarkAsGarbage();
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
+		CortexTest::Retire(Package);
 		return true;
 	}
 
@@ -433,8 +434,8 @@ bool FCortexListDataAssetClassesBlueprintTest::RunTest(const FString& Parameters
 	TestTrue(TEXT("create_data_asset accepts the listed Blueprint class path"), CreateResult.bSuccess);
 	CleanupClassDiscoveryDataAsset(AssetPath);
 
-	Blueprint->MarkAsGarbage();
-	Package->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
+	CortexTest::Retire(Package);
 
 	return true;
 }

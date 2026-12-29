@@ -21,6 +21,7 @@
 #include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -58,7 +59,7 @@ namespace
 				if (Package && IsDiscoveryPackageUnderRoot(Package->GetName(), Root))
 				{
 					FAssetRegistryModule::AssetDeleted(Asset);
-					Asset->MarkAsGarbage();
+					CortexTest::Retire(Asset);
 				}
 			}
 
@@ -69,7 +70,7 @@ namespace
 				{
 					Package->SetDirtyFlag(false);
 					FAssetRegistryModule::PackageDeleted(Package);
-					Package->MarkAsGarbage();
+					CortexTest::Retire(Package);
 				}
 			}
 			CollectGarbage(RF_NoFlags);
@@ -176,7 +177,7 @@ bool FCortexBPListSCSComponentsTest::RunTest(const FString& Parameters)
 			FindObjectInArrayByStringField(Components, TEXT("name"), TEXT("LiftComp")));
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -268,7 +269,7 @@ bool FCortexBPListInheritedPropertiesTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -315,7 +316,7 @@ bool FCortexBPListSettableDefaultsTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -425,7 +426,7 @@ bool FCortexBPDiscoveryMetadataOnlyTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -514,7 +515,7 @@ bool FCortexBPDiscoveryEditableOnTemplateTest::RunTest(const FString& Parameters
 	TestEqual(TEXT("the complete value read returns the whole population"),
 		static_cast<int32>(TotalProperties), (*Properties)->Values.Num());
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -645,7 +646,7 @@ bool FCortexBPDiscoveryInvalidReadControlsTest::RunTest(const FString& Parameter
 		{
 			if (RawPackage)
 			{
-				RawPackage->MarkAsGarbage();
+				CortexTest::Retire(RawPackage);
 			}
 		}
 		else
@@ -661,8 +662,8 @@ bool FCortexBPDiscoveryInvalidReadControlsTest::RunTest(const FString& Parameter
 			TestTrue(TEXT("malformed list control must not create a generated class"),
 				RawBlueprint->GeneratedClass.Get() == nullptr);
 
-			RawBlueprint->MarkAsGarbage();
-			RawPackage->MarkAsGarbage();
+			CortexTest::Retire(RawBlueprint);
+			CortexTest::Retire(RawPackage);
 		}
 	}
 
@@ -677,6 +678,6 @@ bool FCortexBPDiscoveryInvalidReadControlsTest::RunTest(const FString& Parameter
 			Result.ErrorCode, CortexErrorCodes::InvalidField);
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }

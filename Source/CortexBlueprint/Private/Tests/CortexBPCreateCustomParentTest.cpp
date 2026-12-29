@@ -4,6 +4,7 @@
 #include "CortexBPCommandHandler.h"
 #include "CortexTypes.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPCreateCustomParentActorTest,
@@ -55,7 +56,7 @@ bool FCortexBPCreateCustomParentActorTest::RunTest(const FString& Parameters)
 		}
 
 		// Cleanup
-		LoadedBP->MarkAsGarbage();
+		CortexTest::Retire(LoadedBP);
 	}
 
 	return true;
@@ -103,7 +104,7 @@ bool FCortexBPCreateCustomParentFullPathTest::RunTest(const FString& Parameters)
 		}
 
 		// Cleanup
-		LoadedBP->MarkAsGarbage();
+		CortexTest::Retire(LoadedBP);
 	}
 
 	return true;
@@ -181,7 +182,7 @@ bool FCortexBPCreateCustomParentOverridesTypeTest::RunTest(const FString& Parame
 		}
 
 		// Cleanup
-		LoadedBP->MarkAsGarbage();
+		CortexTest::Retire(LoadedBP);
 	}
 
 	return true;

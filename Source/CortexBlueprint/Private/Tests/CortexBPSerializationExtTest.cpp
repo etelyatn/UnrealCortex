@@ -8,6 +8,7 @@
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexSerializationNodeMappingTest,
@@ -61,7 +62,7 @@ bool FCortexSerializationNodeMappingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Callback was invoked"), bGotResult);
 
 	// Cleanup
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -120,6 +121,6 @@ bool FCortexSerializationPositionsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("No-positions JSON lacks 'x' field"), JsonNoPos.Contains(TEXT("\"x\"")));
 
 	// Cleanup
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

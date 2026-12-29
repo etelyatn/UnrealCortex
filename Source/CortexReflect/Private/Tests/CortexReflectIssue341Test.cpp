@@ -10,6 +10,7 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 /**
  * Issue 341 item 3: `SKEL_` and `REINST_` classes are editor internals (the skeleton half of every Blueprint and a
@@ -51,12 +52,12 @@ namespace CortexReflectIssue341Test
 		if (Fixture.Child)
 		{
 			Fixture.Child->ClearFlags(RF_Standalone | RF_Public);
-			Fixture.Child->MarkAsGarbage();
+			CortexTest::Retire(Fixture.Child);
 		}
 		if (Fixture.Package)
 		{
 			Fixture.Package->ClearFlags(RF_Standalone);
-			Fixture.Package->MarkAsGarbage();
+			CortexTest::Retire(Fixture.Package);
 		}
 	}
 

@@ -17,6 +17,7 @@
 #include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -62,7 +63,7 @@ namespace
 				if (Package && IsPackageUnderRoot(Package->GetName(), Root))
 				{
 					FAssetRegistryModule::AssetDeleted(Asset);
-					Asset->MarkAsGarbage();
+					CortexTest::Retire(Asset);
 				}
 			}
 
@@ -73,7 +74,7 @@ namespace
 				{
 					Package->SetDirtyFlag(false);
 					FAssetRegistryModule::PackageDeleted(Package);
-					Package->MarkAsGarbage();
+					CortexTest::Retire(Package);
 				}
 			}
 			CollectGarbage(RF_NoFlags);
@@ -123,7 +124,7 @@ bool FCortexBPRecompileDependentsTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Child BP created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -160,8 +161,8 @@ bool FCortexBPRecompileDependentsTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	ChildBP->MarkAsGarbage();
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ChildBP);
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -216,7 +217,7 @@ bool FCortexBPRecompileDependentsRejectsNonWritableDependentTest::RunTest(const 
 	TestNotNull(TEXT("Read-only child BP created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 	FKismetEditorUtilities::CompileBlueprint(ChildBP);
@@ -230,7 +231,7 @@ bool FCortexBPRecompileDependentsRejectsNonWritableDependentTest::RunTest(const 
 	TestEqual(TEXT("Error code is INVALID_FIELD"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 	TestEqual(TEXT("Child was not compiled"), ChildBP->Status, EBlueprintStatus::BS_Dirty);
 
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -313,7 +314,7 @@ bool FCortexBPRecompileDependentsRegistryTest::RunTest(const FString& Parameters
 		UBlueprintGeneratedClass::StaticClass());
 	if (!TestNotNull(TEXT("Child BP created"), ChildBP))
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 	FKismetEditorUtilities::CompileBlueprint(ChildBP);
@@ -409,7 +410,7 @@ bool FCortexBPRecompileDependentsFailureHonestTest::RunTest(const FString& Param
 		UBlueprintGeneratedClass::StaticClass());
 	if (!TestNotNull(TEXT("Child BP created"), ChildBP))
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 	FKismetEditorUtilities::CompileBlueprint(ChildBP);
@@ -437,8 +438,8 @@ bool FCortexBPRecompileDependentsFailureHonestTest::RunTest(const FString& Param
 		TestTrue(TEXT("Failure details carry per-dependent results"), ResultsArray != nullptr && ResultsArray->Num() == 1);
 	}
 
-	ChildBP->MarkAsGarbage();
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ChildBP);
+	CortexTest::Retire(ParentBP);
 	return true;
 #else
 	AddInfo(TEXT("WITH_DEV_AUTOMATION_TESTS disabled; skipping dependent compile failure honesty test."));

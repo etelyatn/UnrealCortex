@@ -6,6 +6,7 @@
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPCreateOverOtherAssetClassTest,
@@ -27,10 +28,10 @@ bool FCortexBPCreateOverOtherAssetClassTest::RunTest(const FString& Parameters)
 	{
 		if (Source)
 		{
-			Source->MarkAsGarbage();
+			CortexTest::Retire(Source);
 		}
 		Table->MarkAsGarbage();
-		TablePackage->MarkAsGarbage();
+		CortexTest::Retire(TablePackage);
 	};
 
 	FCortexBPCommandHandler Handler;

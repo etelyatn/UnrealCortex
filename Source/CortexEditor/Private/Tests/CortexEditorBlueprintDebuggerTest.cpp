@@ -17,6 +17,7 @@
 #include "UObject/SoftObjectPath.h"
 #include "UObject/SoftObjectPtr.h"
 #include "UObject/UnrealType.h"
+#include "CortexTestRetire.h"
 
 /**
  * Issue 351: Blueprint breakpoints persist per user and can silently stop an automated PIE run.
@@ -111,7 +112,7 @@ void CleanupFixture(FFixture& Fixture)
 {
 	if (Fixture.Blueprint != nullptr)
 	{
-		Fixture.Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Fixture.Blueprint);
 	}
 }
 

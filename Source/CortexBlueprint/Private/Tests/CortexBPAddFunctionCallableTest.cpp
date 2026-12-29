@@ -11,6 +11,7 @@
 #include "K2Node_FunctionEntry.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 /**
  * A function added through the published `blueprint.add_function` command must be a real Blueprint
@@ -109,10 +110,8 @@ static void Discard(UBlueprint* Blueprint)
 	}
 	if (UPackage* Package = Blueprint->GetOutermost())
 	{
-		Blueprint->ClearFlags(RF_Standalone);
-		Blueprint->MarkAsGarbage();
-		Package->ClearFlags(RF_Standalone);
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
+		CortexTest::Retire(Package);
 	}
 }
 }

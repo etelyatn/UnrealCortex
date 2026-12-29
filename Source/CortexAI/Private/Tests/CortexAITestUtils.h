@@ -12,6 +12,7 @@
 #include "BehaviorTree/BlackboardData.h"
 #include "CortexAICommandHandler.h"
 #include "CortexCommandRouter.h"
+#include "CortexTestRetire.h"
 #include "CortexTypes.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -96,7 +97,7 @@ namespace CortexAITest
 		return nullptr;
 	}
 
-	/** Router plus the temporary assets one test created; everything is garbage-marked on exit. */
+	/** Router plus the temporary assets one test created; everything is retired on exit. */
 	class FFixture
 	{
 	public:
@@ -110,20 +111,14 @@ namespace CortexAITest
 		{
 			if (GEditor)
 			{
-				// Drop undo references before the assets are marked as garbage.
+				// Drop undo references so the retired assets can be collected.
 				GEditor->ResetTransaction(NSLOCTEXT("CortexAITest", "Reset", "Cortex AI test cleanup"));
 			}
 			for (const FString& Path : Paths)
 			{
 				if (UPackage* Package = FindPackage(nullptr, *FPackageName::ObjectPathToPackageName(Path)))
 				{
-					Package->SetDirtyFlag(false);
-					ForEachObjectWithPackage(Package, [](UObject* Inner)
-					{
-						Inner->ClearFlags(RF_Public | RF_Standalone);
-						Inner->MarkAsGarbage();
-						return true;
-					});
+					CortexTest::Retire(Package);
 				}
 			}
 		}

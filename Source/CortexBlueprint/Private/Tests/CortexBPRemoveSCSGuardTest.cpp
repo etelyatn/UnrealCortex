@@ -13,6 +13,7 @@
 #include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -44,7 +45,7 @@ namespace
 				UPackage* Package = *It;
 				if (Package && RemoveGuardIsPackageUnderRoot(Package->GetName(), Root))
 				{
-					Package->MarkAsGarbage();
+					CortexTest::Retire(Package);
 				}
 			}
 			CollectGarbage(RF_NoFlags);
@@ -156,7 +157,7 @@ bool FCortexBPRemoveSCSGuardCleanTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("SCS node created"), Node);
 	if (!Node)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -179,7 +180,7 @@ bool FCortexBPRemoveSCSGuardCleanTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -202,7 +203,7 @@ bool FCortexBPRemoveSCSGuardTopLevelDirtyTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("Template exists"), Template);
 	if (!Node || !Template)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -226,7 +227,7 @@ bool FCortexBPRemoveSCSGuardTopLevelDirtyTest::RunTest(const FString& Parameters
 		}
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -250,7 +251,7 @@ bool FCortexBPRemoveSCSGuardSubObjectRefusalTest::RunTest(const FString& Paramet
 	TestNotNull(TEXT("Payload exists"), Template ? Template->Payload.Get() : nullptr);
 	if (!Node || !Template || !Template->Payload)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -268,7 +269,7 @@ bool FCortexBPRemoveSCSGuardSubObjectRefusalTest::RunTest(const FString& Paramet
 		TestTrue(TEXT("explanation present"), Result.ErrorDetails->HasField(TEXT("explanation")));
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -292,7 +293,7 @@ bool FCortexBPRemoveSCSGuardAcknowledgedRetryTest::RunTest(const FString& Parame
 	TestNotNull(TEXT("Payload exists"), Template ? Template->Payload.Get() : nullptr);
 	if (!Node || !Template || !Template->Payload)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -324,7 +325,7 @@ bool FCortexBPRemoveSCSGuardAcknowledgedRetryTest::RunTest(const FString& Parame
 		TestEqual(TEXT("override_used is acknowledged_losses"), OverrideUsed, FString(TEXT("acknowledged_losses")));
 	}
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -348,7 +349,7 @@ bool FCortexBPRemoveSCSGuardStaleAckTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Payload exists"), Template ? Template->Payload.Get() : nullptr);
 	if (!Node || !Template || !Template->Payload)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -361,7 +362,7 @@ bool FCortexBPRemoveSCSGuardStaleAckTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Stale ack should be refused"), Result.bSuccess);
 	TestEqual(TEXT("Error code is PotentialDataLoss"), Result.ErrorCode, CortexErrorCodes::PotentialDataLoss);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -385,7 +386,7 @@ bool FCortexBPRemoveSCSGuardForceOverrideTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("Payload exists"), Template ? Template->Payload.Get() : nullptr);
 	if (!Node || !Template || !Template->Payload)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -409,7 +410,7 @@ bool FCortexBPRemoveSCSGuardForceOverrideTest::RunTest(const FString& Parameters
 	}
 	TestTrue(TEXT("Warning emitted for force override"), Result.Warnings.Num() > 0);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -432,7 +433,7 @@ bool FCortexBPRemoveSCSGuardDefaultSceneRootTest::RunTest(const FString& Paramet
 	TestNotNull(TEXT("Default scene root exists"), RootNode);
 	if (!RootNode)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -441,7 +442,7 @@ bool FCortexBPRemoveSCSGuardDefaultSceneRootTest::RunTest(const FString& Paramet
 	TestFalse(TEXT("DefaultSceneRoot removal refused"), Result.bSuccess);
 	TestEqual(TEXT("Error code is InvalidField"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -463,7 +464,7 @@ bool FCortexBPRemoveSCSGuardInheritedNodeTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("Parent node created"), ParentNode);
 	if (!ParentNode)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -471,7 +472,7 @@ bool FCortexBPRemoveSCSGuardInheritedNodeTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("Parent class generated"), ParentClass);
 	if (!ParentClass)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 
@@ -479,7 +480,7 @@ bool FCortexBPRemoveSCSGuardInheritedNodeTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("Child BP created"), ChildBP);
 	if (!ChildBP)
 	{
-		ParentBP->MarkAsGarbage();
+		CortexTest::Retire(ParentBP);
 		return false;
 	}
 	FKismetEditorUtilities::CompileBlueprint(ChildBP);
@@ -490,8 +491,8 @@ bool FCortexBPRemoveSCSGuardInheritedNodeTest::RunTest(const FString& Parameters
 	TestEqual(TEXT("Error code is InvalidField"), Result.ErrorCode, CortexErrorCodes::InvalidField);
 	TestTrue(TEXT("Error message references parent class"), Result.ErrorMessage.Contains(ParentClass->GetName()));
 
-	ChildBP->MarkAsGarbage();
-	ParentBP->MarkAsGarbage();
+	CortexTest::Retire(ChildBP);
+	CortexTest::Retire(ParentBP);
 	return true;
 }
 
@@ -514,7 +515,7 @@ bool FCortexBPRemoveSCSGuardTOCTOUTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Node created"), Node);
 	if (!Node)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -547,7 +548,7 @@ bool FCortexBPRemoveSCSGuardTOCTOUTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Node still exists after aborted transaction"),
 		BP->SimpleConstructionScript->FindSCSNode(FName(TEXT("GuardComp"))));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 #else
 	AddInfo(TEXT("WITH_DEV_AUTOMATION_TESTS disabled; skipping TOCTOU hook test."));
@@ -574,7 +575,7 @@ bool FCortexBPRemoveSCSGuardTOCTOUForceOverrideTest::RunTest(const FString& Para
 	TestNotNull(TEXT("Node created"), Node);
 	if (!Node)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -607,7 +608,7 @@ bool FCortexBPRemoveSCSGuardTOCTOUForceOverrideTest::RunTest(const FString& Para
 	TestTrue(TEXT("Force override survives TOCTOU recheck"), Result.bSuccess);
 	TestNull(TEXT("Node removed after force override"), BP->SimpleConstructionScript->FindSCSNode(FName(TEXT("GuardComp"))));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 #else
 	AddInfo(TEXT("WITH_DEV_AUTOMATION_TESTS disabled; skipping TOCTOU force hook test."));
@@ -653,7 +654,7 @@ bool FCortexBPRemoveSCSGuardCompileFailureRollbackTest::RunTest(const FString& P
 	TestNotNull(TEXT("Node restored after compile failure"),
 		BP->SimpleConstructionScript->FindSCSNode(FName(TEXT("GuardComp"))));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 #else
 	AddInfo(TEXT("WITH_DEV_AUTOMATION_TESTS disabled; skipping compile failure rollback test."));

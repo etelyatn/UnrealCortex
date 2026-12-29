@@ -18,6 +18,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -51,19 +52,10 @@ namespace CortexBPSearchIssue356Test
 		{
 			GEditor->Trans->Reset(FText::FromString(TEXT("Retire issue 356 search fixture")));
 		}
-		if (Blueprint->GeneratedClass)
-		{
-			Blueprint->GeneratedClass->MarkAsGarbage();
-		}
-		if (Blueprint->SkeletonGeneratedClass)
-		{
-			Blueprint->SkeletonGeneratedClass->MarkAsGarbage();
-		}
 		Blueprint->ClearFlags(RF_Public | RF_Standalone);
 		UPackage* Package = Blueprint->GetOutermost();
-		Package->ClearDirtyFlag();
-		Blueprint->MarkAsGarbage();
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Blueprint);
+		CortexTest::Retire(Package);
 	}
 }
 

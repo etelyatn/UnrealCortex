@@ -25,6 +25,7 @@
 #include "UObject/TextProperty.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectHash.h"
+#include "CortexTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -70,7 +71,7 @@ namespace CortexBPIssue373Test
 				UBlueprintGeneratedClass::StaticClass());
 			if (!Blueprint)
 			{
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 				return false;
 			}
 
@@ -94,15 +95,7 @@ namespace CortexBPIssue373Test
 			{
 				return;
 			}
-			ForEachObjectWithOuter(Package, [](UObject* Object)
-			{
-				Object->ClearFlags(RF_Public | RF_Standalone);
-				if (!Object->IsA<UField>() || Object->IsA<UClass>())
-				{
-					Object->MarkAsGarbage();
-				}
-			});
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			Blueprint = nullptr;
 		}
 	};

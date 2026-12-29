@@ -8,6 +8,7 @@
 #include "Engine/Blueprint.h"
 #include "GameFramework/Actor.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBlueprintLayoutE2ETest,
@@ -113,6 +114,6 @@ bool FCortexBlueprintLayoutE2ETest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

@@ -18,6 +18,7 @@
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -63,12 +64,10 @@ namespace CortexBPIssue365Test
 			if (Blueprint != nullptr)
 			{
 				UPackage* Package = Blueprint->GetOutermost();
-				Blueprint->ClearFlags(RF_Standalone);
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 				if (Package != nullptr)
 				{
-					Package->ClearFlags(RF_Standalone);
-					Package->MarkAsGarbage();
+					CortexTest::Retire(Package);
 				}
 			}
 		}

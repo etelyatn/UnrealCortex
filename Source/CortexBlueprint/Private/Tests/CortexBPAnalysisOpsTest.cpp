@@ -10,6 +10,7 @@
 #include "K2Node_DynamicCast.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/PackageName.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPAnalysisOpsCountNodesTest,
@@ -36,7 +37,7 @@ bool FCortexBPAnalysisOpsCountNodesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Fresh BP has at least 1 node"), NodeCount >= 1);
 
 	// Cleanup
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -64,7 +65,7 @@ bool FCortexBPAnalysisOpsPreScanEmptyTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Clean BP has no pre-scan findings"), Findings.Num(), 0);
 
 	// Cleanup
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -93,6 +94,6 @@ bool FCortexBPAnalysisOpsTickCheckTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Default AActor BP has Tick disabled"), bTickEnabled);
 
 	// Cleanup
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }

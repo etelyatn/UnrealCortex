@@ -27,6 +27,7 @@
 #include "Misc/Paths.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
+#include "CortexTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -62,26 +63,16 @@ namespace CortexBPTimelineIssue356Test
 			for (UObject* Object : Objects)
 			{
 				Object->GetOutermost()->ClearDirtyFlag();
-				Object->ClearFlags(RF_Public | RF_Standalone);
-				Object->MarkAsGarbage();
+				CortexTest::Retire(Object);
 			}
 			if (Blueprint)
 			{
-				if (Blueprint->GeneratedClass)
-				{
-					Blueprint->GeneratedClass->MarkAsGarbage();
-				}
-				if (Blueprint->SkeletonGeneratedClass)
-				{
-					Blueprint->SkeletonGeneratedClass->MarkAsGarbage();
-				}
 			}
 			for (UPackage* Package : CreatedPackages)
 			{
 				if (Package)
 				{
-					Package->ClearDirtyFlag();
-					Package->MarkAsGarbage();
+					CortexTest::Retire(Package);
 				}
 			}
 			CollectGarbage(RF_NoFlags);

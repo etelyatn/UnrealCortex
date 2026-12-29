@@ -13,6 +13,7 @@
 #include "GameFramework/Actor.h"
 #include "UObject/SavePackage.h"
 #include "HAL/FileManager.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCortexBPSerializeEntireBlueprintTest,
 	"Cortex.Blueprint.Serialization.EntireBlueprint",
@@ -200,7 +201,7 @@ bool FCortexBPSerializeEntireBlueprintCompositeTest::RunTest(const FString& Para
 		UBlueprintGeneratedClass::StaticClass()
 	);
 	TestNotNull(TEXT("TestBP created"), TestBP);
-	if (!TestBP) { Pkg->MarkAsGarbage(); return false; }
+	if (!TestBP) { CortexTest::Retire(Pkg); return false; }
 
 	UEdGraph* EventGraph = nullptr;
 	for (UEdGraph* G : TestBP->UbergraphPages)
@@ -208,7 +209,7 @@ bool FCortexBPSerializeEntireBlueprintCompositeTest::RunTest(const FString& Para
 		if (G && G->GetName() == TEXT("EventGraph")) { EventGraph = G; break; }
 	}
 	TestNotNull(TEXT("EventGraph found"), EventGraph);
-	if (!EventGraph) { TestBP->MarkAsGarbage(); Pkg->MarkAsGarbage(); return false; }
+	if (!EventGraph) { CortexTest::Retire(TestBP); CortexTest::Retire(Pkg); return false; }
 
 	// Build composite: EventGraph -> composite node -> BoundGraph with IfThenElse inside
 	UK2Node_Composite* Composite = NewObject<UK2Node_Composite>(EventGraph);
@@ -265,8 +266,8 @@ bool FCortexBPSerializeEntireBlueprintCompositeTest::RunTest(const FString& Para
 
 	// Cleanup: remove saved file and mark all created assets as garbage
 	IFileManager::Get().Delete(*PkgFile);
-	TestBP->MarkAsGarbage();
-	Pkg->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
+	CortexTest::Retire(Pkg);
 	return true;
 }
 
@@ -295,7 +296,7 @@ bool FCortexBPSerializeNestedCompositeTest::RunTest(const FString& Parameters)
 		BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass()
 	);
 	TestNotNull(TEXT("TestBP created"), TestBP);
-	if (!TestBP) { Pkg->MarkAsGarbage(); return false; }
+	if (!TestBP) { CortexTest::Retire(Pkg); return false; }
 
 	UEdGraph* EventGraph = nullptr;
 	for (UEdGraph* G : TestBP->UbergraphPages)
@@ -303,7 +304,7 @@ bool FCortexBPSerializeNestedCompositeTest::RunTest(const FString& Parameters)
 		if (G && G->GetName() == TEXT("EventGraph")) { EventGraph = G; break; }
 	}
 	TestNotNull(TEXT("EventGraph found"), EventGraph);
-	if (!EventGraph) { TestBP->MarkAsGarbage(); Pkg->MarkAsGarbage(); return false; }
+	if (!EventGraph) { CortexTest::Retire(TestBP); CortexTest::Retire(Pkg); return false; }
 
 	// Build: EventGraph -> OuterComposite -> InnerComposite -> IfThenElse
 	UK2Node_Composite* Outer = NewObject<UK2Node_Composite>(EventGraph);
@@ -352,8 +353,8 @@ bool FCortexBPSerializeNestedCompositeTest::RunTest(const FString& Parameters)
 		JsonResult.Contains(TEXT("IfThenElse")));
 
 	IFileManager::Get().Delete(*PkgFile);
-	TestBP->MarkAsGarbage();
-	Pkg->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
+	CortexTest::Retire(Pkg);
 	return true;
 }
 
@@ -382,7 +383,7 @@ bool FCortexBPSerializeFuncGraphCompositeTest::RunTest(const FString& Parameters
 		BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass()
 	);
 	TestNotNull(TEXT("TestBP created"), TestBP);
-	if (!TestBP) { Pkg->MarkAsGarbage(); return false; }
+	if (!TestBP) { CortexTest::Retire(Pkg); return false; }
 
 	// Create a function graph
 	UEdGraph* FuncGraph = FBlueprintEditorUtils::CreateNewGraph(
@@ -430,7 +431,7 @@ bool FCortexBPSerializeFuncGraphCompositeTest::RunTest(const FString& Parameters
 		JsonResult.Contains(TEXT("IfThenElse")));
 
 	IFileManager::Get().Delete(*PkgFile);
-	TestBP->MarkAsGarbage();
-	Pkg->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
+	CortexTest::Retire(Pkg);
 	return true;
 }

@@ -19,6 +19,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
 #include "UObject/UnrealType.h"
+#include "CortexTestRetire.h"
 
 #if WITH_EDITOR && WITH_AUTOMATION_TESTS
 
@@ -42,16 +43,14 @@ namespace CortexBPIssue343Test
 		{
 			if (Blueprint)
 			{
-				Blueprint->ClearFlags(RF_Standalone);
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 			}
 		}
 		for (UPackage* Package : Packages)
 		{
 			if (Package)
 			{
-				Package->ClearFlags(RF_Standalone);
-				Package->MarkAsGarbage();
+				CortexTest::Retire(Package);
 			}
 		}
 	}

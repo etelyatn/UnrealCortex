@@ -20,6 +20,7 @@
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "CortexTestRetire.h"
 
 namespace CortexBPNestedGraphReadTestSupport
 {
@@ -234,7 +235,7 @@ bool FCortexBPNestedGraphReadTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("totals.unreachable_nodes is the sum of the rows"), Totals->GetNumberField(TEXT("unreachable_nodes")), static_cast<double>(RowTotal));
 		}
 	}
-	Fixture.Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Fixture.Blueprint);
 
 	return true;
 }
@@ -388,7 +389,7 @@ bool FCortexBPNestedGraphReadPlainOutputTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	Plain->MarkAsGarbage();
+	CortexTest::Retire(Plain);
 	return true;
 }
 
@@ -465,9 +466,9 @@ bool FCortexBPNestedGraphReadTruncatedTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("search adds no graph_tree_truncated for a complete tree"), ShallowSearch.Data->HasField(TEXT("graph_tree_truncated")));
 		TestFalse(TEXT("search adds no cut-parent list for a complete tree"), ShallowSearch.Data->HasField(TEXT("truncated_parent_graph_guids")));
 		TestFalse(TEXT("graph_metrics adds no truncated for a complete tree"), ShallowMetrics.Data->HasField(TEXT("truncated")));
-		Shallow.Blueprint->MarkAsGarbage();
+		CortexTest::Retire(Shallow.Blueprint);
 	}
 
-	Blueprint->MarkAsGarbage();
+	CortexTest::Retire(Blueprint);
 	return true;
 }

@@ -21,6 +21,7 @@
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#include "CortexTestRetire.h"
 
 // Regression for issue #119 (D1): UWidgetTree::PostLoad empties AllWidgets, which is only refilled in PreSave.
 // Analysis must enumerate the tree through UWidgetTree::GetAllWidgets so a cold-loaded Widget Blueprint
@@ -47,10 +48,9 @@ bool FCortexBPAnalysisWidgetEntitiesAfterReloadTest::RunTest(const FString& Para
 			if (UObject* Asset = FindObject<UObject>(nullptr, *ObjectPath))
 			{
 				FAssetRegistryModule::AssetDeleted(Asset);
-				Asset->ClearFlags(RF_Public | RF_Standalone);
-				Asset->MarkAsGarbage();
+				CortexTest::Retire(Asset);
 			}
-			Pkg->MarkAsGarbage();
+			CortexTest::Retire(Pkg);
 		}
 		GEditor->ResetTransaction(FText::FromString(TEXT("Cortex119 reload test cleanup")));
 		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
@@ -175,10 +175,9 @@ bool FCortexBPAnalysisWidgetEntitiesAfterReloadTest::RunTest(const FString& Para
 			ResetLoaders(Pkg);
 			if (UObject* Asset = FindObject<UObject>(nullptr, *ObjectPath))
 			{
-				Asset->ClearFlags(RF_Public | RF_Standalone);
-				Asset->MarkAsGarbage();
+				CortexTest::Retire(Asset);
 			}
-			Pkg->MarkAsGarbage();
+			CortexTest::Retire(Pkg);
 		}
 		// The editor transaction buffer holds the created asset (via the create command's transaction) and would keep it alive.
 		GEditor->ResetTransaction(FText::FromString(TEXT("Cortex119 reload test")));

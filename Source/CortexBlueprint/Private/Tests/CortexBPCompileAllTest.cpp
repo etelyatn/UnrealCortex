@@ -19,6 +19,7 @@
 #include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -83,7 +84,7 @@ namespace
 			if (Asset && Asset->IsAsset() && Asset->GetOutermost()->GetName().StartsWith(Root))
 			{
 				Asset->GetOutermost()->ClearDirtyFlag();
-				Asset->MarkAsGarbage();
+				CortexTest::Retire(Asset);
 			}
 		}
 		CollectGarbage(RF_NoFlags);

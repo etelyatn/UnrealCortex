@@ -7,6 +7,7 @@
 #include "CortexBPCommandHandler.h"
 #include "CortexTypes.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPCreateActorTypeTest,
@@ -49,7 +50,7 @@ bool FCortexBPCreateActorTypeTest::RunTest(const FString& Parameters)
 		}
 
 		// Cleanup
-		LoadedBP->MarkAsGarbage();
+		CortexTest::Retire(LoadedBP);
 	}
 
 	return true;
@@ -96,7 +97,7 @@ bool FCortexBPCreateComponentTypeTest::RunTest(const FString& Parameters)
 		}
 
 		// Cleanup
-		LoadedBP->MarkAsGarbage();
+		CortexTest::Retire(LoadedBP);
 	}
 
 	return true;
@@ -143,7 +144,7 @@ bool FCortexBPCreateFunctionLibraryTypeTest::RunTest(const FString& Parameters)
 		}
 
 		// Cleanup
-		LoadedBP->MarkAsGarbage();
+		CortexTest::Retire(LoadedBP);
 	}
 
 	return true;
@@ -190,7 +191,7 @@ bool FCortexBPCreateInterfaceTypeTest::RunTest(const FString& Parameters)
 		}
 
 		// Cleanup
-		LoadedBP->MarkAsGarbage();
+		CortexTest::Retire(LoadedBP);
 	}
 
 	return true;
@@ -246,7 +247,7 @@ bool FCortexBPCreateWidgetTypeTest::RunTest(const FString& Parameters)
 		}
 
 		// Cleanup
-		LoadedBP->MarkAsGarbage();
+		CortexTest::Retire(LoadedBP);
 	}
 
 	return true;

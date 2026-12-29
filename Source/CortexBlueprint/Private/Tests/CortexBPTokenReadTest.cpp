@@ -19,6 +19,7 @@
 #include "UObject/Class.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectHash.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -49,7 +50,7 @@ namespace
 			UBlueprintGeneratedClass::StaticClass());
 		if (!Blueprint)
 		{
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			return nullptr;
 		}
 
@@ -73,15 +74,7 @@ namespace
 			return;
 		}
 
-		ForEachObjectWithOuter(Package, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			if (!Object->IsA<UField>() || Object->IsA<UClass>())
-			{
-				Object->MarkAsGarbage();
-			}
-		});
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 
 	struct FTokenReadScopedFixture
@@ -765,7 +758,7 @@ bool FCortexBPTokenReadInvalidControlsTest::RunTest(const FString&)
 		{
 			if (RawPackage)
 			{
-				RawPackage->MarkAsGarbage();
+				CortexTest::Retire(RawPackage);
 			}
 		}
 		else

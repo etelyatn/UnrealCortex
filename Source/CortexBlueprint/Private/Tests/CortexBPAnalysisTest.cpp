@@ -14,6 +14,7 @@
 #include "Misc/PackageName.h"
 #include "UObject/SavePackage.h"
 #include "HAL/FileManager.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPAnalyzeForMigrationBasicTest,
@@ -268,7 +269,7 @@ bool FCortexBPAnalyzeForMigrationSelfContainedTest::RunTest(const FString& Param
 	}
 
 	// Cleanup
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 
 	return true;
 }
@@ -356,7 +357,7 @@ bool FCortexBPAnalyzeForMigrationSectionsSelectorTest::RunTest(const FString& Pa
 		}
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -419,7 +420,7 @@ bool FCortexBPAnalysisV3VariableFieldsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Variable added"), bAdded);
 	if (!bAdded || TestBP->NewVariables.Num() == 0)
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -438,7 +439,7 @@ bool FCortexBPAnalysisV3VariableFieldsTest::RunTest(const FString& Parameters)
 
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -462,7 +463,7 @@ bool FCortexBPAnalysisV3VariableFieldsTest::RunTest(const FString& Parameters)
 			VarObj->GetStringField(TEXT("blueprint_access")), FString(TEXT("None")));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -507,7 +508,7 @@ bool FCortexBPAnalysisV3FunctionFieldsTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Has local_variables"), FuncObj->HasField(TEXT("local_variables")));
     }
 
-    TestBP->MarkAsGarbage();
+    CortexTest::Retire(TestBP);
     return true;
 }
 
@@ -538,7 +539,7 @@ bool FCortexBPAnalysisV3InputBindingsTest::RunTest(const FString& Parameters)
     // Should have the field even if empty
     TestTrue(TEXT("Has input_bindings"), Result.Data->HasField(TEXT("input_bindings")));
 
-    TestBP->MarkAsGarbage();
+    CortexTest::Retire(TestBP);
     return true;
 }
 
@@ -568,7 +569,7 @@ bool FCortexBPAnalysisV3ConstructionScriptTest::RunTest(const FString& Parameter
     TestTrue(TEXT("Analysis succeeded"), Result.bSuccess);
     TestTrue(TEXT("Has construction_script"), Result.Data->HasField(TEXT("construction_script")));
 
-    TestBP->MarkAsGarbage();
+    CortexTest::Retire(TestBP);
     return true;
 }
 
@@ -608,7 +609,7 @@ bool FCortexBPAnalysisV3ConfidenceTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Has interface_count"), (*Metrics)->HasField(TEXT("interface_count")));
     }
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -638,7 +639,7 @@ bool FCortexBPAnalysisV4TopLevelSchemaTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Analysis succeeded"), Result.bSuccess);
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -663,7 +664,7 @@ bool FCortexBPAnalysisV4TopLevelSchemaTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Has graph_logic_node_count"), (*Metrics)->HasField(TEXT("graph_logic_node_count")));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -734,7 +735,7 @@ bool FCortexBPAnalysisV4SupplementalSectionsTest::RunTest(const FString& Paramet
 	TestTrue(TEXT("Analysis succeeded"), Result.bSuccess);
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -772,7 +773,7 @@ bool FCortexBPAnalysisV4SupplementalSectionsTest::RunTest(const FString& Paramet
 		TestTrue(TEXT("Found supplemental function"), bFoundTargetFunction);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -821,7 +822,7 @@ bool FCortexBPAnalysisWidgetTypeDetectionTest::RunTest(const FString& Parameters
 		TestTrue(TEXT("widget_dependencies should exist"), Result.Data->HasField(TEXT("widget_dependencies")));
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -929,7 +930,7 @@ bool FCortexBPAnalysisV4EntitySummaryTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Analysis succeeded"), Result.bSuccess);
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -951,7 +952,7 @@ bool FCortexBPAnalysisV4EntitySummaryTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("graph_logic_node_count non-negative"), LogicCount >= 0);
 	}
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -999,7 +1000,7 @@ bool FCortexBPAnalysisPerGraphElementsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Analysis succeeded"), Result.bSuccess);
 	if (!Result.bSuccess || !Result.Data.IsValid())
 	{
-		TestBP->MarkAsGarbage();
+		CortexTest::Retire(TestBP);
 		return false;
 	}
 
@@ -1038,7 +1039,7 @@ bool FCortexBPAnalysisPerGraphElementsTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("EventGraph variables_read contains Health"), bFoundHealthRead);
 
-	TestBP->MarkAsGarbage();
+	CortexTest::Retire(TestBP);
 	return true;
 }
 
@@ -1106,7 +1107,7 @@ bool FCortexBPAnalysisTimelinesPreloadMembersTest::RunTest(const FString& Parame
 			// Clean up the created asset
 			if (UObject* Obj = FindObject<UBlueprint>(nullptr, *TestBPPath))
 			{
-				Obj->GetOutermost()->MarkAsGarbage();
+				CortexTest::Retire(Obj->GetOutermost());
 			}
 			return false;
 		}
@@ -1126,7 +1127,7 @@ bool FCortexBPAnalysisTimelinesPreloadMembersTest::RunTest(const FString& Parame
 		if (!FPackageName::TryConvertLongPackageNameToFilename(PkgName, PackageFilename, FPackageName::GetAssetPackageExtension()))
 		{
 			AddError(TEXT("Failed to resolve package filename for save"));
-			Pkg->MarkAsGarbage();
+			CortexTest::Retire(Pkg);
 			return false;
 		}
 
@@ -1136,7 +1137,7 @@ bool FCortexBPAnalysisTimelinesPreloadMembersTest::RunTest(const FString& Parame
 		if (!UPackage::SavePackage(Pkg, BP, *PackageFilename, SaveArgs))
 		{
 			AddError(TEXT("SavePackage failed"));
-			Pkg->MarkAsGarbage();
+			CortexTest::Retire(Pkg);
 			return false;
 		}
 	}
@@ -1149,7 +1150,7 @@ bool FCortexBPAnalysisTimelinesPreloadMembersTest::RunTest(const FString& Parame
 		if (Pkg)
 		{
 			ResetLoaders(Pkg);
-			Pkg->MarkAsGarbage();
+			CortexTest::Retire(Pkg);
 		}
 		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	}
@@ -1188,7 +1189,7 @@ bool FCortexBPAnalysisTimelinesPreloadMembersTest::RunTest(const FString& Parame
 		{
 			if (UObject* Obj = FindObject<UBlueprint>(nullptr, *TestBPPath))
 			{
-				Obj->GetOutermost()->MarkAsGarbage();
+				CortexTest::Retire(Obj->GetOutermost());
 			}
 
 			// Delete the on-disk file to avoid polluting Content/Temp between runs

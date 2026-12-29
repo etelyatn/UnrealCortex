@@ -37,6 +37,7 @@
 #include "UObject/UObjectIterator.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "CortexTestRetire.h"
 
 namespace CortexReflectNameLookupTestSupport
 {
@@ -229,8 +230,7 @@ namespace CortexReflectNameLookupTestSupport
 			for (UObject* Asset : Assets)
 			{
 				Asset->GetOutermost()->ClearDirtyFlag();
-				Asset->ClearFlags(RF_Public | RF_Standalone);
-				Asset->MarkAsGarbage();
+				CortexTest::Retire(Asset);
 			}
 			CollectGarbage(RF_NoFlags);
 			IFileManager::Get().DeleteDirectory(

@@ -6,6 +6,7 @@
 #include "Engine/SimpleConstructionScript.h"
 #include "Engine/SCS_Node.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -63,7 +64,7 @@ bool FCortexBPSCSDiagnosticsDirtyCleanTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Node added"), Node);
 	if (!Node)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -73,7 +74,7 @@ bool FCortexBPSCSDiagnosticsDirtyCleanTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Clean template has no sub-object loss"), Report.HasSubObjectLoss());
 	TestEqual(TEXT("Clean template has zero ack keys"), Report.AcknowledgmentKeys.Num(), 0);
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -97,7 +98,7 @@ bool FCortexBPSCSDiagnosticsDirtyTopLevelTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("Template exists"), Template);
 	if (!Node || !Template)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -109,7 +110,7 @@ bool FCortexBPSCSDiagnosticsDirtyTopLevelTest::RunTest(const FString& Parameters
 	TestFalse(TEXT("Top-level only dirty is not sub-object loss"), Report.HasSubObjectLoss());
 	TestTrue(TEXT("Top-level keys include ComponentTags"), Report.TopLevelKeys.Contains(TEXT("ComponentTags")));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -134,7 +135,7 @@ bool FCortexBPSCSDiagnosticsDirtySubObjectTest::RunTest(const FString& Parameter
 	TestNotNull(TEXT("Instanced payload exists"), Template ? Template->Payload.Get() : nullptr);
 	if (!Node || !Template || !Template->Payload)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -147,7 +148,7 @@ bool FCortexBPSCSDiagnosticsDirtySubObjectTest::RunTest(const FString& Parameter
 	TestTrue(TEXT("Sub-object keys include Payload"), Report.SubObjectKeys.Contains(TEXT("Payload")));
 	TestTrue(TEXT("Acknowledgment keys include Payload"), Report.AcknowledgmentKeys.Contains(TEXT("Payload")));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }
 
@@ -174,7 +175,7 @@ bool FCortexBPSCSDiagnosticsDirtyScopeLimitTest::RunTest(const FString& Paramete
 	TestNotNull(TEXT("Template archetype exists"), Archetype);
 	if (!Node || !Template || !Archetype)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -182,7 +183,7 @@ bool FCortexBPSCSDiagnosticsDirtyScopeLimitTest::RunTest(const FString& Paramete
 	TestNotNull(TEXT("Shared payload created"), SharedPayload);
 	if (!SharedPayload)
 	{
-		BP->MarkAsGarbage();
+		CortexTest::Retire(BP);
 		return false;
 	}
 
@@ -197,6 +198,6 @@ bool FCortexBPSCSDiagnosticsDirtyScopeLimitTest::RunTest(const FString& Paramete
 	TestFalse(TEXT("No PlainPayload top-level diff expected"), Report.TopLevelKeys.Contains(TEXT("PlainPayload")));
 	TestFalse(TEXT("No PlainPayload ack key expected"), Report.AcknowledgmentKeys.Contains(TEXT("PlainPayload")));
 
-	BP->MarkAsGarbage();
+	CortexTest::Retire(BP);
 	return true;
 }

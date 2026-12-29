@@ -4,6 +4,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Blueprint.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPGetInfoCompactTest,
@@ -68,7 +69,7 @@ bool FCortexBPGetInfoCompactTest::RunTest(const FString& Parameters)
 			UBlueprint* TestBP = Cast<UBlueprint>(StaticFindObject(UBlueprint::StaticClass(), nullptr, *TestBPPath));
 			if (TestBP)
 			{
-				TestBP->MarkAsGarbage();
+				CortexTest::Retire(TestBP);
 			}
 			TSharedPtr<FJsonObject> DelParams = MakeShared<FJsonObject>();
 			DelParams->SetStringField(TEXT("asset_path"), TestBPPath);
@@ -152,7 +153,7 @@ bool FCortexBPGetInfoCompactTest::RunTest(const FString& Parameters)
 			UBlueprint* TestBP = Cast<UBlueprint>(StaticFindObject(UBlueprint::StaticClass(), nullptr, *TestBPPath));
 			if (TestBP)
 			{
-				TestBP->MarkAsGarbage();
+				CortexTest::Retire(TestBP);
 			}
 			TSharedPtr<FJsonObject> DelParams = MakeShared<FJsonObject>();
 			DelParams->SetStringField(TEXT("asset_path"), TestBPPath);
@@ -214,7 +215,7 @@ bool FCortexBPGetInfoCompactTest::RunTest(const FString& Parameters)
 		UBlueprint* TestBP = Cast<UBlueprint>(StaticFindObject(UBlueprint::StaticClass(), nullptr, *TestBPPath));
 		if (TestBP)
 		{
-			TestBP->MarkAsGarbage();
+			CortexTest::Retire(TestBP);
 		}
 		TSharedPtr<FJsonObject> DelParams = MakeShared<FJsonObject>();
 		DelParams->SetStringField(TEXT("asset_path"), TestBPPath);

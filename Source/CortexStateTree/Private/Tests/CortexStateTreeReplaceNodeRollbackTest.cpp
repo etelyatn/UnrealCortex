@@ -11,6 +11,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 #include "Operations/CortexSTReplaceNodeOps.h"
+#include "CortexTestRetire.h"
 
 #if CORTEXST_HAS_NODE_BINDINGS
 namespace
@@ -400,7 +401,7 @@ bool FCortexStateTreeReplaceNodeRollbackTest::RunTest(const FString& Parameters)
 			UStateTree* Retired = Fixture.Context.StateTree;
 			Retired->ClearFlags(RF_Public | RF_Standalone);
 			Retired->MarkAsGarbage();
-			Retired->GetOutermost()->MarkAsGarbage();
+			CortexTest::Retire(Retired->GetOutermost());
 			Fixture.bAssetRetiredByTest = true;
 		}
 	}

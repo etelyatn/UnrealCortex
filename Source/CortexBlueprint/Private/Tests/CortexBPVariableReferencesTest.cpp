@@ -25,6 +25,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 // Unity-safe: block-scope using-declarations beat same-named anonymous-namespace helpers of other test files in one blob.
 #define CORTEX_277_VARREF_USE_HELPERS \
@@ -68,7 +69,7 @@ namespace CortexIssue277VariableReferencesTest
 		{
 			if (Blueprint != nullptr)
 			{
-				Blueprint->MarkAsGarbage();
+				CortexTest::Retire(Blueprint);
 			}
 		}
 	};

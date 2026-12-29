@@ -62,12 +62,10 @@ static void Cleanup(UPackage* Package, UBlueprint* Blueprint)
 	}
 	if (Blueprint)
 	{
-		Blueprint->ClearFlags(RF_Standalone);
 		CortexTest::Retire(Blueprint);
 	}
 	if (Package)
 	{
-		Package->ClearFlags(RF_Standalone);
 		CortexTest::Retire(Package);
 	}
 }
@@ -332,7 +330,6 @@ bool FCortexGraphPatchReadbackReferenceStorageTest::RunTest(const FString& Param
 
 	SoftTarget->ClearFlags(RF_Standalone);
 	SoftTarget->MarkAsGarbage();
-	TablePackage->ClearFlags(RF_Standalone);
 	CortexTest::Retire(TablePackage);
 	return true;
 }

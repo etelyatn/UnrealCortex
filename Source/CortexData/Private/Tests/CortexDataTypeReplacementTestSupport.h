@@ -47,6 +47,7 @@
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectIterator.h"
+#include "CortexTestRetire.h"
 
 namespace CortexIssue122DataTest
 {
@@ -486,20 +487,7 @@ namespace CortexIssue122DataTest
 			}
 			for (UObject* Asset : Retired)
 			{
-				Asset->GetOutermost()->ClearDirtyFlag();
-				if (UBlueprint* Blueprint = Cast<UBlueprint>(Asset))
-				{
-					if (Blueprint->GeneratedClass)
-					{
-						Blueprint->GeneratedClass->MarkAsGarbage();
-					}
-					if (Blueprint->SkeletonGeneratedClass)
-					{
-						Blueprint->SkeletonGeneratedClass->MarkAsGarbage();
-					}
-				}
-				Asset->ClearFlags(RF_Public | RF_Standalone);
-				Asset->MarkAsGarbage();
+				CortexTest::Retire(Asset);
 			}
 			CollectGarbage(RF_NoFlags);
 

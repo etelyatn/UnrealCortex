@@ -7,6 +7,7 @@
 #include "Engine/TimelineTemplate.h"
 #include "Misc/PackageName.h"
 #include "Misc/Guid.h"
+#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPTimelineTest,
@@ -123,7 +124,7 @@ bool FCortexBPTimelineTest::RunTest(const FString& Parameters)
 	{
 		if (UObject* BP = LoadObject<UBlueprint>(nullptr, *TestBPPath))
 		{
-			BP->GetOutermost()->MarkAsGarbage();
+			CortexTest::Retire(BP->GetOutermost());
 		}
 	}
 

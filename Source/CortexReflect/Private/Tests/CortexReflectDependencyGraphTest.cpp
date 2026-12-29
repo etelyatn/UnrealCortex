@@ -43,6 +43,7 @@
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectIterator.h"
+#include "CortexTestRetire.h"
 
 namespace CortexReflectDependencyGraphTestSupport
 {
@@ -352,8 +353,7 @@ namespace CortexReflectDependencyGraphTestSupport
 			for (UObject* Asset : Assets)
 			{
 				Asset->GetOutermost()->ClearDirtyFlag();
-				Asset->ClearFlags(RF_Public | RF_Standalone);
-				Asset->MarkAsGarbage();
+				CortexTest::Retire(Asset);
 			}
 			CollectGarbage(RF_NoFlags);
 			IFileManager::Get().DeleteDirectory(

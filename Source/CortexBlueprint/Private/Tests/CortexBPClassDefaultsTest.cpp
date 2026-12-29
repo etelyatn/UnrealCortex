@@ -19,6 +19,7 @@
 #include "CortexBPCommandHandler.h"
 #include "CortexBPEchoContractFixture.h"
 #include "CortexTypes.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -48,7 +49,7 @@ namespace
 		UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *AssetPath);
 		if (Blueprint)
 		{
-			Blueprint->GetOutermost()->MarkAsGarbage();
+			CortexTest::Retire(Blueprint->GetOutermost());
 		}
 	}
 
@@ -82,7 +83,7 @@ namespace
 			UBlueprintGeneratedClass::StaticClass());
 		if (!Blueprint)
 		{
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 			return nullptr;
 		}
 
@@ -106,15 +107,7 @@ namespace
 			return;
 		}
 
-		ForEachObjectWithOuter(Package, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			if (!Object->IsA<UField>() || Object->IsA<UClass>())
-			{
-				Object->MarkAsGarbage();
-			}
-		});
-		Package->MarkAsGarbage();
+		CortexTest::Retire(Package);
 	}
 
 	struct FEchoScopedFixture

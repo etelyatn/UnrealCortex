@@ -13,6 +13,7 @@
 #include "Misc/PackageName.h"
 #include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 namespace CortexBPComponentDefaultsTest
 {
@@ -91,11 +92,11 @@ namespace CortexBPComponentDefaultsTest
 		const FString PackagePath = FPackageName::ObjectPathToPackageName(AssetPath);
 		if (UObject* BP = LoadObject<UBlueprint>(nullptr, *AssetPath))
 		{
-			BP->GetOutermost()->MarkAsGarbage();
+			CortexTest::Retire(BP->GetOutermost());
 		}
 		if (UPackage* Package = FindPackage(nullptr, *PackagePath))
 		{
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Package);
 		}
 	}
 

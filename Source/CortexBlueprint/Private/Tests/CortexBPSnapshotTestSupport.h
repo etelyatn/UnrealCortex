@@ -16,6 +16,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
+#include "CortexTestRetire.h"
 
 /** Shared helpers of the snapshot export/compare tests. */
 namespace CortexBPSnapshotTestSupport
@@ -38,9 +39,7 @@ namespace CortexBPSnapshotTestSupport
 	{
 		if (Asset)
 		{
-			UPackage* Package = Asset->GetOutermost();
-			Package->ClearDirtyFlag();
-			Package->MarkAsGarbage();
+			CortexTest::Retire(Asset->GetOutermost());
 		}
 	}
 

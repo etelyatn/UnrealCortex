@@ -4,6 +4,7 @@
 #include "CortexCommandRouter.h"
 #include "CortexTypes.h"
 #include "Operations/CortexBPAdoptMemberOps.h"
+#include "CortexTestRetire.h"
 
 namespace
 {
@@ -237,8 +238,8 @@ bool FCortexBPAdoptMemberPlacedInstancesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Following instance untouched"), OwnProperty->GetPropertyValue_InContainer(Following), bFollowingBefore);
 
 	CortexAdoptTest::ResetUndoHistory();
-	Overriding->MarkAsGarbage();
-	Following->MarkAsGarbage();
+	CortexTest::Retire(Overriding);
+	CortexTest::Retire(Following);
 	Discard(Fixture.Blueprint);
 	return true;
 }

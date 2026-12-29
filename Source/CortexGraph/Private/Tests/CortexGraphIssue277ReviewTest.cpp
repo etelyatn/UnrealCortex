@@ -597,7 +597,6 @@ bool FCortexGraphIssue277ReviewOverrideResidentPackageTest::RunTest(const FStrin
 
 	Cleanup(TargetPackage, Target);
 	ReferencerPackage->RemoveFromRoot();
-	ReferencerPackage->ClearFlags(RF_Standalone);
 	CortexTest::Retire(ReferencerPackage);
 	DeleteCortexGraphTestPackageFile(nullptr, OwnedTargetName);
 	DeleteCortexGraphTestPackageFile(nullptr, OwnedReferencerName);
