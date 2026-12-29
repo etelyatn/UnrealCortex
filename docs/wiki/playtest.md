@@ -68,8 +68,8 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
 
 ## Instead of
 A screenshot to check state: use `qa.get_player_state`, `qa.observe_state` or `object_property`.
-UI clicks: [live-ui](live-ui.md). Reply cost: `capture_screenshot` returns the picture, 800 wide
-unless `max_width` says otherwise; `widget` or `region` crops it. `inline: false` returns only the file path: use it when
+UI clicks: [live-ui](live-ui.md). Reply cost: `capture_screenshot` returns the picture; `max_width`
+resizes it, `widget` or `region` crops it. `inline: false` returns only the file path: use it when
 nobody has to look.
 The picture comes back only from a direct `editor_cmd` call, not from `run_steps` or a batch.
 `capture_editor_panel` captures an editor panel instead of the game.
