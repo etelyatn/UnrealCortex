@@ -143,3 +143,14 @@ def test_the_script_reports_size_and_growth(capsys):
     out = capsys.readouterr().out
     assert "index" in out
     assert "total" in out
+
+
+def test_plugin_docs_hold_only_the_wiki():
+    """The plugin ships to consumers: plans and reports belong to the development project."""
+    docs = PLUGIN_DIR / "docs"
+    extra = sorted(
+        path.relative_to(docs).as_posix()
+        for path in docs.rglob("*")
+        if path.is_file() and WIKI_DIR not in path.parents and path.name != "wiki-rules.md"
+    )
+    assert extra == []
