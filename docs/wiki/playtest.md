@@ -72,7 +72,7 @@ the 0.3 s settle.
 - `log_contains` sees lines logged after the wait began: put the click and the wait in one
   `run_steps`, or pass `since_cursor`. `editor.get_recent_logs` keeps only 30 s unless
   `since_seconds: -1`.
-- Actor and player waits count game time (frozen while paused); others count wall clock.
+- Waits answer while paused. Actor and player timeouts count game time plus paused time; others wall clock.
 - `object.call` reaches BlueprintCallable and BlueprintPure functions of play-session objects.
   Only inputs with a C++ default may be left out. Vectors and structs come back as engine text; inputs take
   text or JSON. No
