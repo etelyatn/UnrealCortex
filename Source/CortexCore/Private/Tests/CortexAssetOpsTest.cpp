@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 #include "Modules/ModuleManager.h"
 #include "CortexCommandRouter.h"
+#include "CortexTestRetire.h"
 #include "CortexCoreModule.h"
 #include "CortexCoreDelegates.h"
 #include "CortexAssetMutationGuard.h"
@@ -1087,13 +1088,6 @@ bool FCortexCoreBlockedCorruptReloadKeepsBlockTest::RunTest(const FString& Param
 	TestTrue(TEXT("fixture saved to disk"), UPackage::SavePackage(Package, Asset, *Filename, SaveArgs));
 	FCortexAssetMutationGuard::Block(Asset, TEXT("forced recovery verification failure"));
 
-	// Expected engine diagnostics for the corrupted file (asset registry rescans may repeat them).
-	AddExpectedMessage(TEXT("Package is unloadable: .*CT_CorruptReload\\.uasset"), ELogVerbosity::Error,
-		EAutomationExpectedMessageFlags::Contains, 0, true);
-	AddExpectedMessage(TEXT("The summary for the package '/Game/Temp/CortexCoreTest_CorruptReload/CT_CorruptReload' is invalid"),
-		ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 0, false);
-	AddExpectedMessage(TEXT("ReloadPackage failed to find a replacement object for 'CT_CorruptReload'"),
-		ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0, false);
 	// The file on disk can no longer produce the asset, so a reload must not count as a recovery.
 	TArray<uint8> Garbage;
 	Garbage.Init(0xAB, 64);
@@ -1109,19 +1103,64 @@ bool FCortexCoreBlockedCorruptReloadKeepsBlockTest::RunTest(const FString& Param
 	FString Reason;
 	TestTrue(TEXT("a corrupt package stays blocked"), FCortexAssetMutationGuard::IsPathBlocked(AssetPath, Reason));
 
+	FString ErrorCode;
+	TestTrue(TEXT("the unreadable file is reported as a serialization error"), Result.Data.IsValid()
+		&& Result.Data->TryGetStringField(TEXT("error"), ErrorCode) && ErrorCode == CortexErrorCodes::SerializationError);
+	TestTrue(TEXT("the loaded copy is left untouched"), FindObject<UCurveTable>(nullptr, *AssetPath) == Asset);
+
 	FCortexAssetMutationGuard::ClearPackage(PackageName);
-	if (UPackage* Remaining = FindPackage(nullptr, *PackageName))
-	{
-		ForEachObjectWithOuter(Remaining, [](UObject* Object)
-		{
-			Object->ClearFlags(RF_Public | RF_Standalone);
-			Object->MarkAsGarbage();
-		});
-		Remaining->ClearFlags(RF_Standalone);
-		Remaining->MarkAsGarbage();
-	}
-	IFileManager::Get().Delete(*Filename, false, true, true);
+	CortexTest::Retire(Asset);
+	// The engine keeps the handle of a package it failed to load, so a failed delete means the reload reached it.
+	TestTrue(TEXT("corrupt fixture file deleted"), IFileManager::Get().Delete(*Filename, false, true, true));
 	IAssetRegistry::GetChecked().ScanPathsSynchronous({ TEXT("/Game/Temp/CortexCoreTest_CorruptReload") }, true);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexCoreUnloadedCorruptReloadTest,
+	"Cortex.Core.Asset.ReloadAsset.UnloadedCorruptFile",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexCoreUnloadedCorruptReloadTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FString PackageName = TEXT("/Game/Temp/CortexCoreTest_CorruptUnloaded/CT_CorruptUnloaded");
+	const FString AssetPath = PackageName + TEXT(".CT_CorruptUnloaded");
+	const FString Filename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	IFileManager::Get().Delete(*Filename, false, true, true);
+	UPackage* Package = CreatePackage(*PackageName);
+	UCurveTable* Asset = NewObject<UCurveTable>(Package, TEXT("CT_CorruptUnloaded"), RF_Public | RF_Standalone);
+	FAssetRegistryModule::AssetCreated(Asset);
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Filename), true);
+	TestTrue(TEXT("fixture saved to disk"), UPackage::SavePackage(Package, Asset, *Filename, SaveArgs));
+	// The registry must know the saved file, so that the asset still resolves once it is unloaded.
+	IAssetRegistry::GetChecked().ScanFilesSynchronous({ Filename }, true);
+	TestTrue(TEXT("fixture unloaded"), UPackageTools::UnloadPackages({ Package }));
+	TestNull(TEXT("fixture package is gone from memory"), FindPackage(nullptr, *PackageName));
+
+	TArray<uint8> Garbage;
+	Garbage.Init(0xAB, 64);
+	TestTrue(TEXT("fixture file corrupted"), FFileHelper::SaveArrayToFile(Garbage, *Filename));
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), AssetPath);
+	Params->SetBoolField(TEXT("dry_run"), true);
+	const FCortexCommandResult DryRun = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"))
+		.GetCommandRouter().Execute(TEXT("core.reload_asset"), Params);
+	FString DryRunError;
+	TestTrue(TEXT("a dry run reports the unreadable file"), DryRun.Data.IsValid()
+		&& DryRun.Data->TryGetStringField(TEXT("error"), DryRunError) && DryRunError == CortexErrorCodes::SerializationError);
+	Params->SetBoolField(TEXT("dry_run"), false);
+	const FCortexCommandResult Result = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"))
+		.GetCommandRouter().Execute(TEXT("core.reload_asset"), Params);
+
+	FString ErrorCode;
+	TestTrue(TEXT("the unreadable file is reported as a serialization error"), Result.Data.IsValid()
+		&& Result.Data->TryGetStringField(TEXT("error"), ErrorCode) && ErrorCode == CortexErrorCodes::SerializationError);
+	TestNull(TEXT("the unreadable file is not loaded"), FindPackage(nullptr, *PackageName));
+	TestTrue(TEXT("corrupt fixture file deleted"), IFileManager::Get().Delete(*Filename, false, true, true));
+	IAssetRegistry::GetChecked().ScanPathsSynchronous({ TEXT("/Game/Temp/CortexCoreTest_CorruptUnloaded") }, true);
 	return true;
 }
 
