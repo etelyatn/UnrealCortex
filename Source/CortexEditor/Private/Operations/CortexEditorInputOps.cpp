@@ -673,18 +673,43 @@ struct FCortexDirectPointerCursorGuard
 	FVector2D Before;
 };
 
+/** Routes a pointer move inside an already hit-tested path. Returns whether a widget handled it. */
+bool RouteDirectPointerMove(
+	const FWidgetPath& Path,
+	const FVector2D& ScreenPos,
+	const FVector2D& LastScreenPos,
+	const TSet<FKey>& PressedButtons)
+{
+	FSlateApplication& Slate = FSlateApplication::Get();
+	const FPointerEvent PointerEvent(
+		Slate.GetUserIndexForMouse(),
+		FSlateApplicationBase::CursorPointerIndex,
+		ScreenPos,
+		LastScreenPos,
+		PressedButtons,
+		EKeys::Invalid,
+		0.0f,
+		Slate.GetModifierKeys());
+	return Slate.RoutePointerMoveEvent(Path, PointerEvent, /*bIsSynthetic=*/true);
+}
+
 bool DispatchDirectMouseButton(const FVector2D& ScreenPos, const FKey& Button, const EInputEvent EventType, bool& bOutHandled)
 {
 	bOutHandled = false;
 	FCortexDirectPointerCursorGuard CursorGuard;
 	FWidgetPath Path;
-	if (!TryLocatePIEViewportPath(ScreenPos, Path))
+	if (TryLocatePIEViewportPath(ScreenPos, Path))
 	{
-		// A held press keeps the capture even if its point left the viewport (window moved, layout changed).
-		if (EventType != IE_Released || !TryLocatePIECaptorPath(Path))
-		{
-			return false;
-		}
+		// SButton runs its click only while hovered, yet answers handled either way, so give the widgets under the
+		// point their hover first. The release does it again: a pointer move during the hold takes the hover away.
+		// The button counts as held in that second move, as it does for a real pointer.
+		RouteDirectPointerMove(Path, ScreenPos, ScreenPos,
+			EventType == IE_Released ? TSet<FKey>{ Button } : TSet<FKey>());
+	}
+	// A held press keeps the capture even if its point left the viewport (window moved, layout changed).
+	else if (EventType != IE_Released || !TryLocatePIECaptorPath(Path))
+	{
+		return false;
 	}
 	FSlateApplication& Slate = FSlateApplication::Get();
 	TSet<FKey> PressedButtons;
@@ -723,17 +748,7 @@ bool DispatchDirectMouseMove(const FVector2D& ScreenPos, bool& bOutHandled)
 	{
 		return false;
 	}
-	FSlateApplication& Slate = FSlateApplication::Get();
-	const FPointerEvent PointerEvent(
-		Slate.GetUserIndexForMouse(),
-		FSlateApplicationBase::CursorPointerIndex,
-		ScreenPos,
-		Slate.GetCursorPos(),
-		TSet<FKey>(),
-		EKeys::Invalid,
-		0.0f,
-		Slate.GetModifierKeys());
-	bOutHandled = Slate.RoutePointerMoveEvent(Path, PointerEvent, /*bIsSynthetic=*/true);
+	bOutHandled = RouteDirectPointerMove(Path, ScreenPos, FSlateApplication::Get().GetCursorPos(), TSet<FKey>());
 	return true;
 }
 
