@@ -35,8 +35,8 @@ namespace
 		int32 LogCursor = 100;
 		int64 PageReadFrom = -1;
 		int32 ScreenReads = 0;
-	/** When the real (not check-only) wait was dispatched. */
-	TOptional<double> WaitedAt;
+		/** When the real (not check-only) wait was dispatched. */
+		TOptional<double> WaitedAt;
 		TArray<FDeferredResponseCallback> Deferred;
 		FString WaitReply = TEXT("{\"condition_met\":true}");
 		bool bWaitFails = false;
@@ -95,7 +95,7 @@ namespace
 						: FCortexCommandRouter::Success(ObserveJson(TEXT("{}")));
 				}
 				WaitedAt = FPlatformTime::Seconds();
-			if (bWaitFails)
+				if (bWaitFails)
 				{
 					return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, TEXT("Actor not found"));
 				}
@@ -129,7 +129,7 @@ namespace
 				Infos.Add(FCortexCommandInfo{ Name, TEXT("Test action") }
 					.Optional(TEXT("data"), TEXT("object"), TEXT("Unused"))
 					.Optional(TEXT("duration_ms"), TEXT("number"), TEXT("Press length"))
-				.Optional(TEXT("action"), TEXT("string"), TEXT("tap, press or release"))
+					.Optional(TEXT("action"), TEXT("string"), TEXT("tap, press or release"))
 					.Optional(TEXT("observe"), TEXT("object"), TEXT("Report what changed")));
 			}
 			Infos.Add(FCortexCommandInfo{ TEXT("plain"), TEXT("Takes no observe") }
