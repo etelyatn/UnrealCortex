@@ -184,9 +184,14 @@ def read_inline_png(path: str, options: CaptureInlineOptions) -> InlineImage:
         raise InlineDeliveryError(f"the captured file at {path} is not a valid PNG: {exc}") from exc
 
 
-def build_inline_capture_result(data: dict, options: CaptureInlineOptions) -> CallToolResult:
-    """Build the text metadata + image content result for one successful native capture."""
-    path = data.get("path") if isinstance(data, dict) else None
+def build_inline_capture_result(
+    data: dict, options: CaptureInlineOptions, *, path_key: str = "path", maps_to_viewport: bool = True
+) -> CallToolResult:
+    """Build the text metadata + image content result for the picture at ``data[path_key]``.
+
+    ``maps_to_viewport`` is false for a composed picture, whose pixels are not viewport pixels.
+    """
+    path = data.get(path_key) if isinstance(data, dict) else None
     if not isinstance(path, str) or not path:
         raise InlineDeliveryError("the capture response has no path to read inline")
     image = read_inline_png(path, options)
@@ -198,9 +203,10 @@ def build_inline_capture_result(data: dict, options: CaptureInlineOptions) -> Ca
         "inline_bytes": len(image.data),
         "inline_mime_type": "image/png",
         "inline_downscaled": image.downscaled,
-        # Divide an image pixel by this to get the capture pixel (then add region.x/y).
-        "inline_scale": image.width / data["width"] if data.get("width") else 1.0,
     })
+    if maps_to_viewport:
+        # Divide an image pixel by this to get the capture pixel (then add region.x/y).
+        metadata["inline_scale"] = image.width / data["width"] if data.get("width") else 1.0
     return CallToolResult(
         content=[
             TextContent(type="text", text=compact_json(metadata)),

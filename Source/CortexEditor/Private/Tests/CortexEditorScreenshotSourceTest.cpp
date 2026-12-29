@@ -62,6 +62,30 @@ bool FCortexEditorCaptureScreenshotSourceRejectsUnknownTest::RunTest(const FStri
 	return true;
 }
 
+/** The sheet and comparison options live in the MCP layer; a batch or run_steps call that reaches here is refused. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorCaptureScreenshotRejectsComposeOptionsTest,
+	"Cortex.Editor.CaptureScreenshot.RejectsComposeOptions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorCaptureScreenshotRejectsComposeOptionsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexEditorCommandHandler Handler;
+
+	for (const TCHAR* Option : { TEXT("frames"), TEXT("interval_ms"), TEXT("compare_to"), TEXT("tolerance") })
+	{
+		const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetNumberField(Option, 4);
+		const FCortexCommandResult Result = Handler.Execute(TEXT("capture_screenshot"), Params);
+		TestFalse(*FString::Printf(TEXT("%s is refused"), Option), Result.bSuccess);
+		TestEqual(*FString::Printf(TEXT("%s refusal code"), Option), Result.ErrorCode, FString(TEXT("INVALID_FIELD")));
+		TestTrue(*FString::Printf(TEXT("%s refusal names editor_cmd"), Option), Result.ErrorMessage.Contains(TEXT("editor_cmd")));
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexEditorCaptureScreenshotSourcePIERequiresPIETest,
 	"Cortex.Editor.CaptureScreenshot.SourcePIERequiresPIE",
