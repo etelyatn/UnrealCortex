@@ -1820,7 +1820,26 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::DuplicateWidget(const TSharedPtr<F
     Parent->Modify();
 
     TSharedPtr<FJsonObject> NameMapping = MakeShared<FJsonObject>();
-    int32 WidgetsCreated = 0;
+    TArray<UWidget*> CreatedWidgets;
+
+    // AddChild makes a default slot, so carry over what the source slot's class declares. The base
+    // UPanelSlot fields (Parent, Content) stay as AddChild wired them.
+    const auto CopySlotSettings = [](const UPanelSlot* From, UPanelSlot* To)
+    {
+        if (!From || !To || From->GetClass() != To->GetClass())
+        {
+            return;
+        }
+        for (TFieldIterator<FProperty> It(To->GetClass()); It; ++It)
+        {
+            if (It->GetOwnerClass() != UPanelSlot::StaticClass()
+                && It->GetOwnerClass()->IsChildOf(UPanelSlot::StaticClass()))
+            {
+                It->CopyCompleteValue_InContainer(To, From);
+            }
+        }
+        To->SynchronizeProperties();
+    };
 
     TFunction<UWidget*(UWidget*, const FString&)> DuplicateRecursive =
         [&](UWidget* Source, const FString& DupName) -> UWidget*
@@ -1833,7 +1852,7 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::DuplicateWidget(const TSharedPtr<F
         }
 
         NameMapping->SetStringField(Source->GetName(), DupName);
-        WidgetsCreated++;
+        CreatedWidgets.Add(Dup);
 
         UEngine::CopyPropertiesForUnrelatedObjects(Source, Dup);
 
@@ -1842,6 +1861,13 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::DuplicateWidget(const TSharedPtr<F
             UPanelWidget* DupPanel = Cast<UPanelWidget>(Dup);
             if (DupPanel)
             {
+                // The property copy also carries the source's slot list; drop it, or the copy
+                // holds those entries beside the children added below.
+                FArrayProperty* SlotsProperty =
+                    FindFProperty<FArrayProperty>(UPanelWidget::StaticClass(), TEXT("Slots"));
+                check(SlotsProperty);
+                FScriptArrayHelper_InContainer(SlotsProperty, DupPanel).EmptyValues();
+
                 for (int32 i = 0; i < SourcePanel->GetChildrenCount(); ++i)
                 {
                     UWidget* ChildSource = SourcePanel->GetChildAt(i);
@@ -1849,7 +1875,7 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::DuplicateWidget(const TSharedPtr<F
                     UWidget* ChildDup = DuplicateRecursive(ChildSource, ChildDupName);
                     if (ChildDup)
                     {
-                        DupPanel->AddChild(ChildDup);
+                        CopySlotSettings(ChildSource->Slot, DupPanel->AddChild(ChildDup));
                     }
                 }
             }
@@ -1866,7 +1892,16 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::DuplicateWidget(const TSharedPtr<F
             TEXT("Failed to duplicate widget"));
     }
 
-    Parent->AddChild(DupRoot);
+    CopySlotSettings(SourceWidget->Slot, Parent->AddChild(DupRoot));
+
+    CortexUMGUtils::InitializeLegacyIdentityMap(WBP);
+    for (const UWidget* Created : CreatedWidgets)
+    {
+        if (!WBP->WidgetVariableNameToGuidMap.Contains(Created->GetFName()))
+        {
+            WBP->OnVariableAdded(Created->GetFName());
+        }
+    }
 
     FBlueprintEditorUtils::MarkBlueprintAsModified(WBP);
 
@@ -1874,7 +1909,7 @@ FCortexCommandResult FCortexUMGWidgetTreeOps::DuplicateWidget(const TSharedPtr<F
     Data->SetBoolField(TEXT("duplicated"), true);
     Data->SetStringField(TEXT("original"), WidgetName);
     Data->SetStringField(TEXT("new_root"), NewName);
-    Data->SetNumberField(TEXT("widgets_created"), WidgetsCreated);
+    Data->SetNumberField(TEXT("widgets_created"), CreatedWidgets.Num());
     Data->SetObjectField(TEXT("name_mapping"), NameMapping);
     return FCortexCommandRouter::Success(Data);
 }
