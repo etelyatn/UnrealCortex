@@ -6,15 +6,18 @@
 #include "Operations/CortexAssetImportOps.h"
 #include "AssetExportTask.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Editor.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Exporters/Exporter.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "ImageUtils.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Selection.h"
 #include "Sound/SoundWave.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -29,9 +32,20 @@ namespace CortexAssetImportTest
 		const FString SourceDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("CortexImportTest") / Id);
 		const FString Folder = FString::Printf(TEXT("/Game/CortexImportTest_%s"), *Id);
 
+		// Interchange points the Content Browser at what it imported, and a rendering editor selects
+		// it a few ticks later, after this fixture has retired it. The selection does not keep the
+		// asset alive, and the next play session crashes on the collected entry (issue 592).
+		IConsoleVariable* const SyncToBrowser = IConsoleManager::Get().FindConsoleVariable(
+			TEXT("Interchange.FeatureFlags.Import.SyncToBrowser"));
+		const bool bSyncedToBrowser = SyncToBrowser != nullptr && SyncToBrowser->GetBool();
+
 		FFixture()
 		{
 			IFileManager::Get().MakeDirectory(*SourceDir, true);
+			if (SyncToBrowser != nullptr)
+			{
+				SyncToBrowser->SetWithCurrentPriority(false);
+			}
 		}
 
 		~FFixture()
@@ -49,6 +63,10 @@ namespace CortexAssetImportTest
 			IFileManager::Get().DeleteDirectory(*SourceDir, false, true);
 			IFileManager::Get().DeleteDirectory(
 				*FPackageName::LongPackageNameToFilename(Folder + TEXT("/")), false, true);
+			if (SyncToBrowser != nullptr)
+			{
+				SyncToBrowser->SetWithCurrentPriority(bSyncedToBrowser);
+			}
 		}
 
 		FString WritePng(const TCHAR* Name, int32 Width, int32 Height) const
@@ -142,6 +160,42 @@ namespace CortexAssetImportTest
 		}
 		return (*Assets)[0]->AsObject();
 	}
+}
+
+/** A rendering editor's Content Browser applies a requested selection on a later tick, so this waits some frames. */
+DEFINE_LATENT_AUTOMATION_COMMAND_THREE_PARAMETER(FCortexImportExpectNotSelected,
+	FAutomationTestBase*, Test, FString, Folder, int32, FramesLeft);
+
+bool FCortexImportExpectNotSelected::Update()
+{
+	if (FramesLeft-- > 0)
+	{
+		return false;
+	}
+	TArray<UObject*> Selected;
+	GEditor->GetSelectedObjects()->GetSelectedObjects(Selected);
+	for (const UObject* Object : Selected)
+	{
+		if (Object->GetPathName().StartsWith(Folder))
+		{
+			Test->AddError(FString::Printf(TEXT("the import fixture left %s selected in the editor"), *Object->GetPathName()));
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCortexImportSelectionTest, "Cortex.Core.AssetImport.FixtureLeavesNoSelection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexImportSelectionTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexAssetImportTest;
+	const FFixture Fixture;
+	const FString Png = Fixture.WritePng(TEXT("T_Selected.png"), 4, 4);
+	const FCortexCommandResult Result = Run(TEXT("import_files"), ImportParams({Png}, Fixture.Folder));
+	TestTrue(*FString::Printf(TEXT("import succeeds: %s"), *Result.ErrorMessage), Result.bSuccess);
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexImportExpectNotSelected(this, Fixture.Folder, 10));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCortexImportTextureTest, "Cortex.Core.AssetImport.Texture",
