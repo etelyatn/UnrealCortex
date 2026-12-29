@@ -21,7 +21,7 @@ public:
      * What the camera center hits within Range, with the screens of the hit actor's
      * WidgetComponents. Null when nothing is hit.
      */
-    static TSharedPtr<FJsonObject> BuildAim(APlayerController& Controller, const APawn* Pawn,
+    static TSharedPtr<FJsonObject> BuildAim(APlayerController* Controller, const APawn* Pawn,
         double Range, double InteractionRange, int32 MaxWidgets);
 
     /**

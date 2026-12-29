@@ -223,6 +223,22 @@ FCortexCommandResult FCortexQAWorldOps::ObserveState(const TSharedPtr<FJsonObjec
             CortexErrorCodes::InvalidField,
             TEXT("include must be a non-empty array of: player, actors, ui, aim, logs, game"));
     }
+    const TPair<const TCHAR*, EJson> TypedParams[] = {
+        { TEXT("compact"), EJson::Boolean },
+        { TEXT("since_cursor"), EJson::Number },
+        { TEXT("max_widgets"), EJson::Number },
+    };
+    for (const TPair<const TCHAR*, EJson>& Param : TypedParams)
+    {
+        const TSharedPtr<FJsonValue> Value = Params.IsValid() ? Params->TryGetField(Param.Key) : nullptr;
+        if (Value.IsValid() && Value->Type != Param.Value)
+        {
+            return FCortexCommandRouter::Error(
+                CortexErrorCodes::InvalidField,
+                FString::Printf(TEXT("%s must be a %s"), Param.Key,
+                    Param.Value == EJson::Boolean ? TEXT("boolean") : TEXT("number")));
+        }
+    }
     bool bCompact = true;
     if (Params.IsValid())
     {
@@ -376,7 +392,7 @@ FCortexCommandResult FCortexQAWorldOps::ObserveState(const TSharedPtr<FJsonObjec
     if (Controller != nullptr && Sections.Contains(TEXT("aim")))
     {
         if (const TSharedPtr<FJsonObject> Aim = FCortexQASnapshotOps::BuildAim(
-            *Controller, PlayerPawn, Radius, InteractionRange, MaxWidgets))
+            Controller, PlayerPawn, Radius, InteractionRange, MaxWidgets))
         {
             Data->SetObjectField(TEXT("aim"), Aim);
         }

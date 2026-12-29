@@ -147,7 +147,7 @@ namespace CortexQASnapshotTest
 		}
 		for (const TSharedPtr<FJsonValue>& Entry : *Entries)
 		{
-			if (Entry->AsObject()->GetStringField(TEXT("message")).Contains(Text))
+			if (Entry->AsObject()->GetStringField(TEXT("message")).Contains(Text, ESearchCase::CaseSensitive))
 			{
 				return static_cast<int32>(Entry->AsObject()->GetNumberField(TEXT("count")));
 			}
@@ -180,6 +180,14 @@ bool FCortexQASnapshotParamsTest::RunTest(const FString& Parameters)
 		Negative->SetNumberField(Param, -1.0);
 		TestEqual(FString::Printf(TEXT("negative %s"), Param), Observe(Negative).ErrorCode,
 			FString(CortexErrorCodes::InvalidValue));
+	}
+
+	for (const TCHAR* Param : { TEXT("compact"), TEXT("max_widgets"), TEXT("since_cursor") })
+	{
+		const TSharedRef<FJsonObject> Wrong = MakeShared<FJsonObject>();
+		Wrong->SetStringField(Param, TEXT("1"));
+		TestEqual(FString::Printf(TEXT("%s of the wrong type"), Param), Observe(Wrong).ErrorCode,
+			FString(CortexErrorCodes::InvalidField));
 	}
 	return true;
 }
@@ -305,11 +313,15 @@ bool FCortexQASnapshotPIETest::RunTest(const FString& Parameters)
 		UE_LOG(LogCortexSnapshotProbe, Warning, TEXT("CortexSnapshotRepeat"));
 		UE_LOG(LogCortexSnapshotProbe, Warning, TEXT("CortexSnapshotRepeat"));
 		UE_LOG(LogCortexSnapshotProbe, Error, TEXT("CortexSnapshotBroken"));
+		UE_LOG(LogCortexSnapshotProbe, Warning, TEXT("CortexSnapshotDoor"));
+		UE_LOG(LogCortexSnapshotProbe, Warning, TEXT("cortexsnapshotdoor"));
 		const FCortexCommandResult Second = Observe(Include({ TEXT("logs") }));
 		if (TestTrue(TEXT("log snapshot succeeds"), Second.bSuccess))
 		{
 			TestEqual(TEXT("repeats are grouped"), LogCount(Second, TEXT("CortexSnapshotRepeat")), 2);
 			TestEqual(TEXT("errors are listed"), LogCount(Second, TEXT("CortexSnapshotBroken")), 1);
+			TestEqual(TEXT("messages differing in case stay apart"), LogCount(Second, TEXT("CortexSnapshotDoor")), 1);
+			TestEqual(TEXT("the lower-case message is listed too"), LogCount(Second, TEXT("cortexsnapshotdoor")), 1);
 			const TSharedPtr<FJsonObject> Logs = Object(Second.Data, TEXT("logs"));
 			TestTrue(TEXT("warning count"), Logs->GetNumberField(TEXT("warnings")) >= 2.0);
 			TestTrue(TEXT("error count"), Logs->GetNumberField(TEXT("errors")) >= 1.0);

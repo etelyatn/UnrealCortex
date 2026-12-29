@@ -45,6 +45,19 @@ namespace
         int32 Count = 0;
         int32 LastIndex = 0;
     };
+
+    /** FString map keys ignore case; log lines that differ only in case are different messages. */
+    struct FLogLineKeyFuncs : TDefaultMapKeyFuncs<FString, FLogLine, false>
+    {
+        static bool Matches(const FString& A, const FString& B)
+        {
+            return A.Equals(B, ESearchCase::CaseSensitive);
+        }
+        static uint32 GetKeyHash(const FString& Key)
+        {
+            return FCrc::StrCrc32(*Key);
+        }
+    };
 }
 
 void FCortexQASnapshotOps::Startup()
@@ -80,10 +93,10 @@ TSharedPtr<FJsonObject> FCortexQASnapshotOps::BuildUi(const int32 MaxWidgets)
     return Ui;
 }
 
-TSharedPtr<FJsonObject> FCortexQASnapshotOps::BuildAim(APlayerController& Controller, const APawn* Pawn,
+TSharedPtr<FJsonObject> FCortexQASnapshotOps::BuildAim(APlayerController* Controller, const APawn* Pawn,
     const double Range, const double InteractionRange, const int32 MaxWidgets)
 {
-    const APlayerCameraManager* Camera = Controller.PlayerCameraManager;
+    const APlayerCameraManager* Camera = Controller != nullptr ? Controller->PlayerCameraManager.Get() : nullptr;
     if (Camera == nullptr)
     {
         return nullptr;
@@ -93,7 +106,7 @@ TSharedPtr<FJsonObject> FCortexQASnapshotOps::BuildAim(APlayerController& Contro
     FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CortexQAObserveAim), true);
     TraceParams.AddIgnoredActor(Pawn);
     FHitResult Hit;
-    if (!Controller.GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, TraceParams))
+    if (!Controller->GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, TraceParams))
     {
         return nullptr;
     }
@@ -150,7 +163,7 @@ TSharedPtr<FJsonObject> FCortexQASnapshotOps::BuildLogs(const TOptional<int64> S
     int32 Index = 0;
     bool bLost = false;
     bool bHasMore = true;
-    TMap<FString, FLogLine> Lines;
+    TMap<FString, FLogLine, FDefaultSetAllocator, FLogLineKeyFuncs> Lines;
     while (bHasMore)
     {
         const TSharedRef<FJsonObject> Query = MakeShared<FJsonObject>();
