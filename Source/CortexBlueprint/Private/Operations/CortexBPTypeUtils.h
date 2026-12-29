@@ -18,4 +18,7 @@ FString FriendlyTypeName(const FEdGraphPinType& PinType);
 /** True when a member variable with these flags is editable on placed instances (the editor's "Instance Editable"). */
 bool IsInstanceEditable(uint64 PropertyFlags);
 
+/** UPROPERTY edit/visibility specifier for these flags: Edit* or Visible* "Anywhere/DefaultsOnly/InstanceOnly", or "None". */
+FString ResolveUPropertySpecifier(uint64 PropertyFlags);
+
 } // namespace CortexBPTypeUtils

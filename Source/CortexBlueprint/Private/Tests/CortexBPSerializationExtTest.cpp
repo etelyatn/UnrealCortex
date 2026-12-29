@@ -3,8 +3,10 @@
 #include "CortexConversionTypes.h"
 #include "Operations/CortexBPSerializationOps.h"
 #include "Engine/Blueprint.h"
+#include "EdGraphSchema_K2.h"
 #include "Factories/BlueprintFactory.h"
 #include "GameFramework/Actor.h"
+#include "Kismet2/BlueprintEditorUtils.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -62,6 +64,114 @@ bool FCortexSerializationNodeMappingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Callback was invoked"), bGotResult);
 
 	// Cleanup
+	CortexTest::Retire(TestBP);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexSerializationEditSpecifierTest,
+	"Cortex.Blueprint.Serialization.VariableEditSpecifiers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexSerializationEditSpecifierTest::RunTest(const FString& Parameters)
+{
+	UBlueprintFactory* Factory = NewObject<UBlueprintFactory>();
+	Factory->ParentClass = AActor::StaticClass();
+
+	const FString Name = TEXT("SerExt_Specifiers_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	UPackage* Package = CreatePackage(*(TEXT("/Game/__CortexTest/") + Name));
+	UBlueprint* TestBP = Cast<UBlueprint>(Factory->FactoryCreateNew(
+		UBlueprint::StaticClass(), Package, *Name,
+		RF_Transient, nullptr, GWarn));
+	if (!TestNotNull(TEXT("Test Blueprint created"), TestBP))
+	{
+		return false;
+	}
+
+	// Variable name -> expected edit specifier (empty: none)
+	const TMap<FString, FString> Expected = {
+		{TEXT("Anywhere"), TEXT("EditAnywhere")},
+		{TEXT("DefaultsOnly"), TEXT("EditDefaultsOnly")},
+		{TEXT("InstanceOnly"), TEXT("EditInstanceOnly")},
+		{TEXT("NotEditable"), TEXT("")}};
+
+	FEdGraphPinType BoolType;
+	BoolType.PinCategory = UEdGraphSchema_K2::PC_Boolean;
+	for (const TPair<FString, FString>& Pair : Expected)
+	{
+		FBlueprintEditorUtils::AddMemberVariable(TestBP, FName(*Pair.Key), BoolType);
+	}
+	for (FBPVariableDescription& Var : TestBP->NewVariables)
+	{
+		Var.PropertyFlags |= CPF_Edit;
+		Var.PropertyFlags &= ~(CPF_DisableEditOnInstance | CPF_DisableEditOnTemplate);
+		if (Var.VarName == TEXT("DefaultsOnly"))
+		{
+			Var.PropertyFlags |= CPF_DisableEditOnInstance;
+		}
+		else if (Var.VarName == TEXT("InstanceOnly"))
+		{
+			Var.PropertyFlags |= CPF_DisableEditOnTemplate;
+		}
+		else if (Var.VarName == TEXT("NotEditable"))
+		{
+			Var.PropertyFlags &= ~CPF_Edit;
+		}
+	}
+
+	// Full and conversion formats share the variable listing
+	for (const bool bConversionMode : {false, true})
+	{
+		FCortexSerializationRequest Request;
+		Request.BlueprintPath = TestBP->GetPathName();
+		Request.Scope = ECortexConversionScope::EntireBlueprint;
+		Request.bConversionMode = bConversionMode;
+
+		TSharedPtr<FJsonObject> Root;
+		FCortexBPSerializationOps::Serialize(Request, FOnSerializationComplete::CreateLambda(
+			[&Root](const FCortexSerializationResult& Result)
+			{
+				const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Result.JsonPayload);
+				FJsonSerializer::Deserialize(Reader, Root);
+			}));
+
+		const TArray<TSharedPtr<FJsonValue>>* Vars = nullptr;
+		if (!TestTrue(TEXT("Serialization lists variables"),
+			Root.IsValid() && Root->TryGetArrayField(TEXT("variables"), Vars)))
+		{
+			continue;
+		}
+
+		int32 Checked = 0;
+		for (const TSharedPtr<FJsonValue>& Value : *Vars)
+		{
+			const TSharedPtr<FJsonObject> Var = Value->AsObject();
+			const FString VarName = Var->GetStringField(TEXT("name"));
+			const FString* Specifier = Expected.Find(VarName);
+			if (!Specifier)
+			{
+				continue;
+			}
+			++Checked;
+
+			TArray<FString> EditSpecifiers;
+			const TArray<TSharedPtr<FJsonValue>>* Specifiers = nullptr;
+			if (Var->TryGetArrayField(TEXT("specifiers"), Specifiers))
+			{
+				for (const TSharedPtr<FJsonValue>& Entry : *Specifiers)
+				{
+					if (Entry->AsString().StartsWith(TEXT("Edit")))
+					{
+						EditSpecifiers.Add(Entry->AsString());
+					}
+				}
+			}
+			TestEqual(FString::Printf(TEXT("Edit specifier of %s"), *VarName),
+				FString::Join(EditSpecifiers, TEXT(",")), *Specifier);
+		}
+		TestEqual(TEXT("Checked every variable"), Checked, Expected.Num());
+	}
+
 	CortexTest::Retire(TestBP);
 	return true;
 }
