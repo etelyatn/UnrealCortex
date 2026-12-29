@@ -17,17 +17,20 @@ level_cmd(command="save_all")
 `save_asset` answers `saved` and `was_dirty`. A clean package answers `saved: true` without writing.
 
 ## What writes to disk at once
-- `blueprint.create`, adding, renaming (with its dependents) or removing an SCS component,
-  `blueprint_compose` (create mode) and `widget_compose`.
-- `data.create_datatable`, `create_string_table`, `create_data_asset`, `create_user_struct`,
-  `create_user_enum` and gameplay tag edits.
-- `material.create_material`, `create_instance`, `create_collection`, `create_function`. So
-  `material_compose` writes the new asset, but not its graph.
-- `level.create_level` and `duplicate_level`. `create_level` with `open: true` first saves every
-  dirty package.
+- `blueprint.create`, `blueprint.add_scs_component`, `blueprint.rename_scs_component` (with its
+  dependents), `blueprint.remove_scs_component`, `blueprint_compose` (create mode) and
+  `widget_compose`.
+- `data.create_datatable`, `data.create_string_table`, `data.create_data_asset`,
+  `data.create_user_struct`, `data.create_user_enum` and gameplay tag edits.
+- `material.create_material`, `material.create_instance`, `material.create_collection`,
+  `material.create_material_function`. `material_compose` therefore writes the new asset; it saves
+  the graph only when `instances` is given.
+- `level.create_level` and `level.duplicate_level`. `create_level` with `open: true` first saves
+  every dirty package.
 - These save unless `save: false`: `sequencer.create`, `niagara.create_system`,
-  `metasound.create_source`, `create_patch`, `mvvm.create_viewmodel`, `data.update_user_struct`,
-  `update_user_enum`, `blueprint.cleanup_migration`, `statetree_compose`.
+  `metasound.create_source`, `metasound.create_patch`, `mvvm.create_viewmodel`,
+  `data.update_user_struct`, `data.update_user_enum`, `blueprint.cleanup_migration`,
+  `level_compose`, `statetree_compose`.
 - `graph.set_pin_value` with `text` saves the whole package, earlier unsaved edits included.
 
 ## What stays in memory until you save
@@ -36,7 +39,8 @@ level_cmd(command="save_all")
 - Data rows, imports, data asset and curve edits, material graph and parameter edits:
   `core.save_asset`.
 - `object.set` never saves.
-- Where a command takes `save` and is not listed above, it defaults to false.
+- Any other optional `save` defaults to false. `blueprint.remove_graph` and
+  `data.verify_type_replacement` require it.
 
 ## Traps
 - `level.save_level` saves the persistent level only. Sublevel actors need `level.save_all`.

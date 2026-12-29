@@ -93,6 +93,8 @@ def _task_page(body: str) -> str:
         ("check_errors", {"errors": "| `NO_SUCH_CODE` | c | w | |"}, "NO_SUCH_CODE"),
         ("check_domains", {"a": ""}, "a: no domains line"),
         ("check_spec_pages", {}, "spec-level_compose"),
+        ("check_saves", {"saving": ""}, "sequencer.create saves by default"),
+        ("check_saves", {"saving": ""}, "level_compose saves by default"),
         ("check_parameters", {"a": 'qa_cmd(command="wait_for", params={"nope": 1})'}, "no parameter nope"),
         ("check_tool_arguments", {"a": 'impact_analysis(nope="x")'}, "no argument nope"),
         ("check_links", {"index": "[b](b.md)"}, "b.md does not exist"),

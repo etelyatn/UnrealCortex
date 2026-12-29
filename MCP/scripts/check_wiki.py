@@ -230,6 +230,36 @@ def check_errors(pages: Pages) -> list[str]:
     return [f"errors: {code} is not raised by the plugin" for code in listed if code not in raised]
 
 
+def saves_by_default() -> list[str]:
+    """Commands and tools that write to disk when ``save`` is left out."""
+    import cortex_mcp.server as server
+
+    found = []
+    for fixture in ("capabilities_cache_full.json", "capabilities_anim_live.json"):
+        document = json.loads((MCP_DIR / "tests" / "fixtures" / fixture).read_text(encoding="utf-8"))
+        found += [
+            f"{domain}.{command['name']}"
+            for domain, body in document["domains"].items()
+            for command in body.get("commands") or []
+            for param in command.get("params") or []
+            if param["name"] == "save" and re.search(r"default:? true", param.get("description", ""))
+        ]
+    found += [
+        tool.name
+        for tool in asyncio.run(server.mcp.list_tools())
+        if tool.inputSchema["properties"].get("save", {}).get("default") is True
+    ]
+    return sorted(set(found))
+
+
+def check_saves(pages: Pages) -> list[str]:
+    """The saving page names everything that saves without being asked."""
+    text = pages.get("saving")
+    if text is None:
+        return []
+    return [f"saving: {name} saves by default and is not named" for name in saves_by_default() if f"`{name}`" not in text]
+
+
 # --- structure ------------------------------------------------------------------------------
 
 
@@ -347,6 +377,7 @@ CHECKS = (
     check_parameters,
     check_tool_arguments,
     check_errors,
+    check_saves,
     check_links,
     check_layout,
     check_domains,

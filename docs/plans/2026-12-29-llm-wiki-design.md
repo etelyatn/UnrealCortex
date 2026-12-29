@@ -104,6 +104,7 @@ page:
 - links between pages resolve and every page is reachable from the index;
 - links point only at pages; task pages start with `Use it for`; sections and bullets are capped;
 - no prose line written on two pages, no issue numbers, versions or change notes;
+- everything that saves by default is named on the saving page;
 - size budgets, per page and total;
 - no drive letters or user folders (neutral content);
 - every error code in the table exists.

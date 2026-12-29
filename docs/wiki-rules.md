@@ -24,6 +24,7 @@ maintainer's approval.
 
 ## Pages
 
+- Write a command as `domain.command`, so the check can verify it.
 - One page per goal. A new page needs a goal that no page serves, and a link that reaches it from
   `index`.
 - Sections: `Use it for`, `Example`, `Comes back`, `Traps`, `Instead of`, `Cost`. Leave out the
