@@ -18,7 +18,7 @@ Exact parameters of one command: `core.get_operation_schema {operation:"domain.c
 | Find game objects and call their functions | `object.find`, `object.call` | [playtest](playtest.md) |
 | Click a button in the running game | `umg.find_live`, `umg.act` | [live-ui](live-ui.md) |
 | Save, or find unsaved work | `core.save_asset`, `core.list_dirty_packages` | [saving](saving.md) |
-| Read or edit data, tags, object properties | `data.*`, `object.*` | [data](data.md) |
+| Read or edit data, tags, object properties | `data.*`, `object.describe/get/set` | [data](data.md) |
 | Read or edit Blueprint graphs | `graph.*`, `blueprint.*` | [blueprints](blueprints.md) |
 | Move Blueprint logic to C++ | `blueprint.analyze_for_migration` | [blueprint-migration](blueprint-migration.md) |
 | Author Widget Blueprints and viewmodels | `umg.*`, `mvvm.*`, `widget_compose` | [umg](umg.md) |

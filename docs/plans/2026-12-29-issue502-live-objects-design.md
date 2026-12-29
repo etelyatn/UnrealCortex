@@ -36,7 +36,8 @@ object.call {object_path, function, args?}
 - The target must belong to the running play session (`PIE_NOT_ACTIVE` / `INVALID_OPERATION`).
 - `function` is a `BlueprintCallable` or `BlueprintPure` UFUNCTION; `GetActorLocation` also finds
   `K2_GetActorLocation`. Unknown names are `FUNCTION_NOT_FOUND` and list up to 40 callable ones with the total.
-  Other functions are `FUNCTION_NOT_CALLABLE`. Latent and custom-thunk functions are
+  Other functions are `FUNCTION_NOT_CALLABLE`. BlueprintCallable or BlueprintPure latent and
+  custom-thunk functions are
   `UNSUPPORTED_OPERATION`.
 - The call frame reports the target, the function and every reference it holds to the garbage
   collector, so code that collects during the call cannot free them.
