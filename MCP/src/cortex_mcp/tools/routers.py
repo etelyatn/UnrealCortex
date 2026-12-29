@@ -1192,28 +1192,23 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                         f"{qualified} was not dispatched; it is safe to retry. " + str(exc),
                     ))
                 except UECommandError as exc:
-                    return _format_ue_command_error(
-                        exc,
-                        command=command,
-                        qualified_command=qualified,
-                        request_params=route_params,
-                    )
+                    # The same bounding as a result: the messages of every file must survive.
+                    failure = _error_payload(exc.code, exc.message, exc.details)
+                    failure["_command"] = exc.command
+                    return format_import_outcome(failure)
                 except ConnectionError as exc:
+                    if route_params.get("dry_run") is True:
+                        return json.dumps(canonical_failure(
+                            "CONNECTION_ERROR",
+                            f"{qualified} got no reply; a dry run changes nothing, so it is safe to retry. " + str(exc),
+                        ))
                     return json.dumps(canonical_failure(
                         "UNKNOWN_OUTCOME",
                         f"{qualified} was dispatched but its reply was lost, so assets may have been "
                         "imported. Do not re-run it before reading the destination. " + str(exc),
                     ))
                 failure = _native_failure_payload(response)
-                if failure is not None:
-                    return format_response(
-                        failure,
-                        "ue_command_error",
-                        command=command,
-                        qualified_command=qualified,
-                        request_params=route_params,
-                    )
-                return format_import_outcome(_response_data(response))
+                return format_import_outcome(failure or _response_data(response))
 
             # A real validate_assets fix is a one-shot mutation: never replay after dispatch, and
             # never replace its applied outcome with the read-page refusal/retry advice. Its

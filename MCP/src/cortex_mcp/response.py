@@ -875,7 +875,7 @@ def _bound_replace_node_outcome(data: dict) -> str:
 
 
 def format_import_outcome(data: dict) -> str:
-    """Bound an executed core.import_files or core.reimport result without replacing it by an error.
+    """Bound a core.import_files or core.reimport reply, success or failure, without replacing it.
 
     Assets shrink to their paths and messages to the first lines; then whole files are dropped from the
     end, failed ones last, and counted in `files_omitted`.
@@ -894,10 +894,13 @@ def format_import_outcome(data: dict) -> str:
         return short
 
     bounded = shorten(data)
-    bounded["_message"] = (
-        "The files were already imported; do not re-run to see the omitted detail. "
-        "Read an asset with object.describe."
-    )
+    if data.get("dry_run") is True:
+        bounded["_message"] = "Nothing changed (dry_run); pass fewer files to see the omitted detail."
+    elif not data.get("_error"):
+        bounded["_message"] = (
+            "The import already ran; do not re-run it for the omitted detail (only entries with "
+            "ok=false produced nothing). Read an asset with object.describe."
+        )
     files = [shorten(entry) for entry in data.get("files") or []]
     if files:
         bounded["files"] = files

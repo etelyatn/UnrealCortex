@@ -30,7 +30,8 @@ Both live in CortexCore beside `save_asset` and `delete_asset`.
   can open dialogs and are refused.
 - Every predictable refusal happens before the first import: missing file, unknown extension,
   destination not writable, asset already there without `replace_existing`, two files with one
-  asset name, bad option, unused option block.
+  asset name, bad option, unused option block, and an FBX option the chosen `mesh_type` would
+  ignore.
 - The import itself runs one file at a time through `UAssetImportTask` (`bAutomated`, no save), so
   Interchange and the legacy factories both work. FBX options are passed as `UFbxImportUI`, which
   Interchange converts to its pipelines.

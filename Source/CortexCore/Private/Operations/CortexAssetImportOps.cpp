@@ -103,6 +103,15 @@ namespace
 			return true;
 		}
 
+		/** Other threads may still be logging while the lines are read. */
+		void Read(TArray<FString>& OutWarnings, TArray<FString>& OutErrors)
+		{
+			FScopeLock Lock(&Guard);
+			OutWarnings = Warnings;
+			OutErrors = Errors;
+		}
+
+	private:
 		FCriticalSection Guard;
 		TArray<FString> Warnings;
 		TArray<FString> Errors;
@@ -299,9 +308,30 @@ namespace
 			return false;
 		}
 
-		FString SkeletonPath;
-		if (Object->TryGetStringField(TEXT("skeleton"), SkeletonPath))
+		// An option the chosen mesh type would ignore is refused rather than dropped.
+		if (!bStatic && Object->HasField(TEXT("combine_meshes")))
 		{
+			OutError = RefuseImport(TEXT("fbx.combine_meshes applies to a static mesh only"));
+			return false;
+		}
+		if ((bStatic && bAnimations) || (bAnimationOnly && !bAnimations))
+		{
+			OutError = RefuseImport(bStatic
+				? TEXT("fbx.import_animations does not apply to a static mesh")
+				: TEXT("fbx.import_animations cannot be false for mesh_type animation"));
+			return false;
+		}
+
+		FString SkeletonPath;
+		if (Object->HasField(TEXT("skeleton")))
+		{
+			// TryGetStringField would take a number as its text.
+			if (!Object->HasTypedField<EJson::String>(TEXT("skeleton"))
+				|| !Object->TryGetStringField(TEXT("skeleton"), SkeletonPath) || SkeletonPath.IsEmpty())
+			{
+				OutError = RefuseImport(TEXT("fbx.skeleton must be the asset path of a Skeleton"));
+				return false;
+			}
 			if (bStatic)
 			{
 				OutError = RefuseImport(TEXT("fbx.skeleton does not apply to a static mesh"));
@@ -651,10 +681,8 @@ FCortexCommandResult FCortexAssetImportOps::ImportFiles(const TSharedPtr<FJsonOb
 		TStrongObjectPtr<UAssetImportTask> Task(NewObject<UAssetImportTask>());
 		Task->Filename = File.Source;
 		Task->DestinationPath = Destination;
-		if (Params->HasField(TEXT("asset_name")))
-		{
-			Task->DestinationName = File.AssetName;
-		}
+		// The name the plan checked, so the importer cannot derive another one from the file.
+		Task->DestinationName = File.AssetName;
 		Task->bAutomated = true;
 		Task->bReplaceExisting = bReplace;
 		Task->bSave = false;
@@ -667,13 +695,13 @@ FCortexCommandResult FCortexAssetImportOps::ImportFiles(const TSharedPtr<FJsonOb
 		FImportMessages Messages;
 		TArray<UObject*> Objects;
 		{
+			TGuardValue<bool> Unattended(GIsRunningUnattendedScript, true);
 			FImportLogCapture Capture;
 			AssetTools.ImportAssetTasks({Task.Get()});
 			Objects = Task->GetObjects();
 			Objects.RemoveAll([](const UObject* Object) { return Object == nullptr; });
 			FAssetCompilingManager::Get().FinishCompilationForObjects(Objects);
-			Messages.Warnings = Capture.Warnings;
-			Messages.Errors = Capture.Errors;
+			Capture.Read(Messages.Warnings, Messages.Errors);
 		}
 		if (Task->AsyncResults.IsValid())
 		{
@@ -799,7 +827,7 @@ FCortexCommandResult FCortexAssetImportOps::Reimport(const TSharedPtr<FJsonObjec
 	}
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-	Data->SetStringField(TEXT("asset_path"), ObjectPath);
+	Data->SetStringField(TEXT("asset_path"), Asset->GetPathName());
 	Data->SetStringField(TEXT("class"), Asset->GetClass()->GetName());
 	Data->SetArrayField(TEXT("source_files"), ToJsonStrings(Sources));
 	Data->SetBoolField(TEXT("dry_run"), bDryRun);
@@ -822,8 +850,7 @@ FCortexCommandResult FCortexAssetImportOps::Reimport(const TSharedPtr<FJsonObjec
 			Asset, false, false, FString(), nullptr, INDEX_NONE, false, true);
 		Result->WaitUntilDone();
 		FAssetCompilingManager::Get().FinishCompilationForObjects({Asset});
-		Messages.Warnings = Capture.Warnings;
-		Messages.Errors = Capture.Errors;
+		Capture.Read(Messages.Warnings, Messages.Errors);
 
 		FImportMessages Reported;
 		Reported.Add(Result->GetResults());

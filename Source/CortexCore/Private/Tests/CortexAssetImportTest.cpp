@@ -190,6 +190,23 @@ bool FCortexImportTextureTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("compression"), static_cast<int32>(Loaded->CompressionSettings), static_cast<int32>(TC_EditorIcon));
 	TestFalse(TEXT("sRGB"), static_cast<bool>(Loaded->SRGB));
 	TestEqual(TEXT("LOD group"), static_cast<int32>(Loaded->LODGroup), static_cast<int32>(TEXTUREGROUP_UI));
+
+	const FString Odd = Fixture.WritePng(TEXT("T Odd.v2 (final).png"), 4, 4);
+	TSharedRef<FJsonObject> OddDry = ImportParams({Odd}, Fixture.Folder);
+	OddDry->SetBoolField(TEXT("dry_run"), true);
+	const FCortexCommandResult Planned = Run(TEXT("import_files"), OddDry);
+	const TArray<TSharedPtr<FJsonValue>>* PlannedFiles = nullptr;
+	if (!TestTrue(TEXT("an awkward name is planned"),
+			Planned.Data.IsValid() && Planned.Data->TryGetArrayField(TEXT("files"), PlannedFiles) && PlannedFiles->Num() == 1))
+	{
+		return false;
+	}
+	const TSharedPtr<FJsonObject> OddAsset = FirstAsset(Run(TEXT("import_files"), ImportParams({Odd}, Fixture.Folder)));
+	if (TestTrue(TEXT("an awkward name is imported"), OddAsset.IsValid()))
+	{
+		TestEqual(TEXT("as planned"), OddAsset->GetStringField(TEXT("asset_path")),
+			(*PlannedFiles)[0]->AsObject()->GetStringField(TEXT("asset_path")));
+	}
 	return true;
 }
 
@@ -279,6 +296,28 @@ bool FCortexImportRefusalsTest::RunTest(const FString& Parameters)
 	Typo->SetBoolField(TEXT("sRGBB"), true);
 	BadKey->SetObjectField(TEXT("texture"), Typo);
 	Refuses(TEXT("an unknown texture option"), BadKey, CortexErrorCodes::InvalidField);
+
+	const FString Model = Fixture.SourceDir / TEXT("Any.fbx");
+	FFileHelper::SaveStringToFile(TEXT("; never read\n"), *Model);
+	auto FbxParams = [&Fixture, &Model](const TCHAR* MeshType, const TCHAR* Field, const TSharedPtr<FJsonValue>& Value)
+	{
+		TSharedRef<FJsonObject> Params = ImportParams({Model}, Fixture.Folder);
+		TSharedRef<FJsonObject> Options = MakeShared<FJsonObject>();
+		Options->SetStringField(TEXT("mesh_type"), MeshType);
+		Options->SetField(Field, Value);
+		Params->SetObjectField(TEXT("fbx"), Options);
+		return Params;
+	};
+	Refuses(TEXT("a skeleton that is not a path"),
+		FbxParams(TEXT("skeletal"), TEXT("skeleton"), MakeShared<FJsonValueNumber>(1)), CortexErrorCodes::InvalidField);
+	Refuses(TEXT("combine_meshes on a skeletal mesh"),
+		FbxParams(TEXT("skeletal"), TEXT("combine_meshes"), MakeShared<FJsonValueBoolean>(true)), CortexErrorCodes::InvalidField);
+	Refuses(TEXT("animations of a static mesh"),
+		FbxParams(TEXT("static"), TEXT("import_animations"), MakeShared<FJsonValueBoolean>(true)), CortexErrorCodes::InvalidField);
+	const FCortexCommandResult Still = Run(TEXT("import_files"),
+		FbxParams(TEXT("animation"), TEXT("import_animations"), MakeShared<FJsonValueBoolean>(false)));
+	TestTrue(*FString::Printf(TEXT("an animation import without animations is refused for that: %s"), *Still.ErrorMessage),
+		Still.ErrorMessage.Contains(TEXT("import_animations")));
 	return true;
 }
 
@@ -352,6 +391,10 @@ bool FCortexReimportTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("new height"), Result.Data->GetIntegerField(TEXT("height")), 16);
 		TestFalse(TEXT("not saved by default"), Result.Data->GetBoolField(TEXT("saved")));
 	}
+
+	const FCortexCommandResult ByPackage = Run(TEXT("reimport"), PathParams(Fixture.Folder + TEXT("/T_Again")));
+	TestEqual(TEXT("a package path is answered with the object path"),
+		ByPackage.Data.IsValid() ? ByPackage.Data->GetStringField(TEXT("asset_path")) : FString(), ObjectPath);
 
 	IFileManager::Get().Delete(*Png);
 	const FCortexCommandResult Gone = Run(TEXT("reimport"), PathParams(ObjectPath));
