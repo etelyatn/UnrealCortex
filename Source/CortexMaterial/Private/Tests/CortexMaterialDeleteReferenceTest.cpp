@@ -4,8 +4,12 @@
 #include "CortexTypes.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "HAL/FileManager.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/Guid.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/PackageName.h"
 #include "UObject/ObjectRedirector.h"
 #include "UObject/Package.h"
@@ -225,6 +229,77 @@ bool FCortexMaterialDeleteRefusesRedirectedPathTest::RunTest(const FString& Para
 		CortexErrorCodes::InvalidField);
 	TestTrue(TEXT("The destination material survives"), Fixture.Exists(TEXT("M_Dest")));
 	TestTrue(TEXT("The destination instance survives"), Fixture.Exists(TEXT("MI_Dest")));
+
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexMaterialDeleteRefusesReadOnlyMountTest,
+	"Cortex.Material.DeleteReferences.RefusesReadOnlyMount",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexMaterialDeleteRefusesReadOnlyMountTest::RunTest(const FString& Parameters)
+{
+	// A mounted root that is not a writable content root, so nothing of the engine's is at risk.
+	const FString Root = FString::Printf(TEXT("/CortexReadOnlyMat%s"),
+		*FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8));
+	const FString PhysicalDir = FPaths::ConvertRelativePathToFull(
+		FPaths::ProjectSavedDir() / TEXT("CortexReadOnlyDeleteTests") / Root.RightChop(1));
+	IFileManager::Get().MakeDirectory(*PhysicalDir, true);
+	FPackageName::RegisterMountPoint(Root + TEXT("/"), PhysicalDir / TEXT(""));
+
+	// Weak: a delete that is wrongly accepted frees the asset.
+	TArray<TWeakObjectPtr<UObject>> Assets;
+	ON_SCOPE_EXIT
+	{
+		// Newest first: the instance goes before its parent.
+		for (int32 Index = Assets.Num() - 1; Index >= 0; --Index)
+		{
+			UObject* const Asset = Assets[Index].Get();
+			if (Asset != nullptr && IFileManager::Get().FileExists(
+				*FCortexMaterialDeleteFixture::Filename(Asset->GetOutermost()->GetName())))
+			{
+				FCortexEditorUtils::DeleteLoadedAssets({Asset});
+			}
+		}
+		FPackageName::UnRegisterMountPoint(Root + TEXT("/"), PhysicalDir / TEXT(""));
+		IFileManager::Get().DeleteDirectory(*PhysicalDir, false, true);
+	};
+
+	auto Save = [this, &Assets](UObject* Asset)
+	{
+		Assets.Add(Asset);
+		FSavePackageArgs SaveArgs;
+		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+		SaveArgs.SaveFlags = SAVE_NoError;
+		return TestTrue(TEXT("The read-only fixture saves"), UPackage::SavePackage(Asset->GetOutermost(), Asset,
+			*FCortexMaterialDeleteFixture::Filename(Asset->GetOutermost()->GetName()), SaveArgs));
+	};
+
+	const FString MaterialPackage = Root + TEXT("/M_ReadOnly");
+	UMaterial* const Material = NewObject<UMaterial>(
+		CreatePackage(*MaterialPackage), TEXT("M_ReadOnly"), RF_Public | RF_Standalone);
+	const FString InstancePackage = Root + TEXT("/MI_ReadOnly");
+	UMaterialInstanceConstant* const Instance = NewObject<UMaterialInstanceConstant>(
+		CreatePackage(*InstancePackage), TEXT("MI_ReadOnly"), RF_Public | RF_Standalone);
+	if (!Save(Material) || !Save(Instance))
+	{
+		return false;
+	}
+
+	FCortexMaterialDeleteFixture Fixture;
+	TestEqual(TEXT("delete_material refuses a read-only root"),
+		Fixture.Delete(TEXT("delete_material"), MaterialPackage, true).ErrorCode,
+		CortexErrorCodes::InvalidField);
+	TestEqual(TEXT("delete_instance refuses a read-only root"),
+		Fixture.Delete(TEXT("delete_instance"), InstancePackage, true).ErrorCode,
+		CortexErrorCodes::InvalidField);
+	TestTrue(TEXT("The material file survives"),
+		IFileManager::Get().FileExists(*FCortexMaterialDeleteFixture::Filename(MaterialPackage)));
+	TestTrue(TEXT("The instance file survives"),
+		IFileManager::Get().FileExists(*FCortexMaterialDeleteFixture::Filename(InstancePackage)));
 
 	return true;
 }

@@ -89,8 +89,9 @@ public:
 	 *  or soft reference. The asset registry only knows what was saved, so delete commands need this as well. */
 	static TArray<FName> GetUnsavedReferencers(const TArray<FName>& PackageNames);
 
-	/** Guard for a delete command that loaded Asset from AssetPath. Refuses a redirector path, which
-	 *  would delete the destination, with INVALID_FIELD and, unless bForce, an asset that other packages
+	/** Guard for a delete command that loaded Asset from AssetPath. Refuses a path outside the writable
+	 *  content roots, or a redirector path, which would delete the destination, with INVALID_FIELD and,
+	 *  unless bForce, an asset that other packages
 	 *  reference with HAS_REFERENCES and their names in the 'referencers' detail. */
 	static bool CheckAssetDeletable(
 		const FString& AssetPath, const UObject* Asset, bool bForce, FCortexCommandResult& OutError);
