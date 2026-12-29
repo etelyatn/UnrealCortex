@@ -57,125 +57,14 @@ from cortex_mcp.tcp_client import (
     connected_editor_info,
 )
 from cortex_mcp.tcp_client import CALL_TIMEOUT, UECommandError, UECommandNotDispatchedError
+from cortex_mcp.tcp_client import response_data as _response_data
+from cortex_mcp.timeouts import dispatch_timeout as _dispatch_timeout
 from cortex_mcp.tool_output import CONNECTION_ERROR_CODE, canonical_failure, strip_schema_titles
 
 
 logger = logging.getLogger(__name__)
 _TTL_CATALOG = 600
 _CACHED_READ_TTL = 300
-
-# Deferred editor commands answer after the native work completes, which can outlast the 60 s default
-# socket window: wait_ready waits up to its own `timeout` (default 120 s); live_coding_compile blocks the
-# editor until the patch is built (native transport bound 1800 s). compile_all and export_class_instances
-# are synchronous natively and scale with the project (a 829-Blueprint compile_all measured 177 s), so
-# they get a long fixed window; the whole-project reads export_migration_analysis, export_dependency_graph,
-# find_duplicate_graphs and find_name_lookups load every Blueprint of their prefixes and share it;
-# find_interface_implementers and find_type_usages load every Blueprint that implements or references the type;
-# data.plan_type_replacement classifies the referencers of a user type and exports a baseline of every affected
-# DataTable/DataAsset, and data.verify_type_replacement loads, compiles, diffs and optionally resaves all of them.
-# statetree.replace_node and anim.rebind_function compile (and on failure recompile) the tree or AnimBP they migrate,
-# which scales with the asset; statetree.get_runtime_state reads the running PIE world, so it gets the same window.
-# anim.sample_runtime_pose samples a PIE pose over game time and answers when done or when its own real-time
-# budget `timeout_seconds` (default 60 s) is spent. editor.capture_stats and the editor perf captures
-# (get_frame_timing, capture_gpu, csv_profile) answer after their frames/seconds or their own
-# `timeout_seconds` deadline (default 30 s); editor.trace_stop waits for the writer flush (default 15 s).
-_WAIT_READY_DEFAULT_SECONDS = 120.0
-_SAMPLE_RUNTIME_POSE_DEFAULT_SECONDS = 60.0
-_CAPTURE_STATS_DEFAULT_SECONDS = 30.0
-_PERF_CAPTURE_DEFAULT_SECONDS = 30.0
-_TRACE_STOP_DEFAULT_SECONDS = 15.0
-_WAIT_FOR_TRANSITIONS_DEFAULT_SECONDS = 5.0
-_NIAGARA_COMPILE_DEFAULT_SECONDS = 60.0
-_DEFERRED_TIMEOUT_MARGIN = 30.0
-_LIVE_CODING_COMPILE_WINDOW = 1830.0
-_LONG_SYNCHRONOUS_WINDOW = 1800.0
-_LONG_SYNCHRONOUS_COMMANDS = frozenset({
-    "anim.rebind_function",
-    "data.plan_type_replacement",
-    "data.verify_type_replacement",
-    "blueprint.compile_all",
-    "blueprint.export_migration_analysis",
-    "level.export_class_instances",
-    "material.compile",
-    "reflect.export_dependency_graph",
-    "reflect.find_duplicate_graphs",
-    "reflect.find_interface_implementers",
-    "reflect.find_name_lookups",
-    "reflect.find_type_usages",
-    "statetree.get_runtime_state",
-    "statetree.replace_node",
-})
-
-
-def _dispatch_timeout(qualified: str, params: dict) -> float | None:
-    """Per-command receive window in seconds, or None to keep the connection default."""
-    if qualified == "editor.live_coding_compile":
-        return _LIVE_CODING_COMPILE_WINDOW
-    if qualified in _LONG_SYNCHRONOUS_COMMANDS:
-        return _LONG_SYNCHRONOUS_WINDOW
-    if qualified == "material.get_statistics" and params.get("compile") is True:
-        # A synchronous preview compile waits on the shader compiler; a cold DDC pass can exceed
-        # the default receive window while the editor is still working.
-        return _LONG_SYNCHRONOUS_WINDOW
-    if qualified == "editor.wait_ready":
-        # `timeout_s` is the wrapper's receive-window name; callers who put it inside params mean the
-        # same readiness budget as `timeout` (#305).
-        budget = params.get("timeout")
-        if budget is None:
-            budget = params.get("timeout_s")
-        return _requested_seconds(budget, _WAIT_READY_DEFAULT_SECONDS) + _DEFERRED_TIMEOUT_MARGIN
-    if qualified == "anim.sample_runtime_pose":
-        return (
-            _requested_seconds(params.get("timeout_seconds"), _SAMPLE_RUNTIME_POSE_DEFAULT_SECONDS)
-            + _DEFERRED_TIMEOUT_MARGIN
-        )
-    if qualified == "editor.capture_stats":
-        return (
-            _requested_seconds(params.get("timeout_seconds"), _CAPTURE_STATS_DEFAULT_SECONDS)
-            + _DEFERRED_TIMEOUT_MARGIN
-        )
-    if qualified in {"editor.get_frame_timing", "editor.capture_gpu", "editor.csv_profile"}:
-        return (
-            _requested_seconds(params.get("timeout_seconds"), _PERF_CAPTURE_DEFAULT_SECONDS)
-            + _DEFERRED_TIMEOUT_MARGIN
-        )
-    if qualified == "editor.trace_stop":
-        return (
-            _requested_seconds(params.get("timeout_seconds"), _TRACE_STOP_DEFAULT_SECONDS)
-            + _DEFERRED_TIMEOUT_MARGIN
-        )
-    if qualified == "niagara.compile" and params.get("wait") is not False:
-        # niagara.compile is deferred: the editor answers after the engine compile or its own
-        # `timeout_seconds` budget (default 60, max 600), so the socket cannot use the 60 s default.
-        return (
-            _requested_seconds(params.get("timeout_seconds"), _NIAGARA_COMPILE_DEFAULT_SECONDS)
-            + _DEFERRED_TIMEOUT_MARGIN
-        )
-    if qualified == "umg.record_live_widgets":
-        # Answers after the recording window; a missing or malformed duration is refused natively first.
-        duration = params.get("duration")
-        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
-            return None
-        return float(duration) + _DEFERRED_TIMEOUT_MARGIN
-    if qualified in {"umg.get_live_widgets", "umg.snapshot_live_widgets"} and params.get("wait_for_transitions") is True:
-        return (
-            _requested_seconds(params.get("transition_timeout"), _WAIT_FOR_TRANSITIONS_DEFAULT_SECONDS)
-            + _DEFERRED_TIMEOUT_MARGIN
-        )
-    return None
-
-
-def _requested_seconds(requested: Any, default: float) -> float:
-    """A caller-requested deferred budget, or the command default when it is not a finite non-negative number."""
-    if (
-        isinstance(requested, bool)
-        or not isinstance(requested, (int, float))
-        or not math.isfinite(requested)
-        or requested < 0
-    ):
-        return default
-    return float(requested)
-
 
 _pagination_cache = PaginationCache(max_entries=16, ttl_seconds=600.0)
 # The connection owns which cached reads a write invalidates; router dispatch only reuses the set.
@@ -272,7 +161,6 @@ _BATCH_QUERY_COMMAND = "core.batch_query"
 _RUN_STEPS_COMMAND = "core.run_steps"
 # Both execute once and page their step results from a snapshot.
 _EXECUTE_ONCE_COMMANDS = frozenset({_BATCH_QUERY_COMMAND, _RUN_STEPS_COMMAND})
-_RUN_STEPS_DEFAULT_SECONDS = 60.0
 
 
 def _execute_once_noun(qualified: str) -> str:
@@ -748,10 +636,7 @@ def _run_steps(connection, route_params: dict) -> str:
         if key not in ("limit", "cursor") and not key.startswith("_")
     }
     params["steps"] = steps
-    window = (
-        _requested_seconds(params.get("timeout_seconds"), _RUN_STEPS_DEFAULT_SECONDS)
-        + _DEFERRED_TIMEOUT_MARGIN
-    )
+    window = _dispatch_timeout(qualified, params)
     try:
         response = connection.send_command_once("run_steps", params, timeout=window)
     except UECommandNotDispatchedError as exc:
@@ -770,26 +655,6 @@ def _run_steps(connection, route_params: dict) -> str:
 def _error_payload(code: str, message: str, details) -> dict:
     """Standard native error payload with non-reserved detail fields preserved."""
     return canonical_failure(code, message, details)
-
-
-def _response_data(response) -> Any:
-    """A native success envelope's data with non-empty envelope warnings forwarded.
-
-    The native router reports recoverable problems beside ``data`` (a property write that could not
-    apply every member, a value that fell back to a default); formatting ``data`` alone would hide
-    them. A data-level ``warnings`` array always wins, and an empty envelope array adds nothing.
-    """
-    data = response.get("data") if isinstance(response, dict) else None
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        return data
-    envelope_warnings = response.get("warnings")
-    if not isinstance(envelope_warnings, list) or not envelope_warnings or "warnings" in data:
-        return data
-    forwarded = dict(data)
-    forwarded["warnings"] = envelope_warnings
-    return forwarded
 
 
 def _native_failure_payload(response) -> dict | None:

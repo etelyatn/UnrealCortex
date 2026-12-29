@@ -1653,7 +1653,8 @@ def test_cached_read_is_refetched_after_a_writable_batch_query():
 
 @pytest.mark.parametrize("command", ["umg.get_live_widgets", "umg.snapshot_live_widgets"])
 def test_dispatch_timeout_for_wait_for_transitions(command):
-    from cortex_mcp.tools.routers import _DEFERRED_TIMEOUT_MARGIN, _dispatch_timeout
+    from cortex_mcp.timeouts import _DEFERRED_TIMEOUT_MARGIN
+    from cortex_mcp.tools.routers import _dispatch_timeout
 
     assert _dispatch_timeout(command, {}) is None
     assert _dispatch_timeout(command, {"wait_for_transitions": False}) is None
@@ -1666,7 +1667,8 @@ def test_dispatch_timeout_for_wait_for_transitions(command):
 
 
 def test_dispatch_timeout_for_record_live_widgets():
-    from cortex_mcp.tools.routers import _DEFERRED_TIMEOUT_MARGIN, _dispatch_timeout
+    from cortex_mcp.timeouts import _DEFERRED_TIMEOUT_MARGIN
+    from cortex_mcp.tools.routers import _dispatch_timeout
 
     # The answer arrives after the recording window, so the socket must outlast it (default window is 60 s).
     assert _dispatch_timeout("umg.record_live_widgets", {"duration": 60}) == 60.0 + _DEFERRED_TIMEOUT_MARGIN
