@@ -276,6 +276,12 @@ bool FCortexQASnapshotPIETest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("compact keeps at most 10 actors"), Actors->Num() <= 10);
 			TestFalse(TEXT("compact actor drops location"), (*Actors)[0]->AsObject()->HasField(TEXT("location")));
+			TestFalse(TEXT("the player's own controller and camera are not nearby actors"),
+				Actors->ContainsByPredicate([](const TSharedPtr<FJsonValue>& Value)
+				{
+					const FString Class = Value->AsObject()->GetStringField(TEXT("class"));
+					return Class == TEXT("PlayerController") || Class == TEXT("PlayerCameraManager");
+				}));
 		}
 
 		const TSharedRef<FJsonObject> Full = Include({ TEXT("player"), TEXT("actors") });
