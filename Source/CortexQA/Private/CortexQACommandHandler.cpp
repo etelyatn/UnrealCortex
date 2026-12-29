@@ -107,8 +107,7 @@ TArray<FCortexCommandInfo> FCortexQACommandHandler::GetSupportedCommands() const
         FCortexCommandInfo{ TEXT("get_player_state"), TEXT("Get detailed player pawn/controller state in PIE") },
         FCortexCommandInfo{ TEXT("look_at"), TEXT("Rotate player control to face a target actor or world location. Aims from the camera viewpoint (PlayerCameraManager camera location, else the pawn view location), not the pawn origin; the response reports control_rotation and view_origin [x,y,z]") }
             .Required(TEXT("target"), TEXT("object"), TEXT("Target actor name or world-space [x,y,z] location")),
-        FCortexCommandInfo{ TEXT("interact"), TEXT("Inject interaction key input for gameplay interaction") }
-            .Required(TEXT("target"), TEXT("object"), TEXT("Target actor or world-space location"))
+        FCortexCommandInfo{ TEXT("interact"), TEXT("Press and release a key (default E) for gameplay interaction. Does not aim: use look_at or move_to first") }
             .Optional(TEXT("key"), TEXT("string"), TEXT("Interaction key"))
             .Optional(TEXT("duration"), TEXT("number"), TEXT("Interaction hold duration")),
         FCortexCommandInfo{ TEXT("move_to"), TEXT("Move player to a target actor/location using deferred response") }
@@ -147,8 +146,7 @@ TArray<FCortexCommandInfo> FCortexQACommandHandler::GetSupportedCommands() const
             .Optional(TEXT("actor"), TEXT("string"), TEXT("Actor for actor-scoped assertions"))
             .Optional(TEXT("property"), TEXT("string"), TEXT("Property path"))
             .Optional(TEXT("distance"), TEXT("number"), TEXT("Distance threshold for player_near (default 200)"))
-            .Optional(TEXT("value"), TEXT("object"), TEXT("Observed value"))
-            .Optional(TEXT("expected"), TEXT("object"), TEXT("Expected value"))
+            .Optional(TEXT("value"), TEXT("object"), TEXT("Value the observed state is compared with"))
             .Optional(TEXT("message"), TEXT("string"), TEXT("Assertion failure context")),
         FCortexCommandInfo{ TEXT("interact_widget"), TEXT("Send pointer press, release, click, hover, or scroll to a world-space UWidgetComponent in PIE using its own hit testing, targeted by widget-space x/y or child widget_name; reports which widget received the event") }
             .Required(TEXT("actor"), TEXT("string"), TEXT("PIE actor identifier"))

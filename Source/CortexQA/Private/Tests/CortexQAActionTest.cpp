@@ -65,6 +65,23 @@ bool FCortexQAInteractDurationRoutingNoPIETest::RunTest(const FString& Parameter
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexQAInteractRefusesTargetTest,
+    "Cortex.QA.Action.Interact.RefusesTarget",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexQAInteractRefusesTargetTest::RunTest(const FString& Parameters)
+{
+    FCortexCommandRouter Router = CreateQARouterActions();
+    TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+    Params->SetStringField(TEXT("target"), TEXT("AnyActor"));
+    const FCortexCommandResult Result = Router.Execute(TEXT("qa.interact"), Params);
+    TestFalse(TEXT("interact should refuse a target it cannot aim at"), Result.bSuccess);
+    TestEqual(TEXT("interact target should be an unknown param"), Result.ErrorCode, CortexErrorCodes::InvalidField);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexQAMoveToNoPIETest,
     "Cortex.QA.Action.MoveTo.NoPIE",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
