@@ -12,11 +12,9 @@ FCortexCommandResult FCortexQAAssertOps::AssertState(const TSharedPtr<FJsonObjec
         return FCortexQAUtils::PIENotActiveError();
     }
 
-    FString Expected;
     FString Message;
     if (Params.IsValid())
     {
-        Params->TryGetStringField(TEXT("expected"), Expected);
         Params->TryGetStringField(TEXT("message"), Message);
     }
 
@@ -31,10 +29,6 @@ FCortexCommandResult FCortexQAAssertOps::AssertState(const TSharedPtr<FJsonObjec
     Data->SetStringField(TEXT("message"), Message.IsEmpty()
         ? (Eval.bPassed ? TEXT("Assertion passed") : TEXT("Assertion failed"))
         : Message);
-    if (!Expected.IsEmpty())
-    {
-        Data->SetStringField(TEXT("expected"), Expected);
-    }
     if (Eval.ActualValue.IsValid())
     {
         Data->SetField(TEXT("actual_value"), Eval.ActualValue);

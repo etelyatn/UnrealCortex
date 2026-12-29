@@ -54,7 +54,7 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
 - Called alone, a timed-out wait still succeeds with `condition_met: false`; a failed assert has
   `passed: false`; `move_to` has `arrived: false`. `run_steps`, `qa_test_step` and
   `scenario_compose` count these, and `refused: true`, as failed steps.
-- Compare with `value`. `expected` is only echoed. `"1"` never equals `1`.
+- Compare with `value`. `"1"` never equals `1`.
 - `log_contains` sees lines logged after the wait began. Put the click and the wait in one
   `run_steps`, or pass `since_cursor`.
 - Actor and player waits count game time (frozen while paused); the others count wall clock.
@@ -65,7 +65,6 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
   text or JSON. It has
   no undo; a batch refuses it, `run_steps` takes it.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
-- `qa.interact` ignores `target`: walk and look there first; it only presses a key (default `E`).
 
 ## Instead of
 A screenshot to check state: use `qa.get_player_state`, `qa.observe_state` or `object_property`.

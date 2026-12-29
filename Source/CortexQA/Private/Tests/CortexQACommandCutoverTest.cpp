@@ -154,7 +154,7 @@ bool FCortexQARetainedSemanticScenarioStillRoutesTest::RunTest(const FString& Pa
     {
         TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
         Params->SetStringField(TEXT("type"), TEXT("delay"));
-        Params->SetBoolField(TEXT("expected"), true);
+        Params->SetBoolField(TEXT("value"), true);
         Scenario.Add(FScenarioStep{ TEXT("qa.assert_state"), Params });
     }
 

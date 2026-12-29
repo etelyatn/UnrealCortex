@@ -115,7 +115,6 @@ bool FCortexQAPIEDeferredOpsLifecycleTest::RunTest(const FString& Parameters)
         TargetArray.Add(MakeShared<FJsonValueNumber>(FarTarget.Z));
 
         TSharedPtr<FJsonObject> InteractParams = MakeShared<FJsonObject>();
-        InteractParams->SetArrayField(TEXT("target"), TargetArray);
         InteractParams->SetNumberField(TEXT("duration"), 30.0);
 
         TSharedPtr<FJsonObject> MoveParams = MakeShared<FJsonObject>();

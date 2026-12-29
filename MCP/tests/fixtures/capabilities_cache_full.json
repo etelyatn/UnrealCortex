@@ -10136,14 +10136,8 @@
         },
         {
           "name": "interact",
-          "description": "Inject interaction key input for gameplay interaction",
+          "description": "Press and release a key (default E) for gameplay interaction. Does not aim: use look_at or move_to first",
           "params": [
-            {
-              "name": "target",
-              "type": "object",
-              "required": true,
-              "description": "Target actor or world-space location"
-            },
             {
               "name": "key",
               "type": "string",
@@ -10376,13 +10370,7 @@
               "name": "value",
               "type": "object",
               "required": false,
-              "description": "Observed value"
-            },
-            {
-              "name": "expected",
-              "type": "object",
-              "required": false,
-              "description": "Expected value"
+              "description": "Value the observed state is compared with"
             },
             {
               "name": "message",
