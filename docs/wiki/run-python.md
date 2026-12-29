@@ -24,8 +24,6 @@ core_cmd(command="save_asset", params={"asset_path": "/Game/B", "force": true})
   unreal.CurveFloat, unreal.CurveFloatFactory())`, then `data.set_curve_keys`.
 - Montage from a sequence: `unreal.AnimMontageFactory()` with `source_animation` and
   `target_skeleton` set, then `create_asset(name, folder, unreal.AnimMontage, factory)`.
-- Import a file from disk: `unreal.AssetImportTask()` with `filename`, `destination_path`,
-  `automated=True`, then `import_asset_tasks([task])`.
 - Remove Sequencer content: `seq.get_bindings()[i].remove()`, `track.remove_section(section)`,
   `seq.remove_track(track)`; then `sequencer.get` again.
 

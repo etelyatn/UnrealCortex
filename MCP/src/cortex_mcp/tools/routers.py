@@ -43,6 +43,7 @@ from cortex_mcp.response import (
     format_object_call_outcome,
     format_response,
     format_validate_assets_fix_outcome,
+    format_import_outcome,
 )
 from cortex_mcp.schema_generator import (
     SCHEMA_VERSION,
@@ -1178,6 +1179,41 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                         request_params=route_params,
                     )
                 return format_object_call_outcome(_response_data(response))
+
+            # An import writes assets and cannot be undone: same rule as object.call.
+            if domain == "core" and command_key in {"import_files", "reimport"}:
+                try:
+                    response = connection.send_command_once(
+                        qualified, route_params, timeout=_dispatch_timeout(qualified, route_params)
+                    )
+                except UECommandNotDispatchedError as exc:
+                    return json.dumps(canonical_failure(
+                        "CONNECTION_ERROR",
+                        f"{qualified} was not dispatched; it is safe to retry. " + str(exc),
+                    ))
+                except UECommandError as exc:
+                    return _format_ue_command_error(
+                        exc,
+                        command=command,
+                        qualified_command=qualified,
+                        request_params=route_params,
+                    )
+                except ConnectionError as exc:
+                    return json.dumps(canonical_failure(
+                        "UNKNOWN_OUTCOME",
+                        f"{qualified} was dispatched but its reply was lost, so assets may have been "
+                        "imported. Do not re-run it before reading the destination. " + str(exc),
+                    ))
+                failure = _native_failure_payload(response)
+                if failure is not None:
+                    return format_response(
+                        failure,
+                        "ue_command_error",
+                        command=command,
+                        qualified_command=qualified,
+                        request_params=route_params,
+                    )
+                return format_import_outcome(_response_data(response))
 
             # A real validate_assets fix is a one-shot mutation: never replay after dispatch, and
             # never replace its applied outcome with the read-page refusal/retry advice. Its
