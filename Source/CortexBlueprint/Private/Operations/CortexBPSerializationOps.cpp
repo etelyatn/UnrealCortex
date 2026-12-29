@@ -2,6 +2,7 @@
 
 #include "CortexBlueprintModule.h"
 #include "CortexEditorUtils.h"
+#include "Operations/CortexBPTypeUtils.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
@@ -406,8 +407,7 @@ TArray<TSharedPtr<FJsonValue>> FCortexBPSerializationOps::VariablesToJson(UBluep
 		}
 
 		VarObj->SetStringField(TEXT("default_value"), Var.DefaultValue);
-		VarObj->SetBoolField(TEXT("is_exposed"),
-			(Var.PropertyFlags & CPF_BlueprintVisible) ? true : false);
+		VarObj->SetBoolField(TEXT("is_exposed"), CortexBPTypeUtils::IsInstanceEditable(Var.PropertyFlags));
 
 		if (!Var.Category.IsEmpty())
 		{

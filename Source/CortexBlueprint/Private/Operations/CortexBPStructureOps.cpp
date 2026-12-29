@@ -261,7 +261,8 @@ FCortexCommandResult FCortexBPStructureOps::AddVariable(const TSharedPtr<FJsonOb
 			}
 			if (bIsExposed)
 			{
-				Var.PropertyFlags |= CPF_BlueprintVisible;
+				// AddMemberVariable sets CPF_DisableEditOnInstance; clearing it is "Instance Editable".
+				Var.PropertyFlags &= ~CPF_DisableEditOnInstance;
 			}
 			if (!Category.IsEmpty())
 			{

@@ -15,4 +15,7 @@ FEdGraphPinType ResolveVariableType(const FString& TypeStr);
  *  Returns "float" not "real", "string" not "FString", etc. */
 FString FriendlyTypeName(const FEdGraphPinType& PinType);
 
+/** True when a member variable with these flags is editable on placed instances (the editor's "Instance Editable"). */
+bool IsInstanceEditable(uint64 PropertyFlags);
+
 } // namespace CortexBPTypeUtils
