@@ -20,7 +20,7 @@ reason: called alone it still counts as success, so read the field.
 
 ## Traps
 - A ref stays valid until its widget is destroyed, then answers `WIDGET_REF_STALE`: find again.
-- `find_live`, `get_live_tree` and the widget waits see only widgets added to the viewport. For
+- Without `actor`, `find_live`, `get_live_tree` and the widget waits see only the viewport. For
   world space UI (`WidgetComponent`) pass `actor` (and `component`) to the first two: no `ref`, click
   by `widget_name` with `qa.interact_widget`.
 - `get_live_tree` lists a widget switcher's hidden pages; `visible_only` and `widget_visible` skip them.

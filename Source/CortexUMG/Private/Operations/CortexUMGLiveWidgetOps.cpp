@@ -3838,7 +3838,7 @@ bool LiveResolveSource(const TSharedPtr<FJsonObject>& Params, FLiveSource& OutSo
         return false;
     }
     UWidgetComponent* Component = Cast<UWidgetComponent>(FCortexEditorUtils::FindComponent(
-        *Actor, UWidgetComponent::StaticClass(),
+        Actor, UWidgetComponent::StaticClass(),
         ComponentValue.IsValid() ? ComponentValue->AsString() : FString(), OutError));
     if (Component == nullptr)
     {

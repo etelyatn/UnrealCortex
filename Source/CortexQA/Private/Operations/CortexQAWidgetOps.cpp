@@ -530,7 +530,7 @@ FCortexCommandResult FCortexQAWidgetOps::InteractWidget(const TSharedPtr<FJsonOb
 
 	FCortexCommandResult CompError;
 	UWidgetComponent* WidgetComp = Cast<UWidgetComponent>(FCortexEditorUtils::FindComponent(
-		*Actor, UWidgetComponent::StaticClass(), Req.ComponentName, CompError));
+		Actor, UWidgetComponent::StaticClass(), Req.ComponentName, CompError));
 	if (WidgetComp == nullptr)
 	{
 		return CompError;

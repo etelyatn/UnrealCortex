@@ -287,11 +287,11 @@ FString FCortexEditorUtils::NormalizeMountedContentPath(const FString& InPath)
 }
 
 UActorComponent* FCortexEditorUtils::FindComponent(
-	const AActor& Actor, UClass* ComponentClass, const FString& Name, FCortexCommandResult& OutError)
+	const AActor* Actor, UClass* ComponentClass, const FString& Name, FCortexCommandResult& OutError)
 {
 	if (!Name.IsEmpty())
 	{
-		for (UActorComponent* Component : Actor.GetComponents())
+		for (UActorComponent* Component : Actor->GetComponents())
 		{
 			if (Component == nullptr || Component->GetName() != Name)
 			{
@@ -301,7 +301,7 @@ UActorComponent* FCortexEditorUtils::FindComponent(
 			{
 				OutError = FCortexCommandRouter::Error(
 					CortexErrorCodes::TypeMismatch,
-					FString::Printf(TEXT("Component '%s' on actor '%s' is %s, not a %s"), *Name, *Actor.GetName(),
+					FString::Printf(TEXT("Component '%s' on actor '%s' is %s, not a %s"), *Name, *Actor->GetName(),
 						*Component->GetClass()->GetName(), *ComponentClass->GetName()));
 				return nullptr;
 			}
@@ -309,12 +309,12 @@ UActorComponent* FCortexEditorUtils::FindComponent(
 		}
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::ComponentNotFound,
-			FString::Printf(TEXT("Component '%s' not found on actor '%s'"), *Name, *Actor.GetName()));
+			FString::Printf(TEXT("Component '%s' not found on actor '%s'"), *Name, *Actor->GetName()));
 		return nullptr;
 	}
 
 	TArray<UActorComponent*> Components;
-	for (UActorComponent* Component : Actor.GetComponents())
+	for (UActorComponent* Component : Actor->GetComponents())
 	{
 		if (Component != nullptr && Component->IsA(ComponentClass))
 		{
@@ -325,7 +325,7 @@ UActorComponent* FCortexEditorUtils::FindComponent(
 	{
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::ComponentNotFound,
-			FString::Printf(TEXT("Actor '%s' has no %s"), *Actor.GetName(), *ComponentClass->GetName()));
+			FString::Printf(TEXT("Actor '%s' has no %s"), *Actor->GetName(), *ComponentClass->GetName()));
 		return nullptr;
 	}
 	if (Components.Num() > 1)
@@ -339,7 +339,7 @@ UActorComponent* FCortexEditorUtils::FindComponent(
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::AmbiguousComponent,
 			FString::Printf(TEXT("Actor '%s' has multiple %ss (%s); specify 'component'"),
-				*Actor.GetName(), *ComponentClass->GetName(), *FString::Join(Names, TEXT(", "))));
+				*Actor->GetName(), *ComponentClass->GetName(), *FString::Join(Names, TEXT(", "))));
 		return nullptr;
 	}
 	return Components[0];
