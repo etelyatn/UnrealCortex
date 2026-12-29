@@ -724,3 +724,34 @@ def test_stdio_client_receives_a_real_mcp_image_content_block(tmp_path):
         _run(scenario)
     finally:
         peer.stop()
+
+
+# --------------------------------------------------------------------------------------
+# Issue #529: modest screenshot default and the applied scale
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_width"),
+    [("capture_screenshot", 800), ("capture_editor_panel", 1280)],
+)
+def test_default_inline_width_is_modest_for_screenshots_only(tmp_path, command, expected_width):
+    path = tmp_path / "wide.png"
+    _, size = _write_png(path, (1600, 8))
+    mcp = _server(_FakeConnection(_native_data(path, size)))
+
+    metadata, _ = _text_payload(_call(mcp, {}, command=command))
+
+    assert metadata["inline_width"] == expected_width
+    assert metadata["inline_scale"] == expected_width / 1600
+
+
+@pytest.mark.parametrize(("params", "scale"), [({}, 1.0), ({"max_width": 48}, 0.5)])
+def test_inline_scale_maps_image_pixels_back_to_capture_pixels(tmp_path, params, scale):
+    path = tmp_path / "shot.png"
+    _, size = _write_png(path, (96, 64))
+    mcp = _server(_FakeConnection(_native_data(path, size)))
+
+    metadata, _ = _text_payload(_call(mcp, params))
+
+    assert metadata["inline_scale"] == scale

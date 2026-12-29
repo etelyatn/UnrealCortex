@@ -1320,7 +1320,7 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
 
             if domain == "editor" and command_key in EDITOR_CAPTURE_COMMANDS:
                 try:
-                    native_params, inline_options = split_capture_params(route_params)
+                    native_params, inline_options = split_capture_params(route_params, command_key)
                 except CaptureOptionError as exc:
                     return format_response(
                         canonical_failure("INVALID_FIELD", str(exc)),

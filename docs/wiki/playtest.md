@@ -14,7 +14,7 @@ core_cmd(command="run_steps", params={"steps": [
   {"command": "editor.inject_key", "params": {"key": "SpaceBar", "action": "tap"}},
   {"wait": {"type": "player_stopped", "timeout": 5}},
   {"command": "qa.get_player_state"}]})
-editor_cmd(command="capture_screenshot", params={"max_width": 800})
+editor_cmd(command="capture_screenshot", params={"max_width": 640})
 editor_cmd(command="stop_pie")
 ```
 
@@ -79,7 +79,7 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
 ## Instead of
 A screenshot to check state: use `qa.get_player_state`, `qa.observe_state` or `object_property`.
 UI clicks: [live-ui](live-ui.md). Reply cost: `capture_screenshot` returns the picture; `max_width`
-shrinks it, `widget` or `region` crops it. `inline: false` returns only the file path: use it when
+resizes it, `widget` or `region` crops it. `inline: false` returns only the file path: use it when
 nobody has to look.
 The picture comes back only from a direct `editor_cmd` call, not from `run_steps` or a batch.
 `capture_editor_panel` captures an editor panel instead of the game.
