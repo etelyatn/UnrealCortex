@@ -497,6 +497,12 @@ FCortexCommandResult FCortexSTAssetOps::DeleteAsset(const TSharedPtr<FJsonObject
 	{
 		return Error;
 	}
+	// Refused before the load: a delete outside the writable roots must not even dry-run.
+	FString WritablePackageName;
+	if (!CortexST::ValidateWritablePackage(AssetPath, WritablePackageName, Error))
+	{
+		return Error;
+	}
 
 	FCortexSTAssetContext Context;
 	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))

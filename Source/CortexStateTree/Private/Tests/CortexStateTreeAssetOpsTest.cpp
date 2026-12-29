@@ -465,3 +465,28 @@ bool FCortexStateTreeCreateSaveFailureTest::RunTest(const FString& Parameters)
 	}
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStateTreeDeleteWritableRootTest,
+	"Cortex.StateTree.Asset.DeleteWritableRoot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexStateTreeDeleteWritableRootTest::RunTest(const FString& Parameters)
+{
+	FCortexStateTreeCommandHandler Handler;
+
+	// The path holds no asset: the refusal must come from the content root, before any load or delete.
+	for (const bool bDryRun : {false, true})
+	{
+		TSharedPtr<FJsonObject> DeleteParams = CortexStateTreeTest::Params();
+		DeleteParams->SetStringField(TEXT("asset_path"), TEXT("/Engine/CortexTemp/ST_NotThere"));
+		DeleteParams->SetBoolField(TEXT("dry_run"), bDryRun);
+		DeleteParams->SetBoolField(TEXT("force"), true);
+		const FCortexCommandResult Result = Handler.Execute(TEXT("delete_asset"), DeleteParams);
+		TestFalse(TEXT("delete outside writable roots fails"), Result.bSuccess);
+		TestEqual(TEXT("delete outside writable roots is an invalid field"),
+			Result.ErrorCode, CortexErrorCodes::InvalidField);
+	}
+	return true;
+}
