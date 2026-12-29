@@ -1,5 +1,6 @@
 #include "Misc/AutomationTest.h"
 #include "CortexEditorUtils.h"
+#include "CortexSTCompat.h"
 #include "CortexSTTypes.h"
 #include "CortexStateTreeCommandHandler.h"
 #include "CortexStateTreeTestUtils.h"
@@ -51,8 +52,12 @@ bool FCortexStateTreeEditWritableRootTest::RunTest(const FString& Parameters)
 			TEXT("validate_asset"), TEXT("compile"),
 			TEXT("add_state"), TEXT("remove_state"), TEXT("rename_state"), TEXT("move_state"), TEXT("set_state_properties"),
 			TEXT("add_transition"), TEXT("remove_transition"), TEXT("set_transition_properties"),
+			TEXT("set_node_properties"),
+#if CORTEXST_HAS_NODE_BINDINGS
+			// Older engines answer these with NOT_AVAILABLE before they look at the path.
 			TEXT("add_binding"), TEXT("remove_binding"),
-			TEXT("add_node"), TEXT("move_node"), TEXT("remove_node"), TEXT("set_node_properties"), TEXT("replace_node")
+			TEXT("add_node"), TEXT("move_node"), TEXT("remove_node"), TEXT("replace_node")
+#endif
 		};
 		// Direct path, then a redirector in a writable root that resolves outside it.
 		for (const FString& Path : {AssetPath, StubPath})
