@@ -33,9 +33,10 @@ namespace
 		}
 	};
 
-	bool Refuse(FCortexCommandResult& OutError, const TCHAR* Problem)
+	/** Code is INVALID_FIELD for a wrong shape and INVALID_VALUE for a wrong value. */
+	bool Refuse(FCortexCommandResult& OutError, const FString& Code, const TCHAR* Problem)
 	{
-		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidValue, Problem);
+		OutError = FCortexCommandRouter::Error(Code, Problem);
 		return false;
 	}
 
@@ -77,16 +78,13 @@ namespace
 		return Widgets;
 	}
 
-	TSharedPtr<FJsonValue> WidgetJson(const FCortexScreenWidget& Widget, const bool bKeepRef)
+	/** A widget as listed; without its ref, which only the caller knows to be usable. */
+	TSharedPtr<FJsonObject> WidgetJson(const FCortexScreenWidget& Widget)
 	{
 		TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
 		Json->SetStringField(TEXT("screen"), Widget.Screen);
 		Json->SetStringField(TEXT("name"), Widget.Name);
 		Json->SetStringField(TEXT("class"), Widget.Class);
-		if (bKeepRef && !Widget.Ref.IsEmpty())
-		{
-			Json->SetStringField(TEXT("ref"), Widget.Ref);
-		}
 		if (!Widget.Text.IsEmpty())
 		{
 			Json->SetStringField(TEXT("text"), Widget.Text.Left(ObserveTextLimit));
@@ -99,7 +97,7 @@ namespace
 		{
 			Json->SetBoolField(TEXT("focused"), true);
 		}
-		return MakeShared<FJsonValueObject>(Json);
+		return Json;
 	}
 
 	void SetFromTo(FJsonObject& Json, const TCHAR* Field, const TSharedPtr<FJsonValue>& From, const TSharedPtr<FJsonValue>& To)
@@ -166,7 +164,7 @@ namespace
 		TArray<bool> Taken;
 		Taken.Init(false, Before.Num());
 
-		const auto Pair = [&](TFunctionRef<bool(const FCortexScreenWidget&, const FCortexScreenWidget&)> Matches)
+		const auto Pair = [&Before, &After, &Pairs, &Taken](TFunctionRef<bool(const FCortexScreenWidget&, const FCortexScreenWidget&)> Matches)
 		{
 			for (int32 New = 0; New < After.Num(); ++New)
 			{
@@ -202,7 +200,12 @@ namespace
 		{
 			if (Pairs[New] == INDEX_NONE)
 			{
-				Added.Add(WidgetJson(After[New], true));
+				const TSharedPtr<FJsonObject> Json = WidgetJson(After[New]);
+				if (!After[New].Ref.IsEmpty())
+				{
+					Json->SetStringField(TEXT("ref"), After[New].Ref);
+				}
+				Added.Add(MakeShared<FJsonValueObject>(Json));
 			}
 			else if (!Before[Pairs[New]].LooksLike(After[New]))
 			{
@@ -214,7 +217,7 @@ namespace
 			if (!Taken[Old])
 			{
 				// Its ref has expired or points at a hidden widget.
-				Removed.Add(WidgetJson(Before[Old], false));
+				Removed.Add(MakeShared<FJsonValueObject>(WidgetJson(Before[Old])));
 			}
 		}
 
@@ -244,14 +247,15 @@ bool FCortexObserve::Parse(const TSharedPtr<FJsonValue>& Value, FCortexObserveSp
 	const TSharedPtr<FJsonObject>* Object = nullptr;
 	if (!Value.IsValid() || !Value->TryGetObject(Object))
 	{
-		return Refuse(OutError, TEXT("observe is an object: {} or {settle} or {wait}"));
+		return Refuse(OutError, CortexErrorCodes::InvalidField, TEXT("observe is an object: {} or {settle} or {wait}"));
 	}
 	for (const auto& Field : (*Object)->Values)
 	{
 		const FString Name = CortexEngineCompat::JsonKeyToString(Field.Key);
 		if (Name != TEXT("settle") && Name != TEXT("wait"))
 		{
-			return Refuse(OutError, *FString::Printf(TEXT("observe does not take '%s'; it takes settle or wait"), *Name));
+			return Refuse(OutError, CortexErrorCodes::InvalidField,
+				*FString::Printf(TEXT("observe does not take '%s'; it takes settle or wait"), *Name));
 		}
 	}
 
@@ -259,13 +263,13 @@ bool FCortexObserve::Parse(const TSharedPtr<FJsonValue>& Value, FCortexObserveSp
 	const TSharedPtr<FJsonValue> Wait = (*Object)->TryGetField(TEXT("wait"));
 	if (Settle.IsValid() && Wait.IsValid())
 	{
-		return Refuse(OutError, TEXT("observe takes settle or wait, not both"));
+		return Refuse(OutError, CortexErrorCodes::InvalidField, TEXT("observe takes settle or wait, not both"));
 	}
 	if (Settle.IsValid())
 	{
 		if (Settle->Type != EJson::Number || !(Settle->AsNumber() >= 0.0 && Settle->AsNumber() <= ObserveMaxSettleSeconds))
 		{
-			return Refuse(OutError, TEXT("observe.settle is a number of seconds from 0 to 10"));
+			return Refuse(OutError, CortexErrorCodes::InvalidValue, TEXT("observe.settle is a number of seconds from 0 to 10"));
 		}
 		OutSpec.SettleSeconds = Settle->AsNumber();
 		OutSpec.BudgetSeconds = OutSpec.SettleSeconds;
@@ -276,13 +280,13 @@ bool FCortexObserve::Parse(const TSharedPtr<FJsonValue>& Value, FCortexObserveSp
 		FString Type;
 		if (!Wait->TryGetObject(Condition) || !(*Condition)->TryGetStringField(TEXT("type"), Type) || Type.IsEmpty())
 		{
-			return Refuse(OutError, TEXT("observe.wait is an object of qa.wait_for params with a type"));
+			return Refuse(OutError, CortexErrorCodes::InvalidField, TEXT("observe.wait is an object of qa.wait_for params with a type"));
 		}
 		double Seconds = ObserveDefaultWaitSeconds;
 		if ((*Condition)->HasField(TEXT("timeout"))
 			&& (!(*Condition)->TryGetNumberField(TEXT("timeout"), Seconds) || !(Seconds >= 0.0 && Seconds <= ObserveMaxWaitSeconds)))
 		{
-			return Refuse(OutError, TEXT("observe.wait.timeout is a number of seconds from 0 to 120"));
+			return Refuse(OutError, CortexErrorCodes::InvalidValue, TEXT("observe.wait.timeout is a number of seconds from 0 to 120"));
 		}
 		OutSpec.Wait = *Condition;
 		OutSpec.BudgetSeconds = Seconds;

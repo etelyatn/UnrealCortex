@@ -35,6 +35,8 @@ namespace
 		int32 LogCursor = 100;
 		int64 PageReadFrom = -1;
 		int32 ScreenReads = 0;
+	/** When the real (not check-only) wait was dispatched. */
+	TOptional<double> WaitedAt;
 		TArray<FDeferredResponseCallback> Deferred;
 		FString WaitReply = TEXT("{\"condition_met\":true}");
 		bool bWaitFails = false;
@@ -92,7 +94,8 @@ namespace
 						? FCortexCommandRouter::Error(CortexErrorCodes::InvalidCondition, TEXT("Unsupported condition type"))
 						: FCortexCommandRouter::Success(ObserveJson(TEXT("{}")));
 				}
-				if (bWaitFails)
+				WaitedAt = FPlatformTime::Seconds();
+			if (bWaitFails)
 				{
 					return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, TEXT("Actor not found"));
 				}
@@ -121,11 +124,12 @@ namespace
 		virtual TArray<FCortexCommandInfo> GetSupportedCommands() const override
 		{
 			TArray<FCortexCommandInfo> Infos;
-			for (const TCHAR* Name : { TEXT("act"), TEXT("fail"), TEXT("refuse"), TEXT("later") })
+			for (const TCHAR* Name : { TEXT("act"), TEXT("fail"), TEXT("refuse"), TEXT("later"), TEXT("inject_key") })
 			{
 				Infos.Add(FCortexCommandInfo{ Name, TEXT("Test action") }
 					.Optional(TEXT("data"), TEXT("object"), TEXT("Unused"))
 					.Optional(TEXT("duration_ms"), TEXT("number"), TEXT("Press length"))
+				.Optional(TEXT("action"), TEXT("string"), TEXT("tap, press or release"))
 					.Optional(TEXT("observe"), TEXT("object"), TEXT("Report what changed")));
 			}
 			Infos.Add(FCortexCommandInfo{ TEXT("plain"), TEXT("Takes no observe") }
@@ -328,21 +332,25 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCortexObserveParamsTest::RunTest(const FString& Parameters)
 {
-	for (const TCHAR* Bad : {
-		TEXT("{\"observe\":true}"),
-		TEXT("{\"observe\":{\"delay\":1}}"),
-		TEXT("{\"observe\":{\"settle\":1,\"wait\":{\"type\":\"delay\"}}}"),
-		TEXT("{\"observe\":{\"settle\":-1}}"),
-		TEXT("{\"observe\":{\"settle\":11}}"),
-		TEXT("{\"observe\":{\"settle\":\"1\"}}"),
-		TEXT("{\"observe\":{\"wait\":\"log\"}}"),
-		TEXT("{\"observe\":{\"wait\":{\"name\":\"Menu\"}}}"),
-		TEXT("{\"observe\":{\"wait\":{\"type\":\"delay\",\"timeout\":121}}}") })
+	// A wrong shape is INVALID_FIELD, a wrong value INVALID_VALUE.
+	const TPair<const TCHAR*, FString> BadParams[] = {
+		{ TEXT("{\"observe\":true}"), CortexErrorCodes::InvalidField },
+		{ TEXT("{\"observe\":{\"delay\":1}}"), CortexErrorCodes::InvalidField },
+		{ TEXT("{\"observe\":{\"settle\":1,\"wait\":{\"type\":\"delay\"}}}"), CortexErrorCodes::InvalidField },
+		{ TEXT("{\"observe\":{\"settle\":-1}}"), CortexErrorCodes::InvalidValue },
+		{ TEXT("{\"observe\":{\"settle\":11}}"), CortexErrorCodes::InvalidValue },
+		{ TEXT("{\"observe\":{\"settle\":\"1\"}}"), CortexErrorCodes::InvalidValue },
+		{ TEXT("{\"observe\":{\"wait\":\"log\"}}"), CortexErrorCodes::InvalidField },
+		{ TEXT("{\"observe\":{\"wait\":{\"name\":\"Menu\"}}}"), CortexErrorCodes::InvalidField },
+		{ TEXT("{\"observe\":{\"wait\":{\"type\":\"delay\",\"timeout\":121}}}"), CortexErrorCodes::InvalidValue },
+	};
+	for (const TPair<const TCHAR*, FString>& Bad : BadParams)
 	{
 		FCortexObserveHarness Harness;
-		const FCortexCommandResult Result = Harness.Run(TEXT("t.act"), Bad);
-		TestFalse(FString::Printf(TEXT("Refused: %s"), Bad), Result.bSuccess || Result.bIsDeferred);
-		TestEqual(FString::Printf(TEXT("Nothing runs: %s"), Bad), Harness.Handler->Calls.Num(), 0);
+		const FCortexCommandResult Result = Harness.Run(TEXT("t.act"), Bad.Key);
+		TestFalse(FString::Printf(TEXT("Refused: %s"), Bad.Key), Result.bSuccess || Result.bIsDeferred);
+		TestEqual(FString::Printf(TEXT("Code: %s"), Bad.Key), Result.ErrorCode, Bad.Value);
+		TestEqual(FString::Printf(TEXT("Nothing runs: %s"), Bad.Key), Harness.Handler->Calls.Num(), 0);
 	}
 
 	{
@@ -412,7 +420,7 @@ bool FCortexObserveWaitTest::RunTest(const FString& Parameters)
 	{
 		// A log wait starts reading at the log position from before the action.
 		FCortexObserveHarness Harness;
-		Harness.Run(TEXT("t.act"), TEXT("{\"observe\":{\"wait\":{\"type\":\"log_contains\",\"value\":\"done\"}}}"));
+		Harness.Run(TEXT("t.act"), TEXT("{\"observe\":{\"wait\":{\"type\":\"log_contains\",\"text\":\"done\"}}}"));
 		if (TestTrue(TEXT("Answers"), Harness.TickUntilAnswered()))
 		{
 			const int32 Wait = Harness.Handler->Calls.FindLast(TEXT("wait_for"));
@@ -531,12 +539,35 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCortexObserveTapTest::RunTest(const FString& Parameters)
 {
-	FCortexObserveHarness Harness;
-	const double Start = FPlatformTime::Seconds();
-	Harness.Run(TEXT("t.act"), TEXT("{\"duration_ms\":300,\"observe\":{\"settle\":0}}"));
-	if (TestTrue(TEXT("Answers"), Harness.TickUntilAnswered()))
 	{
-		TestTrue(TEXT("Not before the release"), FPlatformTime::Seconds() - Start >= 0.3);
+		// A tap without duration_ms is released 100 ms later.
+		FCortexObserveHarness Harness;
+		const double Start = FPlatformTime::Seconds();
+		Harness.Run(TEXT("editor.inject_key"), TEXT("{\"observe\":{\"settle\":0}}"));
+		if (TestTrue(TEXT("Answers"), Harness.TickUntilAnswered()))
+		{
+			TestTrue(TEXT("Not before the default release"), FPlatformTime::Seconds() - Start >= 0.1);
+		}
+	}
+	{
+		FCortexObserveHarness Harness;
+		const double Start = FPlatformTime::Seconds();
+		Harness.Run(TEXT("editor.inject_key"), TEXT("{\"duration_ms\":300,\"observe\":{\"wait\":{\"type\":\"delay\"}}}"));
+		if (TestTrue(TEXT("Answers"), Harness.TickUntilAnswered())
+			&& TestTrue(TEXT("Waited"), Harness.Handler->WaitedAt.IsSet()))
+		{
+			TestTrue(TEXT("The wait starts after the release"), Harness.Handler->WaitedAt.GetValue() - Start >= 0.3);
+		}
+	}
+	{
+		// A press schedules no release, so there is nothing to sit out.
+		FCortexObserveHarness Harness;
+		const double Start = FPlatformTime::Seconds();
+		Harness.Run(TEXT("editor.inject_key"), TEXT("{\"action\":\"press\",\"duration_ms\":2000,\"observe\":{\"settle\":0}}"));
+		if (TestTrue(TEXT("Answers"), Harness.TickUntilAnswered()))
+		{
+			TestTrue(TEXT("At once"), FPlatformTime::Seconds() - Start < 1.0);
+		}
 	}
 	return true;
 }

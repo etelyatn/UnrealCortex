@@ -29,7 +29,7 @@ Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `press`, `re
 (`action_name`: the asset path of an Enhanced Input action, preferred over keys when you know it; a
 bare name works only once the action is loaded).
 
-Turn the view while a key is held:
+Turn the view with a key held:
 ```
 core_cmd(command="run_steps", params={"steps": [
   {"command": "editor.inject_key", "params": {"key": "E", "action": "press"}},
@@ -69,15 +69,14 @@ the 0.3 s settle.
   `passed: false`; `move_to` has `arrived: false`. `run_steps`, `qa_test_step` and
   `scenario_compose` count these, and `refused: true`, as failed steps.
 - Compare with `value`. `"1"` never equals `1`.
-- `log_contains` sees lines logged after the wait began. Put the click and the wait in one
-  `run_steps`, or pass `since_cursor`.
-- Actor and player waits count game time (frozen while paused); the others count wall clock.
-- `editor.get_recent_logs` keeps only the last 30 s even with `since_cursor`; pass
+- `log_contains` sees lines logged after the wait began: put the click and the wait in one
+  `run_steps`, or pass `since_cursor`. `editor.get_recent_logs` keeps only 30 s unless
   `since_seconds: -1`.
+- Actor and player waits count game time (frozen while paused); others count wall clock.
 - `object.call` reaches BlueprintCallable and BlueprintPure functions of play-session objects.
   Only inputs with a C++ default may be left out. Vectors and structs come back as engine text; inputs take
-  text or JSON. It has
-  no undo; a batch refuses it, `run_steps` takes it.
+  text or JSON. No
+  undo; a batch refuses it, `run_steps` takes it.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
 
 ## Instead of
@@ -87,3 +86,4 @@ shrink a picture; `inline: false` returns only the path.
 Motion: `frames` returns one contact sheet. A visual change: pass an earlier capture's `path` as
 `compare_to`; a moving sky or particles count, so add `region`. The picture and both options need a
 direct `editor_cmd` call, not `run_steps` or a batch.
+`capture_editor_panel`: editor panels.

@@ -229,6 +229,20 @@ FCortexQAConditionEvalResult FCortexQAConditionUtils::Evaluate(UWorld* PIEWorld,
             return Result;
         }
 
+        FString PropertyPath;
+        const TSharedPtr<FJsonValue> Expected = GetExpectedValue(Params);
+        if (Type == TEXT("actor_property"))
+        {
+            if (!Params->TryGetStringField(TEXT("property"), PropertyPath) || PropertyPath.IsEmpty())
+            {
+                return Invalid(TEXT("Missing required param: property"));
+            }
+            if (!Expected.IsValid())
+            {
+                return Invalid(TEXT("Missing required param: value"));
+            }
+        }
+
         FCortexCommandResult FindError;
         AActor* Actor = FCortexEditorUtils::FindActor(PIEWorld, ActorId, FindError);
         if (Actor == nullptr)
@@ -257,14 +271,6 @@ FCortexQAConditionEvalResult FCortexQAConditionUtils::Evaluate(UWorld* PIEWorld,
             return Result;
         }
 
-        FString PropertyPath;
-        if (!Params->TryGetStringField(TEXT("property"), PropertyPath) || PropertyPath.IsEmpty())
-        {
-            Result.ErrorCode = CortexErrorCodes::InvalidCondition;
-            Result.ErrorMessage = TEXT("Missing required param: property");
-            return Result;
-        }
-
         FProperty* Property = nullptr;
         void* ValuePtr = nullptr;
         if (!FCortexPropertyUtils::ResolvePropertyPath(Actor, PropertyPath, Property, ValuePtr))
@@ -275,14 +281,6 @@ FCortexQAConditionEvalResult FCortexQAConditionUtils::Evaluate(UWorld* PIEWorld,
         }
 
         const TSharedPtr<FJsonValue> Actual = FCortexSerializer::PropertyToJson(Property, ValuePtr);
-        const TSharedPtr<FJsonValue> Expected = GetExpectedValue(Params);
-        if (!Expected.IsValid())
-        {
-            Result.ErrorCode = CortexErrorCodes::InvalidCondition;
-            Result.ErrorMessage = TEXT("Missing required param: value");
-            return Result;
-        }
-
         Result.bValid = true;
         Result.bPassed = CompareJsonValues(Actual, Expected);
         Result.ActualValue = Actual;
@@ -291,19 +289,17 @@ FCortexQAConditionEvalResult FCortexQAConditionUtils::Evaluate(UWorld* PIEWorld,
 
     if (Type == TEXT("player_near"))
     {
+        FString ActorId;
+        if (!Params->TryGetStringField(TEXT("actor"), ActorId) || ActorId.IsEmpty())
+        {
+            return Invalid(TEXT("Missing required param: actor"));
+        }
+
         APawn* Pawn = FCortexQAUtils::GetPlayerPawn(PIEWorld);
         if (Pawn == nullptr)
         {
             Result.ErrorCode = CortexErrorCodes::ActorNotFound;
             Result.ErrorMessage = TEXT("No player pawn found");
-            return Result;
-        }
-
-        FString ActorId;
-        if (!Params->TryGetStringField(TEXT("actor"), ActorId) || ActorId.IsEmpty())
-        {
-            Result.ErrorCode = CortexErrorCodes::InvalidCondition;
-            Result.ErrorMessage = TEXT("Missing required param: actor");
             return Result;
         }
 

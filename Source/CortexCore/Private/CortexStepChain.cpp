@@ -36,8 +36,10 @@ namespace
 			return false;
 		}
 		const TSharedPtr<FJsonObject>* Changes = nullptr;
+		// An observed command whose wait was not met, or whose settle or wait never finished.
 		const bool bObservedUnmet = Data->TryGetObjectField(TEXT("changes"), Changes)
-			&& (*Changes)->TryGetBoolField(TEXT("condition_met"), bValue) && !bValue;
+			&& (((*Changes)->TryGetBoolField(TEXT("condition_met"), bValue) && !bValue)
+				|| (*Changes)->HasField(TEXT("timed_out")));
 		if (bObservedUnmet || (Data->TryGetBoolField(TEXT("condition_met"), bValue) && !bValue))
 		{
 			OutCode = CortexErrorCodes::ConditionTimeout;
@@ -247,21 +249,28 @@ FCortexCommandResult FCortexStepChain::StartObserved(
 	Action.Params->Values = Params->Values;
 	Action.Params->RemoveField(TEXT("observe"));
 
-	// A tap answers before its release, which lands duration_ms later; the settle starts after it.
-	double PressMs = 0.0;
-	Params->TryGetNumberField(TEXT("duration_ms"), PressMs);
-	const double PressSeconds = FMath::Clamp(PressMs / 1000.0, 0.0, MaxChainSeconds / 2.0);
+	// A key tap answers before its release, which lands duration_ms later; the settle or wait starts after it.
+	double PressSeconds = 0.0;
+	FString KeyAction = TEXT("tap");
+	Params->TryGetStringField(TEXT("action"), KeyAction);
+	if (Command == TEXT("editor.inject_key") && KeyAction == TEXT("tap"))
+	{
+		double PressMs = 100.0;
+		Params->TryGetNumberField(TEXT("duration_ms"), PressMs);
+		PressSeconds = FMath::Clamp(PressMs / 1000.0, 0.0, MaxChainSeconds / 2.0);
+	}
 
 	FStep& After = Chain->Steps.AddDefaulted_GetRef();
 	if (Spec.Wait.IsValid())
 	{
 		After.Command = WaitCommand;
 		After.Params = Spec.Wait;
+		After.DelaySeconds = PressSeconds;
 		Chain->bNeedsLogCursor = IsLogWaitWithoutCursor(After.Command, After.Params);
 	}
 	else
 	{
-		After.SettleSeconds = Spec.SettleSeconds + PressSeconds;
+		After.DelaySeconds = Spec.SettleSeconds + PressSeconds;
 	}
 
 	struct FBefore
@@ -348,8 +357,13 @@ bool FCortexStepChain::Tick(float DeltaTime)
 		{
 			bInFlight = false;
 			bStopOnError = true;
-			Record(FCortexCommandRouter::Error(
-				CortexErrorCodes::Timeout, TEXT("The run_steps timeout_seconds elapsed while this step was running")));
+			// An observed chain reports an unfinished settle or wait as timed_out, from its missing result.
+			if (!Compose || Index == 0)
+			{
+				Record(FCortexCommandRouter::Error(CortexErrorCodes::Timeout, Compose
+					? TEXT("The observed command did not answer in time")
+					: TEXT("The run_steps timeout_seconds elapsed while this step was running")));
+			}
 		}
 		if (!bDone)
 		{
@@ -360,20 +374,23 @@ bool FCortexStepChain::Tick(float DeltaTime)
 
 	if (!bInFlight)
 	{
-		const double SettleSeconds = Steps[Index].SettleSeconds;
-		if (SettleSeconds < 0.0)
-		{
-			Dispatch();
-		}
-		else if (SettleUntil <= 0.0)
+		const FStep& Step = Steps[Index];
+		if (DelayUntil <= 0.0 && Step.DelaySeconds > 0.0)
 		{
 			StepStartTime = FPlatformTime::Seconds();
-			SettleUntil = StepStartTime + SettleSeconds;
+			DelayUntil = StepStartTime + Step.DelaySeconds;
 		}
-		else if (FPlatformTime::Seconds() >= SettleUntil)
+		else if (FPlatformTime::Seconds() >= DelayUntil)
 		{
-			SettleUntil = 0.0;
-			Record(FCortexCommandRouter::Success(MakeShared<FJsonObject>()));
+			DelayUntil = 0.0;
+			if (Step.Command.IsEmpty())
+			{
+				Record(FCortexCommandRouter::Success(MakeShared<FJsonObject>()));
+			}
+			else
+			{
+				Dispatch();
+			}
 		}
 	}
 	return !bDone;

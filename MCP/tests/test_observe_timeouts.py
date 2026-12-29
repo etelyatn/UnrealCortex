@@ -21,3 +21,16 @@ def test_observed_command_outlasts_its_settle_or_wait(params, budget):
 
 def test_command_without_observe_keeps_the_default_window():
     assert dispatch_timeout("umg.act", {"action": "click"}) is None
+
+
+@pytest.mark.parametrize(
+    "command, params, press",
+    [
+        ("editor.inject_key", {}, 0.1),
+        ("editor.inject_key", {"action": "tap", "duration_ms": 30000}, 30),
+        ("editor.inject_key", {"action": "press", "duration_ms": 30000}, 0),
+        ("qa.interact", {"duration_ms": 30000}, 0),
+    ],
+)
+def test_observed_tap_adds_the_time_until_its_release(command, params, press):
+    assert dispatch_timeout(command, {**params, "observe": {}}) == pytest.approx(90.3 + press)

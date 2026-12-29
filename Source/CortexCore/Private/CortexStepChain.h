@@ -36,8 +36,8 @@ private:
 	{
 		FString Command;
 		TSharedPtr<FJsonObject> Params;
-		/** At least 0: no command, this many real seconds pass, also while the game is paused. */
-		double SettleSeconds = -1.0;
+		/** Real seconds that pass before the step, also while the game is paused. A step without a command only does that. */
+		double DelaySeconds = 0.0;
 	};
 
 	/** Ties the chain to the request that asked and starts ticking it. */
@@ -77,7 +77,7 @@ private:
 	double StartTime = 0.0;
 	double Deadline = 0.0;
 	double StepStartTime = 0.0;
-	double SettleUntil = 0.0;
+	double DelayUntil = 0.0;
 	/** Log position before the latest command step, where a following log_contains wait starts reading. */
 	int64 LogCursor = -1;
 	int32 Index = 0;

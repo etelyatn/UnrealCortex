@@ -195,6 +195,12 @@ bool FCortexQAWaitCheckOnlyTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("A valid condition passes without waiting"), Valid.bSuccess && !Valid.bIsDeferred);
 
 		TestTrue(TEXT("delay passes"), Check(Condition(TEXT("delay"))).bSuccess);
+
+		// The actor may not exist yet, but a missing field stays missing.
+		const TSharedRef<FJsonObject> NoProperty = Condition(TEXT("actor_property"));
+		NoProperty->SetStringField(TEXT("actor"), TEXT("NoSuchActor"));
+		TestEqual(TEXT("A missing field is refused though the actor is absent"),
+			Check(NoProperty).ErrorCode, CortexErrorCodes::InvalidCondition);
 	});
 	EndPIE();
 	return true;
