@@ -103,10 +103,8 @@ def test_toolkit_prompts_require_prefetched_state_and_expected_fingerprint():
     reason="requires CortexSandbox workspace docs/systems/",
 )
 def test_call_count_docs_capture_shipped_surface():
-    """Implementation and system docs should describe the shipped reduction surface."""
+    """System docs should describe the shipped reduction surface."""
     files = [
-        _WORKSPACE_ROOT / "docs/plans/2026-04-13-call-count-reduction-impl.md",
-        _WORKSPACE_ROOT / "docs/verification/call-count-reduction-test-verification.md",
         _WORKSPACE_ROOT / "docs/systems/INDEX.md",
         _WORKSPACE_ROOT / "docs/systems/cortex-core.md",
         _WORKSPACE_ROOT / "docs/systems/cortex-graph.md",
@@ -120,12 +118,6 @@ def test_call_count_docs_capture_shipped_surface():
     for path in files:
         assert path.exists(), f"missing documentation file: {path.name}"
 
-    impl_doc = files[0].read_text(encoding="utf-8")
-    verification_doc = files[1].read_text(encoding="utf-8")
-    python_mcp_doc = files[7].read_text(encoding="utf-8")
+    python_mcp_doc = files[5].read_text(encoding="utf-8")
 
-    assert "asset_fingerprint" in impl_doc
-    assert "repeat_read_ratio" in impl_doc
-    assert "logical_tool_calls" in verification_doc
-    assert "parallel_sequential_ratio" in verification_doc
     assert "prefetched_state" in python_mcp_doc

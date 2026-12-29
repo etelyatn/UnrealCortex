@@ -3,8 +3,7 @@
 #include "CoreMinimal.h"
 #include "CortexCommandRouter.h"
 
-/** Material-specific layout constants derived from UE SGraphNode rendering.
- *  See docs/plans/2026-02-23-material-layout-sizing-design.md for derivation. */
+/** Material-specific layout constants derived from UE SGraphNode rendering. */
 namespace CortexMaterialLayout
 {
 	/** SGraphNode horizontal chrome: pin labels + shadow + border on both sides */
