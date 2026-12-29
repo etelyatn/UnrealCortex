@@ -209,7 +209,7 @@ bool Open(
 	return !CortexST::CheckMutationBlocked(AssetPath, OutError)
 		&& ReadBool(Params, TEXT("compile"), OutEdit.bCompile, OutError)
 		&& ReadBool(Params, TEXT("save"), OutEdit.bSave, OutError)
-		&& CortexST::LoadAssetContext(AssetPath, OutContext, OutError)
+		&& CortexST::LoadWritableAssetContext(AssetPath, OutContext, OutError)
 		&& CortexST::CheckExpectedFingerprint(OutContext.StateTree, Params, OutError);
 }
 

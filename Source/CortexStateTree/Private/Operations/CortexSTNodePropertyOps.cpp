@@ -628,7 +628,7 @@ FCortexCommandResult FCortexSTNodePropertyOps::SetNodeProperties(const TSharedPt
 	}
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}
