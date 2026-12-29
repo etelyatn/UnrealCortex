@@ -74,6 +74,8 @@ namespace CortexErrorCodes
 	static const FString AnimationBindingUnsupported = TEXT("ANIMATION_BINDING_UNSUPPORTED");
 	static const FString InvalidPropertyPath = TEXT("INVALID_PROPERTY_PATH");
 	static const FString InvalidPropertyValue = TEXT("INVALID_PROPERTY_VALUE");
+	static const FString FunctionNotFound = TEXT("FUNCTION_NOT_FOUND");
+	static const FString FunctionNotCallable = TEXT("FUNCTION_NOT_CALLABLE");
 	static const FString NotTextWidget = TEXT("NOT_TEXT_WIDGET");
 	static const FString FontNotFound = TEXT("FONT_NOT_FOUND");
 	// Material errors

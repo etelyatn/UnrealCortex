@@ -30,6 +30,7 @@ core_cmd(command="save_asset", params={"asset_path": "/Game/B", "force": true})
   `seq.remove_track(track)`; then `sequencer.get` again.
 
 ## Instead of
-Properties: `object.describe/get/set`. Running widgets: [live-ui](live-ui.md). Waiting:
+Properties: `object.describe/get/set`. Game objects: `object.find`, `object.call`
+([playtest](playtest.md)). Running widgets: [live-ui](live-ui.md). Waiting:
 `qa.wait_for`. Console: `editor.execute_console_command`. Screenshots:
 `editor.capture_screenshot`. Input: `editor.inject_input_sequence`.

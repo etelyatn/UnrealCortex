@@ -32,6 +32,8 @@ public class CortexCore : ModuleRules
             "AssetRegistry",
             // Editor Data Validation subsystem (validate_assets).
             "DataValidation",
+            // The object commands' subsystem:<Class> selector reaches editor subsystems.
+            "EditorSubsystem",
             // Test-only: required for CortexSerializerInstancedSubObjectTest.cpp (InputMappingContext, InputModifiers)
             // Not used in production CortexCore code.
             "EnhancedInput",
