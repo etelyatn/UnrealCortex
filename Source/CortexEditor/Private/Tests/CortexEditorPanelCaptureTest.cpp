@@ -13,9 +13,11 @@
 #include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "Engine/World.h"
+#include "Framework/Docking/TabManager.h"
 #include "HAL/FileManager.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
+#include "LevelEditor.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Misc/FileHelper.h"
@@ -23,7 +25,9 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "Subsystems/AssetEditorSubsystem.h"
+#include "Tests/AutomationCommon.h"
 #include "UObject/Package.h"
+#include "Widgets/Docking/SDockTab.h"
 #include "EngineUtils.h"
 #include "GameFramework/WorldSettings.h"
 
@@ -266,61 +270,84 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FCortexEditorCaptureEditorPanelWindowTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	FCortexEditorCommandHandler Handler;
-	const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
-	const FString WindowPath = MakePanelCapturePath(Suffix, TEXT("active_window"));
-	const FString DetailsPath = MakePanelCapturePath(Suffix, TEXT("level_details"));
 
-	// Without an asset, the default captures the active top-level window (the main frame when none is active).
-	const FPanelCapture Window = CaptureAndCheck(*this, Handler, FString(), FString(), TEXT("window"), WindowPath);
-	if (Window.bSuccess)
+	// A saved layout can leave the level editor without a Details panel, so the test shows one and closes it again.
+	static const FTabId DetailsTabId(TEXT("LevelEditorSelectionDetails"));
+	const TSharedPtr<FTabManager> TabManager =
+		FModuleManager::LoadModuleChecked<FLevelEditorModule>(TEXT("LevelEditor")).GetLevelEditorTabManager();
+	if (!TestTrue(TEXT("the level editor has a tab manager"), TabManager.IsValid()))
 	{
-		TestEqual(TEXT("the default capture is a window"), Window.WidgetType, FString(TEXT("SWindow")));
+		return false;
 	}
+	const bool bHadDetails = TabManager->FindExistingLiveTab(DetailsTabId).IsValid();
+	const TSharedPtr<SDockTab> DetailsTab = TabManager->TryInvokeTab(DetailsTabId);
+	TestTrue(TEXT("the level editor Details tab opens"), DetailsTab.IsValid());
 
-	// Without an asset, details finds the Details panel of that window: the level editor's Details panel, which shows
-	// properties once an actor is selected (empty, it is one flat colour). The selection is restored afterwards.
-	UWorld* EditorWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
-	AActor* Subject = nullptr;
-	if (EditorWorld != nullptr)
+	// A new tab needs a few frames before Slate has laid its contents out.
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, DetailsTab, bHadDetails]()
 	{
-		for (TActorIterator<AActor> It(EditorWorld); It; ++It)
+		FCortexEditorCommandHandler Handler;
+		const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8);
+		const FString WindowPath = MakePanelCapturePath(Suffix, TEXT("active_window"));
+		const FString DetailsPath = MakePanelCapturePath(Suffix, TEXT("level_details"));
+
+		// Without an asset, the default captures the active top-level window (the main frame when none is active).
+		const FPanelCapture Window = CaptureAndCheck(*this, Handler, FString(), FString(), TEXT("window"), WindowPath);
+		if (Window.bSuccess)
 		{
-			if (It->IsSelectable() && It->IsEditable() && !It->IsA<AWorldSettings>())
+			TestEqual(TEXT("the default capture is a window"), Window.WidgetType, FString(TEXT("SWindow")));
+		}
+
+		// Without an asset, details finds the Details panel of that window: the level editor's Details panel, which
+		// shows properties once an actor is selected (empty, it is one flat colour). The selection is restored.
+		UWorld* EditorWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		AActor* Subject = nullptr;
+		if (EditorWorld != nullptr)
+		{
+			for (TActorIterator<AActor> It(EditorWorld); It; ++It)
 			{
-				Subject = *It;
-				break;
+				if (It->IsSelectable() && It->IsEditable() && !It->IsA<AWorldSettings>())
+				{
+					Subject = *It;
+					break;
+				}
 			}
 		}
-	}
-	if (Subject == nullptr)
-	{
-		AddInfo(TEXT("The editor world has no selectable actor; the level Details capture is skipped"));
-	}
-	else
-	{
-		// Only the subject is added and removed again; any existing selection (actors, components, BSP) is left alone.
-		const bool bWasSelected = Subject->IsSelected();
-		if (!bWasSelected)
+		if (Subject == nullptr)
 		{
-			GEditor->SelectActor(Subject, true, true);
+			AddInfo(TEXT("The editor world has no selectable actor; the level Details capture is skipped"));
+		}
+		else
+		{
+			// Only the subject is added and removed again; any existing selection (actors, components, BSP) is left alone.
+			const bool bWasSelected = Subject->IsSelected();
+			if (!bWasSelected)
+			{
+				GEditor->SelectActor(Subject, true, true);
+			}
+
+			const FPanelCapture Details = CaptureAndCheck(*this, Handler, FString(), TEXT("details"), TEXT("details"), DetailsPath);
+			if (Window.bSuccess && Details.bSuccess)
+			{
+				TestEqual(TEXT("the level editor Details panel is a Details view"), Details.WidgetType, FString(TEXT("SDetailsView")));
+				TestTrue(TEXT("the Details panel is a part of the window"), Details.Width * Details.Height < Window.Width * Window.Height);
+			}
+
+			if (!bWasSelected)
+			{
+				GEditor->SelectActor(Subject, false, true);
+			}
 		}
 
-		const FPanelCapture Details = CaptureAndCheck(*this, Handler, FString(), TEXT("details"), TEXT("details"), DetailsPath);
-		if (Window.bSuccess && Details.bSuccess)
+		if (!bHadDetails && DetailsTab.IsValid())
 		{
-			TestEqual(TEXT("the level editor Details panel is a Details view"), Details.WidgetType, FString(TEXT("SDetailsView")));
-			TestTrue(TEXT("the Details panel is a part of the window"), Details.Width * Details.Height < Window.Width * Window.Height);
+			DetailsTab->RequestCloseTab();
 		}
-
-		if (!bWasSelected)
-		{
-			GEditor->SelectActor(Subject, false, true);
-		}
-	}
-
-	IFileManager::Get().Delete(*WindowPath, false, true, true);
-	IFileManager::Get().Delete(*DetailsPath, false, true, true);
+		IFileManager::Get().Delete(*WindowPath, false, true, true);
+		IFileManager::Get().Delete(*DetailsPath, false, true, true);
+		return true;
+	}));
 	return true;
 }
 

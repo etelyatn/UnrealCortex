@@ -4,6 +4,7 @@
 #include "Editor.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
+#include "RenderingThread.h"
 
 namespace
 {
@@ -174,6 +175,27 @@ void FCortexEditorPIEState::RegisterInputTickerHandle(FTSTicker::FDelegateHandle
 	{
 		InputTickers.Add(FInputTicker{ InputClientId, Handle });
 	}
+}
+
+FTSTicker::FDelegateHandle FCortexEditorPIEState::AddInputDelayTicker(FTickerDelegate&& Delegate, float DelaySeconds)
+{
+	if (DelaySeconds <= 0.0f)
+	{
+		return FTSTicker::GetCoreTicker().AddTicker(MoveTemp(Delegate), 0.0f);
+	}
+
+	return FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+		[Delegate = MoveTemp(Delegate), DelaySeconds, Elapsed = 0.0f, bFirstTick = true](float DeltaTime) mutable -> bool
+		{
+			if (bFirstTick)
+			{
+				bFirstTick = false;
+				return true;
+			}
+			Elapsed += DeltaTime;
+			return Elapsed < DelaySeconds ? true : Delegate.Execute(DeltaTime);
+		}),
+		0.0f);
 }
 
 void FCortexEditorPIEState::ForgetInputTicker(const FTSTicker::FDelegateHandle& Handle)
@@ -399,7 +421,7 @@ uint32 FCortexEditorPIEState::TrackContinuousInputRun(
 	if (bTimed)
 	{
 		const uint32 Generation = Run.Generation;
-		const FTSTicker::FDelegateHandle Handle = FTSTicker::GetCoreTicker().AddTicker(
+		const FTSTicker::FDelegateHandle Handle = AddInputDelayTicker(
 			FTickerDelegate::CreateLambda([this, Key, Generation](float) -> bool
 			{
 				HandleContinuousInputTimerElapsed(Key, Generation);
@@ -486,6 +508,11 @@ void FCortexEditorPIEState::HandlePrePIEEnded(bool bIsSimulating)
 {
 	(void)bIsSimulating;
 	SetState(ECortexPIEState::Stopping);
+
+	// Ending in-viewport PIE checks that only the level viewport still holds the play viewport, but the render
+	// thread pins the window's game viewport while it draws it (FSlateRHIRenderer::DrawWindow_RenderThread).
+	// A draw still in flight at that check ends the editor, so no render work may be left when teardown starts.
+	FlushRenderingCommands();
 }
 
 void FCortexEditorPIEState::HandleEndPIE(bool bIsSimulating)

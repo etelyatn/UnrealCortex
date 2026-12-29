@@ -49,6 +49,11 @@ public:
 	void CompletePendingInputCallback(uint32 CallbackId, const FCortexCommandResult& Result);
 	void RegisterInputTickerHandle(FTSTicker::FDelegateHandle Handle);
 	void CancelAllInputTickers();
+	// Adds a ticker for timed input that runs Delegate once, DelaySeconds after the current frame. The delta of
+	// its first tick is the length of the frame before this one, so that delta is not counted: after a slow frame it
+	// alone would outlast the delay, and a release would land in its press's own frame. A zero delay adds a plain
+	// ticker, which runs on the next core ticker pass: the current one when it is added from inside a ticker.
+	static FTSTicker::FDelegateHandle AddInputDelayTicker(FTickerDelegate&& Delegate, float DelaySeconds);
 
 	// --- Input per client -------------------------------------------------------------------------
 	// Input that outlives its command belongs to the client that was set when it was registered, so a
