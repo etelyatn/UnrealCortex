@@ -100,6 +100,7 @@ def _validate_level_batch_spec(operations):
             "material",
             "mesh",
             "anchor",
+            "level",
         ):
             if field in op and not isinstance(op[field], str):
                 raise ValueError(f"Operation at index {i} '{field}' must be a string")
@@ -184,12 +185,20 @@ def _validate_level_batch_spec(operations):
             defined_ids.add(op_id)
 
 
-def _resolve_ref(ref, id_to_step):
-    """Resolve $ops[id].name to $steps[N].data.name, or return ref unchanged."""
+def _actor_ref(commands, step):
+    """Batch ref to the actor a step produced.
+
+    Actor names repeat across levels, so a sublevel spawn is referenced by path.
+    """
+    field = "object_path" if commands[step]["params"].get("level") else "name"
+    return f"$steps[{step}].data.{field}"
+
+
+def _resolve_ref(ref, id_to_step, commands):
+    """Resolve $ops[id].name to the producing step's actor ref, or return ref unchanged."""
     if isinstance(ref, str) and ref.startswith("$ops["):
         ref_id = ref[len("$ops[") : ref.index("]")]
-        step = id_to_step[ref_id]
-        return f"$steps[{step}].data.name"
+        return _actor_ref(commands, id_to_step[ref_id])
     return ref
 
 
@@ -247,7 +256,8 @@ def _build_level_batch_commands(operations, save):
 
         if op_type == "spawn":
             spawn_params = {"class_name": op["class"]}
-            for field in ("location", "rotation", "scale", "label", "mesh", "material", "anchor"):
+            forwarded = ("location", "rotation", "scale", "label", "mesh", "material", "anchor")
+            for field in (*forwarded, "level"):
                 if field in op:
                     spawn_params[field] = op[field]
             commands.append({"command": "level.spawn_actor", "params": spawn_params})
@@ -255,7 +265,7 @@ def _build_level_batch_commands(operations, save):
             if op_id:
                 id_to_step[op_id] = first_step
 
-            actor_ref = f"$steps[{first_step}].data.name"
+            actor_ref = _actor_ref(commands, first_step)
             if "folder" in op:
                 commands.append(
                     {
@@ -274,7 +284,7 @@ def _build_level_batch_commands(operations, save):
                 _append_property_command(commands, actor_ref, prop_path, value)
 
         elif op_type == "modify":
-            actor_ref = _resolve_ref(op["actor"], id_to_step)
+            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
             if "transform" in op:
                 commands.append(
                     {
@@ -314,14 +324,14 @@ def _build_level_batch_commands(operations, save):
                 _append_property_command(commands, actor_ref, prop_path, value)
 
         elif op_type == "delete":
-            actor_ref = _resolve_ref(op["actor"], id_to_step)
+            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
             params = {"actor": actor_ref}
             if "confirm_class" in op:
                 params["confirm_class"] = op["confirm_class"]
             commands.append({"command": "level.delete_actor", "params": params})
 
         elif op_type == "duplicate":
-            actor_ref = _resolve_ref(op["actor"], id_to_step)
+            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
             params = {"actor": actor_ref}
             if "offset" in op:
                 params["offset"] = op["offset"]
@@ -330,15 +340,15 @@ def _build_level_batch_commands(operations, save):
                 id_to_step[op_id] = first_step
 
         elif op_type == "attach":
-            actor_ref = _resolve_ref(op["actor"], id_to_step)
-            parent_ref = _resolve_ref(op["parent"], id_to_step)
+            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
+            parent_ref = _resolve_ref(op["parent"], id_to_step, commands)
             params = {"actor": actor_ref, "parent": parent_ref}
             if "socket" in op:
                 params["socket"] = op["socket"]
             commands.append({"command": "level.attach_actor", "params": params})
 
         elif op_type == "detach":
-            actor_ref = _resolve_ref(op["actor"], id_to_step)
+            actor_ref = _resolve_ref(op["actor"], id_to_step, commands)
             commands.append({"command": "level.detach_actor", "params": {"actor": actor_ref}})
 
     if save:

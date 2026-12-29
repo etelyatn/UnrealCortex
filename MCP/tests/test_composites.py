@@ -37,3 +37,33 @@ def test_function_result_not_in_class_map():
 
 def test_foreach_loop_not_in_class_map():
     assert "ForEachLoop" not in _BP_CLASS_MAP
+
+
+def test_level_compose_spawn_forwards_level_and_references_actor_by_path():
+    """Actor names repeat across levels, so a sublevel spawn is referenced by object path."""
+    from level.composites import _build_level_batch_commands
+
+    commands, _, _ = _build_level_batch_commands(
+        [
+            {
+                "op": "spawn",
+                "id": "lamp",
+                "class": "PointLight",
+                "level": "Lighting",
+                "folder": "Lamps",
+            },
+            {"op": "modify", "actor": "$ops[lamp].name", "tags": ["a"]},
+        ],
+        save=False,
+    )
+
+    assert commands[0]["params"]["level"] == "Lighting"
+    assert commands[1]["params"]["actor"] == "$steps[0].data.object_path"
+    assert commands[2]["params"]["actor"] == "$steps[0].data.object_path"
+
+
+def test_level_compose_rejects_non_string_level():
+    from level.composites import _validate_level_batch_spec
+
+    with pytest.raises(ValueError, match="'level' must be a string"):
+        _validate_level_batch_spec([{"op": "spawn", "class": "PointLight", "level": 3}])

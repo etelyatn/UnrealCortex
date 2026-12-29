@@ -20,7 +20,6 @@ level_cmd(command="save_all")
 ## Traps
 - `actor` takes a label, internal name or path.
 - During PIE, `level.*` still edits the editor world unless `world: "pie"`.
-- `level_compose` spawn ignores `level`; for a sublevel use `level.spawn_actor` with `level`.
 - `level_compose` saves even after failed steps and fails on an untitled map: pass `save: false`.
 - In `level_compose` modify, rename in a separate operation.
 - `list_actors` region: `{"type":"box","center":[x,y,z],"extent":[x,y,z]}` or
