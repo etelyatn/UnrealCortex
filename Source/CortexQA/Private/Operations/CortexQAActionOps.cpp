@@ -1,6 +1,7 @@
 #include "Operations/CortexQAActionOps.h"
 #include "CortexEditorUtils.h"
 
+#include "Algo/AllOf.h"
 #include "CortexCommandRouter.h"
 #include "CortexQAConditionUtils.h"
 #include "CortexPIEUtils.h"
@@ -72,10 +73,12 @@ namespace
         if (Value.IsValid() && Value->Type == EJson::Array)
         {
             const TArray<TSharedPtr<FJsonValue>>& Array = Value->AsArray();
-            if (Array.Num() != 3)
+            const bool bThreeNumbers = Array.Num() == 3
+                && Algo::AllOf(Array, [](const TSharedPtr<FJsonValue>& Element) { return Element->Type == EJson::Number; });
+            if (!bThreeNumbers)
             {
                 OutError = FCortexCommandRouter::Error(
-                    CortexErrorCodes::InvalidField, FString::Printf(TEXT("%s array must have 3 elements"), *Name));
+                    CortexErrorCodes::InvalidField, FString::Printf(TEXT("%s array must have 3 numbers"), *Name));
                 return false;
             }
             OutPoint.Location = FVector(
@@ -286,6 +289,11 @@ FCortexCommandResult FCortexQAActionOps::LookAt(const TSharedPtr<FJsonObject>& P
         DurationSeconds = DurationMs / 1000.0;
     }
 
+    if (!DurationSeconds.IsSet() && Params.IsValid() && Params->HasField(TEXT("points")))
+    {
+        return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("points requires duration_ms"));
+    }
+
     TArray<FAimPoint> Points;
     FCortexCommandResult ParseError;
     if (!TryParseLookAtPoints(Params, PIEWorld, Points, ParseError))
@@ -300,11 +308,6 @@ FCortexCommandResult FCortexQAActionOps::LookAt(const TSharedPtr<FJsonObject>& P
             return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, TEXT("Deferred callback is required"));
         }
         return StartTimedLookAt(*PIEWorld, *PC, MoveTemp(Points), DurationSeconds.GetValue(), MoveTemp(DeferredCallback));
-    }
-
-    if (Params->HasField(TEXT("points")))
-    {
-        return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("points requires duration_ms"));
     }
 
     FVector TargetLocation = FVector::ZeroVector;

@@ -557,6 +557,17 @@ bool FCortexQALookAtRefusalPIETest::RunTest(const FString& Parameters)
         NoDuration->SetArrayField(TEXT("points"), { Ahead });
         Refused(TEXT("points without duration_ms"), NoDuration, CortexErrorCodes::InvalidField);
 
+        TSharedPtr<FJsonObject> UnknownNoDuration = MakeShared<FJsonObject>();
+        UnknownNoDuration->SetArrayField(TEXT("points"), { LookAtStringValue(TEXT("NoSuchActor_508")) });
+        Refused(TEXT("points without duration_ms are refused before actors are looked up"),
+            UnknownNoDuration, CortexErrorCodes::InvalidField);
+
+        TSharedPtr<FJsonObject> BadElement = MakeShared<FJsonObject>();
+        BadElement->SetArrayField(TEXT("target"), {
+            MakeShared<FJsonValueNumber>(1.0), LookAtStringValue(TEXT("bad")), MakeShared<FJsonValueNumber>(3.0)
+        });
+        Refused(TEXT("a coordinate that is not a number"), BadElement, CortexErrorCodes::InvalidField);
+
         Refused(TEXT("empty points"), LookAtPointsParams({}, 500.0), CortexErrorCodes::InvalidField);
 
         TSharedPtr<FJsonObject> NotArray = MakeShared<FJsonObject>();
