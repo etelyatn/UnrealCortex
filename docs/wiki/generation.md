@@ -4,7 +4,8 @@ domains: gen
 # AI asset generation
 
 ## Use it for
-Meshes and textures from a text or image prompt. Needs a provider key set in the editor.
+Meshes and textures from a text or image prompt. Needs a provider key set in the editor; `gen_cmd` is absent when the project has no
+generation domain.
 
 ## Example
 ```
