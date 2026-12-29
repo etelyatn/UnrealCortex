@@ -73,6 +73,8 @@ the 0.3 s settle.
   `run_steps`, or pass `since_cursor`. `editor.get_recent_logs` keeps only 30 s unless
   `since_seconds: -1`.
 - Waits answer while paused. Actor and player timeouts count game time plus paused time; others wall clock.
+- `qa.interact` and `qa.move_to` answer while paused too, and their times count the pause. A paused pawn does
+  not move: `move_to` gives `arrived: false`, `reason: "paused"`.
 - `object.call` reaches BlueprintCallable and BlueprintPure functions of play-session objects.
   Only inputs with a C++ default may be left out. Vectors and structs come back as engine text; inputs take
   text or JSON. No
