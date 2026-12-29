@@ -29,7 +29,7 @@ Guarded multi-node edits: `graph.get_authoring_context`, then `graph.apply_patch
   `/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ForEachLoop`.
 - Variable types: bool, int, float, double, string, name, text, vector, rotator, FLinearColor,
   dispatcher, a struct name, or a loaded class name. No arrays, maps, sets or enums.
-- No command makes a variable Instance Editable; `is_exposed` does nothing.
+- `add_variable` `is_exposed` means Instance Editable. No command sets Expose On Spawn.
 - `blueprint.create` finds a Blueprint parent only when loaded: call `get_info` on it first.
 - `delete {force: true}` skips the reference check.
 - `set_component_defaults` can succeed with `partial_failure`; then nothing is saved.

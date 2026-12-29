@@ -3756,7 +3756,7 @@
               "name": "is_exposed",
               "type": "boolean",
               "required": false,
-              "description": "Expose on spawn / instance"
+              "description": "Make the variable Instance Editable"
             },
             {
               "name": "category",

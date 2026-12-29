@@ -1681,7 +1681,7 @@ TSharedPtr<FJsonObject> FCortexBPAnalysisOps::BuildFullMigrationAnalysis(UBluepr
 		VarObj->SetStringField(TEXT("name"), Variable.VarName.ToString());
 		VarObj->SetStringField(TEXT("type"), CortexBPTypeUtils::FriendlyTypeName(Variable.VarType));
 		VarObj->SetStringField(TEXT("default_value"), ResolveMemberDefaultValue(BP, Variable));
-		VarObj->SetBoolField(TEXT("is_exposed"), (Variable.PropertyFlags & CPF_BlueprintVisible) != 0);
+		VarObj->SetBoolField(TEXT("is_exposed"), CortexBPTypeUtils::IsInstanceEditable(Variable.PropertyFlags));
 		VarObj->SetBoolField(TEXT("is_replicated"), (Variable.PropertyFlags & CPF_Net) != 0);
 		VarObj->SetBoolField(TEXT("is_instanced"), (Variable.PropertyFlags & CPF_PersistentInstance) != 0);
 		VarObj->SetStringField(TEXT("category"), Variable.Category.ToString());

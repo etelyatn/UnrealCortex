@@ -1312,7 +1312,7 @@ FCortexCommandResult FCortexBPAssetOps::GetInfo(const TSharedPtr<FJsonObject>& P
 		}
 
 		// Add exposure status
-		bool bIsExposed = (Variable.PropertyFlags & CPF_BlueprintVisible) != 0;
+		const bool bIsExposed = CortexBPTypeUtils::IsInstanceEditable(Variable.PropertyFlags);
 		VarObj->SetBoolField(TEXT("is_exposed"), bIsExposed);
 
 		// Add category if set
