@@ -77,13 +77,14 @@ def _failure(exc: Exception) -> tuple[int, dict]:
 def _run_steps(cortex: CortexClient, steps: list[dict], timeout: float | None) -> int:
     for step in steps:
         command = step["command"]
+        data = error = None
         started = time.perf_counter()
         try:
-            outcome = {"success": True, "data": cortex.call(command, step.get("params"), step.get("timeout", timeout))}
-            code = 0
+            data = cortex.call(command, step.get("params"), step.get("timeout", timeout))
         except (UECommandError, ConnectionError) as exc:
-            code, outcome = _failure(exc)
+            error = exc
         elapsed = round((time.perf_counter() - started) * 1000, 1)
+        code, outcome = (0, {"success": True, "data": data}) if error is None else _failure(error)
         _emit({"command": command, "ms": elapsed, **outcome})
         if code:
             return code

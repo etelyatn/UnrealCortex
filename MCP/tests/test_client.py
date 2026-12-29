@@ -301,6 +301,24 @@ def test_cli_file_stops_at_the_first_failed_step(editor, tmp_path, capsys):
     assert [command for command, _ in editor.sent] == ["data.nope"]
 
 
+def test_cli_file_does_not_time_the_formatting_of_a_failure(editor, tmp_path, capsys, monkeypatch):
+    # Formatting the first failure loads the MCP SDK, which takes over a second.
+    real = cli._failure
+    clock = [0.0]
+    monkeypatch.setattr(cli.time, "perf_counter", lambda: clock[0])
+
+    def slow(exc):
+        clock[0] += 5.0
+        return real(exc)
+
+    monkeypatch.setattr(cli, "_failure", slow)
+    editor.replies["data.nope"] = _refusal("UNKNOWN_COMMAND", "no such command")
+
+    assert cli.main(["--file", _steps_file(tmp_path, [{"command": "data.nope"}])]) == 1
+
+    assert _lines(capsys)[0]["ms"] == 0
+
+
 def test_cli_file_reads_stdin_and_applies_the_step_timeout(editor, monkeypatch, capsys):
     seen = []
     real = tcp_client.UEConnection.send_command_once
