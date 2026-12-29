@@ -408,6 +408,8 @@ void ScheduleKeyRelease(
 	const bool bKeepFocus,
 	const float DelaySeconds)
 {
+	// The tap takes the key over from an earlier press, whose release it now owes.
+	PIEState->ForgetPendingInputReleasesOfKey(Key);
 	const uint32 ReleaseId = PIEState->AddPendingInputRelease(
 		Key, [Key, bKeepFocus]() { DispatchKeyEvent(Key, IE_Released, bKeepFocus); });
 	const TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
@@ -1467,8 +1469,6 @@ FCortexCommandResult FCortexEditorInputOps::InjectKey(
 	const TSharedPtr<FJsonValue> FocusedAfter = CaptureKeyboardFocusedWidgetJson();
 
 	const float DelaySeconds = static_cast<float>(FMath::Max(0.0, DurationMs) / 1000.0);
-	// The tap takes the key over from an earlier press, whose release it now owes.
-	PIEState->ForgetPendingInputReleasesOfKey(Key);
 	ScheduleKeyRelease(PIEState, Key, bKeepFocus, DelaySeconds);
 
 	Data->SetBoolField(TEXT("press_handled"), bPressDispatched);
