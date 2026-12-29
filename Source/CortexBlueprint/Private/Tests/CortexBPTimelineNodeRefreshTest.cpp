@@ -151,6 +151,19 @@ bool FCortexBPTimelineNodeRefreshTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("new pin"), Node->FindPin(TEXT("Beta")));
 	TestEqual(TEXT("order after replacement"), DisplayOrder(Timeline), FString(TEXT("Beta")));
 
+	// A call without tracks repairs an order left stale by an earlier version before the node reads it.
+	// (A completely empty order is refilled by the engine, so leave one entry.)
+	TestTrue(TEXT("two tracks"), Configure(BlueprintPath, { TEXT("float:Beta"), TEXT("float:Gamma") }).bSuccess);
+	Timeline->RemoveDisplayTrack(0);
+	Timeline->AddDisplayTrack(FTTTrackId(FTTTrackBase::TT_FloatInterp, 5));
+	TSharedPtr<FJsonObject> LoopParams = MakeShared<FJsonObject>();
+	LoopParams->SetStringField(TEXT("asset_path"), BlueprintPath);
+	LoopParams->SetStringField(TEXT("timeline_name"), TEXT("Anim"));
+	LoopParams->SetBoolField(TEXT("loop"), true);
+	TestTrue(TEXT("loop only"), FCortexBPCommandHandler().Execute(TEXT("configure_timeline"), LoopParams).bSuccess);
+	TestEqual(TEXT("repaired order"), DisplayOrder(Timeline), FString(TEXT("Beta,Gamma")));
+	TestNotNull(TEXT("repaired pin"), Node->FindPin(TEXT("Gamma")));
+
 	CortexTest::Retire(Blueprint->GetOutermost());
 	return true;
 }

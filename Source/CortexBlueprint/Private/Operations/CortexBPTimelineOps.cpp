@@ -192,6 +192,54 @@ namespace CortexBPTimelineOpsPrivate
 		}
 	}
 
+	/**
+	 * Timeline nodes read their pins through the display order without bounds checks, so it must list every
+	 * track exactly once. Entries that are still valid keep their place.
+	 */
+	void SyncTrackDisplayOrder(UTimelineTemplate& Timeline)
+	{
+		int32 Counts[4] = {};
+		Counts[FTTTrackBase::TT_Event] = Timeline.EventTracks.Num();
+		Counts[FTTTrackBase::TT_FloatInterp] = Timeline.FloatTracks.Num();
+		Counts[FTTTrackBase::TT_VectorInterp] = Timeline.VectorTracks.Num();
+		Counts[FTTTrackBase::TT_LinearColorInterp] = Timeline.LinearColorTracks.Num();
+
+		// Read everything first: RemoveDisplayTrack renumbers the entries that remain.
+		TArray<FTTTrackId> Previous;
+		for (int32 Index = 0; Index < Timeline.GetNumDisplayTracks(); ++Index)
+		{
+			Previous.Add(Timeline.GetDisplayTrackId(Index));
+		}
+		for (int32 Index = Previous.Num() - 1; Index >= 0; --Index)
+		{
+			Timeline.RemoveDisplayTrack(Index);
+		}
+
+		TSet<FIntPoint> Added;
+		auto Add = [&Timeline, &Added, &Counts](const FTTTrackId& Id)
+		{
+			const FIntPoint Key(Id.TrackType, Id.TrackIndex);
+			if (Id.TrackType >= 0 && Id.TrackType < UE_ARRAY_COUNT(Counts)
+				&& Id.TrackIndex >= 0 && Id.TrackIndex < Counts[Id.TrackType]
+				&& !Added.Contains(Key))
+			{
+				Added.Add(Key);
+				Timeline.AddDisplayTrack(Id);
+			}
+		};
+		for (const FTTTrackId& Id : Previous)
+		{
+			Add(Id);
+		}
+		for (int32 TrackType = 0; TrackType < UE_ARRAY_COUNT(Counts); ++TrackType)
+		{
+			for (int32 TrackIndex = 0; TrackIndex < Counts[TrackType]; ++TrackIndex)
+			{
+				Add(FTTTrackId(TrackType, TrackIndex));
+			}
+		}
+	}
+
 	/** Exact copy, including the MAX_flt "no default" sentinel and Auto tangents (SetKeys re-derives those). */
 	void CopyCurve(const FRichCurve& Source, FRichCurve& Destination)
 	{
@@ -429,16 +477,6 @@ FCortexCommandResult FCortexBPTimelineOps::ConfigureTimeline(const TSharedPtr<FJ
 			);
 		}
 
-		// Timeline nodes read their pins through the display order, so it must follow the track arrays.
-		// Event and linear color tracks are not replaced and keep their entries.
-		for (int32 Index = Timeline->GetNumDisplayTracks() - 1; Index >= 0; --Index)
-		{
-			const int32 TrackType = Timeline->GetDisplayTrackId(Index).TrackType;
-			if (TrackType == FTTTrackBase::TT_FloatInterp || TrackType == FTTTrackBase::TT_VectorInterp)
-			{
-				Timeline->RemoveDisplayTrack(Index);
-			}
-		}
 		Timeline->FloatTracks.Reset();
 		Timeline->VectorTracks.Reset();
 		for (const CortexBPTimelineOpsPrivate::FFloatTrackSpec& FloatSpec : FloatSpecs)
@@ -454,7 +492,7 @@ FCortexCommandResult FCortexBPTimelineOps::ConfigureTimeline(const TSharedPtr<FJ
 			FTTFloatTrack NewTrack;
 			NewTrack.SetTrackName(FName(*FloatSpec.Name), Timeline);
 			NewTrack.CurveFloat = Curve;
-			Timeline->AddDisplayTrack(FTTTrackId(FTTTrackBase::TT_FloatInterp, Timeline->FloatTracks.Add(NewTrack)));
+			Timeline->FloatTracks.Add(NewTrack);
 		}
 
 		for (const CortexBPTimelineOpsPrivate::FVectorTrackSpec& VectorSpec : VectorSpecs)
@@ -475,9 +513,11 @@ FCortexCommandResult FCortexBPTimelineOps::ConfigureTimeline(const TSharedPtr<FJ
 			FTTVectorTrack NewTrack;
 			NewTrack.SetTrackName(FName(*VectorSpec.Name), Timeline);
 			NewTrack.CurveVector = Curve;
-			Timeline->AddDisplayTrack(FTTTrackId(FTTTrackBase::TT_VectorInterp, Timeline->VectorTracks.Add(NewTrack)));
+			Timeline->VectorTracks.Add(NewTrack);
 		}
 	}
+
+	CortexBPTimelineOpsPrivate::SyncTrackDisplayOrder(*Timeline);
 
 	// Refresh pins and the cached loop flag on nodes that already show this timeline.
 	TArray<UK2Node_Timeline*> TimelineNodes;
