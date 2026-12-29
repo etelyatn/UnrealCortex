@@ -1075,7 +1075,7 @@ FCortexCommandResult FCortexSTReplaceNodeOps::ReplaceNode(const TSharedPtr<FJson
 	}
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}

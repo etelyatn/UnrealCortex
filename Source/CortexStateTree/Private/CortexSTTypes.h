@@ -35,6 +35,8 @@ bool ValidateReadablePackage(const FString& AssetPath, FString& OutPackageName, 
 bool ValidateWritablePackage(const FString& AssetPath, FString& OutPackageName, FCortexCommandResult& OutError);
 bool ValidateGameplayTagString(const FString& TagString, FGameplayTag& OutTag, FCortexCommandResult& OutError);
 bool LoadAssetContext(const FString& AssetPath, FCortexSTAssetContext& OutContext, FCortexCommandResult& OutError);
+/** LoadAssetContext for commands that write: both the named path and the package actually loaded must be writable. */
+bool LoadWritableAssetContext(const FString& AssetPath, FCortexSTAssetContext& OutContext, FCortexCommandResult& OutError);
 TSharedPtr<FJsonObject> MakeFingerprint(UObject* Asset);
 bool CheckExpectedFingerprint(UObject* Asset, const TSharedPtr<FJsonObject>& Params, FCortexCommandResult& OutError);
 /**
