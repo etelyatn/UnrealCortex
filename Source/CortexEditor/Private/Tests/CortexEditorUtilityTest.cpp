@@ -84,6 +84,32 @@ bool FCortexEditorLogCaptureTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorLogCapturePendingLinesTest,
+	"Cortex.Editor.Utility.LogCapture.ReadsPendingLines",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorLogCapturePendingLinesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexEditorLogCapture LogCapture(5000);
+	LogCapture.StartCapture();
+
+	// The log thread delivers these later, so a read must first wait for them.
+	for (int32 Line = 0; Line < 2000; ++Line)
+	{
+		GLog->Serialize(TEXT("CortexPending-Filler"), ELogVerbosity::Log, FName(TEXT("LogCortexEditorTest")));
+	}
+	GLog->Serialize(TEXT("CortexPending-Last"), ELogVerbosity::Log, FName(TEXT("LogCortexEditorTest")));
+
+	const FCortexEditorLogResult Logs = LogCapture.GetRecentLogs(
+		ELogVerbosity::Log, -1.0, -1, TEXT(""), 1, INDEX_NONE, false, TEXT("CortexPending-Last"));
+	TestEqual(TEXT("A line logged before the read is in it"), Logs.MatchedCount, 1);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexEditorLogCaptureCategoryFilterTest,
 	"Cortex.Editor.Utility.LogCapture.CategoryFilter",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
