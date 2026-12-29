@@ -97,9 +97,13 @@ FCortexCommandResult FCortexQACommandHandler::Execute(
 TArray<FCortexCommandInfo> FCortexQACommandHandler::GetSupportedCommands() const
 {
     return {
-        FCortexCommandInfo{ TEXT("observe_state"), TEXT("Full world state snapshot for AI decision-making") }
+        FCortexCommandInfo{ TEXT("observe_state"), TEXT("Text snapshot of the running game, in place of most screenshots: player, nearby actors, visible UI text, what the camera aims at, and errors and warnings since the previous snapshot") }
+            .Optional(TEXT("include"), TEXT("array"), TEXT("Sections to read: player, actors, ui, aim, logs, game (default all)"))
+            .Optional(TEXT("compact"), TEXT("boolean"), TEXT("Short player, actor and game records (default true); false returns the full records"))
+            .Optional(TEXT("since_cursor"), TEXT("number"), TEXT("Summarize errors and warnings after this log cursor (default: after the previous snapshot of this PIE run, else PIE start)"))
+            .Optional(TEXT("max_widgets"), TEXT("number"), TEXT("Listed widgets per screen read (default 100)"))
             .Optional(TEXT("radius"), TEXT("number"), TEXT("Observation radius"))
-            .Optional(TEXT("max_actors"), TEXT("number"), TEXT("Maximum actors to include"))
+            .Optional(TEXT("max_actors"), TEXT("number"), TEXT("Maximum actors to include (default 10 compact, 20 full; at most 200)"))
             .Optional(TEXT("include_los"), TEXT("boolean"), TEXT("Include line-of-sight metadata"))
             .Optional(TEXT("interaction_range"), TEXT("number"), TEXT("Interaction reach distance")),
         FCortexCommandInfo{ TEXT("get_actor_state"), TEXT("Get detailed state for a specific actor in PIE") }

@@ -1,5 +1,6 @@
 #include "CortexQAUtils.h"
 
+#include "CortexCoreModule.h"
 #include "CortexPIEUtils.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -10,6 +11,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/WorldSettings.h"
+#include "Modules/ModuleManager.h"
 
 UWorld* FCortexQAUtils::GetPIEWorld()
 {
@@ -35,6 +37,13 @@ APawn* FCortexQAUtils::GetPlayerPawn(UWorld* World)
 FCortexCommandResult FCortexQAUtils::PIENotActiveError()
 {
     return FCortexPIEUtils::PIENotActiveError();
+}
+
+FCortexCommandResult FCortexQAUtils::Dispatch(const TCHAR* Command, const TSharedRef<FJsonObject>& Params)
+{
+    return FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"))
+        .GetCommandRouter()
+        .Execute(Command, Params);
 }
 
 bool FCortexQAUtils::IsEngineInternalActor(const AActor* Actor)

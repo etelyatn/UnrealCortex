@@ -14,6 +14,11 @@ LOG_WINDOW_PAGE_LIMIT = 200
 LOG_WINDOW_MAX_PAGES = 50
 
 
+# The detector reads locations and fps, which the compact default leaves out; skipping the
+# logs section keeps the snapshot's own log window where the caller left it.
+_OBSERVE_PARAMS = {"compact": False, "include": ["player", "actors", "game"]}
+
+
 def _log_window_baseline(connection):
     """Pre-action watermark: the newest retained cursor before the first step's action runs.
 
@@ -189,7 +194,7 @@ def register_qa_composite_tools(mcp, connection: UEConnection):
                 timeout=wait_timeout,
             )
 
-        observed = connection.send_command("qa.observe_state", {})
+        observed = connection.send_command("qa.observe_state", _OBSERVE_PARAMS)
         log_entries, log_coverage = _read_log_window(connection, start_cursor, baseline_failure)
 
         assert_response = None
@@ -259,7 +264,7 @@ def register_qa_composite_tools(mcp, connection: UEConnection):
             command = step.get("command", "")
             params = step.get("params", {})
             response = connection.send_command(command, params, timeout=_step_timeout(params))
-            observed = connection.send_command("qa.observe_state", {})
+            observed = connection.send_command("qa.observe_state", _OBSERVE_PARAMS)
             log_entries, log_coverage = _read_log_window(
                 connection,
                 start_cursor,
