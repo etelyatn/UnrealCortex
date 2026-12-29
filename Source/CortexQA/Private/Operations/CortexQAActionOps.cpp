@@ -546,7 +546,8 @@ FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& 
                 TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
                 Data->SetBoolField(TEXT("condition_met"), true);
                 return FCortexCommandRouter::Success(Data);
-            });
+            },
+            /*bPollWhilePaused*/ true);
     }
 
     // The poll advances the log cursor in its own copy of the params.
@@ -563,10 +564,10 @@ FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& 
         Condition->SetNumberField(TEXT("since_cursor"), static_cast<double>(Now.GetValue()));
     }
 
-    // Log, widget and object conditions can change while the game is paused (a pause menu), so they keep
-    // polling and time out on the wall clock. The others describe the running game and follow its time.
+    // Every wait keeps polling while the game is paused, so that it answers within its timeout. Log, widget
+    // and object conditions count the wall clock. The others count game time without the pause stopping it.
     const bool bRealTime = FCortexQAConditionUtils::IsGameIndependent(Type);
-    const double StartTime = bRealTime ? FPlatformTime::Seconds() : PIEWorld->GetTimeSeconds();
+    const double StartTime = bRealTime ? FPlatformTime::Seconds() : PIEWorld->GetUnpausedTimeSeconds();
     TSharedPtr<FJsonValue> LastActualValue;
     bool bLogLinesLost = false;
     return FCortexPIEUtils::StartDeferredPIEPoll(
@@ -604,7 +605,7 @@ FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& 
                 return FCortexCommandRouter::Success(Data);
             }
 
-            const double Elapsed = (bRealTime ? FPlatformTime::Seconds() : World.GetTimeSeconds()) - StartTime;
+            const double Elapsed = (bRealTime ? FPlatformTime::Seconds() : World.GetUnpausedTimeSeconds()) - StartTime;
             if (Elapsed < TimeoutSeconds)
             {
                 return NullOpt;
@@ -625,5 +626,5 @@ FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& 
             }
             return FCortexCommandRouter::Success(Data);
         },
-        bRealTime);
+        /*bPollWhilePaused*/ true);
 }

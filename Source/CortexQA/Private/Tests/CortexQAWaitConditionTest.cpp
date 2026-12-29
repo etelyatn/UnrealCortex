@@ -457,6 +457,79 @@ bool FCortexQAWaitWidgetTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexQAWaitPausedTest,
+	"Cortex.QA.PIE.WaitFor.Paused",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexQAWaitPausedTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexQAWaitTest;
+	BeginPIE(this);
+
+	const auto MouseCursor = [](bool bExpected, double TimeoutSeconds)
+	{
+		TSharedRef<FJsonObject> Params = Condition(TEXT("actor_property"), TimeoutSeconds);
+		Params->SetStringField(TEXT("actor"), PlayWorld()->GetFirstPlayerController()->GetName());
+		Params->SetStringField(TEXT("property"), TEXT("bShowMouseCursor"));
+		Params->SetBoolField(TEXT("value"), bExpected);
+		return Params;
+	};
+
+	// The editor's pause and the game's own pause stop game time the same way.
+	for (const bool bEditorPause : { false, true })
+	{
+		const auto SetPaused = [bEditorPause](bool bPaused)
+		{
+			if (bEditorPause)
+			{
+				GEditor->SetPIEWorldsPaused(bPaused);
+			}
+			else
+			{
+				PlayWorld()->GetFirstPlayerController()->SetPause(bPaused);
+			}
+		};
+		Then([this, SetPaused]()
+		{
+			SetPaused(true);
+			TestTrue(TEXT("The game is paused"), PlayWorld()->IsPaused());
+		});
+
+		Expect(this,
+			[]() { return Condition(TEXT("delay"), 0.5); },
+			nullptr,
+			[this](const FWait& Wait)
+			{
+				TestTrue(TEXT("A delay completes while paused"), Wait.Met());
+				TestTrue(TEXT("Still paused when the delay answered"), PlayWorld()->IsPaused());
+			});
+
+		Expect(this,
+			[MouseCursor]() { return MouseCursor(true, 0.5); },
+			nullptr,
+			[this](const FWait& Wait)
+			{
+				bool bTimedOut = false;
+				TestTrue(TEXT("An unmet actor wait times out while paused"), Wait.Get().bSuccess
+					&& Wait.Get().Data->TryGetBoolField(TEXT("timed_out"), bTimedOut) && bTimedOut);
+				TestFalse(TEXT("Not met"), Wait.Met());
+				TestTrue(TEXT("Still paused when the wait timed out"), PlayWorld()->IsPaused());
+			});
+
+		Expect(this,
+			[MouseCursor]() { return MouseCursor(false, 5.0); },
+			nullptr,
+			[this](const FWait& Wait) { TestTrue(TEXT("An actor condition that holds answers while paused"), Wait.Met()); });
+
+		Then([SetPaused]() { SetPaused(false); });
+	}
+
+	EndPIE();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexQAWaitObjectPropertyTest,
 	"Cortex.QA.PIE.WaitFor.ObjectProperty",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
