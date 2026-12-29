@@ -106,9 +106,9 @@ def _format_level_batch_response(batch_data: dict, total_steps: int) -> dict:
     for entry in results:
         if entry.get("success"):
             if entry.get("command") in {"level.spawn_actor", "level.duplicate_actor"}:
-                name = (entry.get("data") or {}).get("name")
-                if name:
-                    spawned_actors.append(name)
+                actor_path = (entry.get("data") or {}).get("object_path")
+                if actor_path:
+                    spawned_actors.append(actor_path)
             continue
 
         failed_steps.append(
