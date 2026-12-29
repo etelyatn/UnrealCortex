@@ -15,6 +15,8 @@
 #include "AssetRegistry/IAssetRegistry.h"
 #include "HAL/FileManager.h"
 #include "Misc/Guid.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/EngineVersionComparison.h"
 #include "Misc/TextBuffer.h"
 #include "Modules/ModuleManager.h"
@@ -1148,6 +1150,60 @@ bool FCortexGetDataAssetSelectedFieldUnknownRefusalTest::RunTest(const FString& 
 		UnknownLeaf.ErrorCode, CortexErrorCodes::PropertyNotFound);
 	TestTrue(TEXT("unknown leaf refusal does not fall back to the full read"),
 		!UnknownLeaf.Data.IsValid() || !UnknownLeaf.Data->HasField(TEXT("properties")));
+
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexDeleteDataAssetRefusesReadOnlyMountTest,
+	"Cortex.Data.DataAsset.DeleteRefusesReadOnlyMount",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexDeleteDataAssetRefusesReadOnlyMountTest::RunTest(const FString& Parameters)
+{
+	// A mounted root that is not a writable content root, so nothing of the engine's is at risk.
+	const FString Root = FString::Printf(TEXT("/CortexReadOnlyData%s"),
+		*FGuid::NewGuid().ToString(EGuidFormats::Digits).Right(8));
+	const FString PhysicalDir = FPaths::ConvertRelativePathToFull(
+		FPaths::ProjectSavedDir() / TEXT("CortexReadOnlyDeleteTests") / Root.RightChop(1));
+	IFileManager::Get().MakeDirectory(*PhysicalDir, true);
+	FPackageName::RegisterMountPoint(Root + TEXT("/"), PhysicalDir / TEXT(""));
+
+	const FString PackageName = Root + TEXT("/DA_ReadOnly");
+	const FString Filename = FPackageName::LongPackageNameToFilename(
+		PackageName, FPackageName::GetAssetPackageExtension());
+	UPackage* const Package = CreatePackage(*PackageName);
+	UDataAsset* const Asset = NewObject<UDataAsset>(
+		Package, UCortexTestDataAsset::StaticClass(), TEXT("DA_ReadOnly"), RF_Public | RF_Standalone);
+	ON_SCOPE_EXIT
+	{
+		if (IFileManager::Get().FileExists(*Filename))
+		{
+			FCortexEditorUtils::DeleteLoadedAssets({Asset});
+		}
+		FPackageName::UnRegisterMountPoint(Root + TEXT("/"), PhysicalDir / TEXT(""));
+		IFileManager::Get().DeleteDirectory(*PhysicalDir, false, true);
+	};
+
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	SaveArgs.SaveFlags = SAVE_NoError;
+	if (!TestTrue(TEXT("The read-only fixture saves"),
+		UPackage::SavePackage(Package, Asset, *Filename, SaveArgs)))
+	{
+		return false;
+	}
+
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("asset_path"), PackageName);
+	Params->SetBoolField(TEXT("force"), true);
+	const FCortexCommandResult Result = FCortexDataCommandHandler().Execute(TEXT("delete_data_asset"), Params);
+
+	TestFalse(TEXT("A delete outside the writable roots is refused"), Result.bSuccess);
+	TestEqual(TEXT("The refusal is INVALID_FIELD"), Result.ErrorCode, CortexErrorCodes::InvalidField);
+	TestTrue(TEXT("The asset file survives"), IFileManager::Get().FileExists(*Filename));
 
 	return true;
 }

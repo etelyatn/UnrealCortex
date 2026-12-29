@@ -681,6 +681,15 @@ bool FCortexEditorUtils::CheckAssetDeletable(
 
 	// Loading follows a redirector, so the loaded asset can live in another package than the requested one.
 	const FString PackageName = FPackageName::ObjectPathToPackageName(AssetPath);
+
+	// Before the force check: force overrides references, not the writable content roots.
+	FString MountError;
+	if (!IsWritableMountedContentPath(PackageName, MountError))
+	{
+		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, MountError);
+		return false;
+	}
+
 	const FString LoadedPackageName = Asset->GetOutermost()->GetName();
 	if (!LoadedPackageName.Equals(PackageName, ESearchCase::IgnoreCase))
 	{
