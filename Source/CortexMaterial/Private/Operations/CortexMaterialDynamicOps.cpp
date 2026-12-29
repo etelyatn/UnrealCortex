@@ -1,4 +1,5 @@
 #include "Operations/CortexMaterialDynamicOps.h"
+#include "CortexEditorUtils.h"
 
 #include "CortexPIEUtils.h"
 #include "CortexMaterialModule.h"
@@ -35,9 +36,13 @@ UPrimitiveComponent* FCortexMaterialDynamicOps::ResolveComponent(
 		return nullptr;
 	}
 
-	AActor* Actor = FCortexPIEUtils::FindActorInPIE(World, ActorPath);
+	AActor* Actor = FCortexEditorUtils::FindActor(World, ActorPath, OutError);
 	if (Actor == nullptr)
 	{
+		if (OutError.ErrorCode != CortexErrorCodes::ActorNotFound)
+		{
+			return nullptr;
+		}
 		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
 		Details->SetStringField(TEXT("recovery_hint"), TEXT("Use level.find_actors to discover actors in the PIE world."));
 		OutError = FCortexCommandRouter::Error(
@@ -212,9 +217,14 @@ FCortexCommandResult FCortexMaterialDynamicOps::ListDynamicInstances(const TShar
 		return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("actor_path is required"));
 	}
 
-	AActor* Actor = FCortexPIEUtils::FindActorInPIE(World, ActorPath);
+	FCortexCommandResult FindError;
+	AActor* Actor = FCortexEditorUtils::FindActor(World, ActorPath, FindError);
 	if (Actor == nullptr)
 	{
+		if (FindError.ErrorCode != CortexErrorCodes::ActorNotFound)
+		{
+			return FindError;
+		}
 		TSharedPtr<FJsonObject> NotFoundDetails = MakeShared<FJsonObject>();
 		NotFoundDetails->SetStringField(TEXT("recovery_hint"), TEXT("Use level.find_actors to discover actors in the PIE world."));
 		return FCortexCommandRouter::Error(

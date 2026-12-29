@@ -1,4 +1,5 @@
 #include "Operations/CortexQADelegateOps.h"
+#include "CortexEditorUtils.h"
 
 #include "Components/ActorComponent.h"
 #include "CortexCommandRouter.h"
@@ -87,10 +88,11 @@ FCortexCommandResult FCortexQADelegateOps::BroadcastDelegate(const TSharedPtr<FJ
         return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Param 'args' must be an object keyed by signature parameter name"));
     }
 
-    AActor* Actor = FCortexQAUtils::FindActorByName(PIEWorld, ActorId);
+    FCortexCommandResult FindError;
+    AActor* Actor = FCortexEditorUtils::FindActor(PIEWorld, ActorId, FindError);
     if (Actor == nullptr)
     {
-        return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, FString::Printf(TEXT("Actor not found: %s"), *ActorId));
+        return FindError;
     }
 
     UObject* Target = Actor;

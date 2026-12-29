@@ -1,4 +1,5 @@
 #include "CortexQAConditionUtils.h"
+#include "CortexEditorUtils.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexCoreModule.h"
@@ -237,11 +238,13 @@ FCortexQAConditionEvalResult FCortexQAConditionUtils::Evaluate(UWorld* PIEWorld,
             return Result;
         }
 
-        AActor* Actor = FCortexQAUtils::FindActorByName(PIEWorld, ActorId);
+        FCortexCommandResult FindError;
+        AActor* Actor = FCortexEditorUtils::FindActor(PIEWorld, ActorId, FindError);
         if (Actor == nullptr)
         {
-            Result.ErrorCode = CortexErrorCodes::ActorNotFound;
-            Result.ErrorMessage = FString::Printf(TEXT("Actor not found: %s"), *ActorId);
+            Result.ErrorCode = FindError.ErrorCode;
+            Result.ErrorMessage = FindError.ErrorMessage;
+            Result.ErrorDetails = FindError.ErrorDetails;
             return Result;
         }
 
@@ -313,11 +316,13 @@ FCortexQAConditionEvalResult FCortexQAConditionUtils::Evaluate(UWorld* PIEWorld,
             return Result;
         }
 
-        AActor* Actor = FCortexQAUtils::FindActorByName(PIEWorld, ActorId);
+        FCortexCommandResult FindError;
+        AActor* Actor = FCortexEditorUtils::FindActor(PIEWorld, ActorId, FindError);
         if (Actor == nullptr)
         {
-            Result.ErrorCode = CortexErrorCodes::ActorNotFound;
-            Result.ErrorMessage = FString::Printf(TEXT("Actor not found: %s"), *ActorId);
+            Result.ErrorCode = FindError.ErrorCode;
+            Result.ErrorMessage = FindError.ErrorMessage;
+            Result.ErrorDetails = FindError.ErrorDetails;
             return Result;
         }
 

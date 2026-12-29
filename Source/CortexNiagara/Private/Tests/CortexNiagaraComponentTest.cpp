@@ -4,6 +4,7 @@
 #include "Dom/JsonValue.h"
 #include "Editor.h"
 #include "Engine/World.h"
+#include "Misc/ScopeExit.h"
 #include "NiagaraActor.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
@@ -292,6 +293,61 @@ bool FCortexNiagaraComponentPositionTest::RunTest(const FString& Parameters)
 	if (!bPackageWasDirty)
 	{
 		OwningPackage->SetDirtyFlag(false);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexNiagaraComponentSharedLabelTest,
+	"Cortex.Niagara.Component.SharedLabelIsRefused",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexNiagaraComponentSharedLabelTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	UWorld* World = GEditor->GetEditorWorldContext().World();
+	if (!TestNotNull(TEXT("the editor world exists"), World))
+	{
+		return false;
+	}
+
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ANiagaraActor* First = World->SpawnActor<ANiagaraActor>(FVector::ZeroVector, FRotator::ZeroRotator, SpawnParameters);
+	ANiagaraActor* Second = World->SpawnActor<ANiagaraActor>(FVector::ZeroVector, FRotator::ZeroRotator, SpawnParameters);
+	ON_SCOPE_EXIT
+	{
+		if (First != nullptr)
+		{
+			World->DestroyActor(First);
+		}
+		if (Second != nullptr)
+		{
+			World->DestroyActor(Second);
+		}
+	};
+	if (!TestNotNull(TEXT("the first actor spawns"), First) || !TestNotNull(TEXT("the second actor spawns"), Second))
+	{
+		return false;
+	}
+	First->SetActorLabel(TEXT("CortexNiagaraSharedLabel"));
+	Second->SetActorLabel(TEXT("CortexNiagaraSharedLabel"));
+
+	FCortexNiagaraCommandHandler Handler;
+	TSharedPtr<FJsonObject> Params = CortexNiagaraTest::Params();
+	Params->SetStringField(TEXT("actor"), TEXT("CortexNiagaraSharedLabel"));
+	Params->SetStringField(TEXT("world"), TEXT("editor"));
+	const FCortexCommandResult Result = CortexNiagaraTest::Run(Handler, TEXT("list_component_vars"), Params);
+
+	TestFalse(TEXT("a shared label is refused"), Result.bSuccess);
+	TestEqual(TEXT("error code"), Result.ErrorCode, CortexErrorCodes::AmbiguousActor);
+	const TArray<TSharedPtr<FJsonValue>>* Matches = nullptr;
+	if (TestTrue(TEXT("the error lists the matches"),
+		Result.ErrorDetails.IsValid() && Result.ErrorDetails->TryGetArrayField(TEXT("matches"), Matches)))
+	{
+		TestEqual(TEXT("both actors are listed"), Matches->Num(), 2);
 	}
 	return true;
 }

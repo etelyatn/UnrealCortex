@@ -2,13 +2,15 @@
 
 #include "CoreMinimal.h"
 
+class AActor;
 class FJsonObject;
 class UClass;
 class UObject;
+class UWorld;
 struct FCortexCommandResult;
 
 /** Shared editor utility functions for the UnrealCortex plugin.
- *  For PIE-specific utilities (GetPIEWorld, FindActorInPIE, PIENotActiveError),
+ *  For PIE-specific utilities (GetPIEWorld, PIENotActiveError),
  *  use FCortexPIEUtils from CortexEditor module instead. */
 class CORTEXCORE_API FCortexEditorUtils
 {
@@ -23,6 +25,11 @@ public:
 		ObjectNotFound,
 		WrongClass,
 	};
+
+	/** Find the actor of World named by label, internal name or object path, in that order, ignoring case.
+	 *  A label or internal name shared by several actors is refused with AMBIGUOUS_ACTOR and their object
+	 *  paths in the 'matches' detail; no match gives ACTOR_NOT_FOUND. */
+	static AActor* FindActor(UWorld* World, const FString& ActorIdentifier, FCortexCommandResult& OutError);
 
 	/** Resolve an asset path that may be a package path, an asset object path or the generated class
 	 *  path of that asset (trailing _C). A trailing _C is the generated-class convention only when no

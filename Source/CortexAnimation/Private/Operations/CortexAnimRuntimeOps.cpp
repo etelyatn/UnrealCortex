@@ -1,4 +1,5 @@
 #include "Operations/CortexAnimRuntimeOps.h"
+#include "CortexEditorUtils.h"
 
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -115,12 +116,7 @@ namespace CortexAnimRuntimeOpsPrivate
 
 		if (!ActorName.IsEmpty())
 		{
-			AActor* Actor = FCortexPIEUtils::FindActorInPIE(World, ActorName);
-			if (Actor == nullptr)
-			{
-				OutError = FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, FString::Printf(TEXT("Actor not found: %s"), *ActorName));
-			}
-			return Actor;
+			return FCortexEditorUtils::FindActor(World, ActorName, OutError);
 		}
 
 		TArray<AActor*> Matches;

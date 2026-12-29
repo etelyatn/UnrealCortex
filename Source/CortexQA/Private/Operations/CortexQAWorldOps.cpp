@@ -1,4 +1,5 @@
 #include "Operations/CortexQAWorldOps.h"
+#include "CortexEditorUtils.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexQAUtils.h"
@@ -261,12 +262,11 @@ FCortexCommandResult FCortexQAWorldOps::GetActorState(const TSharedPtr<FJsonObje
             TEXT("Missing required param: actor"));
     }
 
-    AActor* Actor = FCortexQAUtils::FindActorByName(PIEWorld, ActorId);
+    FCortexCommandResult FindError;
+    AActor* Actor = FCortexEditorUtils::FindActor(PIEWorld, ActorId, FindError);
     if (Actor == nullptr)
     {
-        return FCortexCommandRouter::Error(
-            CortexErrorCodes::ActorNotFound,
-            FString::Printf(TEXT("Actor not found: %s"), *ActorId));
+        return FindError;
     }
 
     return FCortexCommandRouter::Success(SerializeActorDetailed(Actor, PIEWorld));

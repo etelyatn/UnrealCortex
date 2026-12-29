@@ -18,8 +18,7 @@ level_cmd(command="save_all")
 ```
 
 ## Traps
-- `actor` takes a label, internal name or path. One shared by several actors is refused: use
-  `object_path`.
+- `actor` takes a label, internal name or path.
 - During PIE, `level.*` still edits the editor world unless `world: "pie"`.
 - `level_compose` saves even after failed steps and fails on an untitled map: pass `save: false`.
 - In `level_compose` modify, rename in a separate operation.

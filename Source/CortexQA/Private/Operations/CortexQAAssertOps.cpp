@@ -21,7 +21,7 @@ FCortexCommandResult FCortexQAAssertOps::AssertState(const TSharedPtr<FJsonObjec
     const FCortexQAConditionEvalResult Eval = FCortexQAConditionUtils::Evaluate(PIEWorld, Params);
     if (!Eval.bValid)
     {
-        return FCortexCommandRouter::Error(Eval.ErrorCode, Eval.ErrorMessage);
+        return FCortexCommandRouter::Error(Eval.ErrorCode, Eval.ErrorMessage, Eval.ErrorDetails);
     }
 
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();

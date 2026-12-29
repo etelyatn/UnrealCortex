@@ -1,4 +1,5 @@
 #include "Operations/CortexQASetupOps.h"
+#include "CortexEditorUtils.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexPropertyUtils.h"
@@ -97,10 +98,11 @@ FCortexCommandResult FCortexQASetupOps::SetActorProperty(const TSharedPtr<FJsonO
         return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, TEXT("Missing required param: property"));
     }
 
-    AActor* Actor = FCortexQAUtils::FindActorByName(PIEWorld, ActorId);
+    FCortexCommandResult FindError;
+    AActor* Actor = FCortexEditorUtils::FindActor(PIEWorld, ActorId, FindError);
     if (Actor == nullptr)
     {
-        return FCortexCommandRouter::Error(CortexErrorCodes::ActorNotFound, FString::Printf(TEXT("Actor not found: %s"), *ActorId));
+        return FindError;
     }
 
     FProperty* Property = nullptr;

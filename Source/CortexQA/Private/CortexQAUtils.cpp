@@ -32,11 +32,6 @@ APawn* FCortexQAUtils::GetPlayerPawn(UWorld* World)
     return (PC != nullptr) ? PC->GetPawn() : nullptr;
 }
 
-AActor* FCortexQAUtils::FindActorByName(UWorld* World, const FString& ActorIdentifier)
-{
-    return FCortexPIEUtils::FindActorInPIE(World, ActorIdentifier);
-}
-
 FCortexCommandResult FCortexQAUtils::PIENotActiveError()
 {
     return FCortexPIEUtils::PIENotActiveError();
