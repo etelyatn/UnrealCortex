@@ -337,7 +337,8 @@ bool FCortexNiagaraComponentSharedLabelTest::RunTest(const FString& Parameters)
 
 	FCortexNiagaraCommandHandler Handler;
 	TSharedPtr<FJsonObject> Params = CortexNiagaraTest::Params();
-	Params->SetStringField(TEXT("actor"), TEXT("CortexNiagaraSharedLabel"));
+	// Selectors ignore case, so a differently cased label matches the same two actors.
+	Params->SetStringField(TEXT("actor"), TEXT("cortexniagarasharedlabel"));
 	Params->SetStringField(TEXT("world"), TEXT("editor"));
 	const FCortexCommandResult Result = CortexNiagaraTest::Run(Handler, TEXT("list_component_vars"), Params);
 

@@ -30,5 +30,5 @@ A call failed. A failure with a code listed here carries the way out in `help`.
 | `EDITOR_BUSY` | Compile, automation or another job runs | Wait and retry | |
 | `EDITOR_NOT_READY` | Editor still loading | `editor.wait_ready` | connect |
 | `ASSET_NOT_FOUND` | Wrong path | `data.search_assets` | |
-| `AMBIGUOUS_ACTOR` | A label or internal name shared by several actors | Pass the object path; `details.matches` lists them when present | |
+| `AMBIGUOUS_ACTOR` | Several actors share the label or name, or match `actor_class` | Pass one object path from `details.matches`, or a `details.candidates` name as `actor` | |
 | `NOT_AVAILABLE` | Needs an engine version or plugin this editor lacks | The message names what is missing | |
