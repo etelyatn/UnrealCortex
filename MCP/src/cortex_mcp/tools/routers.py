@@ -5,12 +5,21 @@ from __future__ import annotations
 import json
 import logging
 import math
+from dataclasses import replace
 from typing import Annotated, Any, Callable
 
 from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
 from pydantic import ConfigDict, WithJsonSchema, create_model
 
 from cortex_mcp.capabilities import CORE_DOMAINS
+from cortex_mcp.capture_compose import (
+    DEFAULT_MAX_WIDTH as COMPOSE_MAX_WIDTH,
+    CompareOptions,
+    ComposeError,
+    capture_comparison,
+    capture_sheet,
+    split_compose_params,
+)
 from cortex_mcp.editor_capture import (
     CAPTURE_COMMANDS as EDITOR_CAPTURE_COMMANDS,
     CaptureOptionError,
@@ -886,6 +895,27 @@ def strict_router_tool(router, domain: str) -> Callable[..., str]:
     return wrapped
 
 
+class _CaptureRefused(Exception):
+    """A capture that the editor answered with a failure envelope."""
+
+    def __init__(self, failure: dict):
+        super().__init__("capture refused")
+        self.failure = failure
+
+
+def _capture_reader(connection, qualified: str) -> Callable[[dict], dict]:
+    """One native capture: its data, or ``_CaptureRefused``."""
+
+    def capture(params: dict) -> dict:
+        response = connection.send_command(qualified, params)
+        failure = _native_failure_payload(response)
+        if failure is not None:
+            raise _CaptureRefused(failure)
+        return _response_data(response)
+
+    return capture
+
+
 def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict | None], str]:
     """Create a single router tool function for a domain."""
 
@@ -1319,8 +1349,27 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                 project_class_detail = True
 
             if domain == "editor" and command_key in EDITOR_CAPTURE_COMMANDS:
+                compose = None
                 try:
-                    native_params, inline_options = split_capture_params(route_params, command_key)
+                    capture_params = route_params
+                    if command_key == "capture_screenshot":
+                        capture_params, compose = split_compose_params(route_params)
+                    native_params, inline_options = split_capture_params(capture_params, command_key)
+                    if compose is None:
+                        response = connection.send_command(qualified, native_params)
+                        failure = _native_failure_payload(response)
+                        data = None if failure is not None else _response_data(response)
+                    else:
+                        failure = None
+                        if inline_options is not None and "max_width" not in capture_params:
+                            inline_options = replace(inline_options, max_width=COMPOSE_MAX_WIDTH)
+                        run = capture_comparison if isinstance(compose, CompareOptions) else capture_sheet
+                        data = run(
+                            _capture_reader(connection, qualified),
+                            native_params,
+                            compose,
+                            COMPOSE_MAX_WIDTH if inline_options is None else inline_options.max_width,
+                        )
                 except CaptureOptionError as exc:
                     return format_response(
                         canonical_failure("INVALID_FIELD", str(exc)),
@@ -1328,8 +1377,15 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                         qualified_command=qualified,
                         request_params=caller_params,
                     )
-                response = connection.send_command(qualified, native_params)
-                failure = _native_failure_payload(response)
+                except ComposeError as exc:
+                    return format_response(
+                        canonical_failure("SCREENSHOT_FAILED", str(exc)),
+                        f"{domain}_cmd",
+                        qualified_command=qualified,
+                        request_params=caller_params,
+                    )
+                except _CaptureRefused as exc:
+                    failure = exc.failure
                 if failure is not None:
                     return format_response(
                         failure,
@@ -1338,8 +1394,9 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                         qualified_command=qualified,
                         request_params=caller_params,
                     )
-                data = _response_data(response)
-                if inline_options is None:
+                # An unchanged comparison has no picture: that is what makes it cheap.
+                unchanged = isinstance(compose, CompareOptions) and not data.get("changed")
+                if inline_options is None or unchanged:
                     return format_response(
                         data,
                         f"{domain}_cmd",
@@ -1347,7 +1404,12 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                         request_params=caller_params,
                     )
                 try:
-                    return build_inline_capture_result(data, inline_options)
+                    return build_inline_capture_result(
+                        data,
+                        inline_options,
+                        path_key="comparison_path" if isinstance(compose, CompareOptions) else "path",
+                        maps_to_viewport=compose is None,
+                    )
                 except InlineDeliveryError as exc:
                     return format_response(
                         inline_delivery_failure(data, str(exc)),

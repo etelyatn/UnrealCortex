@@ -84,6 +84,7 @@ def known_commands() -> dict[str, dict[str, set[str] | None]]:
     # The MCP layer adds these to the two captures to shape the inline image.
     for command in ("capture_screenshot", "capture_editor_panel"):
         domains["editor"][command] |= {"inline", "max_width", "max_bytes"}
+    domains["editor"]["capture_screenshot"] |= {"frames", "interval_ms", "compare_to", "tolerance"}
     return domains
 
 

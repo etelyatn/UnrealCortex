@@ -677,6 +677,17 @@ FCortexCommandResult FCortexEditorViewportOps::GetViewportInfo(const TSharedPtr<
 
 FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPtr<FJsonObject>& Params)
 {
+	// editor_cmd (MCP) strips these before dispatch. Reaching here means run_steps or a batch, where ignoring
+	// compare_to would make its missing "changed" read as unchanged.
+	for (const TCHAR* Option : { TEXT("frames"), TEXT("interval_ms"), TEXT("compare_to"), TEXT("tolerance") })
+	{
+		if (Params.IsValid() && Params->HasField(Option))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidField,
+				FString::Printf(TEXT("%s works only in a direct editor_cmd call, not in run_steps or a batch"), Option));
+		}
+	}
+
 	ECortexScreenshotSource Source = ECortexScreenshotSource::Auto;
 	if (Params.IsValid() && Params->HasField(TEXT("source")))
 	{
