@@ -48,6 +48,15 @@ def _contains_ref_syntax(value):
 _UNSUPPORTED_FUNCTION_FIELDS = ("is_pure", "access")
 
 
+def _timeline_names(nodes: list[dict]) -> list:
+    """params.timeline_name of every Timeline node, in spec order (None when missing)."""
+    return [
+        (node.get("params") or {}).get("timeline_name")
+        for node in nodes
+        if _BP_CLASS_MAP.get(node["class"], node["class"]) == "UK2Node_Timeline"
+    ]
+
+
 def _validate_spec(
     name: str,
     path: str,
@@ -56,6 +65,7 @@ def _validate_spec(
     functions: list[dict] | None = None,
     nodes: list[dict] | None = None,
     connections: list[dict] | None = None,
+    parent_class: str = "",
 ):
     """Validate the Blueprint graph creation spec. Raises ValueError on invalid spec."""
     if not name:
@@ -99,6 +109,16 @@ def _validate_spec(
 
     if len(node_names) != len(set(node_names)):
         raise ValueError("Duplicate node names in spec")
+
+    # Timeline validation: compose creates the template each Timeline node needs.
+    timeline_names = _timeline_names(nodes)
+    if not all(timeline_names):
+        raise ValueError("Timeline requires params.timeline_name")
+    if len(timeline_names) != len({str(n).lower() for n in timeline_names}):
+        raise ValueError("Duplicate params.timeline_name: a Blueprint has one node per timeline")
+    # parent_class overrides type, and only the editor knows whether it is Actor-based.
+    if timeline_names and bp_type != "Actor" and not parent_class:
+        raise ValueError(f"Timeline needs an Actor-based Blueprint, not type '{bp_type}'")
 
     # Connection validation
     node_name_set = set(node_names)
@@ -195,6 +215,13 @@ def _build_batch_commands(
             "name": func["name"],
         }
         commands.append({"command": "blueprint.add_function", "params": func_params})
+
+    # A new Blueprint has no timeline template, and graph.add_node requires one.
+    for timeline_name in _timeline_names(nodes):
+        commands.append({
+            "command": "blueprint.configure_timeline",
+            "params": {"asset_path": asset_path_ref, "timeline_name": timeline_name},
+        })
 
     # Build node_name -> step_index map dynamically to stay correct if
     # variable/function command count ever changes conditionally.
@@ -362,7 +389,8 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
                 - class: Node class short name. Common classes:
                     Event, CustomEvent, CallFunction, Branch, Sequence,
                     VariableGet, VariableSet, SpawnActor, CastTo,
-                    Timeline (requires params.timeline_name),
+                    Timeline (requires params.timeline_name; Actor-based only; the new
+                        timeline has no tracks),
                     MacroInstance (requires params.macro_path),
                     AddDelegate/BindEvent (requires params.delegate_name + optional params.delegate_class),
                     RemoveDelegate/UnbindEvent (same params as AddDelegate),
@@ -454,7 +482,8 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
         # 1. Validate spec
         try:
             _validate_spec(name, path, bp_type=type, variables=variables,
-                          functions=functions, nodes=nodes, connections=connections)
+                          functions=functions, nodes=nodes, connections=connections,
+                          parent_class=parent_class)
         except ValueError as e:
             return json.dumps(canonical_failure("INVALID_FIELD", f"Invalid spec: {e}"))
 

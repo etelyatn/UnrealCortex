@@ -195,6 +195,60 @@ class TestValidation:
         )
 
 
+class TestTimelineNodes:
+    """A new Blueprint has no timeline template, so compose must create it (issue #574)."""
+
+    @staticmethod
+    def _timeline(name="Fade", node="T", node_class="Timeline"):
+        return {"name": node, "class": node_class, "params": {"timeline_name": name}}
+
+    @pytest.mark.parametrize("node_class", ["Timeline", "UK2Node_Timeline"])
+    def test_template_is_created_before_the_node(self, node_class):
+        nodes = [
+            {"name": "BeginPlay", "class": "Event", "params": {"function_name": "Actor.ReceiveBeginPlay"}},
+            self._timeline(node_class=node_class),
+        ]
+        connections = [{"from": "BeginPlay.then", "to": "T.Play"}]
+        commands = _build_batch_commands(
+            "BP_Test", "/Game/", "Actor", [{"name": "Health", "type": "float"}], [], nodes, connections, "EventGraph"
+        )
+
+        assert [c["command"] for c in commands][:5] == [
+            "blueprint.create",
+            "blueprint.add_variable",
+            "blueprint.configure_timeline",
+            "graph.add_node",
+            "graph.add_node",
+        ]
+        assert commands[2]["params"] == {"asset_path": "$steps[0].data.asset_path", "timeline_name": "Fade"}
+        connect = next(c for c in commands if c["command"] == "graph.connect")
+        assert connect["params"]["source_node"] == "$steps[3].data.node_id"
+        assert connect["params"]["target_node"] == "$steps[4].data.node_id"
+
+    @pytest.mark.parametrize("params", [None, {}, {"timeline_name": ""}])
+    def test_missing_timeline_name_is_refused(self, params):
+        nodes = [{"name": "T", "class": "Timeline", "params": params}]
+        with pytest.raises(ValueError, match="timeline_name"):
+            _validate_spec("BP_Test", "/Game/", nodes=nodes, connections=[])
+
+    def test_two_nodes_on_one_timeline_are_refused(self):
+        nodes = [self._timeline("Fade", "A"), self._timeline("fade", "B")]
+        with pytest.raises(ValueError, match="one node per timeline"):
+            _validate_spec("BP_Test", "/Game/", nodes=nodes, connections=[])
+
+    @pytest.mark.parametrize("bp_type", ["Component", "Interface", "FunctionLibrary"])
+    def test_types_without_timelines_are_refused(self, bp_type):
+        with pytest.raises(ValueError, match="Actor"):
+            _validate_spec("BP_Test", "/Game/", bp_type=bp_type, nodes=[self._timeline()], connections=[])
+
+    def test_parent_class_is_left_to_the_editor(self):
+        """parent_class overrides type, and only the editor knows whether it is Actor-based."""
+        _validate_spec(
+            "BP_Test", "/Game/", bp_type="Component", parent_class="/Script/Engine.Character",
+            nodes=[self._timeline()], connections=[],
+        )
+
+
 class TestBatchCommandGeneration:
     """Test _build_batch_commands() function."""
 

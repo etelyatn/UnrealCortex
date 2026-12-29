@@ -14,7 +14,7 @@ functions ([{name}]), nodes, connections.
 
 nodes: [{name, class, params?, pin_values?, pin_text_values?}]. Common classes: Event,
 CustomEvent, CallFunction, Branch, Sequence, VariableGet, VariableSet, SpawnActor, CastTo,
-Timeline (params.timeline_name), AddDelegate/BindEvent
+Timeline (params.timeline_name; Actor-based only; created with no tracks), AddDelegate/BindEvent
 (params.delegate_name + optional params.delegate_class; RemoveDelegate/UnbindEvent and
 ClearDelegate/UnbindAllEvents take the same params), CreateDelegate/CreateEvent
 (params.function_name — bare name, not Class.Function). ForEach is MacroInstance with params.macro_path
