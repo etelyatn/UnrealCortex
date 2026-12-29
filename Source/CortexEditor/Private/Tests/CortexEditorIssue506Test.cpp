@@ -66,6 +66,7 @@ namespace CortexEditorIssue506Test
 		virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent& Event) override
 		{
 			++Ups;
+			bCapturedOnUp = HasMouseCapture();
 			LastUp = Event.GetScreenSpacePosition();
 			return FReply::Handled().ReleaseMouseCapture();
 		}
@@ -90,11 +91,12 @@ namespace CortexEditorIssue506Test
 		void Reset()
 		{
 			Downs = Ups = CaptureLosses = DragsDetected = Drops = 0;
-			bDragDrop = bLastMoveHeld = false;
+			bDragDrop = bLastMoveHeld = bCapturedOnUp = false;
 		}
 
 		bool bDragDrop = false;
 		bool bLastMoveHeld = false;
+		bool bCapturedOnUp = false;
 		int32 Downs = 0;
 		int32 Ups = 0;
 		int32 CaptureLosses = 0;
@@ -480,6 +482,162 @@ bool FCortexEditorIssue506ReleaseTest::RunTest(const FString& Parameters)
 			return true;
 		}));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorIssue506TakeoverTest,
+	"Cortex.Editor.Input.PIE.HeldMouseButtonTakeover",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorIssue506TakeoverTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexEditorIssue506Test;
+
+	const TSharedRef<FState> State = MakeShared<FState>();
+	StartPIEWithProbe(*this, State);
+
+	const auto Click = [this, State](const double HoldMs)
+	{
+		State->SequenceAnswers.Reset();
+		const TSharedPtr<FJsonObject> Params = MakeMouse(TEXT("click"), TEXT("pie_window"), State->Point(0.5));
+		Params->SetNumberField(TEXT("hold_ms"), HoldMs);
+		const TWeakPtr<FState> WeakState = State;
+		const FCortexCommandResult Result = State->Handler.Execute(TEXT("inject_mouse"), Params,
+			[WeakState](FCortexCommandResult Reply)
+			{
+				if (const TSharedPtr<FState> Pinned = WeakState.Pin())
+				{
+					Pinned->SequenceAnswers.Add(Reply.bSuccess ? FString(TEXT("success")) : Reply.ErrorCode);
+				}
+			});
+		TestTrue(FString::Printf(TEXT("the click is accepted: %s"), *Result.ErrorMessage), Result.bIsDeferred);
+	};
+	const auto WaitForAnswer = [this, State]()
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FWaitFor(this, TEXT("the command answers"), [State]() { return State->SequenceAnswers.Num() > 0; }));
+	};
+
+	// A table row selects on a release only while it holds the capture, also behind another application.
+	const bool bWasActive = FSlateApplication::Get().IsActive();
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, Click]()
+	{
+		FSlateApplication::Get().OnApplicationActivationChanged(false);
+		Click(100.0);
+		return true;
+	}));
+	WaitForAnswer();
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, bWasActive]()
+	{
+		TestTrue(TEXT("a click behind another application releases with the capture"), State->Probe->bCapturedOnUp);
+		FSlateApplication::Get().OnApplicationActivationChanged(bWasActive);
+		return true;
+	}));
+
+	// A press while a click still holds the button completes the click first; its release must not end the press.
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Click]()
+	{
+		State->Probe->Reset();
+		Click(500.0);
+		Mouse(*this, *State, MakeMouse(TEXT("press"), TEXT("pie_window"), State->Point(0.5)));
+		return true;
+	}));
+	WaitForAnswer();
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.3f));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		TestEqual(TEXT("the click completes once, before the press"), State->Probe->Ups, 1);
+		TestEqual(TEXT("the click is answered"), FString::Join(State->SequenceAnswers, TEXT(",")), FString(TEXT("success")));
+		TestTrue(TEXT("the press keeps the capture"), State->Probe->HasMouseCapture());
+
+		// A refused press leaves the held one alone.
+		const FCortexCommandResult Refused = State->Handler.Execute(TEXT("inject_mouse"),
+			MakeMouse(TEXT("press"), TEXT("pie_window"), FVector2D(-50000.0, -50000.0)));
+		TestEqual(TEXT("a press outside PIE is refused"), Refused.ErrorCode, FString(CortexErrorCodes::InvalidOperation));
+		TestTrue(TEXT("the held press survives the refusal"), State->Probe->HasMouseCapture());
+		Mouse(*this, *State, MakeMouse(TEXT("release"), TEXT("pie_window")));
+		TestEqual(TEXT("the release ends the press"), State->Probe->Ups, 2);
+		return true;
+	}));
+
+	// A release while a click holds the button is that click's release, and answers it.
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Click]()
+	{
+		State->Probe->Reset();
+		Click(500.0);
+		Mouse(*this, *State, MakeMouse(TEXT("release"), TEXT("pie_window")));
+		TestEqual(TEXT("the release answers the click"), FString::Join(State->SequenceAnswers, TEXT(",")), FString(TEXT("success")));
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.7f));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		TestEqual(TEXT("the click's own release does not follow"), State->Probe->Ups, 1);
+		return true;
+	}));
+
+	// A sequence that fails lets go of its own presses only.
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		State->Probe->Reset();
+		State->SequenceAnswers.Reset();
+		TArray<TSharedPtr<FJsonValue>> Steps;
+		for (const TCHAR* const Action : { TEXT("press"), TEXT("release") })
+		{
+			const TSharedPtr<FJsonObject> Step = MakeMouse(Action, TEXT("pie_window"), State->Point(0.5));
+			Step->SetStringField(TEXT("kind"), TEXT("mouse"));
+			Step->SetNumberField(TEXT("at_ms"), Steps.Num() * 100.0);
+			Steps.Add(MakeShared<FJsonValueObject>(Step));
+		}
+		const TSharedPtr<FJsonObject> Unknown = MakeShared<FJsonObject>();
+		Unknown->SetStringField(TEXT("kind"), TEXT("action"));
+		Unknown->SetStringField(TEXT("action_name"), TEXT("/Game/NoSuch/IA_Missing"));
+		Unknown->SetNumberField(TEXT("at_ms"), 800.0);
+		Steps.Add(MakeShared<FJsonValueObject>(Unknown));
+		const TSharedPtr<FJsonObject> Sequence = MakeShared<FJsonObject>();
+		Sequence->SetArrayField(TEXT("steps"), Steps);
+		const TWeakPtr<FState> WeakState = State;
+		State->Handler.Execute(TEXT("inject_input_sequence"), Sequence, [WeakState](FCortexCommandResult Reply)
+		{
+			if (const TSharedPtr<FState> Pinned = WeakState.Pin())
+			{
+				Pinned->SequenceAnswers.Add(Reply.ErrorCode);
+			}
+		});
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitFor(this, TEXT("the sequence releases"), [State]() { return State->Probe->Ups == 1; }));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		Mouse(*this, *State, MakeMouse(TEXT("press"), TEXT("pie_window"), State->Point(0.5)));
+		return true;
+	}));
+	WaitForAnswer();
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		TestEqual(TEXT("the refusal leaves a later press alone"), State->Probe->Ups, 1);
+		TestTrue(TEXT("the later press keeps the capture"), State->Probe->HasMouseCapture());
+		Mouse(*this, *State, MakeMouse(TEXT("release"), TEXT("pie_window")));
+		return true;
+	}));
+
+	// The end of PIE lets go of a button that a click still holds.
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, Click]()
+	{
+		State->Probe->Reset();
+		Click(2000.0);
+		return true;
+	}));
+	EndPIE(*this);
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		TestEqual(TEXT("PIE's end delivers no button up for a click"), State->Probe->Ups, 0);
+		TestFalse(TEXT("Slate has no button down"), FSlateApplication::Get().GetPressedMouseButtons().Contains(EKeys::LeftMouseButton));
+		TestFalse(TEXT("the probe has no capture"), State->Probe->HasMouseCapture());
+		return true;
+	}));
 	return true;
 }
 

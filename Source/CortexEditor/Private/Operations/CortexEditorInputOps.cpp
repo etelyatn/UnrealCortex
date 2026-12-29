@@ -401,86 +401,6 @@ bool DispatchMouseMove(
 	return FSlateApplication::Get().ProcessMouseMoveEvent(PointerEvent);
 }
 
-/** Defined after the hit-testing helpers below; a click schedules its release from here. */
-bool DispatchDirectMouseButton(const FVector2D& ScreenPos, const FKey& Button, const EInputEvent EventType, bool& bOutHandled);
-
-/**
- * Releases a click on a later core-ticker tick. A table row captures the mouse in OnMouseButtonDown and runs its
- * selection and item-click delegate only from OnMouseButtonUp while it still holds the capture, so a press and a
- * release dispatched inside one call never select. The ticker keeps the event ordering of a real click.
- * With a client callback the answer waits for the release and reports press_handled and release_handled; without
- * one (a sequence step) the caller already answered with the press result.
- */
-void ScheduleMouseRelease(
-	const TSharedPtr<FCortexEditorPIEState>& PIEState,
-	const FVector2D ScreenPos,
-	const FKey Button,
-	const bool bDirectRoute,
-	const bool bPressHandled,
-	const TSharedPtr<FJsonObject>& Data,
-	const uint32 CallbackId,
-	const bool bHasCallback,
-	const float DelaySeconds)
-{
-	const auto DispatchRelease = [ScreenPos, Button, bDirectRoute]() -> bool
-	{
-		if (!bDirectRoute)
-		{
-			return DispatchMouseButtonEvent(Button, ScreenPos, IE_Released);
-		}
-		bool bHandled = false;
-		if (FSlateApplication::IsInitialized())
-		{
-			DispatchDirectMouseButton(ScreenPos, Button, IE_Released, bHandled);
-		}
-		return bHandled;
-	};
-	const uint32 ReleaseId = PIEState->AddPendingInputRelease(EKeys::Invalid, [DispatchRelease]() { DispatchRelease(); });
-	const TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
-	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
-	const FTSTicker::FDelegateHandle Handle = FCortexEditorPIEState::AddInputDelayTicker(
-		FTickerDelegate::CreateLambda([
-			DispatchRelease,
-			ReleaseId,
-			bPressHandled,
-			Data,
-			CallbackId,
-			bHasCallback,
-			WeakPIE,
-			CancelToken
-		](float) -> bool
-		{
-			if (*CancelToken)
-			{
-				return false;
-			}
-			const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin();
-			if (!PIE.IsValid() || !PIE->IsActive() || !FSlateApplication::IsInitialized())
-			{
-				// The session ended between the press and the release; its cancellation owns the pending reply.
-				return false;
-			}
-
-			PIE->ForgetPendingInputRelease(ReleaseId);
-			const FCortexPointerHandlerCapture ReleaseHandler(IE_Released);
-			const bool bReleaseHandled = DispatchRelease();
-
-			if (bHasCallback && Data.IsValid())
-			{
-				ReleaseHandler.Write(*Data, TEXT("release_handler"));
-				Data->SetBoolField(TEXT("press_handled"), bPressHandled);
-				Data->SetBoolField(TEXT("release_handled"), bReleaseHandled);
-				FCortexCommandResult Final;
-				Final.bSuccess = true;
-				Final.Data = Data;
-				PIE->CompletePendingInputCallback(CallbackId, Final);
-			}
-			return false;
-		}),
-		DelaySeconds);
-	PIEState->RegisterInputTickerHandle(Handle);
-}
-
 /** Releases a tapped key on a later core-ticker tick. */
 void ScheduleKeyRelease(
 	const TSharedPtr<FCortexEditorPIEState>& PIEState,
@@ -927,17 +847,10 @@ void LetGoOfMouseButton(const FKey& Button)
 		Slate.GetModifierKeys()));
 }
 
-/** Lets go of the button if a press holds it, before another press of it. */
-void AbortHeldMouseButton(FCortexEditorPIEState& PIEState, const FKey& Button)
-{
-	if (PIEState.GetHeldMouseButtons().Contains(Button))
-	{
-		PIEState.ForgetHeldMouseButton(Button);
-		LetGoOfMouseButton(Button);
-	}
-}
-
-/** Releases a held button where its pointer is, for a closed connection or a refused sequence step. */
+/**
+ * Releases a held button where its pointer is, as a click does after its hold, and answers the click that waits
+ * for it. Also for a closed connection or a refused sequence step.
+ */
 void ReleaseHeldMouseButton(FCortexEditorPIEState& PIEState, const FKey& Button)
 {
 	const FCortexEditorPIEState::FHeldMouseButton* const Found = PIEState.GetHeldMouseButtons().Find(Button);
@@ -951,16 +864,110 @@ void ReleaseHeldMouseButton(FCortexEditorPIEState& PIEState, const FKey& Button)
 	{
 		return;
 	}
-	if (!Held.bDirectRoute)
+	const TSharedRef<FJsonObject> Release = MakeShared<FJsonObject>();
+	bool bHandled = false;
 	{
-		DispatchMouseButtonEvent(Button, Held.ScreenPos, IE_Released, /*bKeepFocus=*/true);
+		const FCortexPointerHandlerCapture ReleaseHandler(IE_Released);
+		if (!Held.bDirectRoute)
+		{
+			// A click refocuses PIE as it always has; a held press leaves the focus where it went.
+			bHandled = DispatchMouseButtonEvent(Button, Held.ScreenPos, IE_Released, /*bKeepFocus=*/!Held.bClick);
+		}
+		else if (!DispatchDirectMouseButton(Held.ScreenPos, Button, IE_Released, bHandled))
+		{
+			Held.Abort();
+		}
+		ReleaseHandler.Write(*Release, TEXT("release_handler"));
+	}
+	if (Held.Answer)
+	{
+		Held.Answer(bHandled, *Release);
+	}
+}
+
+/** Ends what holds the button before another press of it: a click in flight completes, a press is let go. */
+void TakeOverMouseButton(FCortexEditorPIEState& PIEState, const FKey& Button)
+{
+	const FCortexEditorPIEState::FHeldMouseButton* const Held = PIEState.GetHeldMouseButtons().Find(Button);
+	if (Held == nullptr)
+	{
 		return;
 	}
-	bool bHandled = false;
-	if (!DispatchDirectMouseButton(Held.ScreenPos, Button, IE_Released, bHandled))
+	if (Held->bClick)
 	{
-		Held.Abort();
+		ReleaseHeldMouseButton(PIEState, Button);
+		return;
 	}
+	PIEState.ForgetHeldMouseButton(Button);
+	LetGoOfMouseButton(Button);
+}
+
+/** Records a button that a press or a click holds. Returns the id of this hold. */
+uint32 HoldInjectedMouseButton(
+	const TSharedPtr<FCortexEditorPIEState>& PIEState,
+	const FKey& Button,
+	const FVector2D& ScreenPos,
+	const bool bDirectRoute,
+	const bool bClick,
+	TFunction<void(bool, const FJsonObject&)>&& Answer = TFunction<void(bool, const FJsonObject&)>())
+{
+	FCortexEditorPIEState::FHeldMouseButton Held;
+	Held.ScreenPos = ScreenPos;
+	Held.bDirectRoute = bDirectRoute;
+	Held.bClick = bClick;
+	Held.Answer = MoveTemp(Answer);
+	Held.Abort = [Button]() { LetGoOfMouseButton(Button); };
+	const uint32 ReleaseId = PIEState->AddPendingInputRelease(
+		EKeys::Invalid,
+		[WeakPIE = TWeakPtr<FCortexEditorPIEState>(PIEState), Button]()
+		{
+			if (const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin())
+			{
+				ReleaseHeldMouseButton(*PIE, Button);
+			}
+		});
+	Held.ReleaseId = ReleaseId;
+	PIEState->HoldMouseButton(Button, MoveTemp(Held));
+	return ReleaseId;
+}
+
+/**
+ * Releases a click on a later core-ticker tick. A table row captures the mouse in OnMouseButtonDown and runs its
+ * selection and item-click delegate only from OnMouseButtonUp while it still holds the capture, so a press and a
+ * release dispatched inside one call never select. The ticker keeps the event ordering of a real click.
+ */
+void ScheduleMouseRelease(
+	const TSharedPtr<FCortexEditorPIEState>& PIEState,
+	const FKey Button,
+	const uint32 ReleaseId,
+	const float DelaySeconds)
+{
+	const TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
+	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
+	const FTSTicker::FDelegateHandle Handle = FCortexEditorPIEState::AddInputDelayTicker(
+		FTickerDelegate::CreateLambda([Button, ReleaseId, WeakPIE, CancelToken](float) -> bool
+		{
+			if (*CancelToken)
+			{
+				return false;
+			}
+			const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin();
+			if (!PIE.IsValid() || !PIE->IsActive() || !FSlateApplication::IsInitialized())
+			{
+				// The session ended between the press and the release; its cancellation owns the pending reply.
+				return false;
+			}
+
+			// Another command may have released the button already, and answered for the click.
+			const FCortexEditorPIEState::FHeldMouseButton* const Held = PIE->GetHeldMouseButtons().Find(Button);
+			if (Held != nullptr && Held->ReleaseId == ReleaseId)
+			{
+				ReleaseHeldMouseButton(*PIE, Button);
+			}
+			return false;
+		}),
+		DelaySeconds);
+	PIEState->RegisterInputTickerHandle(Handle);
 }
 
 bool DispatchDirectMouseScroll(const FVector2D& ScreenPos, const float Delta, bool& bOutHandled)
@@ -1637,9 +1644,20 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 	const bool bDirectRoute = TargetMode == TEXT("pie_window");
 	const TCHAR* const OutsideViewport = TEXT("The point is not inside the PIE viewport's Slate hierarchy");
 
+	// Refuses a routed point before a hold is taken over, so that a refusal changes nothing.
+	const auto CanPressHere = [bDirectRoute, &ScreenPos]()
+	{
+		FWidgetPath Path;
+		return !bDirectRoute || TryLocatePIEViewportPath(ScreenPos, Path);
+	};
+
 	if (Action == TEXT("press"))
 	{
-		AbortHeldMouseButton(*PIEState, Button);
+		if (!CanPressHere())
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, OutsideViewport);
+		}
+		TakeOverMouseButton(*PIEState, Button);
 		bool bPressHandled = false;
 		{
 			const FCortexCaptureInBackground CaptureInBackground;
@@ -1650,20 +1668,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		}
 
 		// Held until a release; a closed connection releases it, and the end of PIE lets go of it.
-		FCortexEditorPIEState::FHeldMouseButton NewHold;
-		NewHold.ScreenPos = ScreenPos;
-		NewHold.bDirectRoute = bDirectRoute;
-		NewHold.ReleaseId = PIEState->AddPendingInputRelease(
-			EKeys::Invalid,
-			[WeakPIE = TWeakPtr<FCortexEditorPIEState>(PIEState), Button]()
-			{
-				if (const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin())
-				{
-					ReleaseHeldMouseButton(*PIE, Button);
-				}
-			});
-		NewHold.Abort = [Button]() { LetGoOfMouseButton(Button); };
-		PIEState->HoldMouseButton(Button, MoveTemp(NewHold));
+		HoldInjectedMouseButton(PIEState, Button, ScreenPos, bDirectRoute, /*bClick=*/false);
 
 		Data->SetStringField(TEXT("button"), ButtonString);
 		Data->SetBoolField(TEXT("press_handled"), bPressHandled);
@@ -1674,6 +1679,13 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 
 	if (Action == TEXT("release"))
 	{
+		// A click that still holds the button gets this release as its own.
+		TFunction<void(bool, const FJsonObject&)> Answer;
+		if (bHeldButton)
+		{
+			Answer = Held->Answer;
+		}
+
 		// A release at another point drags there first, so that Slate sees the move before the button goes up.
 		if (bHeldButton && !ScreenPos.Equals(HeldPos))
 		{
@@ -1699,6 +1711,10 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 			ReleaseHandler.Write(*Data, TEXT("release_handler"));
 		}
 		PIEState->ForgetHeldMouseButton(Button);
+		if (Answer)
+		{
+			Answer(bReleaseHandled, *Data);
+		}
 
 		Data->SetStringField(TEXT("button"), ButtonString);
 		Data->SetBoolField(TEXT("release_handled"), bReleaseHandled);
@@ -1717,12 +1733,18 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 				CortexErrorCodes::InvalidOperation,
 				TEXT("inject_mouse click answers after its release and cannot run inside core.batch_query; call it directly, or use an inject_input_sequence click step"));
 		}
-		// A click takes over a button that a press holds.
-		AbortHeldMouseButton(*PIEState, Button);
-		bool bPressHandled = false;
-		if (!PressMouseButton(ScreenPos, Button, bDirectRoute, *Data, bPressHandled))
+		if (!CanPressHere())
 		{
 			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, OutsideViewport);
+		}
+		TakeOverMouseButton(*PIEState, Button);
+		bool bPressHandled = false;
+		{
+			const FCortexCaptureInBackground CaptureInBackground;
+			if (!PressMouseButton(ScreenPos, Button, bDirectRoute, *Data, bPressHandled))
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, OutsideViewport);
+			}
 		}
 
 		Data->SetStringField(TEXT("button"), ButtonString);
@@ -1737,13 +1759,34 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		{
 			// A sequence step answers at once; its release still lands on a later tick.
 			Data->SetBoolField(TEXT("press_handled"), bPressHandled);
-			ScheduleMouseRelease(PIEState, ScreenPos, Button, bDirectRoute, bPressHandled, Data, 0, false, DelaySeconds);
+			const uint32 ReleaseId = HoldInjectedMouseButton(PIEState, Button, ScreenPos, bDirectRoute, /*bClick=*/true);
+			ScheduleMouseRelease(PIEState, Button, ReleaseId, DelaySeconds);
 			return FCortexCommandRouter::Success(Data);
 		}
 
 		// The reply waits for the release, so both halves report how Slate handled them.
 		const uint32 CallbackId = PIEState->RegisterPendingInputCallback(MoveTemp(DeferredCallback));
-		ScheduleMouseRelease(PIEState, ScreenPos, Button, bDirectRoute, bPressHandled, Data, CallbackId, true, DelaySeconds);
+		const uint32 ReleaseId = HoldInjectedMouseButton(PIEState, Button, ScreenPos, bDirectRoute, /*bClick=*/true,
+			[WeakPIE = TWeakPtr<FCortexEditorPIEState>(PIEState), Data, CallbackId, bPressHandled](
+				const bool bReleaseHandled, const FJsonObject& Release)
+			{
+				const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin();
+				if (!PIE.IsValid())
+				{
+					return;
+				}
+				if (const TSharedPtr<FJsonValue> Handler = Release.TryGetField(TEXT("release_handler")))
+				{
+					Data->SetField(TEXT("release_handler"), Handler);
+				}
+				Data->SetBoolField(TEXT("press_handled"), bPressHandled);
+				Data->SetBoolField(TEXT("release_handled"), bReleaseHandled);
+				FCortexCommandResult Final;
+				Final.bSuccess = true;
+				Final.Data = Data;
+				PIE->CompletePendingInputCallback(CallbackId, Final);
+			});
+		ScheduleMouseRelease(PIEState, Button, ReleaseId, DelaySeconds);
 		FCortexCommandResult Deferred;
 		Deferred.bIsDeferred = true;
 		return Deferred;
@@ -2289,7 +2332,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 	/** Release id by name of each key that a step pressed and no later step has released yet. A tap releases itself. */
 	const TSharedRef<TMap<FString, uint32>> HeldKeys = MakeShared<TMap<FString, uint32>>();
 	/** Mouse buttons that a step pressed. Unlike keys they stay recorded: a closed connection releases them. */
-	const TSharedRef<TSet<FKey>> HeldButtons = MakeShared<TSet<FKey>>();
+	const TSharedRef<TMap<FKey, uint32>> HeldButtons = MakeShared<TMap<FKey, uint32>>();
 
 	const auto CompleteIfDone = [CompletedSteps, TotalSteps, MaxAtMs, bCompleted, CallbackId, SequenceStartTime, HeldKeys](
 		const TSharedPtr<FCortexEditorPIEState>& ActivePIEState)
@@ -2383,7 +2426,12 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 						StepObj->TryGetStringField(TEXT("button"), ButtonName);
 						if (StepResult.bSuccess && StepObj->GetStringField(TEXT("action")) == TEXT("press"))
 						{
-							HeldButtons->Add(ResolveMouseButton(ButtonName));
+							const FKey Button = ResolveMouseButton(ButtonName);
+							if (const FCortexEditorPIEState::FHeldMouseButton* const Held =
+									ActivePIEState->GetHeldMouseButtons().Find(Button))
+							{
+								HeldButtons->Add(Button, Held->ReleaseId);
+							}
 						}
 					}
 					else
@@ -2402,10 +2450,15 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 							ReleaseHeldKey(Held.Key);
 						}
 						HeldKeys->Empty();
-						// A button that a later step released is no longer held.
-						for (const FKey& Button : *HeldButtons)
+						// Only this sequence's own presses: a released button may be held again by a later command.
+						for (const TPair<FKey, uint32>& Own : *HeldButtons)
 						{
-							ReleaseHeldMouseButton(*ActivePIEState, Button);
+							const FCortexEditorPIEState::FHeldMouseButton* const Held =
+								ActivePIEState->GetHeldMouseButtons().Find(Own.Key);
+							if (Held != nullptr && Held->ReleaseId == Own.Value)
+							{
+								ReleaseHeldMouseButton(*ActivePIEState, Own.Key);
+							}
 						}
 						HeldButtons->Empty();
 						ActivePIEState->CompletePendingInputCallback(CallbackId, StepResult);

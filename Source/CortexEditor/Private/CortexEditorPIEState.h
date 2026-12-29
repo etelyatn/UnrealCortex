@@ -87,15 +87,19 @@ public:
 	// ticker. They run widget and game code, so they must not run inside the caller.
 	void CancelInputForClosedConnection(uint32 ClientId);
 
-	// --- Mouse buttons held by inject_mouse press ------------------------------------------------
+	// --- Mouse buttons held by inject_mouse press or click ---------------------------------------
 	struct FHeldMouseButton
 	{
 		/** Where the pointer was last injected; a release without x/y happens here. */
 		FVector2D ScreenPos = FVector2D::ZeroVector;
 		/** target=pie_window: the press was routed inside the PIE window. */
 		bool bDirectRoute = false;
-		/** The recorded release that a closed connection still owes. */
+		/** The recorded release that a closed connection still owes. Also tells one hold from a later one. */
 		uint32 ReleaseId = 0;
+		/** A click: its own release is scheduled, and another press completes it instead of letting go. */
+		bool bClick = false;
+		/** Answers a click's reply once the button is up, with release_handler in the object when one is known. */
+		TFunction<void(bool bHandled, const FJsonObject& Release)> Answer;
 		/** Lets go without a button up, so nothing is clicked or dropped. */
 		TFunction<void()> Abort;
 	};
