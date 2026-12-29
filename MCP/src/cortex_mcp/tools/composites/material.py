@@ -11,13 +11,13 @@ _MATERIAL_COMPOSE_DESCRIPTION = (
     "stop-on-error batch; a partial asset is cleaned up on failure. nodes=[{name, class, params?}], "
     "connections=[{from, to}], plus optional material_properties and instances; dry_run returns the "
     "planned operations without editing; compile compiles shaders when true (otherwise "
-    'compile_status="deferred"). Specs: core_cmd capabilities {domain:"material"}.'
+    'compile_status="deferred"). Specs: wiki page "spec-material_compose".'
 )
 _MATERIAL_INSTANCE_COMPOSE_DESCRIPTION = (
     "COMPOSITE tool — create a UMaterialInstanceConstant with parameter overrides in one batch; a "
     "partial instance is cleaned up on failure. parameters=[{name, type, value}] are validated "
     "against the parent's global parameters; unknown names are refused. dry_run previews; compile "
-    'compiles shaders when true. Specs: core_cmd capabilities {domain:"material"}.'
+    'compiles shaders when true. Specs: wiki page "spec-material_instance_compose".'
 )
 
 

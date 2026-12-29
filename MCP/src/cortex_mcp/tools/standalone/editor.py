@@ -26,7 +26,7 @@ def register_editor_standalone_tools(mcp, connection) -> None:
             "Restart the connected Unreal Editor with the same engine. Disruptive to unsaved state: "
             "force=false refuses with UNSAVED_CHANGES listing dirty_packages; force=true discards "
             "them. state='starting' is success (poll Cortex, never relaunch). Refuses before shutdown "
-            'when no live editor or engine resolves; timeout bounds the wait. Specs: core_cmd capabilities {domain:"editor"}.'
+            'when no live editor or engine resolves; timeout bounds the wait. Specs: wiki page "connect".'
         ),
     )
     def editor_restart(timeout: int = 120, force: bool = False) -> str:
@@ -39,7 +39,7 @@ def register_editor_standalone_tools(mcp, connection) -> None:
             "nothing if an editor already runs (use editor_restart), if the .uproject is "
             "missing/ambiguous, or the engine does not resolve; map sets startup map. "
             "state='starting' is success (poll Cortex, never start another); ready reports "
-            'new_pid/port/engine_path/domains. Specs: core_cmd capabilities {domain:"editor"}.'
+            'new_pid/port/engine_path/domains. Specs: wiki page "connect".'
         ),
     )
     def editor_start(timeout: int = 120, map: str | None = None) -> str:

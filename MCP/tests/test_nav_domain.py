@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
 from cortex_mcp.tcp_client import UECommandError
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 from cortex_mcp.tools.routers import make_router
 
 
@@ -64,7 +64,7 @@ def test_nav_router_summary_and_guide_cover_the_negative_answer_contract() -> No
     assert 'More: core_cmd capabilities {domain:"nav"}.' in summary
     assert "get_info" in summary and "find_path" in summary
 
-    guide = TOOL_GUIDES["nav_cmd"]
+    guide = wiki.page_body("gameplay-ai")
     for reason in (
         "no_nav_data",
         "no_navmesh_at_point",

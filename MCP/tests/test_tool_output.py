@@ -721,11 +721,14 @@ def test_tools_list_uses_the_capabilities_cache_description_path(tmp_path):
     _run(scenario)
 
 
-def test_core_capabilities_domain_notes_work_without_an_editor(tmp_path):
+def test_core_capabilities_serves_pages_and_domain_maps_without_an_editor(tmp_path):
     project = _write_project(tmp_path, cache=False)
 
     async def scenario():
         async with open_test_client(project) as session:
+            index = await session.call_tool("core_cmd", {"command": "capabilities", "params": {}})
+            assert _single_text(index).startswith("Cortex wiki, plugin ")
+
             result = await session.call_tool(
                 "core_cmd",
                 {
@@ -735,10 +738,7 @@ def test_core_capabilities_domain_notes_work_without_an_editor(tmp_path):
             )
             payload = json.loads(_single_text(result))
             assert payload["source"] == "fallback"
-            assert "# notes" in payload["text"]
-            assert "## blueprint_compose" in payload["text"]
-            assert "mode='update'" in payload["text"]
-            assert "expected_validation_hash" in payload["text"]
+            assert "spec-blueprint_compose" in payload["text"]
 
     _run(scenario)
 

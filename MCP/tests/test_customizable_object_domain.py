@@ -8,7 +8,7 @@ from pathlib import Path
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
 from cortex_mcp.response import MAX_RESPONSE_CHARS, compact_json, format_native_page
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 from cortex_mcp.tools.routers import NATIVE_LIMIT_COMMANDS
 
 
@@ -168,7 +168,7 @@ def test_customizable_object_router_summary_and_guide_cover_core_contract() -> N
     assert 'More: core_cmd capabilities {domain:"customizable_object"}.' in summary
     assert "job_id" in summary and "get_job" in summary
 
-    guide = TOOL_GUIDES["customizable_object_cmd"]
+    guide = wiki.page_body("customizable-object")
     assert "expected_fingerprint" in guide
     for command in (
         "get_graph", "add_node", "link", "set_node_props", "compile",

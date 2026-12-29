@@ -1,0 +1,57 @@
+---
+domains: editor, qa
+---
+# Playtest in PIE
+
+## Use it for
+Start the game in the editor, act, verify, capture, stop. Replaces Python input scripts and sleeps.
+
+## Example
+```
+editor_cmd(command="start_pie", params={"mode": "selected_viewport"})
+core_cmd(command="run_steps", params={"steps": [
+  {"wait": {"type": "delay", "timeout": 1}},
+  {"command": "editor.inject_key", "params": {"key": "SpaceBar", "action": "tap"}},
+  {"wait": {"type": "player_stopped", "timeout": 5}},
+  {"command": "qa.get_player_state"}]})
+editor_cmd(command="capture_screenshot", params={"inline": false})
+editor_cmd(command="stop_pie")
+```
+
+Held keys and timed input:
+```
+editor_cmd(command="inject_input_sequence", params={"steps": [
+  {"at_ms": 0, "kind": "key", "key": "W", "action": "press"},
+  {"at_ms": 800, "kind": "key", "key": "W", "action": "release"}]})
+```
+Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `move`, `scroll`) or `action`
+(`action_name` of an Enhanced Input action, preferred over keys when you know it).
+
+## Comes back
+`start_pie` answers once PIE runs; no sleep needed. `run_steps` returns one result per step and
+stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`; the budget is 60 s
+(`timeout_seconds`, max 600).
+
+## Waits and assertions
+`qa.wait_for` and `qa.assert_state` types: `delay`, `log_contains`, `widget_exists`,
+`widget_visible`, `object_property`, `actor_visible`, `actor_hidden`, `actor_property`,
+`player_near`, `player_stopped`. Default timeout 5 s.
+
+## Traps
+- Called alone, a timed-out wait still succeeds with `condition_met: false`; a failed assert has
+  `passed: false`; `move_to` has `arrived: false`. Inside `run_steps` these fail the step.
+- Compare with `value`. `expected` is only echoed. `"1"` never equals `1`.
+- `log_contains` sees lines logged after the wait began. Put the click and the wait in one
+  `run_steps`, or pass `since_cursor`.
+- Actor and player waits count game time (frozen while paused); the others count wall clock.
+- `editor.get_recent_logs` keeps only the last 30 s even with `since_cursor`; pass
+  `since_seconds: -1`.
+- `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
+- `qa.interact` ignores `target`: walk and look there first; it only presses a key (default `E`).
+- `qa_test_step` and `scenario_compose` can report a failed assertion as passed. Prefer
+  `run_steps`.
+
+## Instead of
+A screenshot to check state: use `qa.get_player_state`, `qa.observe_state` or `object_property`.
+UI clicks: [live-ui](live-ui.md). Reply cost: `capture_screenshot` returns the image (large) unless
+`inline: false`; `max_width` shrinks it, `widget` or `region` crops it.

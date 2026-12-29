@@ -13,7 +13,7 @@ tools_dir = Path(__file__).parent.parent / "tools"
 sys.path.insert(0, str(tools_dir))
 
 from cortex_mcp.material_expressions import resolve_expression_class
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 from material.composites import (
     _validate_spec,
     _build_batch_commands,
@@ -1312,7 +1312,7 @@ class TestCreateMaterialInstanceTool:
         batch_commands = mock_conn.send_command.call_args_list[0].args[1]["commands"]
         assert batch_commands[0]["command"] == "material.create_instance"
         assert batch_commands[0]["params"]["parent_material"] == "/Game/UI/Materials/MI_Example"
-        assert "umaterialinstanceconstant" in TOOL_GUIDES["material_instance_compose"].lower()
+        assert "umaterialinstanceconstant" in wiki.page_body("spec-material_instance_compose").lower()
 
     def test_unknown_parameter_all_failed_surfaces_diagnostic_and_cleans_up(self):
         """A failed set_parameters step surfaces its entry diagnostic and deletes the instance."""

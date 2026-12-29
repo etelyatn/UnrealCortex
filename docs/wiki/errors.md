@@ -1,0 +1,33 @@
+---
+domains: core
+---
+# Errors
+
+## Use it for
+A call failed. A failure that has a page carries it in `help`.
+
+| Code | Cause | Way out | Page |
+|---|---|---|---|
+| `CONNECTION_ERROR` | No editor of this project is reachable | `editor_start`, or check `get_status` | connect |
+| `EDITOR_NOT_FOUND` | No live editor matches | `get_status`, `switch_editor` | connect |
+| `UNKNOWN_OUTCOME` | The reply was lost after dispatch | Read back first; never repeat a write blindly | |
+| `UNKNOWN_COMMAND` | No such command in this editor | Look it up; the plugin build may be older | index |
+| `INVALID_FIELD` | Wrong or unknown parameter | `core.get_operation_schema` | |
+| `INVALID_INVOCATION_SHAPE` | Fields outside `params` | Use `{command, params}` | |
+| `UNSAVED_CHANGES` | Shutdown or restart would lose work | Save, or `force: true` to discard | saving |
+| `DIRTY_EDITOR_STATE` | Unsaved packages block the operation | `list_dirty_packages`, save | saving |
+| `SAVE_FAILED` | Package not written | Check file is writable, then retry | saving |
+| `STALE_PRECONDITION` | Fingerprint no longer matches | Read again, pass the new fingerprint | |
+| `HAS_REFERENCES` | Something still uses it | Check referencers, then `force` | code-analysis |
+| `POTENTIAL_DATA_LOSS` | The change would drop data | Read the listed losses and acknowledge them | blueprint-migration |
+| `COMPOSITE_WRITE_BLOCKED` | Composite DataTable | Write the parent table | data |
+| `COMPILE_FAILED` | Compile reported errors | Read the diagnostics; the edit may remain | blueprints |
+| `PIE_NOT_ACTIVE` | No play session | `editor.start_pie` | playtest |
+| `PIE_ALREADY_ACTIVE` | A play session exists | `editor.stop_pie` | playtest |
+| `PIE_TERMINATED` | Play ended during the call | Check `get_recent_logs`, start again | playtest |
+| `BLUEPRINT_BREAKPOINT_HIT` | Play is paused at a breakpoint | `editor.resume_blueprint_debugger` | playtest |
+| `WIDGET_REF_STALE` | The live tree changed | `umg.find_live` again | live-ui |
+| `EDITOR_BUSY` | Compile, automation or another job runs | Wait and retry | |
+| `EDITOR_NOT_READY` | Editor still loading | `editor.wait_ready` | connect |
+| `ASSET_NOT_FOUND` | Wrong path | `data.search_assets` | |
+| `NOT_AVAILABLE` | Needs an engine version or plugin this editor lacks | See the message | |

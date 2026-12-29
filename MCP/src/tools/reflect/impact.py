@@ -86,7 +86,7 @@ def register_reflect_impact_tools(mcp, connection: UEConnection):
         path_filter: str = "",
         max_blueprints: int = 50,
     ) -> str:
-        """Assess breaking-change risk for target_class + symbol in one call. change_type is removed_function, removed_class, changed_property, removed_interface or changed_hierarchy; deep_scan covers unloaded Blueprints; path_filter scopes. Returns risk summary, affected Blueprints and partial not_scanned; target_class accepts native or Blueprint paths. Specs: core_cmd capabilities {domain:"reflect"}."""
+        """Assess breaking-change risk for target_class + symbol in one call. change_type is removed_function, removed_class, changed_property, removed_interface or changed_hierarchy; deep_scan covers unloaded Blueprints; path_filter scopes. Returns risk summary, affected Blueprints and partial not_scanned; target_class accepts native or Blueprint paths. Specs: wiki page "code-analysis"."""
         try:
             usages_response = connection.send_command_cached(
                 "reflect.find_usages",

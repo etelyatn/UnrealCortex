@@ -110,7 +110,7 @@ def test_capability_resource_registers_for_the_default_toolset(monkeypatch):
     monkeypatch.setenv("CORTEX_TOOLSET", "all")
     mcp = ResourceMockMCP()
 
-    server._register_capability_resource(mcp, MagicMock())
+    server._register_capability_resource(mcp)
 
     assert "cortex://capabilities" in mcp.resources
 
@@ -120,6 +120,17 @@ def test_capability_resource_is_skipped_for_a_narrowed_toolset(monkeypatch):
     monkeypatch.setenv("CORTEX_TOOLSET", "data")
     mcp = ResourceMockMCP()
 
-    server._register_capability_resource(mcp, MagicMock())
+    server._register_capability_resource(mcp)
 
     assert mcp.resources == {}
+
+
+def test_server_instructions_send_the_agent_to_the_wiki():
+    """Issue #528: a client that reads only the instructions still learns where the pages are."""
+    server = importlib.import_module("cortex_mcp.server")
+
+    instructions = server.mcp.instructions or ""
+
+    assert 'core_cmd(command="capabilities")' in instructions
+    assert '"page"' in instructions
+    assert len(instructions) <= 600
