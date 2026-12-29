@@ -686,7 +686,7 @@ FCortexCommandResult FCortexDataAssetOps::DeleteDataAsset(const TSharedPtr<FJson
 	bool bForce = false;
 	Params->TryGetBoolField(TEXT("force"), bForce);
 	FCortexCommandResult DeleteRefusal;
-	if (!FCortexEditorUtils::CheckAssetDeletable(AssetPath, *DataAsset, bForce, DeleteRefusal))
+	if (!FCortexEditorUtils::CheckAssetDeletable(AssetPath, DataAsset, bForce, DeleteRefusal))
 	{
 		return DeleteRefusal;
 	}

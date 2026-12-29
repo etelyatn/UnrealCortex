@@ -89,7 +89,7 @@ public:
 	 *  would delete the destination, with INVALID_FIELD and, unless bForce, an asset that other packages
 	 *  reference with HAS_REFERENCES and their names in the 'referencers' detail. */
 	static bool CheckAssetDeletable(
-		const FString& AssetPath, const UObject& Asset, bool bForce, FCortexCommandResult& OutError);
+		const FString& AssetPath, const UObject* Asset, bool bForce, FCortexCommandResult& OutError);
 
 #if WITH_DEV_AUTOMATION_TESTS
 	static void AddTestWritableContentRoot(const FString& InRoot);

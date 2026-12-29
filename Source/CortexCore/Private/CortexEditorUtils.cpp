@@ -555,11 +555,13 @@ TArray<FString> FCortexEditorUtils::GetExternalReferencers(const TArray<FName>& 
 }
 
 bool FCortexEditorUtils::CheckAssetDeletable(
-	const FString& AssetPath, const UObject& Asset, const bool bForce, FCortexCommandResult& OutError)
+	const FString& AssetPath, const UObject* Asset, const bool bForce, FCortexCommandResult& OutError)
 {
+	check(Asset);
+
 	// Loading follows a redirector, so the loaded asset can live in another package than the requested one.
 	const FString PackageName = FPackageName::ObjectPathToPackageName(AssetPath);
-	const FString LoadedPackageName = Asset.GetOutermost()->GetName();
+	const FString LoadedPackageName = Asset->GetOutermost()->GetName();
 	if (!LoadedPackageName.Equals(PackageName, ESearchCase::IgnoreCase))
 	{
 		OutError = FCortexCommandRouter::Error(

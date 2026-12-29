@@ -687,7 +687,7 @@ FCortexCommandResult FCortexMaterialAssetOps::DeleteMaterial(const TSharedPtr<FJ
 
 	bool bForce = false;
 	Params->TryGetBoolField(TEXT("force"), bForce);
-	if (!FCortexEditorUtils::CheckAssetDeletable(AssetPath, *Material, bForce, LoadError))
+	if (!FCortexEditorUtils::CheckAssetDeletable(AssetPath, Material, bForce, LoadError))
 	{
 		return LoadError;
 	}
@@ -976,7 +976,7 @@ FCortexCommandResult FCortexMaterialAssetOps::DeleteInstance(const TSharedPtr<FJ
 
 	bool bForce = false;
 	Params->TryGetBoolField(TEXT("force"), bForce);
-	if (!FCortexEditorUtils::CheckAssetDeletable(AssetPath, *Instance, bForce, LoadError))
+	if (!FCortexEditorUtils::CheckAssetDeletable(AssetPath, Instance, bForce, LoadError))
 	{
 		return LoadError;
 	}
