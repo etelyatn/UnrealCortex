@@ -15,6 +15,7 @@
 #include "EdGraph/EdGraphNode.h"
 #include "Engine/Blueprint.h"
 #include "Engine/TimelineTemplate.h"
+#include "K2Node_Timeline.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "ScopedTransaction.h"
@@ -188,6 +189,54 @@ namespace CortexBPTimelineOpsPrivate
 		if (Data.bHasPostInfinityExtrap)
 		{
 			Curve.PostInfinityExtrap = static_cast<ERichCurveExtrapolation>(Data.PostInfinityExtrap);
+		}
+	}
+
+	/**
+	 * Timeline nodes read their pins through the display order without bounds checks, so it must list every
+	 * track exactly once. Entries that are still valid keep their place.
+	 */
+	void SyncTrackDisplayOrder(UTimelineTemplate& Timeline)
+	{
+		int32 Counts[4] = {};
+		Counts[FTTTrackBase::TT_Event] = Timeline.EventTracks.Num();
+		Counts[FTTTrackBase::TT_FloatInterp] = Timeline.FloatTracks.Num();
+		Counts[FTTTrackBase::TT_VectorInterp] = Timeline.VectorTracks.Num();
+		Counts[FTTTrackBase::TT_LinearColorInterp] = Timeline.LinearColorTracks.Num();
+
+		// Read everything first: RemoveDisplayTrack renumbers the entries that remain.
+		TArray<FTTTrackId> Previous;
+		for (int32 Index = 0; Index < Timeline.GetNumDisplayTracks(); ++Index)
+		{
+			Previous.Add(Timeline.GetDisplayTrackId(Index));
+		}
+		for (int32 Index = Previous.Num() - 1; Index >= 0; --Index)
+		{
+			Timeline.RemoveDisplayTrack(Index);
+		}
+
+		TSet<FIntPoint> Added;
+		auto Add = [&Timeline, &Added, &Counts](const FTTTrackId& Id)
+		{
+			const FIntPoint Key(Id.TrackType, Id.TrackIndex);
+			if (Id.TrackType >= 0 && Id.TrackType < UE_ARRAY_COUNT(Counts)
+				&& Id.TrackIndex >= 0 && Id.TrackIndex < Counts[Id.TrackType]
+				&& !Added.Contains(Key))
+			{
+				Added.Add(Key);
+				Timeline.AddDisplayTrack(Id);
+			}
+		};
+		for (const FTTTrackId& Id : Previous)
+		{
+			Add(Id);
+		}
+		for (int32 TrackType = 0; TrackType < UE_ARRAY_COUNT(Counts); ++TrackType)
+		{
+			for (int32 TrackIndex = 0; TrackIndex < Counts[TrackType]; ++TrackIndex)
+			{
+				Add(FTTTrackId(TrackType, TrackIndex));
+			}
 		}
 	}
 
@@ -465,6 +514,20 @@ FCortexCommandResult FCortexBPTimelineOps::ConfigureTimeline(const TSharedPtr<FJ
 			NewTrack.SetTrackName(FName(*VectorSpec.Name), Timeline);
 			NewTrack.CurveVector = Curve;
 			Timeline->VectorTracks.Add(NewTrack);
+		}
+	}
+
+	CortexBPTimelineOpsPrivate::SyncTrackDisplayOrder(*Timeline);
+
+	// Refresh pins and the cached loop flag on nodes that already show this timeline.
+	TArray<UK2Node_Timeline*> TimelineNodes;
+	FBlueprintEditorUtils::GetAllNodesOfClass(Blueprint, TimelineNodes);
+	for (UK2Node_Timeline* Node : TimelineNodes)
+	{
+		if (Node->TimelineName == Timeline->GetVariableName())
+		{
+			Node->Modify();
+			Node->ReconstructNode();
 		}
 	}
 
