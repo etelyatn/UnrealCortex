@@ -299,7 +299,7 @@ bool FCortexBPAddVariableInstanceEditableTest::RunTest(const FString& Parameters
 		}
 	}
 
-	auto AddVariable = [&](const TCHAR* Name, bool bExposed)
+	auto AddVariable = [this, &Handler, &TestBPPath](const TCHAR* Name, bool bExposed)
 	{
 		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 		Params->SetStringField(TEXT("asset_path"), TestBPPath);
@@ -334,7 +334,7 @@ bool FCortexBPAddVariableInstanceEditableTest::RunTest(const FString& Parameters
 	}
 
 	// Readback: every variable listing reports the same is_exposed value that was written
-	auto CheckListing = [&](const TCHAR* Source, const TSharedPtr<FJsonObject>& Data)
+	auto CheckListing = [this](const TCHAR* Source, const TSharedPtr<FJsonObject>& Data)
 	{
 		const TArray<TSharedPtr<FJsonValue>>* Vars = nullptr;
 		if (!TestTrue(FString::Printf(TEXT("%s lists variables"), Source),
