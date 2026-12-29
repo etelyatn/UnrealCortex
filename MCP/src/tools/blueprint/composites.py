@@ -4,7 +4,7 @@ import json
 import logging
 from typing import Any
 from cortex_mcp.verification import VERIFICATION_TIMEOUT
-from cortex_mcp.verification.blueprint import verify_blueprint
+from cortex_mcp.verification.blueprint import BP_CLASS_MAP as _BP_CLASS_MAP, verify_blueprint
 from cortex_mcp.tcp_client import UECommandError, UEConnection
 from cortex_mcp.tool_output import (
     CONNECTION_ERROR_CODE,
@@ -15,37 +15,6 @@ from cortex_mcp.tool_output import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Short class name -> full UE class name
-_BP_CLASS_MAP = {
-    "Event": "UK2Node_Event",
-    "CustomEvent": "UK2Node_CustomEvent",
-    "CallFunction": "UK2Node_CallFunction",
-    "IfThenElse": "UK2Node_IfThenElse",
-    "Branch": "UK2Node_IfThenElse",
-    "Sequence": "UK2Node_ExecutionSequence",
-    "VariableGet": "UK2Node_VariableGet",
-    "VariableSet": "UK2Node_VariableSet",
-    "Self": "UK2Node_Self",
-    "Knot": "UK2Node_Knot",
-    "MakeArray": "UK2Node_MakeArray",
-    "Timeline": "UK2Node_Timeline",
-    "SpawnActor": "UK2Node_SpawnActorFromClass",
-    "CastTo": "UK2Node_DynamicCast",
-    "SwitchEnum": "UK2Node_SwitchEnum",
-    "SwitchString": "UK2Node_SwitchString",
-    "SwitchInteger": "UK2Node_SwitchInteger",
-    "AddDelegate": "UK2Node_AddDelegate",
-    "BindEvent": "UK2Node_AddDelegate",
-    "RemoveDelegate": "UK2Node_RemoveDelegate",
-    "UnbindEvent": "UK2Node_RemoveDelegate",
-    "ClearDelegate": "UK2Node_ClearDelegate",
-    "UnbindAllEvents": "UK2Node_ClearDelegate",
-    "CreateDelegate": "UK2Node_CreateDelegate",
-    "CreateEvent": "UK2Node_CreateDelegate",  # Create Delegate object, NOT CustomEvent
-    "Composite": "UK2Node_Composite",
-    "MacroInstance": "UK2Node_MacroInstance",
-}
 
 _VALID_BP_TYPES = {"Actor", "Component", "Interface", "FunctionLibrary"}
 
