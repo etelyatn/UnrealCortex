@@ -119,6 +119,21 @@ def _read_log_window(connection, start_cursor, baseline_failure=None):
     return entries, coverage
 
 
+def _step_succeeded(response):
+    """Whether a reply's step did its job; a successful envelope can still say it did not.
+
+    Same fields as ``IsUnsatisfied`` in ``CortexStepChain.cpp``, so these tools and
+    ``core.run_steps`` agree.
+    """
+    data = response.get("data") or {}
+    return bool(response.get("success", False)) and not (
+        data.get("condition_met") is False
+        or data.get("passed") is False
+        or data.get("arrived") is False
+        or data.get("refused") is True
+    )
+
+
 def register_qa_composite_tools(mcp, connection: UEConnection):
     """Register QA composite tools."""
 
@@ -186,9 +201,9 @@ def register_qa_composite_tools(mcp, connection: UEConnection):
         )
 
         summary = {
-            "action_success": action_response.get("success", False),
-            "wait_success": wait_response.get("success", True) if wait_response else True,
-            "assert_success": assert_response.get("success", True) if assert_response else True,
+            "action_success": _step_succeeded(action_response),
+            "wait_success": _step_succeeded(wait_response) if wait_response else True,
+            "assert_success": _step_succeeded(assert_response) if assert_response else True,
             "finding_count": len(findings),
             "log_coverage": log_coverage,
             "screenshot": screenshot.get("data", {}),
@@ -260,7 +275,7 @@ def register_qa_composite_tools(mcp, connection: UEConnection):
             step_result = {
                 "index": index,
                 "command": command,
-                "success": response.get("success", False),
+                "success": _step_succeeded(response),
                 "log_coverage": log_coverage,
                 "findings": step_findings,
             }
