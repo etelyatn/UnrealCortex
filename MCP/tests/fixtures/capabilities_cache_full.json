@@ -502,7 +502,7 @@
         },
         {
           "name": "batch_query",
-          "description": "Alias for batch \u2014 execute multiple commands in a single transaction with optional graph rollback",
+          "description": "Alias for batch — execute multiple commands in a single transaction with optional graph rollback",
           "params": [
             {
               "name": "label",
@@ -6688,13 +6688,25 @@
         },
         {
           "name": "get_live_tree",
-          "description": "Read the live PIE screen tree rooted at viewport-managed UUserWidgets: per node name, class, visibility, effective enabled (a disabled ancestor disables the subtree), focusable, focused, ref, geometry (slate_built, absolute_position/absolute_size in Slate screen space, viewport_position in PIE viewport pixels), text for TextBlock/RichTextBlock/EditableText/EditableTextBox, root z_order/layer, child_count (direct children only)/children and incomplete; depth and max_nodes bound the traversal (root is level 0; omitted max_nodes uses the 5000-node safety cap), include_hidden keeps Collapsed/Hidden widgets and subtrees (default false), player selects the PIE local player (default 0). tree_complete is false with reasons when a bound cut the tree. The 40k MCP response budget cannot carry a full real screen; pass out_path to write the complete tree to a JSON file and receive a summary (out_path, bytes) instead. Refs are stable until the widget is destroyed; an expired ref returns WIDGET_REF_STALE. Requires PIE (read-only)",
+          "description": "Read the live PIE screen tree rooted at viewport-managed UUserWidgets: per node name, class, visibility, effective enabled (a disabled ancestor disables the subtree), focusable, focused, ref, geometry (slate_built, absolute_position/absolute_size in Slate screen space, viewport_position in PIE viewport pixels), text for TextBlock/RichTextBlock/EditableText/EditableTextBox, root z_order/layer, child_count (direct children only)/children and incomplete; depth and max_nodes bound the traversal (root is level 0; omitted max_nodes uses the 5000-node safety cap), include_hidden keeps Collapsed/Hidden widgets and subtrees (default false), player selects the PIE local player (default 0). actor (and component) reads the screen of a WidgetComponent instead, without refs: click it with qa.interact_widget. tree_complete is false with reasons when a bound cut the tree. The 40k MCP response budget cannot carry a full real screen; pass out_path to write the complete tree to a JSON file and receive a summary (out_path, bytes) instead. Refs are stable until the widget is destroyed; an expired ref returns WIDGET_REF_STALE. Requires PIE (read-only)",
           "params": [
             {
               "name": "player",
               "type": "number",
               "required": false,
               "description": "PIE local player index 0-255 (default 0)"
+            },
+            {
+              "name": "actor",
+              "type": "string",
+              "required": false,
+              "description": "Read a WidgetComponent's screen on this PIE actor (label, name or path) instead of the viewport"
+            },
+            {
+              "name": "component",
+              "type": "string",
+              "required": false,
+              "description": "WidgetComponent name; needed when the actor has several"
             },
             {
               "name": "include_hidden",
@@ -6724,13 +6736,25 @@
         },
         {
           "name": "find_live",
-          "description": "Find live PIE widgets by name/class/text/visible_only and read their stable refs and geometry. Matches are returned in tree order (roots by effective viewport layer, then depth-first) with ref, name, class, path (root-to-node names), visibility, effective enabled, focused and geometry. count is the returned match count, total is every match, truncated reports the limit cut. visible_only tests effective visibility (a Collapsed/Hidden ancestor excludes the subtree). A class filter accepts a Widget Blueprint asset path, generated class path or native class name and matches subclasses; a filter that resolves to nothing is INVALID_FIELD. Requires PIE (read-only)",
+          "description": "Find live PIE widgets by name/class/text/visible_only and read their stable refs and geometry. Matches are returned in tree order (roots by effective viewport layer, then depth-first) with ref, name, class, path (root-to-node names), visibility, effective enabled, focused, geometry and text when the widget has one. Only viewport widgets are searched; actor (and component) searches the screen of a WidgetComponent instead, without refs: click it with qa.interact_widget. count is the returned match count, total is every match, truncated reports the limit cut. visible_only tests effective visibility (a Collapsed/Hidden ancestor or a widget switcher page that is not shown excludes the subtree). A class filter accepts a Widget Blueprint asset path, generated class path or native class name and matches subclasses; a filter that resolves to nothing is INVALID_FIELD. Requires PIE (read-only)",
           "params": [
             {
               "name": "player",
               "type": "number",
               "required": false,
               "description": "PIE local player index 0-255 (default 0)"
+            },
+            {
+              "name": "actor",
+              "type": "string",
+              "required": false,
+              "description": "Search a WidgetComponent's screen on this PIE actor (label, name or path) instead of the viewport"
+            },
+            {
+              "name": "component",
+              "type": "string",
+              "required": false,
+              "description": "WidgetComponent name; needed when the actor has several"
             },
             {
               "name": "name",
@@ -6754,7 +6778,7 @@
               "name": "visible_only",
               "type": "boolean",
               "required": false,
-              "description": "Keep only effectively rendered widgets; a Collapsed/Hidden ancestor excludes the subtree (default false)"
+              "description": "Keep only effectively rendered widgets; a Collapsed/Hidden ancestor or an inactive switcher page excludes the subtree (default false)"
             },
             {
               "name": "limit",
@@ -9458,7 +9482,7 @@
               "name": "pattern",
               "type": "string",
               "required": true,
-              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal \u2014 this is not a regex"
+              "description": "Wildcard pattern (* and ?, case-insensitive). A pattern without * or ? is substring-matched (auto-wrapped as *pattern*); '.' and other punctuation are literal — this is not a regex"
             },
             {
               "name": "include_components",

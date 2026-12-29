@@ -19,6 +19,7 @@
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Components/ActorComponent.h"
 #include "GameFramework/Actor.h"
 #include "Serialization/ArchiveUObject.h"
 #include "UObject/SoftObjectPtr.h"
@@ -283,6 +284,65 @@ FString FCortexEditorUtils::NormalizeMountedContentPath(const FString& InPath)
 	}
 
 	return TrimTrailingSlashExceptRoot(Path);
+}
+
+UActorComponent* FCortexEditorUtils::FindComponent(
+	const AActor* Actor, UClass* ComponentClass, const FString& Name, FCortexCommandResult& OutError)
+{
+	if (!Name.IsEmpty())
+	{
+		for (UActorComponent* Component : Actor->GetComponents())
+		{
+			if (Component == nullptr || Component->GetName() != Name)
+			{
+				continue;
+			}
+			if (!Component->IsA(ComponentClass))
+			{
+				OutError = FCortexCommandRouter::Error(
+					CortexErrorCodes::TypeMismatch,
+					FString::Printf(TEXT("Component '%s' on actor '%s' is %s, not a %s"), *Name, *Actor->GetName(),
+						*Component->GetClass()->GetName(), *ComponentClass->GetName()));
+				return nullptr;
+			}
+			return Component;
+		}
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::ComponentNotFound,
+			FString::Printf(TEXT("Component '%s' not found on actor '%s'"), *Name, *Actor->GetName()));
+		return nullptr;
+	}
+
+	TArray<UActorComponent*> Components;
+	for (UActorComponent* Component : Actor->GetComponents())
+	{
+		if (Component != nullptr && Component->IsA(ComponentClass))
+		{
+			Components.Add(Component);
+		}
+	}
+	if (Components.IsEmpty())
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::ComponentNotFound,
+			FString::Printf(TEXT("Actor '%s' has no %s"), *Actor->GetName(), *ComponentClass->GetName()));
+		return nullptr;
+	}
+	if (Components.Num() > 1)
+	{
+		TArray<FString> Names;
+		for (const UActorComponent* Component : Components)
+		{
+			Names.Add(Component->GetName());
+		}
+		Names.Sort();
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::AmbiguousComponent,
+			FString::Printf(TEXT("Actor '%s' has multiple %ss (%s); specify 'component'"),
+				*Actor->GetName(), *ComponentClass->GetName(), *FString::Join(Names, TEXT(", "))));
+		return nullptr;
+	}
+	return Components[0];
 }
 
 AActor* FCortexEditorUtils::FindActor(UWorld* World, const FString& ActorIdentifier, FCortexCommandResult& OutError)

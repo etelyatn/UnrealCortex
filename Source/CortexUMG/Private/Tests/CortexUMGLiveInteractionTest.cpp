@@ -29,6 +29,10 @@
 #include "Components/EditableTextBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/WidgetComponent.h"
+#include "Components/WidgetSwitcher.h"
+#include "GameFramework/Actor.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Editor.h"
@@ -755,7 +759,13 @@ bool FCortexUMGLiveInteractionTreeTest::RunTest(const FString& Parameters)
 		FindByText->SetStringField(TEXT("text"), TEXT("initial"));
 		const FCortexCommandResult ByText = RunUMG(TEXT("umg.find_live"), FindByText);
 		ExpectSuccess(*this, TEXT("find_live by text"), ByText);
-		TestNotNull(TEXT("find_live text match"), FindMatch(ByText, TEXT("Edit")).Get());
+		const TSharedPtr<FJsonObject> TextMatch = FindMatch(ByText, TEXT("Edit"));
+		if (TestNotNull(TEXT("find_live text match"), TextMatch.Get()))
+		{
+			TestEqual(TEXT("a match carries its text"), TextMatch->GetStringField(TEXT("text")), FString(TEXT("Initial")));
+		}
+		TestTrue(TEXT("a widget without text has no text field"),
+			FindMatch(ByClass, TEXT("Button")).IsValid() && !FindMatch(ByClass, TEXT("Button"))->HasField(TEXT("text")));
 
 		TSharedPtr<FJsonObject> VisibleOnly = MakeFindParams();
 		VisibleOnly->SetBoolField(TEXT("visible_only"), true);
@@ -2259,5 +2269,187 @@ bool FCortexUMGLiveInteractionCommonButtonTest::RunTest(const FString& Parameter
 		RetireLiveBlueprint(Retired);
 		return true;
 	}));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionSwitcherPagesTest,
+	"Cortex.UMG.LiveInteraction.VisibleOnlySkipsInactiveSwitcherPages",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionSwitcherPagesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<FActTestState> State = MakeShared<FActTestState>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		ReportSkipIfHeadless(*this, *State);
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		UCanvasPanel* Canvas = GetCanvas(*this, SpawnHost(*this, *State));
+		UWidgetSwitcher* Switcher = AddWidget<UWidgetSwitcher>(*this, Canvas, TEXT("Pages"), FVector2D(40, 40), FVector2D(300, 100));
+		if (Switcher == nullptr)
+		{
+			return true;
+		}
+		UWidgetTree* Tree = Canvas->GetTypedOuter<UWidgetTree>();
+		UVerticalBox* Hidden = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("HiddenPage"));
+		Hidden->AddChild(Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("HiddenPageLabel")));
+		Switcher->AddChild(Hidden);
+		Switcher->AddChild(Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ShownPage")));
+		Switcher->SetActiveWidgetIndex(1);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(LayoutWaitSeconds));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		if (State->bSkipped)
+		{
+			return true;
+		}
+		TSharedPtr<FJsonObject> VisibleOnly = MakeFindParams();
+		VisibleOnly->SetBoolField(TEXT("visible_only"), true);
+		const FCortexCommandResult Visible = RunUMG(TEXT("umg.find_live"), VisibleOnly);
+		if (ExpectSuccess(*this, TEXT("find_live visible_only"), Visible))
+		{
+			TestNotNull(TEXT("the active page is visible"), FindMatch(Visible, TEXT("ShownPage")).Get());
+			TestNull(TEXT("an inactive page is not"), FindMatch(Visible, TEXT("HiddenPage")).Get());
+			TestNull(TEXT("nor is anything under it"), FindMatch(Visible, TEXT("HiddenPageLabel")).Get());
+		}
+		const FCortexCommandResult All = RunUMG(TEXT("umg.find_live"), MakeFindParams());
+		TestNotNull(TEXT("without visible_only the inactive page is listed"), FindMatch(All, TEXT("HiddenPageLabel")).Get());
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
+	{
+		Cleanup(*State);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexUMGLiveInteractionWidgetComponentTest,
+	"Cortex.UMG.LiveInteraction.ReadsWidgetComponentScreens",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexUMGLiveInteractionWidgetComponentTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace CortexLiveActTest;
+	TSharedRef<TWeakObjectPtr<AActor>> ActorHold = MakeShared<TWeakObjectPtr<AActor>>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, ActorHold]()
+	{
+		UWorld* World = GetPlayWorld();
+		AActor* Actor = World != nullptr ? World->SpawnActor<AActor>() : nullptr;
+		if (!TestNotNull(TEXT("actor spawned"), Actor))
+		{
+			return true;
+		}
+		*ActorHold = Actor;
+		UWidgetComponent* Component = NewObject<UWidgetComponent>(Actor, TEXT("WorldUI"));
+		Component->SetWidgetSpace(EWidgetSpace::World);
+		Component->SetWidgetClass(UCortexUMGLiveInteractionHostWidget::StaticClass());
+		Component->RegisterComponent();
+		Component->InitWidget();
+		UUserWidget* Screen = Component->GetUserWidgetObject();
+		UCanvasPanel* Canvas = Screen != nullptr && Screen->WidgetTree != nullptr
+			? Cast<UCanvasPanel>(Screen->WidgetTree->RootWidget) : nullptr;
+		UTextBlock* Label = AddWidget<UTextBlock>(*this, Canvas, TEXT("WorldLabel"), FVector2D(10, 10), FVector2D(200, 40));
+		if (TestNotNull(TEXT("label added to the component screen"), Label))
+		{
+			Label->SetText(FText::FromString(TEXT("World prompt")));
+		}
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, ActorHold]()
+	{
+		AActor* Actor = ActorHold->Get();
+		if (Actor == nullptr)
+		{
+			return true;
+		}
+		const auto FindParams = [Actor]()
+		{
+			TSharedPtr<FJsonObject> Params = MakeFindParams();
+			Params->SetStringField(TEXT("actor"), Actor->GetName());
+			Params->SetStringField(TEXT("text"), TEXT("world prompt"));
+			return Params;
+		};
+
+		TSharedPtr<FJsonObject> ViewportParams = MakeFindParams();
+		ViewportParams->SetStringField(TEXT("name"), TEXT("WorldLabel"));
+		const FCortexCommandResult Viewport = RunUMG(TEXT("umg.find_live"), ViewportParams);
+		if (Viewport.ErrorCode != CortexErrorCodes::ViewportNotFound
+			&& ExpectSuccess(*this, TEXT("viewport find_live"), Viewport))
+		{
+			TestEqual(TEXT("the viewport search does not see a component screen"), Viewport.Data->GetIntegerField(TEXT("total")), 0);
+			FString Hint;
+			TestTrue(TEXT("the empty reply names the other routes"), Viewport.Data->TryGetStringField(TEXT("hint"), Hint)
+				&& Hint.Contains(TEXT("actor")) && Hint.Contains(TEXT("qa.interact_widget")));
+		}
+
+		const FCortexCommandResult Found = RunUMG(TEXT("umg.find_live"), FindParams());
+		if (ExpectSuccess(*this, TEXT("find_live actor"), Found))
+		{
+			TestEqual(TEXT("reply names the component"), Found.Data->GetStringField(TEXT("component")), FString(TEXT("WorldUI")));
+			TestEqual(TEXT("reply names the actor"), Found.Data->GetStringField(TEXT("actor")), Actor->GetName());
+			const TSharedPtr<FJsonObject> Match = FindMatch(Found, TEXT("WorldLabel"));
+			if (TestNotNull(TEXT("component match"), Match.Get()))
+			{
+				TestEqual(TEXT("component match text"), Match->GetStringField(TEXT("text")), FString(TEXT("World prompt")));
+				TestFalse(TEXT("no ref: act cannot use it"), Match->HasField(TEXT("ref")));
+			}
+		}
+
+		TSharedPtr<FJsonObject> TreeByActor = TreeParams();
+		TreeByActor->SetStringField(TEXT("actor"), Actor->GetName());
+		TreeByActor->SetStringField(TEXT("component"), TEXT("WorldUI"));
+		const FCortexCommandResult Tree = RunUMG(TEXT("umg.get_live_tree"), TreeByActor);
+		if (ExpectSuccess(*this, TEXT("get_live_tree actor"), Tree))
+		{
+			TestEqual(TEXT("one component root"), Tree.Data->GetIntegerField(TEXT("root_count")), 1);
+			const TSharedPtr<FJsonObject> Node = FindNode(Tree, TEXT("WorldLabel"));
+			if (TestNotNull(TEXT("component tree label"), Node.Get()))
+			{
+				TestFalse(TEXT("component tree nodes have no ref"), Node->HasField(TEXT("ref")));
+			}
+		}
+
+		TSharedPtr<FJsonObject> Unknown = FindParams();
+		Unknown->SetStringField(TEXT("component"), TEXT("Nope"));
+		TestEqual(TEXT("unknown component"), RunUMG(TEXT("umg.find_live"), Unknown).ErrorCode, CortexErrorCodes::ComponentNotFound);
+
+		TSharedPtr<FJsonObject> Orphan = MakeFindParams();
+		Orphan->SetStringField(TEXT("component"), TEXT("WorldUI"));
+		TestEqual(TEXT("component needs actor"), RunUMG(TEXT("umg.find_live"), Orphan).ErrorCode, CortexErrorCodes::InvalidField);
+
+		if (UWidgetComponent* Component = Actor->FindComponentByClass<UWidgetComponent>())
+		{
+			Component->SetVisibility(false);
+		}
+		TSharedPtr<FJsonObject> Hidden = FindParams();
+		Hidden->SetBoolField(TEXT("visible_only"), true);
+		const FCortexCommandResult HiddenFound = RunUMG(TEXT("umg.find_live"), Hidden);
+		if (ExpectSuccess(*this, TEXT("hidden component find_live"), HiddenFound))
+		{
+			TestEqual(TEXT("visible_only skips a hidden component"), HiddenFound.Data->GetIntegerField(TEXT("total")), 0);
+		}
+		Actor->Destroy();
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
 	return true;
 }
