@@ -40,6 +40,7 @@ from cortex_mcp.response import (
     bound_tag_authoring_data,
     compact_json,
     format_native_page,
+    format_object_call_outcome,
     format_response,
     format_validate_assets_fix_outcome,
 )
@@ -192,6 +193,7 @@ NATIVE_LIMIT_COMMANDS = frozenset({
     ("data", "search_datatable_content"),
     ("data", "search_assets"),
     ("level", "list_actors"),
+    ("object", "find"),
     ("reflect", "find_overrides"),
     ("reflect", "find_usages"),
     ("reflect", "get_dependencies"),
@@ -1278,6 +1280,40 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
                     detail=detail,
                 )
 
+            # object.call runs a gameplay function: never replay it after dispatch, and never turn
+            # its executed outcome into a size refusal.
+            if domain == "object" and command_key == "call":
+                try:
+                    response = connection.send_command_once(qualified, route_params)
+                except UECommandNotDispatchedError as exc:
+                    return json.dumps(canonical_failure(
+                        "CONNECTION_ERROR",
+                        "object.call was not dispatched; it is safe to retry. " + str(exc),
+                    ))
+                except UECommandError as exc:
+                    return _format_ue_command_error(
+                        exc,
+                        command=command,
+                        qualified_command=qualified,
+                        request_params=route_params,
+                    )
+                except ConnectionError as exc:
+                    return json.dumps(canonical_failure(
+                        "UNKNOWN_OUTCOME",
+                        "object.call was dispatched but its reply was lost, so the function may have "
+                        "run. Do not re-run it before reading the state it changes. " + str(exc),
+                    ))
+                failure = _native_failure_payload(response)
+                if failure is not None:
+                    return format_response(
+                        failure,
+                        "ue_command_error",
+                        command=command,
+                        qualified_command=qualified,
+                        request_params=route_params,
+                    )
+                return format_object_call_outcome(_response_data(response))
+
             # A real validate_assets fix is a one-shot mutation: never replay after dispatch, and
             # never replace its applied outcome with the read-page refusal/retry advice. Its
             # read-only forms (fix=false or dry_run=true) stay in NATIVE_LIMIT_COMMANDS below.
@@ -1321,9 +1357,11 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
             # native page is complete-or-refuse instead of being shortened.
             if (domain, command_key) in NATIVE_LIMIT_COMMANDS:
                 if "cursor" in route_params:
+                    # object.find has a limit but no offset.
+                    window = "limit" if qualified == "object.find" else "limit/offset"
                     return _invalid_cursor(
                         f"cursor is unsupported for native-owned {qualified}; "
-                        "pass native limit/offset instead."
+                        f"pass native {window} instead."
                     )
                 response = connection.send_command(qualified, route_params)
                 failure = _native_failure_payload(response)

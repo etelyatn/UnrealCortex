@@ -874,6 +874,33 @@ def _bound_replace_node_outcome(data: dict) -> str:
     return compact_json(finalized())
 
 
+def format_object_call_outcome(data: dict) -> str:
+    """Bound an executed object.call result without ever replacing it by an error.
+
+    Oversized output values are dropped, largest first, and named in `outputs_omitted`.
+    """
+    text = compact_json(data)
+    if len(text) <= MAX_RESPONSE_CHARS:
+        return text
+
+    outputs = dict(data.get("outputs") or {})
+    omitted: list[str] = []
+    bounded = {
+        **data,
+        "outputs": outputs,
+        "outputs_omitted": omitted,
+        "_message": (
+            "The function already executed; do not re-run it to see the omitted outputs. "
+            "Read the state they describe with object.get or object.find."
+        ),
+    }
+    while outputs and len(compact_json(bounded)) > MAX_RESPONSE_CHARS:
+        name = max(outputs, key=lambda key: len(str(outputs[key])))
+        del outputs[name]
+        omitted.append(name)
+    return compact_json(bounded)
+
+
 # Names a refusal field owns: context from the request or the native echo can never overwrite them.
 _RESERVED_REFUSAL_KEYS = frozenset({
     "success",

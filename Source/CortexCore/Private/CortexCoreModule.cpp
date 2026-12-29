@@ -49,7 +49,7 @@ void FCortexCoreModule::StartupModule()
     CommandRouter->RegisterDomain(
         TEXT("object"),
         TEXT("Cortex Object"),
-        TEXT("1.0.0"),
+        TEXT("1.1.0"),
         MakeShared<FCortexObjectCommandHandler>()
     );
 }

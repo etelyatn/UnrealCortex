@@ -28,6 +28,16 @@ Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `move`, `scr
 (`action_name`: the asset path of an Enhanced Input action, preferred over keys when you know it; a
 bare name works only once the action is loaded).
 
+Read and drive game objects:
+```
+object_cmd(command="find", params={"class": "CharacterMovementComponent",
+    "properties": ["MaxWalkSpeed"]})
+object_cmd(command="call", params={"object_path": "pawn", "function": "SetActorLocation",
+    "args": {"NewLocation": "(X=0,Y=0,Z=200)", "bSweep": false, "bTeleport": true}})
+```
+`object_path` and `outer` also take `player_controller`, `pawn`, `game_instance`, `game_state` and
+`subsystem:<Class>`.
+
 ## Comes back
 `start_pie` answers once PIE runs; no sleep needed. `run_steps` returns one result per step and
 stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`; the budget is 60 s
@@ -48,6 +58,9 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
 - Actor and player waits count game time (frozen while paused); the others count wall clock.
 - `editor.get_recent_logs` keeps only the last 30 s even with `since_cursor`; pass
   `since_seconds: -1`, with `contains` or `category` to keep the reply small.
+- `object.call` reaches BlueprintCallable and BlueprintPure functions of play-session objects.
+  Only inputs with a C++ default may be left out. Vectors and structs are text, in and out. It has
+  no undo; a batch refuses it, `run_steps` takes it.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
 - `qa.interact` ignores `target`: walk and look there first; it only presses a key (default `E`).
 - `qa_test_step` and `scenario_compose` can report a failed assertion as passed. Prefer

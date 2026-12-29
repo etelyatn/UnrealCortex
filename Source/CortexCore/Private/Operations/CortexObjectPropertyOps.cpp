@@ -2,10 +2,8 @@
 
 #include "CortexCommandRouter.h"
 #include "CortexPropertyUtils.h"
-#include "CortexSerializer.h"
 #include "Dom/JsonValue.h"
-#include "Misc/PackageName.h"
-#include "Misc/StringOutputDevice.h"
+#include "Operations/CortexObjectLocator.h"
 #include "ScopedTransaction.h"
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
@@ -22,80 +20,6 @@ namespace
 	/** Bounds the property walk even when a filter excludes most rows. */
 	constexpr int32 VisitedBudgetMultiplier = 20;
 	constexpr int32 MinVisitedBudget = 2000;
-
-	FString NormalizeObjectPath(const FString& InPath)
-	{
-		const FString Path = InPath.TrimStartAndEnd();
-		if (Path.IsEmpty())
-		{
-			return FString();
-		}
-
-		int32 ColonIndex = INDEX_NONE;
-		FString Base = Path;
-		FString Suffix;
-		if (Path.FindChar(TEXT(':'), ColonIndex))
-		{
-			Base = Path.Left(ColonIndex);
-			Suffix = Path.Mid(ColonIndex);
-		}
-
-		const int32 LastSlash = Base.Find(TEXT("/"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
-		const int32 LastDot = Base.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
-		if (LastDot == INDEX_NONE || LastDot < LastSlash)
-		{
-			const FString AssetName = Base.Mid(LastSlash + 1);
-			if (AssetName.IsEmpty())
-			{
-				return FString();
-			}
-			Base = Base + TEXT(".") + AssetName;
-		}
-
-		return Base + Suffix;
-	}
-
-	UObject* ResolveObjectPath(const FString& RawPath, FString& OutError)
-	{
-		const FString ObjectPath = NormalizeObjectPath(RawPath);
-		if (ObjectPath.IsEmpty())
-		{
-			OutError = FString::Printf(TEXT("Invalid object path: %s"), *RawPath);
-			return nullptr;
-		}
-
-		if (UObject* Found = FindObject<UObject>(nullptr, *ObjectPath))
-		{
-			return Found;
-		}
-
-		if (ObjectPath.Contains(TEXT(":")))
-		{
-			// Sub-objects (map actors, components, asset sub-objects) are addressable only while
-			// their owner is loaded. Loading a world package to reach an actor would be a second
-			// editor world, so no load is attempted here.
-			OutError = FString::Printf(
-				TEXT("Object is not loaded: %s (open the owning asset or world first)"), *ObjectPath);
-			return nullptr;
-		}
-
-		const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
-		if (PackageName.IsEmpty()
-			|| (FindPackage(nullptr, *PackageName) == nullptr
-				&& !FPackageName::DoesPackageExist(PackageName)))
-		{
-			OutError = FString::Printf(TEXT("Object not found: %s"), *ObjectPath);
-			return nullptr;
-		}
-
-		if (UObject* Loaded = LoadObject<UObject>(nullptr, *ObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
-		{
-			return Loaded;
-		}
-
-		OutError = FString::Printf(TEXT("Object not found: %s"), *ObjectPath);
-		return nullptr;
-	}
 
 	bool IsPropertyEditable(const FProperty* Property)
 	{
@@ -261,11 +185,9 @@ namespace
 			return false;
 		}
 
-		FString ResolveError;
-		OutObject = ResolveObjectPath(RawObjectPath, ResolveError);
+		OutObject = CortexObjectLocator::ResolveObject(RawObjectPath, OutError);
 		if (OutObject == nullptr)
 		{
-			OutError = FCortexCommandRouter::Error(CortexErrorCodes::ObjectNotFound, ResolveError);
 			return false;
 		}
 
@@ -492,71 +414,6 @@ namespace
 		const FProperty* Property;
 		void* Value;
 	};
-
-	struct FPropertyImportRequest
-	{
-		TSharedPtr<FJsonValue> JsonValue;
-		const FProperty* Property = nullptr;
-		void* ValuePtr = nullptr;
-		UObject* OwnerObject = nullptr;
-	};
-
-	struct FPropertyImportResult
-	{
-		bool bOk = false;
-		FString Error;
-		TArray<FString> Warnings;
-	};
-
-	bool ImportValue(const FPropertyImportRequest& Request, FPropertyImportResult& OutResult)
-	{
-		const TSharedPtr<FJsonValue>& JsonValue = Request.JsonValue;
-		const FProperty* Property = Request.Property;
-		void* ValuePtr = Request.ValuePtr;
-		UObject* OwnerObject = Request.OwnerObject;
-
-		if (JsonValue->Type == EJson::String)
-		{
-			FStringOutputDevice ImportErrors;
-			const TCHAR* End = Property->ImportText_Direct(
-				*JsonValue->AsString(), ValuePtr, OwnerObject, PPF_None, &ImportErrors);
-			if (End == nullptr)
-			{
-				OutResult.Error = ImportErrors.IsEmpty()
-					? FString::Printf(TEXT("Could not import a %s value"), *Property->GetCPPType())
-					: ImportErrors;
-				return false;
-			}
-
-			const FString Remaining(End);
-			if (!Remaining.TrimStartAndEnd().IsEmpty())
-			{
-				OutResult.Error = FString::Printf(TEXT("Unexpected trailing text after the value: %s"), *Remaining);
-				return false;
-			}
-			OutResult.bOk = true;
-			return true;
-		}
-
-		if (!FCortexSerializer::JsonToProperty(JsonValue, Property, ValuePtr, OwnerObject, OutResult.Warnings))
-		{
-			OutResult.Error = OutResult.Warnings.Num() > 0
-				? FString::Join(OutResult.Warnings, TEXT("; "))
-				: FString::Printf(TEXT("Could not import a %s value"), *Property->GetCPPType());
-			return false;
-		}
-
-		if (OutResult.Warnings.Num() > 0)
-		{
-			// A partially applied value must not be reported as applied: for a struct whose fields
-			// are not reflected (FVector is the common case) the serializer only warns.
-			OutResult.Error = FString::Join(OutResult.Warnings, TEXT("; "));
-			return false;
-		}
-
-		OutResult.bOk = true;
-		return true;
-	}
 }
 
 FCortexCommandResult FCortexObjectPropertyOps::Describe(const TSharedPtr<FJsonObject>& Params)
@@ -569,11 +426,11 @@ FCortexCommandResult FCortexObjectPropertyOps::Describe(const TSharedPtr<FJsonOb
 			CortexErrorCodes::InvalidField, TEXT("Missing required param: object_path"));
 	}
 
-	FString ResolveError;
-	UObject* Object = ResolveObjectPath(RawObjectPath, ResolveError);
+	FCortexCommandResult ResolveError;
+	UObject* Object = CortexObjectLocator::ResolveObject(RawObjectPath, ResolveError);
 	if (Object == nullptr)
 	{
-		return FCortexCommandRouter::Error(CortexErrorCodes::ObjectNotFound, ResolveError);
+		return ResolveError;
 	}
 
 	FIntParamResult DepthResult;
@@ -703,23 +560,19 @@ FCortexCommandResult FCortexObjectPropertyOps::Set(const TSharedPtr<FJsonObject>
 	Resolved.Property->InitializeValue(TemporaryValue);
 	FScopedPropertyValue TemporaryGuard(Resolved.Property, TemporaryValue);
 
-	FPropertyImportRequest ImportRequest;
-	ImportRequest.JsonValue = Value;
-	ImportRequest.Property = Resolved.Property;
-	ImportRequest.ValuePtr = TemporaryValue;
-	ImportRequest.OwnerObject = Resolved.OwnerObject;
-
-	FPropertyImportResult ImportResult;
-	if (!ImportValue(ImportRequest, ImportResult))
+	FString ImportError;
+	TArray<FString> ImportWarnings;
+	if (!CortexObjectLocator::ImportValue(
+		Value, Resolved.Property, TemporaryValue, Resolved.OwnerObject, ImportError, ImportWarnings))
 	{
 		TSharedPtr<FJsonObject> Details = MakePropertyErrorDetails(Object, PropertyPath, TEXT("expected_type"),
 			Resolved.Property->GetCPPType());
-		Details->SetStringField(TEXT("value_error"), ImportResult.Error);
-		if (ImportResult.Warnings.Num() > 0)
+		Details->SetStringField(TEXT("value_error"), ImportError);
+		if (ImportWarnings.Num() > 0)
 		{
 			TArray<TSharedPtr<FJsonValue>> WarningValues;
-			WarningValues.Reserve(ImportResult.Warnings.Num());
-			for (const FString& Warning : ImportResult.Warnings)
+			WarningValues.Reserve(ImportWarnings.Num());
+			for (const FString& Warning : ImportWarnings)
 			{
 				WarningValues.Add(MakeShared<FJsonValueString>(Warning));
 			}
@@ -727,7 +580,7 @@ FCortexCommandResult FCortexObjectPropertyOps::Set(const TSharedPtr<FJsonObject>
 		}
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidPropertyValue,
-			FString::Printf(TEXT("Failed to set property '%s': %s"), *PropertyPath, *ImportResult.Error),
+			FString::Printf(TEXT("Failed to set property '%s': %s"), *PropertyPath, *ImportError),
 			Details);
 	}
 

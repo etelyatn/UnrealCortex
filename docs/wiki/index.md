@@ -14,6 +14,7 @@ Exact parameters of one command: `core.get_operation_schema {operation:"domain.c
 | Start the editor, check the connection | `editor_start`, `core.get_status` | [connect](connect.md) |
 | Play the game, send input, wait, capture | `editor.start_pie`, `core.run_steps` | [playtest](playtest.md) |
 | Wait until something appears or is logged | `qa.wait_for` | [playtest](playtest.md) |
+| Find game objects and call their functions | `object.find`, `object.call` | [playtest](playtest.md) |
 | Click a button in the running game | `umg.find_live`, `umg.act` | [live-ui](live-ui.md) |
 | Save, or find unsaved work | `core.save_asset`, `core.list_dirty_packages` | [saving](saving.md) |
 | Read or edit data, tags, object properties | `data.*`, `object.*` | [data](data.md) |
