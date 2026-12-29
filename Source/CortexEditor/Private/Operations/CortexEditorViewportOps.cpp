@@ -403,10 +403,6 @@ bool ParseScreenshotSource(const FString& Name, ECortexScreenshotSource& OutSour
 	return false;
 }
 
-/**
- * Captures the PIE viewport (selected-viewport and new-window PIE alike: GetPIEViewport covers both) through Slate,
- * so UMG is part of the image. The PIE game camera's pose is not known here, so it is reported as unavailable.
- */
 /** Reads params.region ({x, y, width, height} whole viewport pixels) into OutRect. */
 bool ParseCropRegion(const TSharedPtr<FJsonObject>& Params, FIntRect& OutRect)
 {
@@ -464,6 +460,10 @@ FCortexCommandResult CropOutsideImageError(const FIntPoint Size)
 		FString::Printf(TEXT("The crop rectangle lies outside the %dx%d image"), Size.X, Size.Y));
 }
 
+/**
+ * Captures the PIE viewport (selected-viewport and new-window PIE alike: GetPIEViewport covers both) through Slate,
+ * so UMG is part of the image. The PIE game camera's pose is not known here, so it is reported as unavailable.
+ */
 FCortexCommandResult CapturePIEViewport(const FString& OutputPath, const TOptional<FIntRect>& Crop)
 {
 	if (!FSlateApplication::IsInitialized() || !FApp::CanEverRender())
@@ -733,6 +733,13 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPt
 			TEXT("source=pie requires a running PIE session (not Simulate-In-Editor). Call start_pie first."));
 	}
 
+	FString OutputPath;
+	FCortexCommandResult PathError;
+	if (!ResolveCaptureOutputPath(Params, TEXT("cortex"), OutputPath, PathError))
+	{
+		return PathError;
+	}
+
 	if (bHasWidget)
 	{
 		// Lay the widgets out before measuring the one to crop to.
@@ -747,13 +754,6 @@ FCortexCommandResult FCortexEditorViewportOps::CaptureScreenshot(const TSharedPt
 			return WidgetError;
 		}
 		Crop = WidgetRect;
-	}
-
-	FString OutputPath;
-	FCortexCommandResult PathError;
-	if (!ResolveCaptureOutputPath(Params, TEXT("cortex"), OutputPath, PathError))
-	{
-		return PathError;
 	}
 
 	// auto: the PIE viewport (UI included) while PIE plays. When the Slate capture is unavailable (a process that cannot

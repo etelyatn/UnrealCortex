@@ -12,6 +12,10 @@
 #include "HAL/FileManager.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Misc/App.h"
+#include "Misc/Guid.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
@@ -96,8 +100,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FCortexEditorScreenshotCropRegionTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
+	if (!FSlateApplication::IsInitialized() || !FApp::CanEverRender())
+	{
+		AddInfo(TEXT("Slate rendering unavailable; skipping CaptureScreenshot.Crop.Region"));
+		return true;
+	}
 	FCortexEditorCommandHandler Handler;
-	const FString Path = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("CortexScreenshots"), TEXT("crop_test.png"));
+	const FString Path = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("CortexScreenshots"),
+		FString::Printf(TEXT("crop_test_%s.png"), *FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+	ON_SCOPE_EXIT
+	{
+		IFileManager::Get().Delete(*Path, false, true, true);
+	};
 	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 	Params->SetStringField(TEXT("source"), TEXT("editor"));
 	Params->SetStringField(TEXT("output_path"), FPaths::ConvertRelativePathToFull(Path));
@@ -121,7 +135,6 @@ bool FCortexEditorScreenshotCropRegionTest::RunTest(const FString& Parameters)
 	Params->SetObjectField(TEXT("region"), CortexCropRegion(1000000, 0, 10, 10));
 	const FCortexCommandResult Outside = Handler.Execute(TEXT("capture_screenshot"), Params);
 	TestEqual(TEXT("a region outside the image is refused"), Outside.ErrorCode, FString(TEXT("INVALID_FIELD")));
-	IFileManager::Get().Delete(*Path, false, true, true);
 	return true;
 }
 

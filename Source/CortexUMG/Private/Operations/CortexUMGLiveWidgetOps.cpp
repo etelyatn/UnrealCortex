@@ -4117,10 +4117,11 @@ bool FCortexUMGLiveWidgetOps::ResolveViewportRect(const FString& Ref, FIntRect& 
     const FGeometry& ViewportGeometry = Viewport.SceneViewport->GetCachedGeometry();
     const FGeometry& Geometry = Widget->GetCachedGeometry();
     const FVector2D LocalSize = ViewportGeometry.GetLocalSize();
-    if (!Widget->GetCachedWidget().IsValid() || LocalSize.X <= 0.0 || LocalSize.Y <= 0.0)
+    if (!Widget->GetCachedWidget().IsValid() || !Widget->IsVisible() || Geometry.GetAbsoluteSize().X <= 0.0
+        || Geometry.GetAbsoluteSize().Y <= 0.0 || LocalSize.X <= 0.0 || LocalSize.Y <= 0.0)
     {
         OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation,
-            TEXT("The widget has no laid-out geometry in the PIE viewport"));
+            TEXT("The widget is hidden or has no laid-out rectangle in the PIE viewport"));
         return false;
     }
     const FVector2D Scale = FVector2D(Viewport.ViewportSize.X, Viewport.ViewportSize.Y) / LocalSize;
