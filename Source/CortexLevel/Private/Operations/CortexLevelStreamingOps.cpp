@@ -11,6 +11,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/WorldSettings.h"
 #include "Misc/PackageName.h"
+#include "Operations/CortexDirtyPackageOps.h"
 #include "UObject/Package.h"
 #include "WorldPartition/DataLayer/DataLayerInstance.h"
 
@@ -395,6 +396,8 @@ FCortexCommandResult FCortexLevelStreamingOps::SaveAll(const TSharedPtr<FJsonObj
     // this cleanup they would stay dirty while save_all reports success.
     FCortexLevelUtils::ClearEmptyNewExternalPackageDirtyFlags();
 
+    // A save error must not open a modal dialog.
+    TGuardValue<bool> SuppressDialogs(GIsRunningUnattendedScript, true);
     const bool bSaved = FEditorFileUtils::SaveDirtyPackages(
         /*bPromptUserToSave*/false,
         /*bSaveMapPackages*/true,
@@ -402,7 +405,33 @@ FCortexCommandResult FCortexLevelStreamingOps::SaveAll(const TSharedPtr<FJsonObj
         /*bFastSave*/true
     );
 
+    // The fast save skips read-only and never-saved packages and still returns true, so the
+    // dirty packages that are left decide the result.
+    const TArray<FCortexDirtyPackageEntry> Dirty = FCortexDirtyPackageOps::CollectDirtyPackages();
+    if (!bSaved || Dirty.Num() > 0)
+    {
+        constexpr int32 MaxNamed = 10;
+        TArray<FString> Names;
+        for (int32 Index = 0; Index < FMath::Min(Dirty.Num(), MaxNamed); ++Index)
+        {
+            Names.Add(Dirty[Index].PackageName);
+        }
+        FString Message = FString::Printf(TEXT("save_all failed; %d package(s) still dirty"), Dirty.Num());
+        if (Names.Num() > 0)
+        {
+            Message += TEXT(": ") + FString::Join(Names, TEXT(", "));
+        }
+        if (Dirty.Num() > Names.Num())
+        {
+            Message += FString::Printf(TEXT(" and %d more"), Dirty.Num() - Names.Num());
+        }
+
+        TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+        Details->SetArrayField(TEXT("dirty_packages"), FCortexDirtyPackageOps::BuildEntriesJson(Dirty));
+        return FCortexCommandRouter::Error(CortexErrorCodes::SaveFailed, Message, Details);
+    }
+
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-    Data->SetBoolField(TEXT("saved"), bSaved);
+    Data->SetBoolField(TEXT("saved"), true);
     return FCortexCommandRouter::Success(Data);
 }
