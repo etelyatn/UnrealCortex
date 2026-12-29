@@ -225,7 +225,9 @@ class TestTimelineNodes:
         assert connect["params"]["source_node"] == "$steps[3].data.node_id"
         assert connect["params"]["target_node"] == "$steps[4].data.node_id"
 
-    @pytest.mark.parametrize("params", [None, {}, {"timeline_name": ""}])
+    @pytest.mark.parametrize("params", [
+        None, {}, {"timeline_name": ""}, {"timeline_name": "  "}, {"timeline_name": 123}, {"timeline_name": True},
+    ])
     def test_missing_timeline_name_is_refused(self, params):
         nodes = [{"name": "T", "class": "Timeline", "params": params}]
         with pytest.raises(ValueError, match="timeline_name"):

@@ -112,9 +112,9 @@ def _validate_spec(
 
     # Timeline validation: compose creates the template each Timeline node needs.
     timeline_names = _timeline_names(nodes)
-    if not all(timeline_names):
-        raise ValueError("Timeline requires params.timeline_name")
-    if len(timeline_names) != len({str(n).lower() for n in timeline_names}):
+    if not all(isinstance(n, str) and n.strip() for n in timeline_names):
+        raise ValueError("Timeline requires params.timeline_name, a non-blank string")
+    if len(timeline_names) != len({n.lower() for n in timeline_names}):
         raise ValueError("Duplicate params.timeline_name: a Blueprint has one node per timeline")
     # parent_class overrides type, and only the editor knows whether it is Actor-based.
     if timeline_names and bp_type != "Actor" and not parent_class:
