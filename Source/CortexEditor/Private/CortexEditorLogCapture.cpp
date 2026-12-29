@@ -92,6 +92,13 @@ FCortexEditorLogResult FCortexEditorLogCapture::GetRecentLogs(
 	bool bCountOnly,
 	const FString& ContainsFilter) const
 {
+	// The log thread delivers lines later, so wait for the ones already logged, or a cursor taken now
+	// would sit behind them. Not under BufferCS: that thread takes it to deliver.
+	if (GLog != nullptr)
+	{
+		GLog->FlushThreadedLogs();
+	}
+
 	FScopeLock Lock(&BufferCS);
 
 	FCortexEditorLogResult Result;
