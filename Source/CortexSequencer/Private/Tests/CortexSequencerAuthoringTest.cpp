@@ -1,6 +1,8 @@
 #include "Misc/AutomationTest.h"
 
 #include "CortexSequencerCommandHandler.h"
+#include "CortexTypes.h"
+#include "Misc/ScopeExit.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Editor.h"
@@ -1045,5 +1047,76 @@ bool FCortexSequencerActorBindingTest::RunTest(const FString& Parameters)
 
 	World->DestroyActor(Actor);
 	DeleteSequence(AssetPath);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexSequencerSharedLabelBindingTest,
+	"Cortex.Sequencer.Authoring.SharedLabelBindingIsRefused",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexSequencerSharedLabelBindingTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FCortexSequencerCommandHandler Handler;
+	const TSharedPtr<FJsonObject> Created = CreateSequence(*this, Handler, TEXT("LS_SharedLabel"));
+	if (!TestNotNull(TEXT("sequence is created"), Created.Get()))
+	{
+		return false;
+	}
+	FString AssetPath;
+	Created->TryGetStringField(TEXT("asset_path"), AssetPath);
+
+	UWorld* World = GEditor != nullptr ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (!TestNotNull(TEXT("editor world is available"), World))
+	{
+		DeleteSequence(AssetPath);
+		return false;
+	}
+
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.ObjectFlags |= RF_Transient;
+	AActor* First = World->SpawnActor<AActor>(SpawnParameters);
+	AActor* Second = World->SpawnActor<AActor>(SpawnParameters);
+	ON_SCOPE_EXIT
+	{
+		if (First)
+		{
+			World->DestroyActor(First);
+		}
+		if (Second)
+		{
+			World->DestroyActor(Second);
+		}
+		DeleteSequence(AssetPath);
+	};
+	if (!TestNotNull(TEXT("first actor"), First) || !TestNotNull(TEXT("second actor"), Second))
+	{
+		return false;
+	}
+	const FString Label = FString::Printf(TEXT("SeqShared_%s"), *MakeSuffix());
+	First->SetActorLabel(Label);
+	Second->SetActorLabel(Label);
+
+	TSharedPtr<FJsonObject> BindParams = WithFingerprint(ParamsWithPath(AssetPath), FingerprintOf(Created));
+	BindParams->SetStringField(TEXT("actor"), Label);
+	const FCortexCommandResult Result = Run(Handler, TEXT("add_binding"), BindParams);
+	TestFalse(TEXT("a shared label is not bound"), Result.bSuccess);
+	TestEqual(TEXT("error code"), Result.ErrorCode, CortexErrorCodes::AmbiguousActor);
+
+	const TArray<TSharedPtr<FJsonValue>>* Matches = nullptr;
+	if (TestTrue(TEXT("the error lists the matches"),
+		Result.ErrorDetails.IsValid() && Result.ErrorDetails->TryGetArrayField(TEXT("matches"), Matches)))
+	{
+		TArray<FString> Paths;
+		for (const TSharedPtr<FJsonValue>& Match : *Matches)
+		{
+			Paths.Add(Match->AsString());
+		}
+		TestEqual(TEXT("match count"), Paths.Num(), 2);
+		TestTrue(TEXT("first path listed"), Paths.Contains(First->GetPathName()));
+		TestTrue(TEXT("second path listed"), Paths.Contains(Second->GetPathName()));
+	}
 	return true;
 }
