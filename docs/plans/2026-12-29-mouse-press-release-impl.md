@@ -9,9 +9,9 @@
 - A `target: pie_window` press focuses the PIE viewport first. Otherwise Slate focuses it after the
   press and the game viewport takes the capture from the pressed widget.
 
-## Verification
+## Tests
 
-Tests in `CortexEditorIssue506Test.cpp`, each seen failing first:
+`CortexEditorIssue506Test.cpp`:
 
 - `Cortex.Editor.Input.PIE.MousePressMoveRelease`: capture and drag-and-drop, in front and in the
   background, both routes.
@@ -19,6 +19,3 @@ Tests in `CortexEditorIssue506Test.cpp`, each seen failing first:
   PIE end.
 - `Cortex.Editor.Input.PIE.HeldMouseButtonTakeover`: click and press over each other, refused press,
   a sequence that releases only its own presses, PIE end during a click.
-
-A live run over TCP dragged a UMG slider with `press`, `move`, `release`, released a held press on
-disconnect, dragged it with a `pie_window` sequence, and ended PIE with the button held.
