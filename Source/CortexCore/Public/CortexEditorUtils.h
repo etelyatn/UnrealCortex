@@ -85,8 +85,8 @@ public:
 	 *  not blocked by its own assets referencing each other. */
 	static TArray<FString> GetExternalReferencers(const TArray<FName>& PackageNames);
 
-	/** Loaded, dirty packages outside PackageNames that reference one of them in memory, by hard or soft
-	 *  reference. The asset registry only knows what was saved, so delete commands need this as well. */
+	/** Loaded, dirty packages outside PackageNames that reference one of them in memory, by hard, weak
+	 *  or soft reference. The asset registry only knows what was saved, so delete commands need this as well. */
 	static TArray<FName> GetUnsavedReferencers(const TArray<FName>& PackageNames);
 
 	/** Guard for a delete command that loaded Asset from AssetPath. Refuses a redirector path, which

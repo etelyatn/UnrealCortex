@@ -50,7 +50,10 @@ public:
 		{
 			for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
 			{
-				const_cast<UScriptStruct*>(RowStruct)->SerializeBin(*this, Row.Value);
+				if (Row.Value != nullptr)
+				{
+					const_cast<UScriptStruct*>(RowStruct)->SerializeBin(*this, Row.Value);
+				}
 			}
 		}
 		return bFound;
