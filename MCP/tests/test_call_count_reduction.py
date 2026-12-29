@@ -118,6 +118,11 @@ def test_call_count_docs_capture_shipped_surface():
     for path in files:
         assert path.exists(), f"missing documentation file: {path.name}"
 
+    core_doc = files[1].read_text(encoding="utf-8")
     python_mcp_doc = files[5].read_text(encoding="utf-8")
 
+    assert "asset_fingerprint" in core_doc
     assert "prefetched_state" in python_mcp_doc
+    assert "logical_tool_calls" in python_mcp_doc
+    assert "parallel_sequential_ratio" in python_mcp_doc
+    assert "repeat_read_ratio" in python_mcp_doc
