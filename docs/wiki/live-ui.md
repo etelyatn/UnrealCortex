@@ -12,7 +12,7 @@ umg_cmd(command="find_live", params={"text": "Start", "visible_only": true})
 umg_cmd(command="act", params={"ref": "<ref from find_live>", "action": "click"})
 qa_cmd(command="wait_for", params={"type": "widget_visible", "name": "<widget>", "timeout": 5})
 ```
-Read a subtree: `umg.get_live_tree {depth: 4, max_nodes: 100}`.
+Read the screen: `umg.get_live_tree {compact: true}`; a subtree: `{depth: 4, max_nodes: 100}`.
 
 ## Comes back
 `find_live` returns matches with a `ref`, and `text` for text widgets. `act` returns what it did, or `refused: true` with the
@@ -23,7 +23,7 @@ reason: called alone it still counts as success, so read the field.
 - Without `actor`, `find_live`, `get_live_tree` and the widget waits see only the viewport. For
   world space UI (`WidgetComponent`) pass `actor` (and `component`) to the first two: no `ref`, click
   by `widget_name` with `qa.interact_widget`.
-- `get_live_tree` lists a widget switcher's hidden pages; `visible_only` and `widget_visible` skip them.
+- `get_live_tree` lists a widget switcher's hidden pages; `compact`, `visible_only` and `widget_visible` skip them.
 - `run_steps` cannot take `matches[0].ref` from an earlier step: find first, then pass the ref.
 - To click by coordinates use `editor.inject_mouse {action: "click", x, y, space: "viewport",
   target: "pie_window"}`: `viewport` makes x/y the full-size pixels of `capture_screenshot` (the default is
@@ -33,5 +33,5 @@ reason: called alone it still counts as success, so read the field.
   then `move`, then `release` (without x/y it lets go where the pointer is).
 
 ## Cost
-`get_live_tree` can be very large. Narrow with `depth` and `max_nodes`, or write it to a file with
+The full `get_live_tree` is very large. Narrow with `depth` and `max_nodes`, or write it to a file with
 `out_path`.
