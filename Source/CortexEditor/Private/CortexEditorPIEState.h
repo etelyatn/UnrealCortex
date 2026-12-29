@@ -87,6 +87,28 @@ public:
 	// ticker. They run widget and game code, so they must not run inside the caller.
 	void CancelInputForClosedConnection(uint32 ClientId);
 
+	// --- Mouse buttons held by inject_mouse press ------------------------------------------------
+	struct FHeldMouseButton
+	{
+		/** Where the pointer was last injected; a release without x/y happens here. */
+		FVector2D ScreenPos = FVector2D::ZeroVector;
+		/** target=pie_window: the press was routed inside the PIE window. */
+		bool bDirectRoute = false;
+		/** The recorded release that a closed connection still owes. */
+		uint32 ReleaseId = 0;
+		/** Lets go without a button up, so nothing is clicked or dropped. */
+		TFunction<void()> Abort;
+	};
+
+	void HoldMouseButton(const FKey& Button, FHeldMouseButton&& Held);
+	const TMap<FKey, FHeldMouseButton>& GetHeldMouseButtons() const { return HeldMouseButtons; }
+	/** The pointer moved, and every held button with it. */
+	void MoveHeldMouseButtons(const FVector2D& ScreenPos);
+	/** Call once the button is up again. Forgets its recorded release too. */
+	void ForgetHeldMouseButton(const FKey& Button);
+	/** Lets go of every held button, for a session that ends. */
+	void AbortHeldMouseButtons();
+
 	// Token of the current client; it turns true when that client's input is cancelled.
 	TSharedRef<FThreadSafeBool> GetInputCancelToken();
 	void OnPIEEnded();
@@ -203,6 +225,7 @@ private:
 	TMap<uint32, TSharedRef<FThreadSafeBool>> InputCancelTokens;
 	TMap<uint32, FPendingInputRelease> PendingInputReleases;
 	uint32 NextInputReleaseId = 0;  // Wraps at UINT32_MAX; collision unreachable in practice
+	TMap<FKey, FHeldMouseButton> HeldMouseButtons;
 
 	/** Subscription to the engine capability's scoped lifecycle; invalid on unsupported engines. */
 	FDelegateHandle ScopedLifecycleDelegateHandle;

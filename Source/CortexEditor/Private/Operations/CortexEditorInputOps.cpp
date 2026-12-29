@@ -261,14 +261,17 @@ FVector2D GetDefaultMousePosition()
 	return FSlateApplication::Get().GetCursorPos();
 }
 
-bool DispatchMouseButtonEvent(const FKey& Button, const FVector2D& ScreenPos, EInputEvent EventType)
+bool DispatchMouseButtonEvent(const FKey& Button, const FVector2D& ScreenPos, EInputEvent EventType, bool bKeepFocus = false)
 {
 	if (!FSlateApplication::IsInitialized())
 	{
 		return false;
 	}
 
-	EnsurePIEViewportFocus();
+	if (!bKeepFocus)
+	{
+		EnsurePIEViewportFocus();
+	}
 
 	TSet<FKey> PressedButtons;
 	if (EventType == IE_Pressed)
@@ -368,22 +371,29 @@ private:
 	FDelegateHandle Handle;
 };
 
-bool DispatchMouseMove(const FVector2D& ScreenPos)
+/** A move with held buttons comes from where the held pointer was, and leaves the focus to the pressed widget. */
+bool DispatchMouseMove(
+	const FVector2D& ScreenPos,
+	const TSet<FKey>& HeldButtons = TSet<FKey>(),
+	const TOptional<FVector2D>& From = TOptional<FVector2D>())
 {
 	if (!FSlateApplication::IsInitialized())
 	{
 		return false;
 	}
 
-	EnsurePIEViewportFocus();
+	if (HeldButtons.IsEmpty())
+	{
+		EnsurePIEViewportFocus();
+	}
 
-	const FVector2D LastPos = FSlateApplication::Get().GetCursorPos();
+	const FVector2D LastPos = From.Get(FSlateApplication::Get().GetCursorPos());
 	const FPointerEvent PointerEvent(
 		FSlateApplication::Get().GetUserIndexForMouse(),
 		FSlateApplicationBase::CursorPointerIndex,
 		ScreenPos,
 		LastPos,
-		TSet<FKey>(),
+		HeldButtons,
 		EKeys::Invalid,
 		0.0f,
 		FSlateApplication::Get().GetModifierKeys());
@@ -673,12 +683,16 @@ struct FCortexDirectPointerCursorGuard
 	FVector2D Before;
 };
 
-/** Routes a pointer move inside an already hit-tested path. Returns whether a widget handled it. */
+/**
+ * Routes a pointer move inside an already hit-tested path. Returns whether a widget handled it. Slate starts a drag
+ * only from a move that is not synthetic.
+ */
 bool RouteDirectPointerMove(
 	const FWidgetPath& Path,
 	const FVector2D& ScreenPos,
 	const FVector2D& LastScreenPos,
-	const TSet<FKey>& PressedButtons)
+	const TSet<FKey>& PressedButtons,
+	const bool bSynthetic = true)
 {
 	FSlateApplication& Slate = FSlateApplication::Get();
 	const FPointerEvent PointerEvent(
@@ -690,7 +704,7 @@ bool RouteDirectPointerMove(
 		EKeys::Invalid,
 		0.0f,
 		Slate.GetModifierKeys());
-	return Slate.RoutePointerMoveEvent(Path, PointerEvent, /*bIsSynthetic=*/true);
+	return Slate.RoutePointerMoveEvent(Path, PointerEvent, bSynthetic);
 }
 
 bool DispatchDirectMouseButton(const FVector2D& ScreenPos, const FKey& Button, const EInputEvent EventType, bool& bOutHandled)
@@ -728,6 +742,9 @@ bool DispatchDirectMouseButton(const FVector2D& ScreenPos, const FKey& Button, c
 		Slate.GetModifierKeys());
 	if (EventType == IE_Pressed)
 	{
+		// Without the focus Slate gives it to the viewport after the press, and a game viewport that gets it from the
+		// mouse takes the capture away from the pressed widget.
+		EnsurePIEViewportFocus();
 		bOutHandled = Slate.RoutePointerDownEvent(Path, PointerEvent).IsEventHandled();
 		return true;
 	}
@@ -739,17 +756,211 @@ bool DispatchDirectMouseButton(const FVector2D& ScreenPos, const FKey& Button, c
 	return true;
 }
 
-bool DispatchDirectMouseMove(const FVector2D& ScreenPos, bool& bOutHandled)
+bool DispatchDirectMouseMove(
+	const FVector2D& ScreenPos,
+	bool& bOutHandled,
+	const TSet<FKey>& HeldButtons = TSet<FKey>(),
+	const TOptional<FVector2D>& From = TOptional<FVector2D>())
 {
 	bOutHandled = false;
 	FCortexDirectPointerCursorGuard CursorGuard;
 	FWidgetPath Path;
-	if (!TryLocatePIEViewportPath(ScreenPos, Path))
+	// A held pointer can leave the viewport: the widget that captured it still follows.
+	if (!TryLocatePIEViewportPath(ScreenPos, Path) && (HeldButtons.IsEmpty() || !TryLocatePIECaptorPath(Path)))
 	{
 		return false;
 	}
-	bOutHandled = RouteDirectPointerMove(Path, ScreenPos, FSlateApplication::Get().GetCursorPos(), TSet<FKey>());
+	bOutHandled = RouteDirectPointerMove(Path, ScreenPos, From.Get(FSlateApplication::Get().GetCursorPos()), HeldButtons,
+		/*bSynthetic=*/HeldButtons.IsEmpty());
 	return true;
+}
+
+/**
+ * Moves the pointer, with the held buttons. The screen route places the real cursor when the point is inside the PIE
+ * viewport, and writes where it went to InOutScreenPos. Returns false when the direct route finds no PIE widget.
+ */
+bool MoveMousePointer(
+	FCortexEditorPIEState& PIEState,
+	FVector2D& InOutScreenPos,
+	const bool bDirectRoute,
+	bool& bOutHandled,
+	bool& bOutCursorMoved)
+{
+	bOutHandled = false;
+	bOutCursorMoved = false;
+	TSet<FKey> HeldButtons;
+	TOptional<FVector2D> From;
+	for (const TPair<FKey, FCortexEditorPIEState::FHeldMouseButton>& Held : PIEState.GetHeldMouseButtons())
+	{
+		HeldButtons.Add(Held.Key);
+		From = Held.Value.ScreenPos;
+	}
+
+	if (bDirectRoute)
+	{
+		if (!DispatchDirectMouseMove(InOutScreenPos, bOutHandled, HeldButtons, From))
+		{
+			return false;
+		}
+	}
+	else
+	{
+		// #305: place the real cursor so the platform re-sample keeps the injected hover. Outside the PIE
+		// viewport (or without a cursor/viewport, or under hidden-cursor capture) the Slate-only move is kept.
+		FVector2D PlacedPosition = InOutScreenPos;
+		bOutCursorMoved = FCortexEditorCursorOps::TryPlaceCursorAtScreenPosition(InOutScreenPos, PlacedPosition);
+		if (bOutCursorMoved)
+		{
+			InOutScreenPos = PlacedPosition;
+		}
+		bOutHandled = DispatchMouseMove(InOutScreenPos, HeldButtons, From);
+	}
+
+	PIEState.MoveHeldMouseButtons(InOutScreenPos);
+	return true;
+}
+
+/** Undoes the cursor lock and the raw mouse mode that a widget asks for along with its mouse capture. */
+void GiveBackRealMouse()
+{
+	FSlateApplication& Slate = FSlateApplication::Get();
+	Slate.ProcessExternalReply(FWidgetPath(), FReply::Handled().ReleaseMouseLock(),
+		Slate.GetUserIndexForMouse(), FSlateApplication::CursorPointerIndex);
+	const TSharedPtr<GenericApplication> Platform = Slate.GetPlatformApplication();
+	if (Platform.IsValid() && Platform->IsUsingHighPrecisionMouseMode())
+	{
+		Platform->SetHighPrecisionMouseMode(false, nullptr);
+		Platform->SetCapture(nullptr);
+	}
+}
+
+/**
+ * Slate gives a press the mouse capture only while the application is active, and an editor that is driven remotely
+ * usually is not. Without capture nothing can be dragged. A background editor still must not take the real cursor.
+ */
+class FCortexCaptureInBackground
+{
+public:
+	FCortexCaptureInBackground()
+		: Slate(FSlateApplication::Get())
+		, bHandledBefore(Slate.GetHandleDeviceInputWhenApplicationNotActive())
+	{
+		Slate.SetHandleDeviceInputWhenApplicationNotActive(true);
+	}
+
+	~FCortexCaptureInBackground()
+	{
+		Slate.SetHandleDeviceInputWhenApplicationNotActive(bHandledBefore);
+		if (!bHandledBefore && !Slate.IsActive())
+		{
+			GiveBackRealMouse();
+		}
+	}
+
+	UE_NONCOPYABLE(FCortexCaptureInBackground);
+
+private:
+	FSlateApplication& Slate;
+	const bool bHandledBefore;
+};
+
+/** Presses the button and names the widget that handled it in Data. False when the direct route finds no PIE widget. */
+bool PressMouseButton(
+	const FVector2D& ScreenPos,
+	const FKey& Button,
+	const bool bDirectRoute,
+	FJsonObject& Data,
+	bool& bOutHandled)
+{
+	TOptional<FCortexPointerHandlerCapture> PressHandler;
+	if (bDirectRoute)
+	{
+		PressHandler.Emplace(IE_Pressed);
+		// The direct route supplies its own widget path, so the press does not need a prior hover move —
+		// and skipping it keeps the promise that a routed click never moves the OS cursor.
+		if (!DispatchDirectMouseButton(ScreenPos, Button, IE_Pressed, bOutHandled))
+		{
+			return false;
+		}
+	}
+	else
+	{
+		// A real click moves to the point first. The move is Slate-only: click never moves the OS cursor (#305).
+		DispatchMouseMove(ScreenPos);
+		PressHandler.Emplace(IE_Pressed);
+		bOutHandled = DispatchMouseButtonEvent(Button, ScreenPos, IE_Pressed);
+	}
+	PressHandler->Write(Data, TEXT("press_handler"));
+	return true;
+}
+
+/** Lets go of a held button without a button up over any widget, so nothing is clicked or dropped. */
+void LetGoOfMouseButton(const FKey& Button)
+{
+	if (!FSlateApplication::IsInitialized())
+	{
+		return;
+	}
+	FSlateApplication& Slate = FSlateApplication::Get();
+	if (Slate.IsDragDropping())
+	{
+		Slate.CancelDragDrop();
+	}
+	if (const TSharedPtr<FSlateUser> MouseUser = Slate.GetUser(Slate.GetUserIndexForMouse()))
+	{
+		if (MouseUser->HasCapture(FSlateApplicationBase::CursorPointerIndex))
+		{
+			MouseUser->ReleaseCapture(FSlateApplicationBase::CursorPointerIndex);
+			GiveBackRealMouse();
+		}
+	}
+	// Takes the button out of Slate's pressed set. No widget is at this point.
+	const FVector2D Nowhere(-100000.0, -100000.0);
+	Slate.ProcessMouseButtonUpEvent(FPointerEvent(
+		Slate.GetUserIndexForMouse(),
+		FSlateApplicationBase::CursorPointerIndex,
+		Nowhere,
+		Nowhere,
+		TSet<FKey>(),
+		Button,
+		0.0f,
+		Slate.GetModifierKeys()));
+}
+
+/** Lets go of the button if a press holds it, before another press of it. */
+void AbortHeldMouseButton(FCortexEditorPIEState& PIEState, const FKey& Button)
+{
+	if (PIEState.GetHeldMouseButtons().Contains(Button))
+	{
+		PIEState.ForgetHeldMouseButton(Button);
+		LetGoOfMouseButton(Button);
+	}
+}
+
+/** Releases a held button where its pointer is, for a closed connection or a refused sequence step. */
+void ReleaseHeldMouseButton(FCortexEditorPIEState& PIEState, const FKey& Button)
+{
+	const FCortexEditorPIEState::FHeldMouseButton* const Found = PIEState.GetHeldMouseButtons().Find(Button);
+	if (Found == nullptr)
+	{
+		return;
+	}
+	const FCortexEditorPIEState::FHeldMouseButton Held = *Found;
+	PIEState.ForgetHeldMouseButton(Button);
+	if (!FSlateApplication::IsInitialized())
+	{
+		return;
+	}
+	if (!Held.bDirectRoute)
+	{
+		DispatchMouseButtonEvent(Button, Held.ScreenPos, IE_Released, /*bKeepFocus=*/true);
+		return;
+	}
+	bool bHandled = false;
+	if (!DispatchDirectMouseButton(Held.ScreenPos, Button, IE_Released, bHandled))
+	{
+		Held.Abort();
+	}
 }
 
 bool DispatchDirectMouseScroll(const FVector2D& ScreenPos, const float Delta, bool& bOutHandled)
@@ -1271,11 +1482,12 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 			TEXT("Missing required param: action"));
 	}
 
-	if (Action != TEXT("click") && Action != TEXT("move") && Action != TEXT("scroll"))
+	const bool bUsesButton = Action == TEXT("click") || Action == TEXT("press") || Action == TEXT("release");
+	if (!bUsesButton && Action != TEXT("move") && Action != TEXT("scroll"))
 	{
 		return FCortexCommandRouter::Error(
 			CortexErrorCodes::InvalidField,
-			FString::Printf(TEXT("Invalid action: %s (expected click, move, or scroll)"), *Action));
+			FString::Printf(TEXT("Invalid action: %s (expected click, press, release, move, or scroll)"), *Action));
 	}
 
 	FString TargetMode = TEXT("auto");
@@ -1323,10 +1535,11 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 	FString ButtonString = TEXT("left");
 	float ScrollDelta = 0.0f;
 
-	if (Action == TEXT("click"))
+	FKey Button;
+	if (bUsesButton)
 	{
 		Params->TryGetStringField(TEXT("button"), ButtonString);
-		const FKey Button = ResolveMouseButton(ButtonString);
+		Button = ResolveMouseButton(ButtonString);
 		if (!Button.IsValid())
 		{
 			return FCortexCommandRouter::Error(
@@ -1348,26 +1561,51 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		ScrollDelta = static_cast<float>(Delta);
 	}
 
-	FVector2D ScreenPos = GetDefaultMousePosition();
-	FVector2D ViewportPixel = FVector2D::ZeroVector;
-	double X = 0.0;
-	double Y = 0.0;
-	if (Params->TryGetNumberField(TEXT("x"), X))
-	{
-		ScreenPos.X = static_cast<float>(X);
-	}
-	if (Params->TryGetNumberField(TEXT("y"), Y))
-	{
-		ScreenPos.Y = static_cast<float>(Y);
-	}
-
 	const FCortexCommandResult Context = ValidateInputContext(*PIEState);
 	if (!Context.bSuccess)
 	{
 		return Context;
 	}
 
-	if (Space == TEXT("viewport"))
+	// The held pointer that this command continues: of its button for a release, of any held button for a move.
+	const FCortexEditorPIEState::FHeldMouseButton* Held = nullptr;
+	if (Action == TEXT("release"))
+	{
+		Held = PIEState->GetHeldMouseButtons().Find(Button);
+	}
+	else if (Action == TEXT("move"))
+	{
+		for (const TPair<FKey, FCortexEditorPIEState::FHeldMouseButton>& Pair : PIEState->GetHeldMouseButtons())
+		{
+			Held = &Pair.Value;
+		}
+	}
+	const bool bHeldButton = Held != nullptr;
+	// A release must take the route of its press; a move keeps it unless the caller names a target.
+	if (bHeldButton && (Action == TEXT("release") || !Params->HasField(TEXT("target"))))
+	{
+		TargetMode = Held->bDirectRoute ? TEXT("pie_window") : TEXT("auto");
+	}
+
+	FVector2D ScreenPos = bHeldButton ? Held->ScreenPos : GetDefaultMousePosition();
+	const FVector2D HeldPos = ScreenPos;
+	FVector2D ViewportPixel = FVector2D::ZeroVector;
+	double X = 0.0;
+	double Y = 0.0;
+	const bool bHasX = Params->TryGetNumberField(TEXT("x"), X);
+	const bool bHasY = Params->TryGetNumberField(TEXT("y"), Y);
+	if (bHasX)
+	{
+		ScreenPos.X = static_cast<float>(X);
+	}
+	if (bHasY)
+	{
+		ScreenPos.Y = static_cast<float>(Y);
+	}
+
+	// The held pointer is already a screen position.
+	const bool bViewportPoint = Space == TEXT("viewport") && (!bHeldButton || bHasX || bHasY);
+	if (bViewportPoint)
 	{
 		// The screenshot's pixels are viewport pixels; inject_mouse dispatches in Slate screen space.
 		FVector2D Converted;
@@ -1391,10 +1629,82 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 	Data->SetStringField(TEXT("space"), Space);
 	Data->SetNumberField(TEXT("x"), ScreenPos.X);
 	Data->SetNumberField(TEXT("y"), ScreenPos.Y);
-	if (Space == TEXT("viewport"))
+	if (bViewportPoint)
 	{
 		Data->SetNumberField(TEXT("viewport_x"), ViewportPixel.X);
 		Data->SetNumberField(TEXT("viewport_y"), ViewportPixel.Y);
+	}
+	const bool bDirectRoute = TargetMode == TEXT("pie_window");
+	const TCHAR* const OutsideViewport = TEXT("The point is not inside the PIE viewport's Slate hierarchy");
+
+	if (Action == TEXT("press"))
+	{
+		AbortHeldMouseButton(*PIEState, Button);
+		bool bPressHandled = false;
+		{
+			const FCortexCaptureInBackground CaptureInBackground;
+			if (!PressMouseButton(ScreenPos, Button, bDirectRoute, *Data, bPressHandled))
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, OutsideViewport);
+			}
+		}
+
+		// Held until a release; a closed connection releases it, and the end of PIE lets go of it.
+		FCortexEditorPIEState::FHeldMouseButton NewHold;
+		NewHold.ScreenPos = ScreenPos;
+		NewHold.bDirectRoute = bDirectRoute;
+		NewHold.ReleaseId = PIEState->AddPendingInputRelease(
+			EKeys::Invalid,
+			[WeakPIE = TWeakPtr<FCortexEditorPIEState>(PIEState), Button]()
+			{
+				if (const TSharedPtr<FCortexEditorPIEState> PIE = WeakPIE.Pin())
+				{
+					ReleaseHeldMouseButton(*PIE, Button);
+				}
+			});
+		NewHold.Abort = [Button]() { LetGoOfMouseButton(Button); };
+		PIEState->HoldMouseButton(Button, MoveTemp(NewHold));
+
+		Data->SetStringField(TEXT("button"), ButtonString);
+		Data->SetBoolField(TEXT("press_handled"), bPressHandled);
+		FCortexEditorCursorOps::WritePIEHoverDiagnostics(
+			Data, FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(ScreenPos));
+		return FCortexCommandRouter::Success(Data);
+	}
+
+	if (Action == TEXT("release"))
+	{
+		// A release at another point drags there first, so that Slate sees the move before the button goes up.
+		if (bHeldButton && !ScreenPos.Equals(HeldPos))
+		{
+			bool bMoveHandled = false;
+			bool bCursorMoved = false;
+			if (!MoveMousePointer(*PIEState, ScreenPos, bDirectRoute, bMoveHandled, bCursorMoved))
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, OutsideViewport);
+			}
+		}
+
+		bool bReleaseHandled = false;
+		{
+			const FCortexPointerHandlerCapture ReleaseHandler(IE_Released);
+			if (!bDirectRoute)
+			{
+				bReleaseHandled = DispatchMouseButtonEvent(Button, ScreenPos, IE_Released, /*bKeepFocus=*/bHeldButton);
+			}
+			else if (!DispatchDirectMouseButton(ScreenPos, Button, IE_Released, bReleaseHandled))
+			{
+				return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, OutsideViewport);
+			}
+			ReleaseHandler.Write(*Data, TEXT("release_handler"));
+		}
+		PIEState->ForgetHeldMouseButton(Button);
+
+		Data->SetStringField(TEXT("button"), ButtonString);
+		Data->SetBoolField(TEXT("release_handled"), bReleaseHandled);
+		FCortexEditorCursorOps::WritePIEHoverDiagnostics(
+			Data, FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(ScreenPos));
+		return FCortexCommandRouter::Success(Data);
 	}
 
 	if (Action == TEXT("click"))
@@ -1407,32 +1717,13 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 				CortexErrorCodes::InvalidOperation,
 				TEXT("inject_mouse click answers after its release and cannot run inside core.batch_query; call it directly, or use an inject_input_sequence click step"));
 		}
-		const FKey Button = ResolveMouseButton(ButtonString);
-		const bool bDirectRoute = TargetMode == TEXT("pie_window");
+		// A click takes over a button that a press holds.
+		AbortHeldMouseButton(*PIEState, Button);
 		bool bPressHandled = false;
-		TOptional<FCortexPointerHandlerCapture> PressHandler;
-		if (bDirectRoute)
+		if (!PressMouseButton(ScreenPos, Button, bDirectRoute, *Data, bPressHandled))
 		{
-			PressHandler.Emplace(IE_Pressed);
-			// The direct route supplies its own widget path, so the press does not need a prior hover move —
-			// and skipping it keeps the promise that a routed click never moves the OS cursor.
-			if (!DispatchDirectMouseButton(ScreenPos, Button, IE_Pressed, bPressHandled))
-			{
-				return FCortexCommandRouter::Error(
-					CortexErrorCodes::InvalidOperation,
-					TEXT("The point is not inside the PIE viewport's Slate hierarchy"));
-			}
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, OutsideViewport);
 		}
-		else
-		{
-			// A real click moves to the point first. The move is Slate-only: click never moves the OS cursor (#305).
-			DispatchMouseMove(ScreenPos);
-			PressHandler.Emplace(IE_Pressed);
-			bPressHandled = DispatchMouseButtonEvent(Button, ScreenPos, IE_Pressed);
-		}
-		PressHandler->Write(*Data, TEXT("press_handler"));
-		// Stop listening before anything else is dispatched.
-		PressHandler.Reset();
 
 		Data->SetStringField(TEXT("button"), ButtonString);
 		Data->SetNumberField(TEXT("hold_ms"), HoldMs);
@@ -1458,49 +1749,35 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		return Deferred;
 	}
 
-	if (TargetMode == TEXT("pie_window"))
+	if (Action == TEXT("move"))
 	{
-		if (Action == TEXT("move"))
+		bool bHandled = false;
+		bool bCursorMoved = false;
+		if (!MoveMousePointer(*PIEState, ScreenPos, bDirectRoute, bHandled, bCursorMoved))
 		{
-			Data->SetBoolField(TEXT("cursor_moved"), false);
-			bool bHandled = false;
-			if (!DispatchDirectMouseMove(ScreenPos, bHandled))
-			{
-				return FCortexCommandRouter::Error(
-					CortexErrorCodes::InvalidOperation,
-					TEXT("The point is not inside the PIE viewport's Slate hierarchy"));
-			}
-			Data->SetBoolField(TEXT("handled"), bHandled);
-			return FCortexCommandRouter::Success(Data);
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, OutsideViewport);
 		}
+		Data->SetNumberField(TEXT("x"), ScreenPos.X);
+		Data->SetNumberField(TEXT("y"), ScreenPos.Y);
+		Data->SetBoolField(TEXT("cursor_moved"), bCursorMoved);
+		Data->SetBoolField(TEXT("handled"), bHandled);
+		if (!bDirectRoute)
+		{
+			FCortexEditorCursorOps::WritePIEHoverDiagnostics(
+				Data, FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(ScreenPos));
+		}
+		return FCortexCommandRouter::Success(Data);
+	}
+
+	if (bDirectRoute)
+	{
 		Data->SetNumberField(TEXT("delta"), ScrollDelta);
 		bool bHandled = false;
 		if (!DispatchDirectMouseScroll(ScreenPos, ScrollDelta, bHandled))
 		{
-			return FCortexCommandRouter::Error(
-				CortexErrorCodes::InvalidOperation,
-				TEXT("The point is not inside the PIE viewport's Slate hierarchy"));
+			return FCortexCommandRouter::Error(CortexErrorCodes::InvalidOperation, OutsideViewport);
 		}
 		Data->SetBoolField(TEXT("handled"), bHandled);
-		return FCortexCommandRouter::Success(Data);
-	}
-
-	if (Action == TEXT("move"))
-	{
-		// #305: place the real cursor so the platform re-sample keeps the injected hover. Outside the PIE
-		// viewport (or without a cursor/viewport, or under hidden-cursor capture) the Slate-only move is kept.
-		FVector2D PlacedPosition = ScreenPos;
-		const bool bCursorMoved = FCortexEditorCursorOps::TryPlaceCursorAtScreenPosition(ScreenPos, PlacedPosition);
-		if (bCursorMoved)
-		{
-			ScreenPos = PlacedPosition;
-			Data->SetNumberField(TEXT("x"), ScreenPos.X);
-			Data->SetNumberField(TEXT("y"), ScreenPos.Y);
-		}
-		Data->SetBoolField(TEXT("cursor_moved"), bCursorMoved);
-		Data->SetBoolField(TEXT("handled"), DispatchMouseMove(ScreenPos));
-		FCortexEditorCursorOps::WritePIEHoverDiagnostics(
-			Data, FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(ScreenPos));
 		return FCortexCommandRouter::Success(Data);
 	}
 
@@ -1882,14 +2159,15 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 					FString::Printf(TEXT("steps[%d].action is required for mouse steps"), StepIndex));
 			}
 
-			if (MouseAction != TEXT("click") && MouseAction != TEXT("move") && MouseAction != TEXT("scroll"))
+			const bool bUsesButton = MouseAction == TEXT("click") || MouseAction == TEXT("press") || MouseAction == TEXT("release");
+			if (!bUsesButton && MouseAction != TEXT("move") && MouseAction != TEXT("scroll"))
 			{
 				return FCortexCommandRouter::Error(
 					CortexErrorCodes::InvalidField,
 					FString::Printf(TEXT("steps[%d].action invalid: %s"), StepIndex, *MouseAction));
 			}
 
-			if (MouseAction == TEXT("click"))
+			if (bUsesButton)
 			{
 				FString Button = TEXT("left");
 				StepObj->TryGetStringField(TEXT("button"), Button);
@@ -2010,6 +2288,8 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 
 	/** Release id by name of each key that a step pressed and no later step has released yet. A tap releases itself. */
 	const TSharedRef<TMap<FString, uint32>> HeldKeys = MakeShared<TMap<FString, uint32>>();
+	/** Mouse buttons that a step pressed. Unlike keys they stay recorded: a closed connection releases them. */
+	const TSharedRef<TSet<FKey>> HeldButtons = MakeShared<TSet<FKey>>();
 
 	const auto CompleteIfDone = [CompletedSteps, TotalSteps, MaxAtMs, bCompleted, CallbackId, SequenceStartTime, HeldKeys](
 		const TSharedPtr<FCortexEditorPIEState>& ActivePIEState)
@@ -2055,7 +2335,8 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 				CompleteIfDone,
 				CancelToken,
 				ClientId,
-				HeldKeys
+				HeldKeys,
+				HeldButtons
 			](float DeltaTime) -> bool
 			{
 				(void)DeltaTime;
@@ -2097,6 +2378,13 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 					else if (StepKind == TEXT("mouse"))
 					{
 						StepResult = FCortexEditorInputOps::InjectMouse(ActivePIEState, StepObj, nullptr, /*bSequenceStep=*/true);
+
+						FString ButtonName = TEXT("left");
+						StepObj->TryGetStringField(TEXT("button"), ButtonName);
+						if (StepResult.bSuccess && StepObj->GetStringField(TEXT("action")) == TEXT("press"))
+						{
+							HeldButtons->Add(ResolveMouseButton(ButtonName));
+						}
 					}
 					else
 					{
@@ -2114,6 +2402,12 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 							ReleaseHeldKey(Held.Key);
 						}
 						HeldKeys->Empty();
+						// A button that a later step released is no longer held.
+						for (const FKey& Button : *HeldButtons)
+						{
+							ReleaseHeldMouseButton(*ActivePIEState, Button);
+						}
+						HeldButtons->Empty();
 						ActivePIEState->CompletePendingInputCallback(CallbackId, StepResult);
 						return false;
 					}

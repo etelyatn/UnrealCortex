@@ -765,9 +765,10 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
                   duration_ms (int, default 100), allow_editor_shortcut (bool,
                   default false; a PlayWorld shortcut without it is refused
                   before any step runs), focus ("viewport" default or "keep")
-                - For kind="mouse": action (str: "click"/"move"/"scroll"),
-                  button (str, for click), x/y (float), delta (float, for scroll),
-                  target ("auto"/"pie_window")
+                - For kind="mouse": action (str: "click"/"press"/"release"/"move"/"scroll"),
+                  button (str, for click/press/release), x/y (float), delta (float, for scroll),
+                  target ("auto"/"pie_window"); "press" holds the button until "release",
+                  so press, move, release is a drag
                 - For kind="action": action_name (str), value (float, default 1.0),
                   delivery ("inject"/"mapped_keys"), duration_ms (int, default 100),
                   allow_editor_shortcut (bool, default false)
@@ -779,7 +780,8 @@ def register_editor_composite_tools(mcp, connection: UEConnection):
             - `total_duration_ms` (scheduled max step time)
             - `actual_duration_ms` (wall-clock elapsed time)
             A refused step ends the sequence with that step's error; later steps do not run.
-            Keys that earlier "press" steps still hold are released before the error is returned;
+            Keys and mouse buttons that earlier "press" steps still hold are released before the
+            error is returned;
             a tap ends after its own duration_ms, which can be later. PlayWorld
             shortcuts are checked before any step runs, so an earlier press cannot be left held by a
             shortcut refusal.

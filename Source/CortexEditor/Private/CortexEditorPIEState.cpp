@@ -258,6 +258,40 @@ void FCortexEditorPIEState::SchedulePendingInputReleases(const uint32 ClientId)
 	}
 }
 
+void FCortexEditorPIEState::HoldMouseButton(const FKey& Button, FHeldMouseButton&& Held)
+{
+	HeldMouseButtons.Add(Button, MoveTemp(Held));
+}
+
+void FCortexEditorPIEState::MoveHeldMouseButtons(const FVector2D& ScreenPos)
+{
+	for (TPair<FKey, FHeldMouseButton>& Held : HeldMouseButtons)
+	{
+		Held.Value.ScreenPos = ScreenPos;
+	}
+}
+
+void FCortexEditorPIEState::ForgetHeldMouseButton(const FKey& Button)
+{
+	FHeldMouseButton Held;
+	if (HeldMouseButtons.RemoveAndCopyValue(Button, Held))
+	{
+		ForgetPendingInputRelease(Held.ReleaseId);
+	}
+}
+
+void FCortexEditorPIEState::AbortHeldMouseButtons()
+{
+	// Moved out first: letting go runs widget code.
+	const TMap<FKey, FHeldMouseButton> Aborted = MoveTemp(HeldMouseButtons);
+	HeldMouseButtons.Reset();
+	for (const TPair<FKey, FHeldMouseButton>& Held : Aborted)
+	{
+		ForgetPendingInputRelease(Held.Value.ReleaseId);
+		Held.Value.Abort();
+	}
+}
+
 void FCortexEditorPIEState::CancelAllInputTickers()
 {
 	CancelInput(TOptional<uint32>());
@@ -321,6 +355,7 @@ void FCortexEditorPIEState::CancelInput(const TOptional<uint32> ClosedClientId)
 	}
 	else
 	{
+		AbortHeldMouseButtons();
 		PendingInputReleases.Reset();
 	}
 
@@ -509,6 +544,9 @@ void FCortexEditorPIEState::HandlePrePIEEnded(bool bIsSimulating)
 	(void)bIsSimulating;
 	SetState(ECortexPIEState::Stopping);
 
+	// While the PIE widgets still exist: Slate would keep a held button pressed past the session.
+	AbortHeldMouseButtons();
+
 	// Ending in-viewport PIE checks that only the level viewport still holds the play viewport, but the render
 	// thread pins the window's game viewport while it draws it (FSlateRHIRenderer::DrawWindow_RenderThread).
 	// A draw still in flight at that check ends the editor, so no render work may be left when teardown starts.
@@ -598,6 +636,7 @@ void FCortexEditorPIEState::CancelOwnedInputForScopedEnd()
 	// re-enter the session and mutate the containers we would otherwise be iterating.
 	TMap<TWeakObjectPtr<const UInputAction>, FContinuousInputRun> RunsToStop = MoveTemp(ContinuousInputRuns);
 	TArray<FInputTicker> TickersToRemove = MoveTemp(InputTickers);
+	AbortHeldMouseButtons();
 	PendingInputReleases.Reset();
 
 	// Owned native injections are stopped synchronously before their tickers are removed, so an
