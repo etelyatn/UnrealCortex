@@ -54,9 +54,6 @@ object_cmd(command="call", params={"object_path": "pawn", "function": "SetActorL
 stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`; the budget is 60 s
 (`timeout_seconds`, max 600).
 
-`qa.observe_state` reads the game as text: player, actors, visible UI, the aimed target and new
-errors and warnings.
-
 ## Waits and assertions
 `qa.wait_for` types: `delay`, `log_contains`, `widget_exists`, `widget_visible`, `object_property`,
 `actor_visible`, `actor_hidden`, `actor_property`, `player_near`, `player_stopped`. Default timeout

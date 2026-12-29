@@ -33,5 +33,5 @@ reason: called alone it still counts as success, so read the field.
   then `move`, then `release` (without x/y it lets go where the pointer is).
 
 ## Cost
-The full `get_live_tree` is very large. Narrow with `depth` and `max_nodes`, or write it to a file with
+The full `get_live_tree` is very large; prefer `compact`. Else narrow with `depth` and `max_nodes`, or write it to a file with
 `out_path`.
