@@ -17,7 +17,7 @@
 
 namespace CortexBPComponentDefaultsTest
 {
-	void MarkBlueprintPackageAsGarbage(const FString& AssetPath);
+	void RetireBlueprintPackage(const FString& AssetPath);
 
 	struct FFixture
 	{
@@ -67,7 +67,7 @@ namespace CortexBPComponentDefaultsTest
 
 		~FFixture()
 		{
-			MarkBlueprintPackageAsGarbage(AssetPath);
+			RetireBlueprintPackage(AssetPath);
 		}
 
 		FCortexCommandResult SetComponentDefaults(const TSharedPtr<FJsonObject>& Properties, bool bCompile = true, bool bSave = false)
@@ -87,7 +87,7 @@ namespace CortexBPComponentDefaultsTest
 		}
 	};
 
-	void MarkBlueprintPackageAsGarbage(const FString& AssetPath)
+	void RetireBlueprintPackage(const FString& AssetPath)
 	{
 		const FString PackagePath = FPackageName::ObjectPathToPackageName(AssetPath);
 		if (UObject* BP = LoadObject<UBlueprint>(nullptr, *AssetPath))
@@ -111,7 +111,7 @@ namespace CortexBPComponentDefaultsTest
 
 		~FScopedBlueprintCleanup()
 		{
-			MarkBlueprintPackageAsGarbage(AssetPath);
+			RetireBlueprintPackage(AssetPath);
 		}
 	};
 
@@ -855,7 +855,7 @@ bool FCortexBPComponentDefaultsCompileSaveTest::RunTest(const FString& Parameter
 	}
 
 	TestTrue(TEXT("saved package file exists"), DoesAssetPackageFileExist(AssetPath));
-	MarkBlueprintPackageAsGarbage(AssetPath);
+	RetireBlueprintPackage(AssetPath);
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 
 	UBlueprint* ReloadedBlueprint = LoadObject<UBlueprint>(nullptr, *AssetPath);

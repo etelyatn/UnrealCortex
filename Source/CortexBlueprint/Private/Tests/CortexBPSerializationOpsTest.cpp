@@ -264,7 +264,7 @@ bool FCortexBPSerializeEntireBlueprintCompositeTest::RunTest(const FString& Para
 	TestTrue(TEXT("Compact output must include IfThenElse node from composite subgraph"),
 		CompactJson.Contains(TEXT("IfThenElse")));
 
-	// Cleanup: remove saved file and mark all created assets as garbage
+	// Cleanup: remove saved file and retire all created assets
 	IFileManager::Get().Delete(*PkgFile);
 	CortexTest::Retire(TestBP);
 	CortexTest::Retire(Pkg);

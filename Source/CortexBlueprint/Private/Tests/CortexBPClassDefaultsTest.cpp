@@ -91,9 +91,8 @@ namespace
 		return Blueprint;
 	}
 
-	// Retires ONLY the dedicated package created for an echo fixture. Generated classes and CDOs keep
-	// their reflection metadata for the engine's own later GC pass; only public/standalone flags and
-	// non-metadata objects are released. No global GC is requested here.
+	// Retires ONLY the dedicated package created for an echo fixture: it releases the keep-alive flags and
+	// leaves collection to the engine's own later GC pass. No global GC is requested here.
 	void RetireEchoFixture(UBlueprint* Blueprint)
 	{
 		if (!Blueprint)

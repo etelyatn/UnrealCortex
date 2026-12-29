@@ -423,9 +423,6 @@ namespace CortexIssue444DataTest
 			for (UObject* Asset : Retired)
 			{
 				Asset->GetOutermost()->ClearDirtyFlag();
-				if (UBlueprint* Blueprint = Cast<UBlueprint>(Asset))
-				{
-				}
 				CortexTest::Retire(Asset);
 			}
 			CollectGarbage(RF_NoFlags);

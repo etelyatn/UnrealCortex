@@ -97,8 +97,8 @@ namespace CortexRenameTest
 	}
 
 	/**
-	 * Retires a fixture the way MarkFixtureGarbage (CortexBPRemoveGraphPersistenceTest) does: every object of the package is
-	 * released together, so a later compile-triggered GC never scans a graph whose Blueprint was retired alone.
+	 * Retires a fixture's whole package: every object of it is released together, so a later collection never scans a graph
+	 * whose Blueprint was retired alone.
 	 */
 	inline void RetireBlueprint(UBlueprint* Blueprint)
 	{

@@ -54,9 +54,6 @@ namespace CortexBPIssue335Test
 		{
 			return;
 		}
-		if (UBlueprint* Blueprint = Cast<UBlueprint>(Asset))
-		{
-		}
 		UPackage* Package = Asset->GetOutermost();
 		if (Package != nullptr)
 		{

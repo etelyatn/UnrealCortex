@@ -65,9 +65,6 @@ namespace CortexBPTimelineIssue356Test
 				Object->GetOutermost()->ClearDirtyFlag();
 				CortexTest::Retire(Object);
 			}
-			if (Blueprint)
-			{
-			}
 			for (UPackage* Package : CreatedPackages)
 			{
 				if (Package)

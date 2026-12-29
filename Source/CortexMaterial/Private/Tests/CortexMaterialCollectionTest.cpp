@@ -12,7 +12,6 @@
 #include "UObject/ObjectRedirector.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
-#include "CortexTestRetire.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexMaterialCreateCollectionTest,
@@ -52,7 +51,7 @@ bool FCortexMaterialCreateCollectionTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Collection should be loadable"), LoadedAsset);
 
 	// Cleanup
-	if (LoadedAsset) CortexTest::Retire(LoadedAsset);
+	if (LoadedAsset) LoadedAsset->MarkAsGarbage();
 
 	return true;
 }
@@ -98,7 +97,7 @@ bool FCortexMaterialGetCollectionTest::RunTest(const FString& Parameters)
 
 	// Cleanup
 	UObject* LoadedAsset = LoadObject<UMaterialParameterCollection>(nullptr, *CollPath);
-	if (LoadedAsset) CortexTest::Retire(LoadedAsset);
+	if (LoadedAsset) LoadedAsset->MarkAsGarbage();
 
 	return true;
 }
@@ -535,7 +534,7 @@ bool FCortexMaterialAddCollectionParamTest::RunTest(const FString& Parameters)
 
 	// Cleanup
 	UObject* LoadedAsset = LoadObject<UMaterialParameterCollection>(nullptr, *CollPath);
-	if (LoadedAsset) CortexTest::Retire(LoadedAsset);
+	if (LoadedAsset) LoadedAsset->MarkAsGarbage();
 
 	return true;
 }
@@ -617,7 +616,7 @@ bool FCortexMaterialSetCollectionParamTest::RunTest(const FString& Parameters)
 
 	// Cleanup
 	UObject* LoadedAsset = LoadObject<UMaterialParameterCollection>(nullptr, *CollPath);
-	if (LoadedAsset) CortexTest::Retire(LoadedAsset);
+	if (LoadedAsset) LoadedAsset->MarkAsGarbage();
 
 	return true;
 }
@@ -673,7 +672,7 @@ bool FCortexMaterialRemoveCollectionParamTest::RunTest(const FString& Parameters
 
 	// Cleanup
 	UObject* LoadedAsset = LoadObject<UMaterialParameterCollection>(nullptr, *CollPath);
-	if (LoadedAsset) CortexTest::Retire(LoadedAsset);
+	if (LoadedAsset) LoadedAsset->MarkAsGarbage();
 
 	return true;
 }
