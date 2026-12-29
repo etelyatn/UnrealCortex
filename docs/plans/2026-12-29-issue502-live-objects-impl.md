@@ -16,7 +16,7 @@ Design: `2026-12-29-issue502-live-objects-design.md`
 | `CortexCommandRouter.cpp` | A batch refuses `object.call` |
 | `../CortexCore.Build.cs` | private dependency `EditorSubsystem` |
 
-Python: `capabilities.py` (object domain line), `tool_guides.py` (`object_cmd` guide),
+Python: `capabilities.py` (object domain line), `docs/wiki/playtest.md` (usage of both commands),
 `tools/routers.py` and `response.py` (`object.call` sent once with a bounded outcome, `object.find`
 as a native-owned page), regenerated `_fallback_generated.py` and
 `tests/fixtures/capabilities_cache_full.json`, `tests/test_object_tools.py`,
