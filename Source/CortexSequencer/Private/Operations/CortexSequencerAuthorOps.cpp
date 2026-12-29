@@ -189,9 +189,17 @@ bool ResolveActor(const FString& Selector, AActor*& OutActor, FCortexCommandResu
 	}
 	if (Matches.Num() > 1)
 	{
+		TArray<TSharedPtr<FJsonValue>> Paths;
+		for (const AActor* Match : Matches)
+		{
+			Paths.Add(MakeShared<FJsonValueString>(Match->GetPathName()));
+		}
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		Details->SetArrayField(TEXT("matches"), Paths);
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::AmbiguousActor,
-			FString::Printf(TEXT("Actor selector '%s' matches %d actors"), *Selector, Matches.Num()));
+			FString::Printf(TEXT("Actor selector '%s' matches %d actors"), *Selector, Matches.Num()),
+			Details);
 		return false;
 	}
 

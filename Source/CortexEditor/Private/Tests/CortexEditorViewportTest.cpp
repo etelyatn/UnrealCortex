@@ -2,7 +2,9 @@
 #include "CortexEditorCommandHandler.h"
 #include "Editor.h"
 #include "EngineUtils.h"
+#include "CortexTypes.h"
 #include "GameFramework/Actor.h"
+#include "Misc/ScopeExit.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexEditorGetViewportInfoTest,
@@ -129,5 +131,63 @@ bool FCortexEditorFocusActorByLabelTest::RunTest(const FString& Parameters)
 		Result.bSuccess
 	);
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorFocusActorSharedLabelTest,
+	"Cortex.Editor.Viewport.FocusActorSharedLabelIsRefused",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorFocusActorSharedLabelTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	UWorld* EditorWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (!TestNotNull(TEXT("Editor world"), EditorWorld))
+	{
+		return false;
+	}
+
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.ObjectFlags |= RF_Transient;
+	AActor* First = EditorWorld->SpawnActor<AActor>(SpawnParameters);
+	AActor* Second = EditorWorld->SpawnActor<AActor>(SpawnParameters);
+	ON_SCOPE_EXIT
+	{
+		if (First)
+		{
+			EditorWorld->DestroyActor(First);
+		}
+		if (Second)
+		{
+			EditorWorld->DestroyActor(Second);
+		}
+	};
+	if (!TestNotNull(TEXT("First actor"), First) || !TestNotNull(TEXT("Second actor"), Second))
+	{
+		return false;
+	}
+	const FString Label = TEXT("CortexFocusSharedLabel");
+	First->SetActorLabel(Label);
+	Second->SetActorLabel(Label);
+
+	FCortexEditorCommandHandler Handler;
+	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+	Params->SetStringField(TEXT("actor_path"), Label);
+
+	const FCortexCommandResult Result = Handler.Execute(TEXT("focus_actor"), Params);
+	TestFalse(TEXT("A shared label is not focused"), Result.bSuccess);
+	TestEqual(TEXT("Error code"), Result.ErrorCode, CortexErrorCodes::AmbiguousActor);
+	const TArray<TSharedPtr<FJsonValue>>* Matches = nullptr;
+	TestTrue(TEXT("The error lists both matches"),
+		Result.ErrorDetails.IsValid()
+		&& Result.ErrorDetails->TryGetArrayField(TEXT("matches"), Matches)
+		&& Matches->Num() == 2);
+
+	Params->SetStringField(TEXT("actor_path"), Second->GetPathName());
+	TestTrue(TEXT("The object path still focuses one of them"),
+		Handler.Execute(TEXT("focus_actor"), Params).bSuccess);
 	return true;
 }
