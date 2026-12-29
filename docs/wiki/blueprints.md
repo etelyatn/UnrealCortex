@@ -32,7 +32,6 @@ Guarded multi-node edits: `graph.get_authoring_context`, then `graph.apply_patch
 - No command makes a variable Instance Editable; `is_exposed` does nothing.
 - `blueprint.create` finds a Blueprint parent only when loaded: call `get_info` on it first.
 - `delete {force: true}` skips the reference check.
-- `delete_orphaned_nodes` needs `graph_name` and works on event graphs only.
 - `set_component_defaults` can succeed with `partial_failure`; then nothing is saved.
 - Level Blueprint: `__level_bp__:/Game/<map path>`; save with `level.save_level` with that map open.
 - Compact graph reads drop unlinked hidden pins without defaults; `compact: false` shows all.

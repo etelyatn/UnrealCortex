@@ -136,11 +136,11 @@ def test_text_names_the_live_source_and_every_command():
 def test_text_lists_required_params_after_the_command_name():
     text = build_payload(DOCUMENT, format="text")["text"]
 
-    assert "\ncreate name path type parent_class\n" in text
+    assert "\ncreate name path\n" in text
     # Adjacent commands with the same required params share a line.
     assert "\nopen_asset|close_asset|reload_asset asset_path\n" in text
     assert "\nlist_dirty_packages\n" in text
-    assert "  create name path type parent_class" not in text
+    assert "  create name path" not in text
 
 
 def test_full_command_map_has_no_pages_and_points_to_the_wiki():
@@ -360,7 +360,7 @@ def test_router_text_format_returns_the_text_map():
 
     assert payload["format"] == "text"
     assert "live editor" in payload["text"]
-    assert "create name path type parent_class" in payload["text"]
+    assert "create name path" in payload["text"]
 
 
 def test_router_domain_scopes_the_index():
@@ -427,7 +427,7 @@ def test_router_marks_the_index_unavailable_when_the_editor_is_down(monkeypatch)
     assert payload["editor_available"] is False
     assert payload["requires_editor"] is True
     assert "editor unavailable" in payload["text"]
-    assert "create name path type parent_class" in payload["text"]
+    assert "create name path" in payload["text"]
 
 
 # --- resource ----------------------------------------------------------------------------

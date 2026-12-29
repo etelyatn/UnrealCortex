@@ -37,3 +37,7 @@ def test_function_result_not_in_class_map():
 
 def test_foreach_loop_not_in_class_map():
     assert "ForEachLoop" not in _BP_CLASS_MAP
+
+
+def test_resolve_macro_instance_short_name():
+    assert _resolve_class_name("MacroInstance") == "UK2Node_MacroInstance"

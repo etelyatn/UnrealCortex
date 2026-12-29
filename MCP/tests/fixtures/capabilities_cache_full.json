@@ -3517,14 +3517,14 @@
             {
               "name": "type",
               "type": "string",
-              "required": true,
-              "description": "Blueprint type"
+              "required": false,
+              "description": "Actor, Component, Widget, Interface or FunctionLibrary; required without parent_class"
             },
             {
               "name": "parent_class",
               "type": "string",
-              "required": true,
-              "description": "Parent class name"
+              "required": false,
+              "description": "Parent class name or path; when given it decides the parent and type is not needed"
             }
           ]
         },
@@ -4720,7 +4720,7 @@
         },
         {
           "name": "delete_orphaned_nodes",
-          "description": "Delete orphaned nodes from a Blueprint graph",
+          "description": "Delete orphaned nodes from a Blueprint event graph",
           "params": [
             {
               "name": "asset_path",
@@ -4731,8 +4731,8 @@
             {
               "name": "graph_name",
               "type": "string",
-              "required": false,
-              "description": "Optional graph name"
+              "required": true,
+              "description": "Event graph name"
             },
             {
               "name": "compile",

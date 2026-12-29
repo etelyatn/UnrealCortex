@@ -15,6 +15,7 @@ _CLASS_MAP = {
     "Sequence": "K2Node_ExecutionSequence",
     "VariableGet": "K2Node_VariableGet",
     "VariableSet": "K2Node_VariableSet",
+    "MacroInstance": "K2Node_MacroInstance",
 }
 
 

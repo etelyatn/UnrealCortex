@@ -147,3 +147,32 @@ bool FCortexBPCreateDuplicateTest::RunTest(const FString& Parameters)
 
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPCommandRequiredFlagsTest,
+	"Cortex.Blueprint.Create.CommandRequiredFlags",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCortexBPCommandRequiredFlagsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TArray<FCortexCommandInfo> Commands = FCortexBPCommandHandler().GetSupportedCommands();
+	auto Expect = [this, &Commands](const TCHAR* Command, const TCHAR* ParamName, bool bRequired)
+	{
+		const FCortexCommandInfo* Info = Commands.FindByPredicate(
+			[Command](const FCortexCommandInfo& Candidate) { return Candidate.Name == Command; });
+		const FCortexParamInfo* Param = Info != nullptr ? Info->Params.FindByPredicate(
+			[ParamName](const FCortexParamInfo& Candidate) { return Candidate.Name == ParamName; }) : nullptr;
+		if (TestNotNull(FString::Printf(TEXT("%s.%s is declared"), Command, ParamName), Param))
+		{
+			TestEqual(FString::Printf(TEXT("%s.%s required"), Command, ParamName), Param->bRequired, bRequired);
+		}
+	};
+
+	Expect(TEXT("create"), TEXT("name"), true);
+	Expect(TEXT("create"), TEXT("path"), true);
+	Expect(TEXT("create"), TEXT("type"), false);
+	Expect(TEXT("create"), TEXT("parent_class"), false);
+	Expect(TEXT("delete_orphaned_nodes"), TEXT("graph_name"), true);
+	return true;
+}
