@@ -3426,10 +3426,51 @@ bool LiveFocusTarget(const FLiveActTargetContext& Context)
     return LiveResolveFocusedWidget(Context.UserIndex, Context.Population) == Context.Widget;
 }
 
+/** The root button CommonUI inserts into a CommonButtonBase's tree is the part of it that takes clicks. */
+const UWidget* LiveCommonButtonRoot(const UWidget* Widget)
+{
+    const UClass* ButtonBase = FindObject<UClass>(nullptr, TEXT("/Script/CommonUI.CommonButtonBase"));
+    const UUserWidget* Button = Cast<UUserWidget>(Widget);
+    if (ButtonBase == nullptr || Button == nullptr || !Button->IsA(ButtonBase) || Button->WidgetTree == nullptr)
+    {
+        return nullptr;
+    }
+    return Button->WidgetTree->RootWidget;
+}
+
 /**
- * The hit path truncated at the target, preserving the per-level pointer positions. Pointer events
- * are delivered to the chosen widget and bubble through its ancestors; a deeper child under the
- * same point is not silently made the consumer. Building the path from FWidgetAndPointer keeps
+ * Index of the last hit-path widget that is still part of the target: its Slate widget, then the Slate
+ * widgets below it that no other UMG widget owns (SCommonButton inside a CommonUI button's SBox).
+ * Every UWidget counts as an owner, not only the addressable tree, so list and entry box entries stay out.
+ */
+int32 LiveLastTargetIndex(const FLiveActTargetContext& Context, const int32 TargetIndex)
+{
+    const UWidget* ButtonRoot = LiveCommonButtonRoot(Context.Widget);
+    TSet<const SWidget*> OtherWidgets;
+    for (TObjectIterator<UWidget> It; It; ++It)
+    {
+        if (*It == Context.Widget || *It == ButtonRoot)
+        {
+            continue;
+        }
+        if (const TSharedPtr<SWidget> SlateWidget = It->GetCachedWidget())
+        {
+            OtherWidgets.Add(SlateWidget.Get());
+        }
+    }
+    int32 Index = TargetIndex;
+    while (Index + 1 < Context.HitPath.Widgets.Num()
+        && !OtherWidgets.Contains(&Context.HitPath.Widgets[Index + 1].Widget.Get()))
+    {
+        ++Index;
+    }
+    return Index;
+}
+
+/**
+ * The hit path truncated below the target's own widgets, preserving the per-level pointer positions.
+ * Pointer events are delivered to the chosen widget and bubble through its ancestors; a deeper child
+ * under the same point is not silently made the consumer. Building the path from FWidgetAndPointer keeps
  * FWidgetPath::GetVirtualPointerPosition valid (a bare GetPathDownTo copy has none).
  */
 FWidgetPath LiveTargetDispatchPath(const FLiveActTargetContext& Context)
@@ -3451,9 +3492,10 @@ FWidgetPath LiveTargetDispatchPath(const FLiveActTargetContext& Context)
     {
         return Context.HitPath;
     }
+    const int32 LastIndex = LiveLastTargetIndex(Context, TargetIndex);
     TArray<FWidgetAndPointer> TargetWidgets;
-    TargetWidgets.Reserve(TargetIndex + 1);
-    for (int32 Index = 0; Index <= TargetIndex; ++Index)
+    TargetWidgets.Reserve(LastIndex + 1);
+    for (int32 Index = 0; Index <= LastIndex; ++Index)
     {
         TargetWidgets.Emplace(Context.HitPath.Widgets[Index], Context.HitPath.GetVirtualPointerPosition(Index));
     }
@@ -3484,6 +3526,37 @@ bool LiveDispatchPointerPress(
     return Slate.RoutePointerDownEvent(DispatchPath, DownEvent).IsEventHandled();
 }
 
+/**
+ * Bubbles a double click from the deepest of the target's own widgets up to the target. A rebuilt target
+ * is no longer on the stored path, so it receives the press itself.
+ */
+FReply LiveDoubleClickTarget(
+    const FWidgetPath& Path,
+    const UWidget& Target,
+    const TSharedRef<SWidget>& TargetSlate,
+    const FPointerEvent& Event)
+{
+    int32 TargetIndex = INDEX_NONE;
+    for (int32 Index = 0; Index < Path.Widgets.Num(); ++Index)
+    {
+        if (Path.Widgets[Index].Widget == TargetSlate)
+        {
+            TargetIndex = Index;
+            break;
+        }
+    }
+    if (TargetIndex == INDEX_NONE)
+    {
+        return TargetSlate->OnMouseButtonDoubleClick(Target.GetCachedGeometry(), Event);
+    }
+    FReply Reply = FReply::Unhandled();
+    for (int32 Index = Path.Widgets.Num() - 1; Index >= TargetIndex && !Reply.IsEventHandled(); --Index)
+    {
+        Reply = Path.Widgets[Index].Widget->OnMouseButtonDoubleClick(Path.Widgets[Index].Geometry, Event);
+    }
+    return Reply;
+}
+
 void LiveSchedulePointerCompletion(
     const FLiveActRequest& Request,
     const FLiveActTargetContext& Context,
@@ -3503,7 +3576,7 @@ void LiveSchedulePointerCompletion(
         Pending->Data->SetObjectField(TEXT("handler"), Context.Handler);
     }
     Pending->bDoubleClick = Request.Action == ELiveActAction::DoubleClick;
-    Pending->HitPath = FWeakWidgetPath(LiveTargetDispatchPath(Context));
+    Pending->HitPath = LiveInput().LastHitPath;
     Pending->Widget = Context.Widget;
 
     FLiveActInputState& Input = LiveInput();
@@ -3554,9 +3627,9 @@ void LiveSchedulePointerCompletion(
                 }
                 if (DoublePath.IsValid())
                 {
-                    // Deliver the second press to the target's current Slate widget. The stored hit
-                    // path can outlive a Slate rebuild, and the target is the chosen consumer; the
-                    // reply is processed so capture/focus replies still take effect.
+                    // Deliver the second press to the target's own widgets. The stored hit path can
+                    // outlive a Slate rebuild, and the target is the chosen consumer; the reply is
+                    // processed so capture/focus replies still take effect.
                     UWidget* Target = Pending->Widget.Get();
                     const TSharedPtr<SWidget> TargetSlate = Target != nullptr ? Target->GetCachedWidget() : nullptr;
                     if (!TargetSlate.IsValid())
@@ -3577,9 +3650,9 @@ void LiveSchedulePointerCompletion(
                     State.HeldButtons.Add(Pending->Button);
                     const FPointerEvent Event = LiveMakePointerEvent(
                         Pending->ScreenPosition, UserIndex, Pending->Button, State.HeldButtons, 0.0f);
-                    // Deliver once. Falling back to RoutePointerDoubleClickEvent after an Unhandled
-                    // direct call ran a side-effecting handler twice.
-                    const FReply Reply = TargetSlate->OnMouseButtonDoubleClick(Target->GetCachedGeometry(), Event);
+                    // Deliver once per widget. Falling back to RoutePointerDoubleClickEvent after an
+                    // Unhandled direct call ran a side-effecting handler twice.
+                    const FReply Reply = LiveDoubleClickTarget(DoublePath, *Target, TargetSlate.ToSharedRef(), Event);
                     FSlateApplication::Get().ProcessReply(DoublePath, Reply, &DoublePath, &Event, UserIndex);
                     Pending->bPressHandled = Pending->bPressHandled || Reply.IsEventHandled();
                 }

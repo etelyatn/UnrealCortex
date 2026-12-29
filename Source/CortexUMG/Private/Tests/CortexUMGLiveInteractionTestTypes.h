@@ -27,6 +27,12 @@ public:
 	int32 SecondButtonClickCount = 0;
 
 	UPROPERTY()
+	int32 CommonClickCount = 0;
+
+	UPROPERTY()
+	int32 CommonDoubleClickCount = 0;
+
+	UPROPERTY()
 	int32 KeyDownCount = 0;
 
 	UPROPERTY()
@@ -70,6 +76,19 @@ public:
 	void HandleSecondButtonClicked()
 	{
 		++SecondButtonClickCount;
+	}
+
+	// Signature-compatible with CommonUI's OnButtonBaseClicked without a compile-time CommonUI dependency.
+	UFUNCTION()
+	void HandleTestCommonButtonClicked(UUserWidget* Button)
+	{
+		++CommonClickCount;
+	}
+
+	UFUNCTION()
+	void HandleTestCommonButtonDoubleClicked(UUserWidget* Button)
+	{
+		++CommonDoubleClickCount;
 	}
 
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override
