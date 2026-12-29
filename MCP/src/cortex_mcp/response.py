@@ -32,6 +32,12 @@ _AUTHORED_TRACK_REFERRAL = (
     "include_track_content=true to inspect the stored animation content."
 )
 
+# The compact live tree refuses depth, include_hidden and out_path, so its refusal names none of them.
+_COMPACT_LIVE_TREE_SELECTOR = (
+    "Lower 'max_nodes', or use umg.find_live with name/class/text filters; 'compact': false "
+    "with 'out_path' writes the full tree to a file."
+)
+
 # Reads whose owner exposes an explicit selector are complete-or-refuse: an oversized page is
 # refused with the applicable selector instead of being silently shortened by the generic array
 # truncator, and the refusal never advertises a limit the read cannot consume. The selector
@@ -188,8 +194,9 @@ _COMPLETE_OR_REFUSE_POLICIES: dict[str, str] = {
         "are never paged."
     ),
     "umg.get_live_tree": (
-        "Pass 'out_path' to write the complete tree to a file and get a summary, or lower 'depth'/"
-        "'max_nodes', set include_hidden=false, or use umg.find_live with name/class/text filters."
+        "Pass 'compact': true for the readable widgets only, or 'out_path' to write the complete "
+        "tree to a file, or lower 'depth'/'max_nodes', set include_hidden=false, or use "
+        "umg.find_live with name/class/text filters."
     ),
     "umg.find_live": (
         "Narrow with 'name'/'class'/'text', set visible_only=true, or lower 'limit'."
@@ -1297,6 +1304,8 @@ def format_response(
     # shortening an array that would then look like a complete read. Native error envelopes are
     # never converted into a refusal.
     policy = _COMPLETE_OR_REFUSE_POLICIES.get(qualified_command or tool_name)
+    if qualified_command == "umg.get_live_tree" and (request_params or {}).get("compact"):
+        policy = _COMPACT_LIVE_TREE_SELECTOR
     if policy is not None and not data.get("_error"):
         return _refuse_oversized_read(
             data,

@@ -3,6 +3,7 @@
 #include "ICortexCommandRegistry.h"
 #include "CortexQACommandHandler.h"
 #include "Calls/CortexQACallWatcher.h"
+#include "Operations/CortexQASnapshotOps.h"
 #include "Operations/CortexQAWidgetOps.h"
 
 DEFINE_LOG_CATEGORY(LogCortexQA);
@@ -21,6 +22,8 @@ void FCortexQAModule::StartupModule()
         TEXT("1.0.1"),
         MakeShared<FCortexQACommandHandler>());
 
+    FCortexQASnapshotOps::Startup();
+
     UE_LOG(LogCortexQA, Log, TEXT("CortexQA registered with CortexCore"));
 }
 
@@ -28,6 +31,7 @@ void FCortexQAModule::ShutdownModule()
 {
     FCortexQACallWatcher::Get().Shutdown();
     FCortexQAWidgetOps::Shutdown();
+    FCortexQASnapshotOps::Shutdown();
     UE_LOG(LogCortexQA, Log, TEXT("CortexQA module shutting down"));
 }
 

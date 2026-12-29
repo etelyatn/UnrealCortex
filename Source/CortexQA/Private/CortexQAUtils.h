@@ -16,6 +16,9 @@ public:
     static APawn* GetPlayerPawn(UWorld* World);
     static FCortexCommandResult PIENotActiveError();
 
+    /** Run another domain's command, such as umg or editor, through the command router. */
+    static FCortexCommandResult Dispatch(const TCHAR* Command, const TSharedRef<FJsonObject>& Params);
+
     /** Check if an actor is engine-internal and should be filtered from QA observe results. */
     static bool IsEngineInternalActor(const AActor* Actor);
 

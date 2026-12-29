@@ -1,7 +1,12 @@
 #include "CortexQAUtils.h"
 
+#include "CortexCoreModule.h"
 #include "CortexPIEUtils.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/Brush.h"
 #include "Engine/World.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/DefaultPhysicsVolume.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/GameStateBase.h"
@@ -10,6 +15,8 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/WorldSettings.h"
+#include "Modules/ModuleManager.h"
+#include "NavigationData.h"
 
 UWorld* FCortexQAUtils::GetPIEWorld()
 {
@@ -37,6 +44,13 @@ FCortexCommandResult FCortexQAUtils::PIENotActiveError()
     return FCortexPIEUtils::PIENotActiveError();
 }
 
+FCortexCommandResult FCortexQAUtils::Dispatch(const TCHAR* Command, const TSharedRef<FJsonObject>& Params)
+{
+    return FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"))
+        .GetCommandRouter()
+        .Execute(Command, Params);
+}
+
 bool FCortexQAUtils::IsEngineInternalActor(const AActor* Actor)
 {
     if (Actor == nullptr)
@@ -48,7 +62,13 @@ bool FCortexQAUtils::IsEngineInternalActor(const AActor* Actor)
         || Actor->IsA<AGameModeBase>()
         || Actor->IsA<AGameStateBase>()
         || Actor->IsA<APlayerStart>()
-        || Actor->IsA<AInfo>();
+        || Actor->IsA<AInfo>()
+        // The plumbing behind a pawn and a level: none is something a player meets.
+        || Actor->IsA<AController>()
+        || Actor->IsA<APlayerCameraManager>()
+        || Actor->IsA<ANavigationData>()
+        || Actor->IsA<ADefaultPhysicsVolume>()
+        || (Actor->GetWorld() != nullptr && Actor == Actor->GetWorld()->GetDefaultBrush());
 }
 
 void FCortexQAUtils::SetVectorArray(TSharedPtr<FJsonObject> Json, const TCHAR* FieldName, const FVector& Value)

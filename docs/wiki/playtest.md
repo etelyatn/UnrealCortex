@@ -77,9 +77,9 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
 
 ## Instead of
-A screenshot to check state: use `qa.get_player_state`, `qa.observe_state` or `object_property`.
-UI clicks: [live-ui](live-ui.md). Reply cost: `max_width` shrinks the picture, `widget` or `region`
-crops it, `inline: false` returns only the file path.
+A screenshot to check state: `qa.observe_state` or an `object_property` wait (a picture for visuals,
+Canvas HUD or Slate-only UI). UI clicks: [live-ui](live-ui.md). `max_width`, `widget` or `region`
+shrink a picture; `inline: false` returns only the path.
 Motion: `frames` returns one contact sheet. A visual change: pass an earlier capture's `path` as
 `compare_to`; a moving sky or particles count, so add `region`. The picture and both options need a
 direct `editor_cmd` call, not `run_steps` or a batch.

@@ -116,6 +116,22 @@ class TestSelectorPolicyEntries:
         assert result["reader_complete"] is False
         assert "max_results" in result["_suggestion"]
 
+    def test_compact_live_tree_refusal_names_no_refused_param(self):
+        data = {"screens": [{"class": "W", "widgets": [{"text": "x" * 300} for _ in range(400)]}]}
+
+        result = json.loads(format_response(
+            data, "umg_cmd", qualified_command="umg.get_live_tree",
+            request_params={"compact": True, "max_nodes": 5000},
+        ))
+
+        assert result["_error"] == "RESPONSE_TOO_LARGE"
+        suggestion = result["_suggestion"]
+        assert "max_nodes" in suggestion
+        # A compact read refuses these three natively.
+        for refused in ("depth", "include_hidden"):
+            assert refused not in suggestion
+        assert "'compact': true" not in suggestion
+
     def test_routed_hierarchy_overflow_refuses_through_the_router(self):
         from unittest.mock import MagicMock
         from cortex_mcp.tools.routers import make_router

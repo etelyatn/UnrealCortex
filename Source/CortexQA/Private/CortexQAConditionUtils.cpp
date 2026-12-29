@@ -2,7 +2,6 @@
 #include "CortexEditorUtils.h"
 
 #include "CortexCommandRouter.h"
-#include "CortexCoreModule.h"
 #include "CortexPropertyUtils.h"
 #include "CortexSerializer.h"
 #include "CortexTypes.h"
@@ -11,7 +10,6 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
-#include "Modules/ModuleManager.h"
 #include "UObject/UObjectGlobals.h"
 
 namespace
@@ -23,13 +21,6 @@ namespace
             return nullptr;
         }
         return Params->TryGetField(TEXT("value"));
-    }
-
-    FCortexCommandResult Dispatch(const TCHAR* Command, const TSharedRef<FJsonObject>& Params)
-    {
-        return FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"))
-            .GetCommandRouter()
-            .Execute(Command, Params);
     }
 
     FCortexQAConditionEvalResult Invalid(const TCHAR* Message)
@@ -67,7 +58,7 @@ namespace
         Query->SetNumberField(TEXT("since_cursor"), SinceCursor);
         Query->SetNumberField(TEXT("since_seconds"), -1);
         Query->SetNumberField(TEXT("limit"), 100);
-        const FCortexCommandResult Logs = Dispatch(TEXT("editor.get_recent_logs"), Query);
+        const FCortexCommandResult Logs = FCortexQAUtils::Dispatch(TEXT("editor.get_recent_logs"), Query);
         if (!Logs.bSuccess || !Logs.Data.IsValid())
         {
             return Refused(Logs);
@@ -114,7 +105,7 @@ namespace
         }
         Query->SetBoolField(TEXT("visible_only"), bVisibleOnly);
         Query->SetNumberField(TEXT("limit"), 1);
-        const FCortexCommandResult Found = Dispatch(TEXT("umg.find_live"), Query);
+        const FCortexCommandResult Found = FCortexQAUtils::Dispatch(TEXT("umg.find_live"), Query);
         if (!Found.bSuccess || !Found.Data.IsValid())
         {
             return Refused(Found);
@@ -140,7 +131,7 @@ TOptional<int64> FCortexQAConditionUtils::LatestLogCursor()
     const TSharedRef<FJsonObject> Query = MakeShared<FJsonObject>();
     Query->SetBoolField(TEXT("count_only"), true);
     Query->SetNumberField(TEXT("since_seconds"), -1);
-    const FCortexCommandResult Logs = Dispatch(TEXT("editor.get_recent_logs"), Query);
+    const FCortexCommandResult Logs = FCortexQAUtils::Dispatch(TEXT("editor.get_recent_logs"), Query);
 
     double Cursor = 0.0;
     if (!Logs.bSuccess || !Logs.Data.IsValid() || !Logs.Data->TryGetNumberField(TEXT("latest_cursor"), Cursor))

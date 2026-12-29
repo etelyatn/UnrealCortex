@@ -10,11 +10,21 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/CheckBox.h"
+#include "Components/ComboBox.h"
+#include "Components/ComboBoxKey.h"
+#include "Components/ComboBoxString.h"
+#include "Components/DynamicEntryBoxBase.h"
 #include "Components/EditableText.h"
 #include "Components/EditableTextBox.h"
 #include "Components/Image.h"
+#include "Components/ListViewBase.h"
+#include "Components/MultiLineEditableText.h"
+#include "Components/MultiLineEditableTextBox.h"
 #include "Components/PanelWidget.h"
 #include "Components/RichTextBlock.h"
+#include "Components/Slider.h"
+#include "Components/SpinBox.h"
 #include "Components/TextBlock.h"
 #include "Components/Widget.h"
 #include "Components/WidgetComponent.h"
@@ -3874,6 +3884,213 @@ void LiveAddSourceFields(const FLiveSource& Source, FJsonObject& Data)
     Data.SetNumberField(TEXT("viewport_height"), Source.ViewportSize.Y);
 }
 
+constexpr int32 LiveCompactDefaultNodes = 100;
+constexpr int32 LiveCompactTextLimit = 200;
+
+/** A widget the player operates: listed with or without text, and the labels under it are its text. */
+bool LiveIsControl(const UWidget* Widget)
+{
+    return Widget->IsA<UButton>() || Widget->IsA<UCheckBox>() || Widget->IsA<USlider>() || Widget->IsA<USpinBox>()
+        || Widget->IsA<UComboBox>() || Widget->IsA<UComboBoxString>() || Widget->IsA<UComboBoxKey>()
+        || Widget->IsA<UEditableText>() || Widget->IsA<UEditableTextBox>()
+        || Widget->IsA<UMultiLineEditableText>() || Widget->IsA<UMultiLineEditableTextBox>();
+}
+
+FString LiveCompactOwnText(const UWidget* Widget)
+{
+    FString Result;
+    FText Text;
+    if (TryGetWidgetText(Widget, Text))
+    {
+        Result = Text.ToString();
+    }
+    else if (const UMultiLineEditableText* MultiLine = Cast<UMultiLineEditableText>(Widget))
+    {
+        Result = MultiLine->GetText().ToString();
+    }
+    else if (const UMultiLineEditableTextBox* MultiLineBox = Cast<UMultiLineEditableTextBox>(Widget))
+    {
+        Result = MultiLineBox->GetText().ToString();
+    }
+    else if (const UComboBoxString* Combo = Cast<UComboBoxString>(Widget))
+    {
+        Result = Combo->GetSelectedOption();
+    }
+    else if (const UComboBoxKey* KeyCombo = Cast<UComboBoxKey>(Widget))
+    {
+        const FName Option = KeyCombo->GetSelectedOption();
+        Result = Option.IsNone() ? FString() : Option.ToString();
+    }
+    Result.TrimStartAndEndInline();
+    return Result;
+}
+
+struct FLiveCompactItem
+{
+    UWidget* Widget = nullptr;
+    TArray<FString> Texts;
+    bool bEnabled = true;
+    /** Inside a list or box entry, which umg.act cannot resolve. */
+    bool bInEntry = false;
+};
+
+struct FLiveCompactList
+{
+    int32 MaxItems = LiveCompactDefaultNodes;
+    int32 Listed = 0;
+    bool bTruncated = false;
+    /** The items of the screen being walked. */
+    TArray<FLiveCompactItem> Items;
+};
+
+/** Walk what Widget paints. Control is the item that takes the texts found below it, or INDEX_NONE. */
+void LiveCompactWalk(
+    UWidget* Widget,
+    const bool bParentEnabled,
+    const bool bInEntry,
+    int32 Control,
+    FLiveCompactList& List)
+{
+    if (Widget == nullptr || !LiveIsRenderedVisibility(Widget) || Widget->GetRenderOpacity() <= 0.0f)
+    {
+        return;
+    }
+    const bool bEnabled = bParentEnabled && Widget->GetIsEnabled();
+    const bool bControl = LiveIsControl(Widget);
+    const FString Text = LiveCompactOwnText(Widget);
+    if (bControl || (Control == INDEX_NONE && !Text.IsEmpty()))
+    {
+        if (List.Listed < List.MaxItems)
+        {
+            ++List.Listed;
+            FLiveCompactItem Item;
+            Item.Widget = Widget;
+            Item.bEnabled = bEnabled;
+            Item.bInEntry = bInEntry;
+            if (!Text.IsEmpty())
+            {
+                Item.Texts.Add(Text);
+            }
+            const int32 Index = List.Items.Add(MoveTemp(Item));
+            if (bControl)
+            {
+                Control = Index;
+            }
+        }
+        else
+        {
+            List.bTruncated = true;
+        }
+    }
+    else if (Control != INDEX_NONE && !Text.IsEmpty())
+    {
+        List.Items[Control].Texts.Add(Text);
+    }
+
+    TArray<UWidget*> Children;
+    LiveDirectChildren(Widget, Children);
+    // A switcher paints its active page only.
+    if (const UWidgetSwitcher* Switcher = Cast<UWidgetSwitcher>(Widget))
+    {
+        Children.RemoveAll([Active = Switcher->GetActiveWidget()](const UWidget* Child)
+        {
+            return Child != Active;
+        });
+    }
+    for (UWidget* Child : Children)
+    {
+        LiveCompactWalk(Child, bEnabled, bInEntry, Control, List);
+    }
+
+    // List and box entries are not panel children: the displayed, not pooled, ones are read.
+    TArray<UUserWidget*> Entries;
+    if (const UListViewBase* ListView = Cast<UListViewBase>(Widget))
+    {
+        Entries = ListView->GetDisplayedEntryWidgets();
+    }
+    else if (const UDynamicEntryBoxBase* EntryBox = Cast<UDynamicEntryBoxBase>(Widget))
+    {
+        Entries = EntryBox->GetAllEntries();
+    }
+    for (UUserWidget* Entry : Entries)
+    {
+        LiveCompactWalk(Entry, bEnabled, /*bInEntry=*/true, Control, List);
+    }
+}
+
+TSharedPtr<FJsonObject> LiveCompactItemJson(
+    const FLiveCompactItem& Item,
+    UWorld* RefWorld,
+    const TSet<UWidget*>& Focused)
+{
+    TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
+    if (RefWorld != nullptr && !Item.bInEntry)
+    {
+        Json->SetStringField(TEXT("ref"), LiveEnsureRef(Item.Widget, RefWorld));
+    }
+    Json->SetStringField(TEXT("name"), Item.Widget->GetName());
+    Json->SetStringField(TEXT("class"), Item.Widget->GetClass()->GetName());
+    if (!Item.Texts.IsEmpty())
+    {
+        Json->SetStringField(TEXT("text"), FString::Join(Item.Texts, TEXT(" ")).Left(LiveCompactTextLimit));
+    }
+    if (!Item.bEnabled)
+    {
+        Json->SetBoolField(TEXT("enabled"), false);
+    }
+    if (Focused.Contains(Item.Widget))
+    {
+        Json->SetBoolField(TEXT("focused"), true);
+    }
+    return Json;
+}
+
+/** The flat read: per screen, only what a person can read or act on. */
+FCortexCommandResult LiveBuildCompactResult(const FLiveSource& Source, const int32 MaxNodes)
+{
+    FLiveCompactList List;
+    List.MaxItems = MaxNodes;
+    TArray<TSharedPtr<FJsonValue>> Screens;
+    for (const FLiveRootEntry& Root : Source.Roots)
+    {
+        if (!Source.bShown || !LiveIsRenderedVisibility(Root.Widget) || Root.Widget->GetRenderOpacity() <= 0.0f)
+        {
+            continue;
+        }
+        List.Items.Reset();
+        LiveCompactWalk(Root.Widget, /*bParentEnabled=*/true, /*bInEntry=*/false, INDEX_NONE, List);
+
+        TArray<UWidget*> ItemWidgets;
+        for (const FLiveCompactItem& Item : List.Items)
+        {
+            ItemWidgets.Add(Item.Widget);
+        }
+        TSet<UWidget*> Focused;
+        LiveCollectFocusedWidgets(ItemWidgets, Focused);
+
+        TArray<TSharedPtr<FJsonValue>> Widgets;
+        for (const FLiveCompactItem& Item : List.Items)
+        {
+            Widgets.Add(MakeShared<FJsonValueObject>(LiveCompactItemJson(Item, Source.RefWorld(), Focused)));
+        }
+        TSharedPtr<FJsonObject> Screen = MakeShared<FJsonObject>();
+        Screen->SetStringField(TEXT("class"), Root.Widget->GetClass()->GetName());
+        Screen->SetArrayField(TEXT("widgets"), Widgets);
+        Screens.Add(MakeShared<FJsonValueObject>(Screen));
+    }
+
+    TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+    LiveAddSourceFields(Source, *Data);
+    if (!Source.IsComponent() && Source.Roots.IsEmpty())
+    {
+        Data->SetStringField(TEXT("hint"), LiveEmptyViewportHint);
+    }
+    Data->SetArrayField(TEXT("screens"), Screens);
+    Data->SetNumberField(TEXT("widget_count"), List.Listed);
+    Data->SetBoolField(TEXT("truncated"), List.bTruncated);
+    return FCortexCommandRouter::Success(Data);
+}
+
 FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
 {
     FCortexCommandResult Error;
@@ -3881,6 +4098,29 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
     if (!LiveResolveSource(Params, Source, Error))
     {
         return Error;
+    }
+    bool bCompact = false;
+    if (!LiveTryGetOptionalBool(Params, TEXT("compact"), bCompact, Error))
+    {
+        return Error;
+    }
+    if (bCompact)
+    {
+        for (const TCHAR* TreeOnly : { TEXT("depth"), TEXT("include_hidden"), TEXT("out_path") })
+        {
+            if (GetPresentField(Params, TreeOnly).IsValid())
+            {
+                return InvalidField(FString::Printf(TEXT("%s does not apply to a compact read"), TreeOnly));
+            }
+        }
+        int32 CompactNodes = LiveCompactDefaultNodes;
+        if (!LiveTryGetBoundedInt(Params, TEXT("max_nodes"), 1, LiveMaximumTreeNodes, CompactNodes, Error))
+        {
+            return Error;
+        }
+        LiveEnsureRefsForWorld(Source.World);
+        LivePruneRefs();
+        return LiveBuildCompactResult(Source, CompactNodes);
     }
     bool bIncludeHidden = false;
     int32 Depth = -1;

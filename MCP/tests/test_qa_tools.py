@@ -232,6 +232,31 @@ def test_composite_test_step_aggregates_summary():
     assert parsed["screenshot"]["path"] == "Saved/Screenshots/qa_step.png"
 
 
+@pytest.mark.parametrize("tool", ["test_step", "run_scenario_inline"])
+def test_composites_observe_the_full_records_the_detector_reads(tool):
+    """The default snapshot is compact; the detector needs locations and fps, and no log read."""
+
+    class ObserveRecorder(FakeLogWindowConnection):
+        observed = []
+
+        def send_command(self, command, params=None, timeout=None):
+            if command == "qa.observe_state":
+                self.observed.append(params)
+            return super().send_command(command, params, timeout)
+
+    connection = ObserveRecorder([])
+    mcp = _register_composites(connection)
+    step = {"command": "qa.interact", "params": {}}
+
+    with patch("qa.composites.write_report_bundle", return_value={}):
+        if tool == "test_step":
+            mcp.tools[tool](action=step)
+        else:
+            mcp.tools[tool](scenario_name="observe", steps=[step])
+
+    assert connection.observed == [{"compact": False, "include": ["player", "actors", "game"]}]
+
+
 def test_run_scenario_inline_uses_finite_log_window():
     """run_scenario_inline collects finite cursor-only windows that continue across steps."""
     connection = FakeLogWindowConnection(

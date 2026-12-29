@@ -6022,7 +6022,7 @@
               "name": "target",
               "type": "string",
               "required": false,
-              "description": "Padding target to update"
+              "description": "padding (default): a Border's own content padding, for other widgets the slot; slot: always the slot"
             }
           ]
         },
@@ -6688,13 +6688,19 @@
         },
         {
           "name": "get_live_tree",
-          "description": "Read the live PIE screen tree rooted at viewport-managed UUserWidgets: per node name, class, visibility, effective enabled (a disabled ancestor disables the subtree), focusable, focused, ref, geometry (slate_built, absolute_position/absolute_size in Slate screen space, viewport_position in PIE viewport pixels), text for TextBlock/RichTextBlock/EditableText/EditableTextBox, root z_order/layer, child_count (direct children only)/children and incomplete; depth and max_nodes bound the traversal (root is level 0; omitted max_nodes uses the 5000-node safety cap), include_hidden keeps Collapsed/Hidden widgets and subtrees (default false), player selects the PIE local player (default 0). actor (and component) reads the screen of a WidgetComponent instead, without refs: click it with qa.interact_widget. tree_complete is false with reasons when a bound cut the tree. The 40k MCP response budget cannot carry a full real screen; pass out_path to write the complete tree to a JSON file and receive a summary (out_path, bytes) instead. Refs are stable until the widget is destroyed; an expired ref returns WIDGET_REF_STALE. Requires PIE (read-only)",
+          "description": "Read the live PIE screen tree rooted at viewport-managed UUserWidgets: per node name, class, visibility, effective enabled (a disabled ancestor disables the subtree), focusable, focused, ref, geometry (slate_built, absolute_position/absolute_size in Slate screen space, viewport_position in PIE viewport pixels), text for TextBlock/RichTextBlock/EditableText/EditableTextBox, root z_order/layer, child_count (direct children only)/children and incomplete; depth and max_nodes bound the traversal (root is level 0; omitted max_nodes uses the 5000-node safety cap), include_hidden keeps Collapsed/Hidden widgets and subtrees (default false), player selects the PIE local player (default 0). actor (and component) reads the screen of a WidgetComponent instead, without refs: click it with qa.interact_widget. tree_complete is false with reasons when a bound cut the tree. The 40k MCP response budget cannot carry a full real screen; pass out_path to write the complete tree to a JSON file and receive a summary (out_path, bytes) instead. compact=true instead returns screens, each a flat list of what a person can read or act on (controls, and widgets with text) with ref, name, class, text, enabled only when false and focused only when true; it skips collapsed, hidden, zero-opacity and inactive switcher content, includes displayed list and dynamic box entries (without refs), and reports widget_count and truncated. Refs are stable until the widget is destroyed; an expired ref returns WIDGET_REF_STALE. Requires PIE (read-only)",
           "params": [
             {
               "name": "player",
               "type": "number",
               "required": false,
               "description": "PIE local player index 0-255 (default 0)"
+            },
+            {
+              "name": "compact",
+              "type": "boolean",
+              "required": false,
+              "description": "Flat list of readable and operable widgets (default false); takes max_nodes, not depth, include_hidden or out_path"
             },
             {
               "name": "actor",
@@ -6724,7 +6730,7 @@
               "name": "max_nodes",
               "type": "number",
               "required": false,
-              "description": "Maximum emitted widgets, root included; integer 1-5000 (default 5000)"
+              "description": "Maximum emitted widgets, root included; integer 1-5000 (default 5000, or 100 with compact)"
             },
             {
               "name": "out_path",
@@ -6908,7 +6914,7 @@
         },
         {
           "name": "inject_key",
-          "description": "Inject keyboard input into PIE. focus=viewport (default) focuses the PIE game viewport before press and release; focus=keep preserves the current Slate keyboard focus so focused widgets receive keys, arrow/Tab navigation, and parent NativeOnKeyDown bubbling, and refuses press and tap with INVALID_OPERATION if keyboard focus is outside the PIE viewport; a release then goes straight to the PIE viewport that has the key down. Keys bound to a PlayWorld editor command (Escape stops PIE, F8 ejects, F10 steps) are refused unless allow_editor_shortcut is true, so an injected key cannot silently end or alter the session. Replies press_handled for press and tap, release_handled for release (whether Slate handled the event; tap release lands later and is not reported), plus focused_before (focus on arrival) and focused_after (focus after press/release; for tap, right after press) as {name, class, slate_type} (name/class from nearest UMG owner) or null",
+          "description": "Inject keyboard input into PIE. focus=viewport (default) focuses the PIE game viewport before press and release; focus=keep preserves the current Slate keyboard focus so focused widgets receive keys, arrow/Tab navigation, and parent NativeOnKeyDown bubbling, and refuses press and tap with INVALID_OPERATION if keyboard focus is outside the PIE viewport; a release then goes straight to the PIE viewport that has the key down. A key held by press is released when the connection that pressed it closes, unless a later release, press, tap or mapped_keys action took it over. Keys bound to a PlayWorld editor command (Escape stops PIE, F8 ejects, F10 steps) are refused unless allow_editor_shortcut is true, so an injected key cannot silently end or alter the session. Replies press_handled for press and tap, release_handled for release (whether Slate handled the event; tap release lands later and is not reported), plus focused_before (focus on arrival) and focused_after (focus after press/release; for tap, right after press) as {name, class, slate_type} (name/class from nearest UMG owner) or null",
           "params": [
             {
               "name": "key",
@@ -6944,19 +6950,19 @@
         },
         {
           "name": "inject_mouse",
-          "description": "Inject Slate mouse input into PIE. click is a real sequence: a move to the point, the press, then the release on a later tick after hold_ms, so a table or list row that selects on the release of a press it captured selects like a real click; the reply waits for the release and reports press_handled and release_handled separately, with press_handler and release_handler naming the widget that handled each (slate_type, and name/class/object_path of the nearest UMG widget) so a click consumed by another widget can be told apart, both omitted when no widget handled it; a click without a deferred reply (core.batch_query runs subcommands that way) is refused with INVALID_OPERATION instead of half-running, and a click cancelled between press and release answers OperationCancelled (closing the connection that sent the click cancels it without an answer; the button is then still released shortly after, which can click the widget). space=viewport takes x/y as PIE viewport pixels (the pixels capture_screenshot counts in width/height) and reports the resolved screen point as x/y plus the requested pixel as viewport_x/viewport_y; space=screen (default) takes Slate screen coordinates. action move places the real OS cursor and the PIE viewport's cached cursor position at the requested screen point when it lies inside the PIE viewport, then dispatches the move, so hover persists across the engine's real-cursor re-sample; the first placement per PIE session records the OS cursor and restores it after PIE if untouched. Outside the viewport, without a PIE player viewport or platform cursor, or under hidden-cursor mouse capture, the Slate move is still dispatched and cursor_moved is false. target=pie_window routes move/click/scroll inside the PIE window's Slate hierarchy even when another window covers the point; its click gives the widgets under the point their hover before the press and again before the release, so a button (which clicks only while hovered) clicks without the real pointer over it. Reports handled for move and scroll, and hover_possible (bool) plus, when false, reason (screen_locked, no_pie_window, pie_window_not_visible, modal_dialog_open, mouse_captured, pie_window_not_under_cursor). Use set_pie_cursor for cursor-driven gameplay",
+          "description": "Inject Slate mouse input into PIE. click is a real sequence: a move to the point, the press, then the release on a later tick after hold_ms, so a table or list row that selects on the release of a press it captured selects like a real click; the reply waits for the release and reports press_handled and release_handled separately, with press_handler and release_handler naming the widget that handled each (slate_type, and name/class/object_path of the nearest UMG widget) so a click consumed by another widget can be told apart, both omitted when no widget handled it; a click without a deferred reply (core.batch_query runs subcommands that way) is refused with INVALID_OPERATION instead of half-running, and a click cancelled between press and release answers OperationCancelled (closing the connection that sent the click cancels it without an answer; the button is then still released shortly after, which can click the widget). press holds the button down and release lets it up, each answering at once with press_handled or release_handled and its handler; between them move carries the button, so press, move, release drags a widget, in front of other applications or behind them. A release without x/y lets go where the held pointer is, and one with another point moves there first. A held button is released when the connection that pressed it closes, and let go without a button up (nothing is clicked or dropped) when PIE ends. space=viewport takes x/y as PIE viewport pixels (the pixels capture_screenshot counts in width/height) and reports the resolved screen point as x/y plus the requested pixel as viewport_x/viewport_y; space=screen (default) takes Slate screen coordinates. action move places the real OS cursor and the PIE viewport's cached cursor position at the requested screen point when it lies inside the PIE viewport, then dispatches the move, so hover persists across the engine's real-cursor re-sample; the first placement per PIE session records the OS cursor and restores it after PIE if untouched. Outside the viewport, without a PIE player viewport or platform cursor, or under hidden-cursor mouse capture, the Slate move is still dispatched and cursor_moved is false. target=pie_window routes move/click/press/release/scroll inside the PIE window's Slate hierarchy even when another window covers the point; a release keeps the target of its press, as does a move without one; its press focuses the PIE viewport, and its click gives the widgets under the point their hover before the press and again before the release, so a button (which clicks only while hovered) clicks without the real pointer over it. Reports handled for move and scroll, and hover_possible (bool) plus, when false, reason (screen_locked, no_pie_window, pie_window_not_visible, modal_dialog_open, mouse_captured, pie_window_not_under_cursor). Use set_pie_cursor for cursor-driven gameplay",
           "params": [
             {
               "name": "action",
               "type": "string",
               "required": true,
-              "description": "click, move, or scroll"
+              "description": "click, press, release, move, or scroll"
             },
             {
               "name": "button",
               "type": "string",
               "required": false,
-              "description": "left (default), right, or middle; used for click"
+              "description": "left (default), right, or middle; used for click, press and release"
             },
             {
               "name": "x",
@@ -7094,7 +7100,7 @@
               "name": "steps",
               "type": "array",
               "required": true,
-              "description": "Timed input steps to execute"
+              "description": "Timed input steps to execute; a mouse step takes the inject_mouse actions, so press, move and release steps drag"
             }
           ]
         },
@@ -7506,7 +7512,7 @@
         },
         {
           "name": "get_frame_timing",
-          "description": "Measure per-frame timing over N engine frames and answer once when done (deferred): frame_time_ms {avg, min, p50, p95, p99, max}, fps {avg, min}, game_thread_ms {avg, max}, render_thread_ms {avg, max}, gpu_ms {avg, max} (omitted when no GPU timing), worst_frames (top 5 {frame_index, ms}), frame_count, source and elapsed_seconds. Reports frame distribution and thread/GPU split; use capture_stats for per-function CPU scopes. source auto follows PIE when active; pie requires active PIE and answers PIE_TERMINATED if PIE ends; editor works without PIE. Only one frame timing capture runs at a time; reaching timeout_seconds answers TIMEOUT and releases it",
+          "description": "Measure per-frame timing over N engine frames and answer once when done (deferred): frame_time_ms {avg, min, p50, p95, p99, max}, fps {avg, min}, game_thread_ms {avg, max}, render_thread_ms {avg, max}, gpu_ms {avg, max} (omitted when no GPU timing), worst_frames (top 5 {frame_index, ms}), frame_count, source and elapsed_seconds. Reports frame distribution and thread/GPU split; use capture_stats for per-function CPU scopes. source auto follows PIE when active; pie requires active PIE (PIE_NOT_ACTIVE otherwise) and answers PIE_TERMINATED if PIE ends; editor works without PIE. Only one frame timing capture runs at a time; reaching timeout_seconds answers TIMEOUT and releases it",
           "params": [
             {
               "name": "frames",
@@ -10102,8 +10108,32 @@
       "commands": [
         {
           "name": "observe_state",
-          "description": "Full world state snapshot for AI decision-making",
+          "description": "Text snapshot of the running game, in place of most screenshots: player, nearby actors, visible UI text, what the camera aims at, and errors and warnings since the previous snapshot",
           "params": [
+            {
+              "name": "include",
+              "type": "array",
+              "required": false,
+              "description": "Sections to read: player, actors, ui, aim, logs, game (default all)"
+            },
+            {
+              "name": "compact",
+              "type": "boolean",
+              "required": false,
+              "description": "Short player, actor and game records (default true); false returns the full records"
+            },
+            {
+              "name": "since_cursor",
+              "type": "number",
+              "required": false,
+              "description": "Summarize errors and warnings after this log cursor (default: after the previous snapshot of this PIE run, else PIE start)"
+            },
+            {
+              "name": "max_widgets",
+              "type": "number",
+              "required": false,
+              "description": "Listed widgets per screen read (default 100)"
+            },
             {
               "name": "radius",
               "type": "number",
@@ -10114,7 +10144,7 @@
               "name": "max_actors",
               "type": "number",
               "required": false,
-              "description": "Maximum actors to include"
+              "description": "Maximum actors to include (default 10 compact, 20 full; at most 200)"
             },
             {
               "name": "include_los",
@@ -14858,194 +14888,7 @@
         },
         {
           "name": "list_reports",
-          "description": "List retained automation run summaries in this editor session, newest first. Read-only.",
-          "params": []
-        }
-      ]
-    },
-    "nav": {
-      "name": "Cortex Navigation",
-      "version": "1.0.0",
-      "commands": [
-        {
-          "name": "get_info",
-          "description": "Report the navigation system: build state, supported agents, nav data with bounds and populated tile count, and nav bounds volumes with their bounds. Read-only; never builds.",
-          "params": [
-            {
-              "name": "world",
-              "type": "string",
-              "required": false,
-              "description": "auto (default: PIE world when active, else editor), editor, or pie"
-            }
-          ]
-        },
-        {
-          "name": "project_point",
-          "description": "Project a location onto the navmesh. valid=false with reason no_nav_data or no_navmesh_at_point instead of an error. Read-only.",
-          "params": [
-            {
-              "name": "point",
-              "type": "array",
-              "required": true,
-              "description": "[x, y, z] world location"
-            },
-            {
-              "name": "extent",
-              "type": "array",
-              "required": false,
-              "description": "[x, y, z] search extent, each > 0; default is the agent's default query extent"
-            },
-            {
-              "name": "agent",
-              "type": "string",
-              "required": false,
-              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
-            },
-            {
-              "name": "query_filter",
-              "type": "string",
-              "required": false,
-              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
-            },
-            {
-              "name": "world",
-              "type": "string",
-              "required": false,
-              "description": "auto (default: PIE world when active, else editor), editor, or pie"
-            }
-          ]
-        },
-        {
-          "name": "find_path",
-          "description": "Synchronous navmesh path between two locations (both projected first). reachable is true only for a complete path; partial paths return their points with partial=true. Read-only.",
-          "params": [
-            {
-              "name": "start",
-              "type": "array",
-              "required": true,
-              "description": "[x, y, z] start location"
-            },
-            {
-              "name": "end",
-              "type": "array",
-              "required": true,
-              "description": "[x, y, z] goal location"
-            },
-            {
-              "name": "extent",
-              "type": "array",
-              "required": false,
-              "description": "[x, y, z] projection extent for start/end, each > 0"
-            },
-            {
-              "name": "agent",
-              "type": "string",
-              "required": false,
-              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
-            },
-            {
-              "name": "query_filter",
-              "type": "string",
-              "required": false,
-              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
-            },
-            {
-              "name": "world",
-              "type": "string",
-              "required": false,
-              "description": "auto (default: PIE world when active, else editor), editor, or pie"
-            }
-          ]
-        },
-        {
-          "name": "random_point",
-          "description": "Random navigable point within a horizontal radius of an origin (reachable from the origin unless navigable_radius=true). Not seeded. Read-only.",
-          "params": [
-            {
-              "name": "origin",
-              "type": "array",
-              "required": true,
-              "description": "[x, y, z] center location"
-            },
-            {
-              "name": "radius",
-              "type": "number",
-              "required": true,
-              "description": "Horizontal radius > 0"
-            },
-            {
-              "name": "navigable_radius",
-              "type": "boolean",
-              "required": false,
-              "description": "true: any navigable point in the radius; false (default): a point reachable from the origin"
-            },
-            {
-              "name": "agent",
-              "type": "string",
-              "required": false,
-              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
-            },
-            {
-              "name": "query_filter",
-              "type": "string",
-              "required": false,
-              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
-            },
-            {
-              "name": "world",
-              "type": "string",
-              "required": false,
-              "description": "auto (default: PIE world when active, else editor), editor, or pie"
-            }
-          ]
-        },
-        {
-          "name": "test_reachable",
-          "description": "Reachability and path length between two locations. radius accepts a partial path whose end is within radius of the goal. Read-only.",
-          "params": [
-            {
-              "name": "from",
-              "type": "array",
-              "required": true,
-              "description": "[x, y, z] start location"
-            },
-            {
-              "name": "to",
-              "type": "array",
-              "required": true,
-              "description": "[x, y, z] goal location"
-            },
-            {
-              "name": "radius",
-              "type": "number",
-              "required": false,
-              "description": "Acceptance radius >= 0 for partial paths; default 0"
-            },
-            {
-              "name": "extent",
-              "type": "array",
-              "required": false,
-              "description": "[x, y, z] projection extent for from/to, each > 0"
-            },
-            {
-              "name": "agent",
-              "type": "string",
-              "required": false,
-              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
-            },
-            {
-              "name": "query_filter",
-              "type": "string",
-              "required": false,
-              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
-            },
-            {
-              "name": "world",
-              "type": "string",
-              "required": false,
-              "description": "auto (default: PIE world when active, else editor), editor, or pie"
-            }
-          ]
+          "description": "List retained automation run summaries in this editor session, newest first. Read-only."
         }
       ]
     },
@@ -15740,6 +15583,192 @@
               "type": "boolean",
               "required": false,
               "description": "Save the package after applying (default false)"
+            }
+          ]
+        }
+      ]
+    },
+    "nav": {
+      "name": "Cortex Navigation",
+      "version": "1.0.0",
+      "commands": [
+        {
+          "name": "get_info",
+          "description": "Report the navigation system: build state, supported agents, nav data with bounds and populated tile count, and nav bounds volumes with their bounds. Read-only; never builds.",
+          "params": [
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "project_point",
+          "description": "Project a location onto the navmesh. valid=false with reason no_nav_data or no_navmesh_at_point instead of an error. Read-only.",
+          "params": [
+            {
+              "name": "point",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] world location"
+            },
+            {
+              "name": "extent",
+              "type": "array",
+              "required": false,
+              "description": "[x, y, z] search extent, each > 0; default is the agent's default query extent"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "find_path",
+          "description": "Synchronous navmesh path between two locations (both projected first). reachable is true only for a complete path; partial paths return their points with partial=true. Read-only.",
+          "params": [
+            {
+              "name": "start",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] start location"
+            },
+            {
+              "name": "end",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] goal location"
+            },
+            {
+              "name": "extent",
+              "type": "array",
+              "required": false,
+              "description": "[x, y, z] projection extent for start/end, each > 0"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "random_point",
+          "description": "Random navigable point within a horizontal radius of an origin (reachable from the origin unless navigable_radius=true). Not seeded. Read-only.",
+          "params": [
+            {
+              "name": "origin",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] center location"
+            },
+            {
+              "name": "radius",
+              "type": "number",
+              "required": true,
+              "description": "Horizontal radius > 0"
+            },
+            {
+              "name": "navigable_radius",
+              "type": "boolean",
+              "required": false,
+              "description": "true: any navigable point in the radius; false (default): a point reachable from the origin"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
+            }
+          ]
+        },
+        {
+          "name": "test_reachable",
+          "description": "Reachability and path length between two locations. radius accepts a partial path whose end is within radius of the goal. Read-only.",
+          "params": [
+            {
+              "name": "from",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] start location"
+            },
+            {
+              "name": "to",
+              "type": "array",
+              "required": true,
+              "description": "[x, y, z] goal location"
+            },
+            {
+              "name": "radius",
+              "type": "number",
+              "required": false,
+              "description": "Acceptance radius >= 0 for partial paths; default 0"
+            },
+            {
+              "name": "extent",
+              "type": "array",
+              "required": false,
+              "description": "[x, y, z] projection extent for from/to, each > 0"
+            },
+            {
+              "name": "agent",
+              "type": "string",
+              "required": false,
+              "description": "Agent name from nav.get_info supported_agents; default is the default nav data"
+            },
+            {
+              "name": "query_filter",
+              "type": "string",
+              "required": false,
+              "description": "UNavigationQueryFilter class: native class name, /Script/ path or Blueprint generated class path; default engine filter"
+            },
+            {
+              "name": "world",
+              "type": "string",
+              "required": false,
+              "description": "auto (default: PIE world when active, else editor), editor, or pie"
             }
           ]
         }
