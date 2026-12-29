@@ -28,6 +28,8 @@ reason: called alone it still counts as success, so read the field.
   target: "pie_window"}`: `viewport` makes x/y the pixels of `capture_screenshot` (the default is
   screen coordinates) and `pie_window` hovers before pressing. The reply names the widget that
   handled it.
+- To drag, or to hold longer than `click`'s `hold_ms` allows: `editor.inject_mouse` `press`,
+  then `move`, then `release` (without x/y it lets go where the pointer is).
 
 ## Cost
 `get_live_tree` can be very large. Narrow with `depth` and `max_nodes`, or write it to a file with

@@ -24,7 +24,8 @@ editor_cmd(command="inject_input_sequence", params={"steps": [
   {"at_ms": 0, "kind": "key", "key": "W", "action": "press"},
   {"at_ms": 800, "kind": "key", "key": "W", "action": "release"}]})
 ```
-Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `move`, `scroll`) or `action`
+Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `press`, `release`, `move`,
+`scroll`; [drag and hold](live-ui.md)) or `action`
 (`action_name`: the asset path of an Enhanced Input action, preferred over keys when you know it; a
 bare name works only once the action is loaded).
 
