@@ -15,6 +15,7 @@
 #include "EdGraph/EdGraphNode.h"
 #include "Engine/Blueprint.h"
 #include "Engine/TimelineTemplate.h"
+#include "K2Node_Timeline.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "ScopedTransaction.h"
@@ -428,6 +429,16 @@ FCortexCommandResult FCortexBPTimelineOps::ConfigureTimeline(const TSharedPtr<FJ
 			);
 		}
 
+		// Timeline nodes read their pins through the display order, so it must follow the track arrays.
+		// Event and linear color tracks are not replaced and keep their entries.
+		for (int32 Index = Timeline->GetNumDisplayTracks() - 1; Index >= 0; --Index)
+		{
+			const int32 TrackType = Timeline->GetDisplayTrackId(Index).TrackType;
+			if (TrackType == FTTTrackBase::TT_FloatInterp || TrackType == FTTTrackBase::TT_VectorInterp)
+			{
+				Timeline->RemoveDisplayTrack(Index);
+			}
+		}
 		Timeline->FloatTracks.Reset();
 		Timeline->VectorTracks.Reset();
 		for (const CortexBPTimelineOpsPrivate::FFloatTrackSpec& FloatSpec : FloatSpecs)
@@ -443,7 +454,7 @@ FCortexCommandResult FCortexBPTimelineOps::ConfigureTimeline(const TSharedPtr<FJ
 			FTTFloatTrack NewTrack;
 			NewTrack.SetTrackName(FName(*FloatSpec.Name), Timeline);
 			NewTrack.CurveFloat = Curve;
-			Timeline->FloatTracks.Add(NewTrack);
+			Timeline->AddDisplayTrack(FTTTrackId(FTTTrackBase::TT_FloatInterp, Timeline->FloatTracks.Add(NewTrack)));
 		}
 
 		for (const CortexBPTimelineOpsPrivate::FVectorTrackSpec& VectorSpec : VectorSpecs)
@@ -464,7 +475,19 @@ FCortexCommandResult FCortexBPTimelineOps::ConfigureTimeline(const TSharedPtr<FJ
 			FTTVectorTrack NewTrack;
 			NewTrack.SetTrackName(FName(*VectorSpec.Name), Timeline);
 			NewTrack.CurveVector = Curve;
-			Timeline->VectorTracks.Add(NewTrack);
+			Timeline->AddDisplayTrack(FTTTrackId(FTTTrackBase::TT_VectorInterp, Timeline->VectorTracks.Add(NewTrack)));
+		}
+	}
+
+	// Refresh pins and the cached loop flag on nodes that already show this timeline.
+	TArray<UK2Node_Timeline*> TimelineNodes;
+	FBlueprintEditorUtils::GetAllNodesOfClass(Blueprint, TimelineNodes);
+	for (UK2Node_Timeline* Node : TimelineNodes)
+	{
+		if (Node->TimelineName == Timeline->GetVariableName())
+		{
+			Node->Modify();
+			Node->ReconstructNode();
 		}
 	}
 
