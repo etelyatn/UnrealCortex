@@ -107,7 +107,7 @@ bool FCortexSerializationEditSpecifierTest::RunTest(const FString& Parameters)
 		Var.PropertyFlags &= ~(CPF_DisableEditOnInstance | CPF_DisableEditOnTemplate);
 		if (Var.VarName == TEXT("DefaultsOnly"))
 		{
-			Var.PropertyFlags |= CPF_DisableEditOnInstance;
+			Var.PropertyFlags |= CPF_DisableEditOnInstance | CPF_BlueprintReadOnly;
 		}
 		else if (Var.VarName == TEXT("InstanceOnly"))
 		{
@@ -115,9 +115,18 @@ bool FCortexSerializationEditSpecifierTest::RunTest(const FString& Parameters)
 		}
 		else if (Var.VarName == TEXT("NotEditable"))
 		{
-			Var.PropertyFlags &= ~CPF_Edit;
+			Var.PropertyFlags &= ~(CPF_Edit | CPF_BlueprintVisible);
+			// A read-only flag without visibility grants no access
+			Var.PropertyFlags |= CPF_BlueprintReadOnly;
 		}
 	}
+
+	// Variable name -> expected Blueprint access specifier (empty: none)
+	const TMap<FString, FString> ExpectedAccess = {
+		{TEXT("Anywhere"), TEXT("BlueprintReadWrite")},
+		{TEXT("DefaultsOnly"), TEXT("BlueprintReadOnly")},
+		{TEXT("InstanceOnly"), TEXT("BlueprintReadWrite")},
+		{TEXT("NotEditable"), TEXT("")}};
 
 	// Full and conversion formats share the variable listing
 	for (const bool bConversionMode : {false, true})
@@ -155,6 +164,7 @@ bool FCortexSerializationEditSpecifierTest::RunTest(const FString& Parameters)
 			++Checked;
 
 			TArray<FString> EditSpecifiers;
+			TArray<FString> AccessSpecifiers;
 			const TArray<TSharedPtr<FJsonValue>>* Specifiers = nullptr;
 			if (Var->TryGetArrayField(TEXT("specifiers"), Specifiers))
 			{
@@ -164,10 +174,16 @@ bool FCortexSerializationEditSpecifierTest::RunTest(const FString& Parameters)
 					{
 						EditSpecifiers.Add(Entry->AsString());
 					}
+					else if (Entry->AsString().StartsWith(TEXT("BlueprintRead")))
+					{
+						AccessSpecifiers.Add(Entry->AsString());
+					}
 				}
 			}
 			TestEqual(FString::Printf(TEXT("Edit specifier of %s"), *VarName),
 				FString::Join(EditSpecifiers, TEXT(",")), *Specifier);
+			TestEqual(FString::Printf(TEXT("Access specifier of %s"), *VarName),
+				FString::Join(AccessSpecifiers, TEXT(",")), ExpectedAccess.FindChecked(VarName));
 		}
 		TestEqual(TEXT("Checked every variable"), Checked, Expected.Num());
 	}
