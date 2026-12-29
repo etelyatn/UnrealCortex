@@ -3,6 +3,9 @@
 #include "CortexCommandRouter.h"
 #include "CortexCoreModule.h"
 #include "CortexLevelCommandHandler.h"
+#include "CortexTestRetire.h"
+#include "CortexTypes.h"
+#include "Curves/CurveFloat.h"
 #include "Editor.h"
 #include "EditorActorFolders.h"
 #include "Engine/Level.h"
@@ -355,6 +358,71 @@ bool FCortexLevelSaveAllTest::RunTest(const FString& Parameters)
     {
         TestTrue(TEXT("saved field should exist"), Result.Data->HasField(TEXT("saved")));
     }
+
+    return true;
+}
+
+// Issue 546: the engine's fast save skips read-only and never-saved packages and still
+// reports success, so save_all must judge the result by what is left dirty.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexLevelSaveAllLeftDirtyTest,
+    "Cortex.Level.Streaming.SaveAllLeftDirty",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexLevelSaveAllLeftDirtyTest::RunTest(const FString& Parameters)
+{
+    const FString Root = TEXT("/Game/Temp/CortexLevel546_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    const FString ReadOnlyName = Root + TEXT("/ReadOnly");
+    const FString NeverSavedName = Root + TEXT("/NeverSaved");
+    const FString Filename = FPackageName::LongPackageNameToFilename(ReadOnlyName, FPackageName::GetAssetPackageExtension());
+
+    UPackage* ReadOnlyPackage = CreatePackage(*ReadOnlyName);
+    UPackage* NeverSavedPackage = CreatePackage(*NeverSavedName);
+    UCurveFloat* ReadOnlyAsset = NewObject<UCurveFloat>(ReadOnlyPackage, TEXT("ReadOnly"), RF_Public | RF_Standalone);
+    UCurveFloat* NeverSavedAsset = NewObject<UCurveFloat>(NeverSavedPackage, TEXT("NeverSaved"), RF_Public | RF_Standalone);
+
+    ON_SCOPE_EXIT
+    {
+        CortexTest::Retire(ReadOnlyAsset);
+        CortexTest::Retire(NeverSavedAsset);
+        FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*Filename, false);
+        IFileManager::Get().Delete(*Filename, false, true);
+        IFileManager::Get().DeleteDirectory(*FPaths::GetPath(Filename), false, false);
+    };
+
+    FSavePackageArgs SaveArgs;
+    SaveArgs.TopLevelFlags = RF_Standalone;
+    if (!TestTrue(TEXT("Fixture saved"), UPackage::SavePackage(ReadOnlyPackage, ReadOnlyAsset, *Filename, SaveArgs))
+        || !TestTrue(TEXT("Fixture made read-only"), FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*Filename, true)))
+    {
+        return false;
+    }
+    ReadOnlyPackage->SetDirtyFlag(true);
+    NeverSavedPackage->SetDirtyFlag(true);
+
+    FCortexCommandRouter Router = CreateLevelRouterStreaming();
+    const FCortexCommandResult Result = Router.Execute(TEXT("level.save_all"), MakeShared<FJsonObject>());
+
+    TestFalse(TEXT("save_all fails while packages stay dirty"), Result.bSuccess);
+    TestEqual(TEXT("save_all error code"), Result.ErrorCode, CortexErrorCodes::SaveFailed);
+    TestTrue(TEXT("Message names the read-only package"), Result.ErrorMessage.Contains(ReadOnlyName));
+
+    TMap<FString, FString> Listed;
+    const TArray<TSharedPtr<FJsonValue>>* Packages = nullptr;
+    if (TestTrue(TEXT("details.dirty_packages present"), Result.ErrorDetails.IsValid()
+            && Result.ErrorDetails->TryGetArrayField(TEXT("dirty_packages"), Packages)))
+    {
+        for (const TSharedPtr<FJsonValue>& Value : *Packages)
+        {
+            const TSharedPtr<FJsonObject> Entry = Value->AsObject();
+            Listed.Add(Entry->GetStringField(TEXT("package")), Entry->GetStringField(TEXT("file")));
+        }
+    }
+    TestFalse(TEXT("Read-only package is listed with its file"), Listed.FindRef(ReadOnlyName).IsEmpty());
+    TestTrue(TEXT("Never-saved package is listed"), Listed.Contains(NeverSavedName));
+    TestTrue(TEXT("Read-only package stays dirty"), ReadOnlyPackage->IsDirty());
+    TestTrue(TEXT("Never-saved package stays dirty"), NeverSavedPackage->IsDirty());
 
     return true;
 }
