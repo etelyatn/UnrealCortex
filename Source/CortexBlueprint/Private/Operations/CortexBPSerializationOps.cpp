@@ -417,8 +417,8 @@ TArray<TSharedPtr<FJsonValue>> FCortexBPSerializationOps::VariablesToJson(UBluep
 		// UPROPERTY specifiers
 		TArray<TSharedPtr<FJsonValue>> Specifiers;
 		if (Var.PropertyFlags & CPF_Edit) Specifiers.Add(MakeShared<FJsonValueString>(CortexBPTypeUtils::ResolveUPropertySpecifier(Var.PropertyFlags)));
-		if (Var.PropertyFlags & CPF_BlueprintVisible) Specifiers.Add(MakeShared<FJsonValueString>(TEXT("BlueprintReadWrite")));
 		if (Var.PropertyFlags & CPF_BlueprintReadOnly) Specifiers.Add(MakeShared<FJsonValueString>(TEXT("BlueprintReadOnly")));
+		else if (Var.PropertyFlags & CPF_BlueprintVisible) Specifiers.Add(MakeShared<FJsonValueString>(TEXT("BlueprintReadWrite")));
 		if (Var.PropertyFlags & CPF_Net) Specifiers.Add(MakeShared<FJsonValueString>(TEXT("Replicated")));
 		if (Var.PropertyFlags & CPF_SaveGame) Specifiers.Add(MakeShared<FJsonValueString>(TEXT("SaveGame")));
 		if (!Specifiers.IsEmpty())
