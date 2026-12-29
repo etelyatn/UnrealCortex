@@ -147,3 +147,25 @@ bool CortexBPTypeUtils::IsInstanceEditable(uint64 PropertyFlags)
 {
 	return (PropertyFlags & CPF_Edit) != 0 && (PropertyFlags & CPF_DisableEditOnInstance) == 0;
 }
+
+FString CortexBPTypeUtils::ResolveUPropertySpecifier(uint64 Flags)
+{
+	const bool bEdit = (Flags & CPF_Edit) != 0;
+	const bool bNoInstance = (Flags & CPF_DisableEditOnInstance) != 0;
+	const bool bNoTemplate = (Flags & CPF_DisableEditOnTemplate) != 0;
+	const bool bBPVisible = (Flags & CPF_BlueprintVisible) != 0;
+
+	if (bEdit)
+	{
+		if (bNoInstance) { return TEXT("EditDefaultsOnly"); }
+		if (bNoTemplate) { return TEXT("EditInstanceOnly"); }
+		return TEXT("EditAnywhere");
+	}
+	if (bBPVisible)
+	{
+		if (bNoInstance) { return TEXT("VisibleDefaultsOnly"); }
+		if (bNoTemplate) { return TEXT("VisibleInstanceOnly"); }
+		return TEXT("VisibleAnywhere");
+	}
+	return TEXT("None");
+}

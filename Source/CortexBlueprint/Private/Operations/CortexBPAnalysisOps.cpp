@@ -218,28 +218,6 @@ int32 CountDownstreamLatentNodes(UEdGraphNode* StartNode, TSet<UEdGraphNode*>& V
 	return MaxDownstream;
 }
 
-FString ResolveUPropertySpecifier(uint64 Flags)
-{
-	const bool bEdit = (Flags & CPF_Edit) != 0;
-	const bool bNoInstance = (Flags & CPF_DisableEditOnInstance) != 0;
-	const bool bNoTemplate = (Flags & CPF_DisableEditOnTemplate) != 0;
-	const bool bBPVisible = (Flags & CPF_BlueprintVisible) != 0;
-
-	if (bEdit)
-	{
-		if (bNoInstance) { return TEXT("EditDefaultsOnly"); }
-		if (bNoTemplate) { return TEXT("EditInstanceOnly"); }
-		return TEXT("EditAnywhere");
-	}
-	if (bBPVisible)
-	{
-		if (bNoInstance) { return TEXT("VisibleDefaultsOnly"); }
-		if (bNoTemplate) { return TEXT("VisibleInstanceOnly"); }
-		return TEXT("VisibleAnywhere");
-	}
-	return TEXT("None");
-}
-
 FString ResolveReferenceType(const FEdGraphPinType& PinType)
 {
 	if (PinType.PinCategory == UEdGraphSchema_K2::PC_SoftObject ||
@@ -1709,7 +1687,7 @@ TSharedPtr<FJsonObject> FCortexBPAnalysisOps::BuildFullMigrationAnalysis(UBluepr
 
 		// V3: UPROPERTY specifier resolution
 		const uint64 Flags = Variable.PropertyFlags;
-		VarObj->SetStringField(TEXT("uproperty_specifier"), ResolveUPropertySpecifier(Flags));
+		VarObj->SetStringField(TEXT("uproperty_specifier"), CortexBPTypeUtils::ResolveUPropertySpecifier(Flags));
 		const bool bBPVisible = (Flags & CPF_BlueprintVisible) != 0;
 		VarObj->SetStringField(TEXT("blueprint_access"),
 			bBPVisible ? ((Flags & CPF_BlueprintReadOnly) != 0 ? TEXT("ReadOnly") : TEXT("ReadWrite")) : TEXT("None"));
