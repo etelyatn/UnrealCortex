@@ -1,5 +1,6 @@
 #include "CortexObjectCommandHandler.h"
 #include "CortexCommandRouter.h"
+#include "Operations/CortexObjectLiveOps.h"
 #include "Operations/CortexObjectPropertyOps.h"
 
 FCortexCommandResult FCortexObjectCommandHandler::Execute(
@@ -21,6 +22,14 @@ FCortexCommandResult FCortexObjectCommandHandler::Execute(
 	{
 		return FCortexObjectPropertyOps::Set(Params);
 	}
+	if (Command == TEXT("find"))
+	{
+		return FCortexObjectLiveOps::Find(Params);
+	}
+	if (Command == TEXT("call"))
+	{
+		return FCortexObjectLiveOps::Call(Params);
+	}
 
 	return FCortexCommandRouter::Error(
 		CortexErrorCodes::UnknownCommand,
@@ -33,7 +42,9 @@ TArray<FCortexCommandInfo> FCortexObjectCommandHandler::GetSupportedCommands() c
 		"Object path, e.g. asset /Game/Data/DA_Balance.DA_Balance, map actor "
 		"/Game/Maps/Demo.Demo:PersistentLevel.PointLight_0, component "
 		"/Game/Maps/Demo.Demo:PersistentLevel.PointLight_0.LightComponent0, or Blueprint CDO "
-		"/Game/Blueprints/BP_Lift.Default__BP_Lift_C. Level replies return object_path values usable here");
+		"/Game/Blueprints/BP_Lift.Default__BP_Lift_C. Level and object.find replies return object_path values "
+		"usable here. In a play session also: player_controller, pawn, game_instance, game_state or "
+		"subsystem:<Class>");
 	return {
 		FCortexCommandInfo{ TEXT("describe"), TEXT("Enumerate an object's reflected property tree: path, type, export-text value, editability (CPF_Edit without EditConst/Transient/Deprecated), category and the blocking reason. Descends into struct members and array elements up to `depth`; object references are not descended") }
 			.Required(TEXT("object_path"), TEXT("string"), ObjectPathDescription)
@@ -51,6 +62,19 @@ TArray<FCortexCommandInfo> FCortexObjectCommandHandler::GetSupportedCommands() c
 			.Required(TEXT("value"), TEXT("any"), TEXT("Engine text string, or structured JSON for structs, arrays, enums, object references and FText"))
 			.Optional(TEXT("dry_run"), TEXT("boolean"), TEXT("Validate and return old/new without Modify, transaction or write"))
 			.Optional(TEXT("force"), TEXT("boolean"), TEXT("Apply even when the property is EditConst, Transient or Deprecated; the bypass is reported in warnings and forced=true"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("find"), TEXT("Find live objects by class (subclasses included) in the play session or the editor world. Returns object_path, name, class, actor label and optionally property values, sorted by path") }
+			.Required(TEXT("class"), TEXT("string"), TEXT("Short class name (CharacterMovementComponent, BP_Door), /Script/Module.Class, or a Blueprint asset path"))
+			.Optional(TEXT("world"), TEXT("string"), TEXT("\"pie\" (default) or \"editor\""))
+			.Optional(TEXT("name_contains"), TEXT("string"), TEXT("Case-insensitive substring of the object name or actor label"))
+			.Optional(TEXT("outer"), TEXT("string"), TEXT("Only objects inside this one (object path or selector)"))
+			.Optional(TEXT("properties"), TEXT("array"), TEXT("Up to 20 property paths to read on each result"))
+			.Optional(TEXT("limit"), TEXT("integer"), TEXT("Maximum objects returned (1-200, default 50); total counts every match"))
+			.StrictParams(),
+		FCortexCommandInfo{ TEXT("call"), TEXT("Call a BlueprintCallable or BlueprintPure function on an object of the running play session and return ReturnValue and out params. Not undoable") }
+			.Required(TEXT("object_path"), TEXT("string"), ObjectPathDescription)
+			.Required(TEXT("function"), TEXT("string"), TEXT("Function name; Blueprint display names of K2_ functions work, e.g. GetActorLocation"))
+			.Optional(TEXT("args"), TEXT("object"), TEXT("Parameter name to value, in the forms object.set accepts; C++ defaults fill omitted ones"))
 			.StrictParams(),
 	};
 }

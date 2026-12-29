@@ -1171,6 +1171,24 @@ FCortexCommandResult FCortexCommandRouter::HandleBatch(const TSharedPtr<FJsonObj
 			continue;
 		}
 
+		// object.call runs game code: a batch can be resent after a lost reply and wraps its steps in one
+		// undo entry, neither of which holds for a function call.
+		if (SubCommand == TEXT("object.call"))
+		{
+			EntryResult->SetBoolField(TEXT("success"), false);
+			EntryResult->SetStringField(TEXT("error_code"), CortexErrorCodes::InvalidOperation);
+			EntryResult->SetStringField(TEXT("error_message"),
+				TEXT("object.call cannot run inside a batch; send it on its own or as a run_steps step"));
+			EntryResult->SetNumberField(TEXT("timing_ms"), 0.0);
+			ResultsArray.Add(MakeShared<FJsonValueObject>(EntryResult));
+			bSawFailure = true;
+			if (bStopOnError)
+			{
+				break;
+			}
+			continue;
+		}
+
 		TSharedPtr<FJsonObject> SubParams;
 		const TSharedPtr<FJsonObject>* SubParamsPtr = nullptr;
 		if ((*CmdObj)->TryGetObjectField(TEXT("params"), SubParamsPtr) && SubParamsPtr != nullptr)

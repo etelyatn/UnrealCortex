@@ -105,9 +105,9 @@ _ROUTER_SUMMARIES: dict[str, str] = {
         "referencing a designer widget from a graph."
     ),
     "object": (
-        "Object properties: describe paths/types/editability, get one path, set one path (one "
-        "undo step, dry_run, force for EditConst/Transient/Deprecated); use object_cmd instead "
-        "of editor run_python for long-tail properties."
+        "Object properties (describe/get, set with undo/dry_run/force) and PIE objects (find "
+        "by class, call functions; roots pawn, player_controller, game_instance, game_state, "
+        "subsystem:<Class>). Use object_cmd, not run_python."
     ),
     "data": (
         "DataTables, DataAssets, StringTables, CurveTables, GameplayTags, catalog and bulk JSON "

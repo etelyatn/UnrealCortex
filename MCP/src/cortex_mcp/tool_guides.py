@@ -31,7 +31,13 @@ TOOL_GUIDES: dict[str, str] = {
         describe enumerates property paths with types, values, categories and editability;
         get reads one path; set writes one path with one undo step, dry_run and an explicit
         force escape for EditConst/Transient/Deprecated fields. Composites and domain setters
-        remain the preferred route where they exist."""
+        remain the preferred route where they exist.
+        To read or drive the running game, use find {class} (world pie by default, or editor;
+        name_contains, outer, properties, limit) and call {object_path, function, args} for
+        BlueprintCallable and BlueprintPure functions. call works only on play-session objects, is
+        not undoable, and returns outputs.ReturnValue and out params as engine export-text strings.
+        object_path and outer also accept player_controller, pawn, game_instance, game_state and
+        subsystem:<Class>, so no path lookup is needed for the usual roots."""
     ),
     "sequencer_cmd": _guide(
         """\
