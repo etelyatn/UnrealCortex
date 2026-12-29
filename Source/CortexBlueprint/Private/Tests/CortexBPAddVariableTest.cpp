@@ -1,6 +1,10 @@
 #include "Misc/AutomationTest.h"
 #include "CortexBPCommandHandler.h"
 #include "CortexCommandRouter.h"
+#include "CortexConversionTypes.h"
+#include "Operations/CortexBPSerializationOps.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Blueprint.h"
@@ -15,6 +19,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCortexBPAddVariableInheritedPropertyCollisionTest,
 	"Cortex.Blueprint.AddVariable.InheritedPropertyCollision",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPAddVariableInstanceEditableTest,
+	"Cortex.Blueprint.AddVariable.InstanceEditable",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
 )
 
@@ -262,6 +272,109 @@ bool FCortexBPAddVariableInheritedPropertyCollisionTest::RunTest(const FString& 
 		TestTrue(TEXT("Error should explain inherited UPROPERTY collision"),
 			Result.ErrorMessage.Contains(TEXT("inherited UPROPERTY")));
 	}
+
+	TSharedPtr<FJsonObject> DeleteParams = MakeShared<FJsonObject>();
+	DeleteParams->SetStringField(TEXT("asset_path"), TestBPPath);
+	DeleteParams->SetBoolField(TEXT("force"), true);
+	TestTrue(TEXT("Cleanup: delete owned Blueprint"), Handler.Execute(TEXT("delete"), DeleteParams).bSuccess);
+
+	return true;
+}
+
+bool FCortexBPAddVariableInstanceEditableTest::RunTest(const FString& Parameters)
+{
+	FCortexBPCommandHandler Handler;
+	const FString FixtureName = TEXT("BP_AddVarExposedTest_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString TestDirectory = TEXT("/Game/Temp/CortexBPTest_AddVarExposed_") + FixtureName;
+	const FString TestBPPath = TestDirectory / FixtureName;
+
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("name"), FixtureName);
+		Params->SetStringField(TEXT("path"), TestDirectory);
+		Params->SetStringField(TEXT("type"), TEXT("Actor"));
+		if (!TestTrue(TEXT("Setup: create BP"), Handler.Execute(TEXT("create"), Params).bSuccess))
+		{
+			return false;
+		}
+	}
+
+	auto AddVariable = [&](const TCHAR* Name, bool bExposed)
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), TestBPPath);
+		Params->SetStringField(TEXT("name"), Name);
+		Params->SetStringField(TEXT("type"), TEXT("float"));
+		if (bExposed)
+		{
+			Params->SetBoolField(TEXT("is_exposed"), true);
+		}
+		TestTrue(TEXT("add_variable should succeed"), Handler.Execute(TEXT("add_variable"), Params).bSuccess);
+	};
+	AddVariable(TEXT("Shown"), true);
+	AddVariable(TEXT("Hidden"), false);
+
+	// Effect: the compiled property is editable on instances only when is_exposed was set
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), TestBPPath);
+		TestTrue(TEXT("compile should succeed"), Handler.Execute(TEXT("compile"), Params).bSuccess);
+	}
+	UBlueprint* BP = LoadObject<UBlueprint>(nullptr, *TestBPPath);
+	if (TestNotNull(TEXT("Blueprint should load"), BP) && TestNotNull(TEXT("Generated class"), BP->GeneratedClass.Get()))
+	{
+		const FProperty* Shown = BP->GeneratedClass->FindPropertyByName(TEXT("Shown"));
+		const FProperty* Hidden = BP->GeneratedClass->FindPropertyByName(TEXT("Hidden"));
+		if (TestNotNull(TEXT("Shown property"), Shown) && TestNotNull(TEXT("Hidden property"), Hidden))
+		{
+			TestTrue(TEXT("Shown is editable"), Shown->HasAnyPropertyFlags(CPF_Edit));
+			TestFalse(TEXT("Shown is instance editable"), Shown->HasAnyPropertyFlags(CPF_DisableEditOnInstance));
+			TestTrue(TEXT("Hidden stays instance read-only"), Hidden->HasAnyPropertyFlags(CPF_DisableEditOnInstance));
+		}
+	}
+
+	// Readback: every variable listing reports the same is_exposed value that was written
+	auto CheckListing = [&](const TCHAR* Source, const TSharedPtr<FJsonObject>& Data)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Vars = nullptr;
+		if (!TestTrue(FString::Printf(TEXT("%s lists variables"), Source),
+			Data.IsValid() && Data->TryGetArrayField(TEXT("variables"), Vars)))
+		{
+			return;
+		}
+		int32 Checked = 0;
+		for (const TSharedPtr<FJsonValue>& Value : *Vars)
+		{
+			const TSharedPtr<FJsonObject> Var = Value->AsObject();
+			const FString Name = Var->GetStringField(TEXT("name"));
+			if (Name == TEXT("Shown") || Name == TEXT("Hidden"))
+			{
+				++Checked;
+				TestEqual(FString::Printf(TEXT("%s is_exposed for %s"), Source, *Name),
+					Var->GetBoolField(TEXT("is_exposed")), Name == TEXT("Shown"));
+			}
+		}
+		TestEqual(FString::Printf(TEXT("%s checked both variables"), Source), Checked, 2);
+	};
+
+	for (const TCHAR* Command : {TEXT("get_info"), TEXT("analyze_for_migration")})
+	{
+		TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("asset_path"), TestBPPath);
+		CheckListing(Command, Handler.Execute(Command, Params).Data);
+	}
+
+	FCortexSerializationRequest Request;
+	Request.BlueprintPath = TestBPPath;
+	Request.Scope = ECortexConversionScope::EntireBlueprint;
+	TSharedPtr<FJsonObject> Serialized;
+	FCortexBPSerializationOps::Serialize(Request, FOnSerializationComplete::CreateLambda(
+		[&Serialized](const FCortexSerializationResult& Result)
+		{
+			const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Result.JsonPayload);
+			FJsonSerializer::Deserialize(Reader, Serialized);
+		}));
+	CheckListing(TEXT("serialization"), Serialized);
 
 	TSharedPtr<FJsonObject> DeleteParams = MakeShared<FJsonObject>();
 	DeleteParams->SetStringField(TEXT("asset_path"), TestBPPath);

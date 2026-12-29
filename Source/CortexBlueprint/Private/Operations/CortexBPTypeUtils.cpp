@@ -142,3 +142,8 @@ FString CortexBPTypeUtils::FriendlyTypeName(const FEdGraphPinType& PinType)
 
 	return Cat.ToString();
 }
+
+bool CortexBPTypeUtils::IsInstanceEditable(uint64 PropertyFlags)
+{
+	return (PropertyFlags & CPF_Edit) != 0 && (PropertyFlags & CPF_DisableEditOnInstance) == 0;
+}

@@ -411,7 +411,7 @@ TArray<FCortexCommandInfo> FCortexBPCommandHandler::GetSupportedCommands() const
 		.Required(TEXT("name"), TEXT("string"), TEXT("Variable name"))
 		.Required(TEXT("type"), TEXT("string"), TEXT("Variable type"))
 		.Optional(TEXT("default_value"), TEXT("string"), TEXT("Optional default value"))
-		.Optional(TEXT("is_exposed"), TEXT("boolean"), TEXT("Expose on spawn / instance"))
+		.Optional(TEXT("is_exposed"), TEXT("boolean"), TEXT("Make the variable Instance Editable"))
 		.Optional(TEXT("category"), TEXT("string"), TEXT("Variable category")));
 	Commands.Add(FCortexCommandInfo{TEXT("remove_variable"),
 		TEXT("Remove a Blueprint variable or event dispatcher on the guarded-run skeleton: a dry_run that lists the referencing nodes and the SaveGame findings, a stale-write fingerprint, an explicit compile/save and a fail-closed readback. Refuses MEMBER_REFERENCED while a get/set node or dispatcher binding names the member unless remove_referencing_nodes removes the nodes with it, and POTENTIAL_DATA_LOSS for a SaveGame variable until acknowledged_losses carries its save_game:<variable> keys. An event dispatcher is a multicast-delegate variable: its signature graph is conformed away by the requested compile, and its binding/call nodes are listed first as references")}

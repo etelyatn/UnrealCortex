@@ -57,7 +57,7 @@ Full command list: page `commands` (large; prefer `{domain:"<d>"}`).
 ## Not supported
 
 - Building C++ (except `editor.live_coding_compile` for function bodies).
-- Making a Blueprint variable Instance Editable or Expose On Spawn.
+- Making a Blueprint variable Expose On Spawn, or changing Instance Editable after `add_variable`.
 - Removing MetaSound nodes or edges, or Sequencer bindings, tracks and sections.
 - Creating curve assets or montages (see [run-python](run-python.md)).
 - Editing StateTree parameter bags; editing composite decorator logic in Behavior Trees.
