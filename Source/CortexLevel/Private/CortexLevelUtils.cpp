@@ -1,5 +1,7 @@
 #include "CortexLevelUtils.h"
 
+#include "CortexEditorUtils.h"
+
 #include "ActorFolder.h"
 #include "Components/ActorComponent.h"
 #include "CortexPIEUtils.h"
@@ -360,81 +362,12 @@ FCortexLevelPIETransactionScope::~FCortexLevelPIETransactionScope()
 
 AActor* FCortexLevelUtils::FindActorByLabelOrPath(UWorld* World, const FString& ActorIdentifier, FCortexCommandResult& OutError)
 {
-    if (!World)
+    AActor* Actor = FCortexEditorUtils::FindActor(World, ActorIdentifier, OutError);
+    if (Actor == nullptr && OutError.ErrorCode == CortexErrorCodes::ActorNotFound)
     {
-        OutError = FCortexCommandRouter::Error(CortexErrorCodes::EditorNotReady, TEXT("World is not available"));
-        return nullptr;
+        OutError.ErrorDetails = CollectActorSuggestions(World, ActorIdentifier);
     }
-
-    TArray<AActor*> LabelMatches;
-    TArray<AActor*> NameMatches;
-    AActor* PathMatch = nullptr;
-
-    for (TActorIterator<AActor> It(World); It; ++It)
-    {
-        AActor* Actor = *It;
-        if (!IsValid(Actor))
-        {
-            continue;
-        }
-
-        if (Actor->GetActorLabel() == ActorIdentifier)
-        {
-            LabelMatches.Add(Actor);
-        }
-
-        if (Actor->GetFName().ToString() == ActorIdentifier)
-        {
-            NameMatches.Add(Actor);
-        }
-
-        if (!PathMatch && Actor->GetPathName() == ActorIdentifier)
-        {
-            PathMatch = Actor;
-        }
-    }
-
-    // A label wins over an internal name. Either one shared by several actors is refused:
-    // internal names are unique only inside their level.
-    const bool bByLabel = LabelMatches.Num() > 0;
-    const TArray<AActor*>& SharedMatches = bByLabel ? LabelMatches : NameMatches;
-
-    if (SharedMatches.Num() > 1)
-    {
-        TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-        TArray<TSharedPtr<FJsonValue>> Matches;
-        for (AActor* Match : SharedMatches)
-        {
-            Matches.Add(MakeShared<FJsonValueString>(Match->GetPathName()));
-        }
-        Details->SetArrayField(TEXT("matches"), Matches);
-
-        OutError = FCortexCommandRouter::Error(
-            CortexErrorCodes::AmbiguousActor,
-            FString::Printf(TEXT("Multiple actors found with %s: %s"),
-                bByLabel ? TEXT("label") : TEXT("name"), *ActorIdentifier),
-            Details
-        );
-        return nullptr;
-    }
-
-    if (SharedMatches.Num() == 1)
-    {
-        return SharedMatches[0];
-    }
-
-    if (PathMatch)
-    {
-        return PathMatch;
-    }
-
-    TSharedPtr<FJsonObject> SuggestionDetails = CollectActorSuggestions(World, ActorIdentifier);
-    OutError = FCortexCommandRouter::Error(
-        CortexErrorCodes::ActorNotFound,
-        FString::Printf(TEXT("Actor not found: %s"), *ActorIdentifier),
-        SuggestionDetails
-    );
-    return nullptr;
+    return Actor;
 }
 
 UClass* FCortexLevelUtils::ResolveActorClass(const FString& ClassIdentifier, FCortexCommandResult& OutError)

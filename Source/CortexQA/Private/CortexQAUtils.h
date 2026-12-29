@@ -14,7 +14,6 @@ public:
     static UWorld* GetPIEWorld();
     static APlayerController* GetPlayerController(UWorld* World);
     static APawn* GetPlayerPawn(UWorld* World);
-    static AActor* FindActorByName(UWorld* World, const FString& ActorIdentifier);
     static FCortexCommandResult PIENotActiveError();
 
     /** Check if an actor is engine-internal and should be filtered from QA observe results. */

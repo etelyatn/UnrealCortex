@@ -1,4 +1,5 @@
 #include "Operations/CortexQAActionOps.h"
+#include "CortexEditorUtils.h"
 
 #include "CortexCommandRouter.h"
 #include "CortexQAConditionUtils.h"
@@ -36,12 +37,9 @@ namespace
         if (TargetValue->Type == EJson::String)
         {
             const FString ActorId = TargetValue->AsString();
-            AActor* Actor = FCortexQAUtils::FindActorByName(World, ActorId);
+            AActor* Actor = FCortexEditorUtils::FindActor(World, ActorId, OutError);
             if (Actor == nullptr)
             {
-                OutError = FCortexCommandRouter::Error(
-                    CortexErrorCodes::ActorNotFound,
-                    FString::Printf(TEXT("Actor not found: %s"), *ActorId));
                 return false;
             }
             OutTarget = Actor->GetActorLocation();
@@ -340,7 +338,7 @@ FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& 
             const FCortexQAConditionEvalResult Eval = FCortexQAConditionUtils::Evaluate(&World, Condition);
             if (!Eval.bValid)
             {
-                return FCortexCommandRouter::Error(Eval.ErrorCode, Eval.ErrorMessage);
+                return FCortexCommandRouter::Error(Eval.ErrorCode, Eval.ErrorMessage, Eval.ErrorDetails);
             }
             if (Eval.NextLogCursor.IsSet())
             {

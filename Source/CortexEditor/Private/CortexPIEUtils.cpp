@@ -5,8 +5,6 @@
 #include "CortexEditorModule.h"
 #include "Editor.h"
 #include "Engine/World.h"
-#include "EngineUtils.h"
-#include "GameFramework/Actor.h"
 
 UWorld* FCortexPIEUtils::GetPIEWorld()
 {
@@ -16,32 +14,6 @@ UWorld* FCortexPIEUtils::GetPIEWorld()
 	}
 
 	return GEditor->PlayWorld;
-}
-
-AActor* FCortexPIEUtils::FindActorInPIE(UWorld* PIEWorld, const FString& ActorIdentifier)
-{
-	if (PIEWorld == nullptr || ActorIdentifier.IsEmpty())
-	{
-		return nullptr;
-	}
-
-	for (TActorIterator<AActor> It(PIEWorld); It; ++It)
-	{
-		AActor* Actor = *It;
-		if (!IsValid(Actor))
-		{
-			continue;
-		}
-
-		if (Actor->GetActorLabel() == ActorIdentifier
-			|| Actor->GetName() == ActorIdentifier
-			|| Actor->GetPathName() == ActorIdentifier)
-		{
-			return Actor;
-		}
-	}
-
-	return nullptr;
 }
 
 FCortexCommandResult FCortexPIEUtils::PIENotActiveError()

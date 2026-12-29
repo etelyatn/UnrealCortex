@@ -17,6 +17,9 @@
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 #include "Engine/DataTable.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Actor.h"
 #include "Serialization/ArchiveUObject.h"
 #include "UObject/SoftObjectPtr.h"
 #include "UObject/UObjectHash.h"
@@ -280,6 +283,81 @@ FString FCortexEditorUtils::NormalizeMountedContentPath(const FString& InPath)
 	}
 
 	return TrimTrailingSlashExceptRoot(Path);
+}
+
+AActor* FCortexEditorUtils::FindActor(UWorld* World, const FString& ActorIdentifier, FCortexCommandResult& OutError)
+{
+	if (World == nullptr)
+	{
+		OutError = FCortexCommandRouter::Error(CortexErrorCodes::EditorNotReady, TEXT("World is not available"));
+		return nullptr;
+	}
+
+	TArray<AActor*> LabelMatches;
+	TArray<AActor*> NameMatches;
+	AActor* PathMatch = nullptr;
+
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		AActor* Actor = *It;
+		if (!IsValid(Actor))
+		{
+			continue;
+		}
+
+		if (Actor->GetActorLabel() == ActorIdentifier)
+		{
+			LabelMatches.Add(Actor);
+		}
+
+		if (Actor->GetFName().ToString() == ActorIdentifier)
+		{
+			NameMatches.Add(Actor);
+		}
+
+		if (PathMatch == nullptr && Actor->GetPathName() == ActorIdentifier)
+		{
+			PathMatch = Actor;
+		}
+	}
+
+	// A label wins over an internal name. Either one shared by several actors is refused:
+	// internal names are unique only inside their level.
+	const bool bByLabel = LabelMatches.Num() > 0;
+	const TArray<AActor*>& SharedMatches = bByLabel ? LabelMatches : NameMatches;
+
+	if (SharedMatches.Num() > 1)
+	{
+		TArray<TSharedPtr<FJsonValue>> Matches;
+		for (const AActor* Match : SharedMatches)
+		{
+			Matches.Add(MakeShared<FJsonValueString>(Match->GetPathName()));
+		}
+		TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+		Details->SetArrayField(TEXT("matches"), Matches);
+
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::AmbiguousActor,
+			FString::Printf(TEXT("Multiple actors found with %s: %s"),
+				bByLabel ? TEXT("label") : TEXT("name"), *ActorIdentifier),
+			Details);
+		return nullptr;
+	}
+
+	if (SharedMatches.Num() == 1)
+	{
+		return SharedMatches[0];
+	}
+
+	if (PathMatch != nullptr)
+	{
+		return PathMatch;
+	}
+
+	OutError = FCortexCommandRouter::Error(
+		CortexErrorCodes::ActorNotFound,
+		FString::Printf(TEXT("Actor not found: %s"), *ActorIdentifier));
+	return nullptr;
 }
 
 FString FCortexEditorUtils::ResolveAssetObjectPath(const FString& InPath)

@@ -1,4 +1,5 @@
 #include "Operations/CortexQAWidgetOps.h"
+#include "CortexEditorUtils.h"
 
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -584,12 +585,11 @@ FCortexCommandResult FCortexQAWidgetOps::InteractWidget(const TSharedPtr<FJsonOb
 		return FCortexQAUtils::PIENotActiveError();
 	}
 
-	AActor* Actor = FCortexQAUtils::FindActorByName(PIEWorld, Req.ActorId);
+	FCortexCommandResult FindError;
+	AActor* Actor = FCortexEditorUtils::FindActor(PIEWorld, Req.ActorId, FindError);
 	if (Actor == nullptr)
 	{
-		return FCortexCommandRouter::Error(
-			CortexErrorCodes::ActorNotFound,
-			FString::Printf(TEXT("Actor not found: %s"), *Req.ActorId));
+		return FindError;
 	}
 
 	FCortexCommandResult CompError;

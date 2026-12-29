@@ -12,6 +12,7 @@ struct FCortexQAConditionEvalResult
     TSharedPtr<FJsonValue> ActualValue;
     FString ErrorCode;
     FString ErrorMessage;
+    TSharedPtr<FJsonObject> ErrorDetails;
     /** log_contains only: where the next poll continues reading. */
     TOptional<int64> NextLogCursor;
     /** log_contains only: captured lines after the cursor were evicted before they could be read. */
