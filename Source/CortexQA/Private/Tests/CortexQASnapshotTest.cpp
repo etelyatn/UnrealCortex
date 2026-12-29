@@ -3,7 +3,6 @@
 #include "Misc/AutomationTest.h"
 #include "CortexCommandRouter.h"
 #include "CortexCoreModule.h"
-#include "CortexQAModule.h"
 #include "CortexQAWidgetTestTypes.h"
 #include "CortexTypes.h"
 #include "Camera/PlayerCameraManager.h"
@@ -22,6 +21,23 @@
 #include "Tests/AutomationEditorCommon.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/SWidget.h"
+
+/** Carries the log lines the snapshot must report; its test does not count them as its own. */
+DEFINE_LOG_CATEGORY_STATIC(LogCortexSnapshotProbe, Log, All);
+
+class FCortexQASnapshotProbeTestBase : public FAutomationTestBase
+{
+public:
+	FCortexQASnapshotProbeTestBase(const FString& InName, const bool bInComplexTask)
+		: FAutomationTestBase(InName, bInComplexTask)
+	{
+	}
+
+	virtual bool ShouldCaptureLogCategory(const FName& Category) const override
+	{
+		return Category != LogCortexSnapshotProbe.GetCategoryName();
+	}
+};
 
 namespace CortexQASnapshotTest
 {
@@ -168,8 +184,9 @@ bool FCortexQASnapshotParamsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(
 	FCortexQASnapshotPIETest,
+	FCortexQASnapshotProbeTestBase,
 	"Cortex.QA.PIE.TextSnapshot",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -184,10 +201,7 @@ bool FCortexQASnapshotPIETest::RunTest(const FString& Parameters)
 	}
 	TSharedRef<FState> State = MakeShared<FState>();
 
-	AddExpectedMessagePlain(TEXT("CortexSnapshotBeforePIE"), EAutomationExpectedMessageFlags::Contains, 1);
-	AddExpectedMessagePlain(TEXT("CortexSnapshotRepeat"), EAutomationExpectedMessageFlags::Contains, 2);
-	AddExpectedMessagePlain(TEXT("CortexSnapshotBroken"), EAutomationExpectedMessageFlags::Contains, 1);
-	UE_LOG(LogCortexQA, Warning, TEXT("CortexSnapshotBeforePIE"));
+	UE_LOG(LogCortexSnapshotProbe, Warning, TEXT("CortexSnapshotBeforePIE"));
 
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIE(this, true)));
@@ -282,9 +296,9 @@ bool FCortexQASnapshotPIETest::RunTest(const FString& Parameters)
 			TestFalse(TEXT("include leaves aim out"), Detailed.Data->HasField(TEXT("aim")));
 		}
 
-		UE_LOG(LogCortexQA, Warning, TEXT("CortexSnapshotRepeat"));
-		UE_LOG(LogCortexQA, Warning, TEXT("CortexSnapshotRepeat"));
-		UE_LOG(LogCortexQA, Error, TEXT("CortexSnapshotBroken"));
+		UE_LOG(LogCortexSnapshotProbe, Warning, TEXT("CortexSnapshotRepeat"));
+		UE_LOG(LogCortexSnapshotProbe, Warning, TEXT("CortexSnapshotRepeat"));
+		UE_LOG(LogCortexSnapshotProbe, Error, TEXT("CortexSnapshotBroken"));
 		const FCortexCommandResult Second = Observe(Include({ TEXT("logs") }));
 		if (TestTrue(TEXT("log snapshot succeeds"), Second.bSuccess))
 		{
