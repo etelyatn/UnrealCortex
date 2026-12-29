@@ -90,17 +90,21 @@ One place (`ToolOutputRegistrar`), so every tool gets it and no handler changes.
 ## Size limits
 
 No tokenizer dependency. Limits are in characters at 3.5 per token: index 5,250 (1,500 tokens),
-page 7,000 (2,000 tokens).
+page 4,500, whole wiki 60,000. The page and total budgets are close to the current size on purpose:
+adding text means cutting or redesigning, not appending. Rules: `docs/wiki-rules.md`.
 
 ## Checks
 
-`MCP/tests/test_wiki.py`, editor-free:
+`MCP/scripts/check_wiki.py`, editor-free; `tests/test_wiki.py` runs it and proves each check on a bad
+page:
 
 - every `domain.command` and every example `{"command": ..}` exists (fallback metadata, capability
   fixtures for optional domains, Python-side core commands);
 - example `params` keys exist for that command;
 - links between pages resolve and every page is reachable from the index;
-- size limits;
+- links point only at pages; task pages start with `Use it for`; sections and bullets are capped;
+- no prose line written on two pages, no issue numbers, versions or change notes;
+- size budgets, per page and total;
 - no drive letters or user folders (neutral content);
 - every error code in the table exists.
 

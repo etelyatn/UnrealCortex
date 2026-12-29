@@ -32,7 +32,7 @@ Self-context delegates (no delegate_class) require a pre-compiled Blueprint.
 
 Example:
   blueprint_compose(name="BP_HealthActor", path="/Game/Blueprints/",
-    variables=[{"name": "Health", "type": "float", "default_value": "100.0", "is_exposed": True}],
+    variables=[{"name": "Health", "type": "float", "default_value": "100.0"}],
     nodes=[{"name": "BeginPlay", "class": "Event", "params": {"function_name": "Actor.ReceiveBeginPlay"}},
            {"name": "PrintHealth", "class": "CallFunction", "params": {"function_name": "KismetSystemLibrary.PrintString"},
             "pin_values": {"InString": "Actor spawned!"}}],

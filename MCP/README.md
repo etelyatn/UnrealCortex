@@ -65,7 +65,8 @@ Domain commands should do domain work, and composite tools should exist only whe
 
 - Change a page in the same change that alters the behaviour it describes.
 - A new composite gets a `spec-<tool>` page, and its description points to it.
-- `tests/test_wiki.py` checks that pages name real commands and parameters, that links resolve and that pages stay within their size limits. It runs on pull requests.
+- Read [docs/wiki-rules.md](../docs/wiki-rules.md) before adding text: pages have size budgets.
+- `uv run python scripts/check_wiki.py --base origin/main` checks commands, parameters, links, repeated lines, history notes and budgets, and prints how much each page grew. `tests/test_wiki.py` runs the same checks on pull requests.
 
 ## TCP Protocol
 
