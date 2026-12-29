@@ -720,7 +720,7 @@ bool FCortexEditorInputContinuousRejectedRequestPreservesRunTest::RunTest(const 
 			return;
 		}
 		TestTrue(TEXT("rejected requests did not unregister the existing run"), Subsystem->HasContinuousInputInjectionForAction(Fixture->Action));
-		TestTrue(TEXT("existing run still reads back as (1,0,0)"), Value.Equals(FVector(1.0, 0.0, 0.0), 1e-4));
+		TestTrue(FString::Printf(TEXT("existing run still reads back as (1,0,0), got %s"), *Value.ToString()), Value.Equals(FVector(1.0, 0.0, 0.0), 1e-4));
 	};
 
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
@@ -837,7 +837,7 @@ bool FCortexEditorInputContinuousReplacementDeadlineTest::RunTest(const FString&
 	{
 		const TSharedPtr<FJsonObject> Params = MakeContinuousInputActionParams(Fixture->ActionPath);
 		SetContinuousInputVectorValue(Params, FVector(1.0, 0.0, 0.0));
-		Params->SetNumberField(TEXT("duration_ms"), 300.0);
+		Params->SetNumberField(TEXT("duration_ms"), 3000.0);
 		*TimedResult = Handler->Execute(CortexInputCommandContinuous, Params);
 		TestTrue(TEXT("timed continuous start succeeds"), TimedResult->bSuccess);
 		TestFalse(TEXT("timed continuous start is not deferred"), TimedResult->bIsDeferred);
@@ -870,7 +870,7 @@ bool FCortexEditorInputContinuousReplacementDeadlineTest::RunTest(const FString&
 			return;
 		}
 		TestTrue(TEXT("old deadline did not unregister the successor run"), Subsystem->HasContinuousInputInjectionForAction(Fixture->Action));
-		TestTrue(TEXT("successor still injects its own value (0,1,0) after the old deadline"), Value.Equals(FVector(0.0, 1.0, 0.0), 1e-4));
+		TestTrue(FString::Printf(TEXT("successor still injects its own value (0,1,0) after the old deadline, got %s"), *Value.ToString()), Value.Equals(FVector(0.0, 1.0, 0.0), 1e-4));
 	};
 
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
@@ -879,8 +879,9 @@ bool FCortexEditorInputContinuousReplacementDeadlineTest::RunTest(const FString&
 	AddContinuousInputStep(RunTimedStart);
 	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.1f));
 	AddContinuousInputStep(RunReplacement);
-	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.6f));
-	AddContinuousInputStep(ObserveAfterDeadline);
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(4.5f));
+	// One slow frame can use up the whole wait, and the game reads the successor's value only on its second tick.
+	AddContinuousInputRunThenObserve([]() {}, ObserveAfterDeadline, 2);
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexContinuousWaitForPIEStopped(this));
 	TFunction<void()> Cleanup = [Handler, Fixture]() { Fixture->Reset(); };
@@ -908,7 +909,7 @@ bool FCortexEditorInputContinuousStopBeforeExpiryTest::RunTest(const FString& Pa
 	{
 		const TSharedPtr<FJsonObject> Params = MakeContinuousInputActionParams(Fixture->ActionPath);
 		SetContinuousInputVectorValue(Params, FVector(1.0, 0.0, 0.0));
-		Params->SetNumberField(TEXT("duration_ms"), 400.0);
+		Params->SetNumberField(TEXT("duration_ms"), 3000.0);
 		*TimedResult = Handler->Execute(CortexInputCommandContinuous, Params);
 		TestTrue(TEXT("timed continuous start succeeds"), TimedResult->bSuccess);
 	};
@@ -971,7 +972,7 @@ bool FCortexEditorInputContinuousStopBeforeExpiryTest::RunTest(const FString& Pa
 	AddContinuousInputStep(RunTimedStart);
 	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.1f));
 	AddContinuousInputStep(RunStop);
-	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(4.5f));
 	AddContinuousInputStep(ObserveAfterDeadline);
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexContinuousWaitForPIEStopped(this));
@@ -999,14 +1000,14 @@ bool FCortexEditorInputContinuousTimedStartRepliesImmediatelyTest::RunTest(const
 	{
 		const TSharedPtr<FJsonObject> Params = MakeContinuousInputActionParams(Fixture->ActionPath);
 		SetContinuousInputVectorValue(Params, FVector(1.0, 0.0, 0.0));
-		Params->SetNumberField(TEXT("duration_ms"), 400.0);
+		Params->SetNumberField(TEXT("duration_ms"), 5000.0);
 		*TimedResult = Handler->Execute(CortexInputCommandContinuous, Params);
 		TestTrue(TEXT("timed continuous start succeeds"), TimedResult->bSuccess);
 		TestFalse(TEXT("timed continuous start is not deferred"), TimedResult->bIsDeferred);
 		if (TimedResult->bSuccess && TimedResult->Data.IsValid())
 		{
 			TestTrue(TEXT("timed start reports it is injecting"), TimedResult->Data->GetBoolField(TEXT("injecting")));
-			TestEqual(TEXT("timed start echoes the duration"), TimedResult->Data->GetNumberField(TEXT("duration_ms")), 400.0);
+			TestEqual(TEXT("timed start echoes the duration"), TimedResult->Data->GetNumberField(TEXT("duration_ms")), 5000.0);
 			TestEqual(TEXT("timed start echoes the mode"), TimedResult->Data->GetStringField(TEXT("mode")), FString(TEXT("start")));
 		}
 	};
@@ -1057,8 +1058,73 @@ bool FCortexEditorInputContinuousTimedStartRepliesImmediatelyTest::RunTest(const
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexContinuousWaitForPIEPlaying(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
 	AddContinuousInputRunThenObserve(RunTimedStart, ObserveHeld, 2);
-	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.8f));
+	// The stop timer counts frame time, which lags the wall clock, so wait for the run to end.
+	const TSharedRef<double> ExpiryLimit = MakeShared<double>(0.0);
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Fixture, ExpiryLimit]()
+	{
+		if (*ExpiryLimit == 0.0)
+		{
+			*ExpiryLimit = FPlatformTime::Seconds() + 20.0;
+		}
+		const UEnhancedInputLocalPlayerSubsystem* const Subsystem = GetContinuousInputPIESubsystem();
+		return Subsystem == nullptr || !Subsystem->HasContinuousInputInjectionForAction(Fixture->Action)
+			|| FPlatformTime::Seconds() > *ExpiryLimit;
+	}));
 	AddContinuousInputStep(ObserveExpired);
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexContinuousWaitForPIEStopped(this));
+	TFunction<void()> Cleanup = [Handler, Fixture]() { Fixture->Reset(); };
+	AddContinuousInputStep(Cleanup);
+	return true;
+}
+
+// The stop timer's first tick carries the length of the frame before the start. A slow frame longer than the
+// duration therefore ended the run before the game saw it (UnrealCortex#520).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexEditorInputContinuousSlowFrameTest,
+	"Cortex.Editor.Input.PIE.Continuous.SlowFrameBeforeStartKeepsDuration",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexEditorInputContinuousSlowFrameTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TSharedRef<FCortexEditorCommandHandler> Handler = MakeShared<FCortexEditorCommandHandler>();
+	const TSharedPtr<FCortexContinuousInputFixture> Fixture = MakeShared<FCortexContinuousInputFixture>();
+	Fixture->Create(*this, EInputActionValueType::Axis3D);
+	const TSharedPtr<FCortexCommandResult> TimedResult = MakeShared<FCortexCommandResult>();
+
+	TFunction<void()> MakeFrameSlow = []() { FPlatformProcess::Sleep(0.8f); };
+	TFunction<void()> NextFrame = []() {};
+	TFunction<void()> RunTimedStart = [this, Handler, Fixture, TimedResult]()
+	{
+		const TSharedPtr<FJsonObject> Params = MakeContinuousInputActionParams(Fixture->ActionPath);
+		SetContinuousInputVectorValue(Params, FVector(1.0, 0.0, 0.0));
+		Params->SetNumberField(TEXT("duration_ms"), 500.0);
+		*TimedResult = Handler->Execute(CortexInputCommandContinuous, Params);
+		TestTrue(TEXT("timed continuous start succeeds"), TimedResult->bSuccess);
+	};
+	TFunction<void()> ObserveHeld = [this, Fixture, TimedResult]()
+	{
+		if (!TimedResult->bSuccess)
+		{
+			return;
+		}
+		UEnhancedInputLocalPlayerSubsystem* Subsystem = GetContinuousInputPIESubsystem();
+		if (Subsystem == nullptr)
+		{
+			TestTrue(TEXT("PIE enhanced input subsystem available after a slow frame"), false);
+			return;
+		}
+		TestTrue(TEXT("timed run is still injecting after a slow frame"), Subsystem->HasContinuousInputInjectionForAction(Fixture->Action));
+	};
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexContinuousWaitForPIEPlaying(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.5f));
+	AddContinuousInputRunThenObserve(MakeFrameSlow, NextFrame, 1);
+	// The next frame is the only one at which a run of any length is certainly still held.
+	AddContinuousInputRunThenObserve(RunTimedStart, ObserveHeld, 1);
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexContinuousWaitForPIEStopped(this));
 	TFunction<void()> Cleanup = [Handler, Fixture]() { Fixture->Reset(); };

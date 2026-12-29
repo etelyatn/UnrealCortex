@@ -428,7 +428,7 @@ void ScheduleMouseRelease(
 	const uint32 ReleaseId = PIEState->AddPendingInputRelease(EKeys::Invalid, [DispatchRelease]() { DispatchRelease(); });
 	const TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
 	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
-	const FTSTicker::FDelegateHandle Handle = FTSTicker::GetCoreTicker().AddTicker(
+	const FTSTicker::FDelegateHandle Handle = FCortexEditorPIEState::AddInputDelayTicker(
 		FTickerDelegate::CreateLambda([
 			DispatchRelease,
 			ReleaseId,
@@ -482,7 +482,7 @@ void ScheduleKeyRelease(
 		Key, [Key, bKeepFocus]() { DispatchKeyEvent(Key, IE_Released, bKeepFocus); });
 	const TWeakPtr<FCortexEditorPIEState> WeakPIE = PIEState;
 	const TSharedRef<FThreadSafeBool> CancelToken = PIEState->GetInputCancelToken();
-	const FTSTicker::FDelegateHandle Handle = FTSTicker::GetCoreTicker().AddTicker(
+	const FTSTicker::FDelegateHandle Handle = FCortexEditorPIEState::AddInputDelayTicker(
 		FTickerDelegate::CreateLambda([Key, bKeepFocus, ReleaseId, WeakPIE, CancelToken](float) -> bool
 		{
 			if (*CancelToken)
@@ -1439,8 +1439,8 @@ FCortexCommandResult FCortexEditorInputOps::InjectMouse(
 		FCortexEditorCursorOps::WritePIEHoverDiagnostics(
 			Data, FCortexEditorCursorOps::EvaluatePIEHoverAtScreenPosition(ScreenPos));
 
-		// FTSTicker executes tickers that become due inside the tick that added them, so a zero hold would put the
-		// release in the press's own tick. 1 ms keeps the release in the next tick, which the sequence depends on.
+		// A zero delay runs on the next tick, which for a press injected from a ticker is the press's own tick. 1 ms
+		// keeps the release in a later frame, which the sequence depends on.
 		const float DelaySeconds = static_cast<float>(FMath::Max(HoldMs, 1.0) / 1000.0);
 		if (!DeferredCallback)
 		{
@@ -2044,7 +2044,7 @@ FCortexCommandResult FCortexEditorInputOps::InjectInputSequence(
 		const TWeakPtr<FCortexEditorPIEState> WeakPIEState = PIEState;
 		const TSharedPtr<FJsonObject> StepObj = Step.Step;
 		const FString StepKind = Step.Kind;
-		const FTSTicker::FDelegateHandle Handle = FTSTicker::GetCoreTicker().AddTicker(
+		const FTSTicker::FDelegateHandle Handle = FCortexEditorPIEState::AddInputDelayTicker(
 			FTickerDelegate::CreateLambda([
 				WeakPIEState,
 				StepObj,
