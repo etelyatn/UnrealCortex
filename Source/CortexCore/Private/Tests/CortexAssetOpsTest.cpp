@@ -1145,6 +1145,13 @@ bool FCortexCoreUnloadedCorruptReloadTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("fixture file corrupted"), FFileHelper::SaveArrayToFile(Garbage, *Filename));
 	TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
 	Params->SetStringField(TEXT("asset_path"), AssetPath);
+	Params->SetBoolField(TEXT("dry_run"), true);
+	const FCortexCommandResult DryRun = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"))
+		.GetCommandRouter().Execute(TEXT("core.reload_asset"), Params);
+	FString DryRunError;
+	TestTrue(TEXT("a dry run reports the unreadable file"), DryRun.Data.IsValid()
+		&& DryRun.Data->TryGetStringField(TEXT("error"), DryRunError) && DryRunError == CortexErrorCodes::SerializationError);
+	Params->SetBoolField(TEXT("dry_run"), false);
 	const FCortexCommandResult Result = FModuleManager::GetModuleChecked<FCortexCoreModule>(TEXT("CortexCore"))
 		.GetCommandRouter().Execute(TEXT("core.reload_asset"), Params);
 
