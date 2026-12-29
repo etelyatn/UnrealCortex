@@ -44,7 +44,7 @@ level_cmd(command="save_all")
 
 ## Traps
 - `level.save_level` saves the persistent level only. Sublevel actors need `level.save_all`.
-- `level.save_all` answers success even when saving failed: check `saved`, then list dirty packages.
+- `level.save_all` fails with `SAVE_FAILED` while any package stays dirty; see `dirty_packages`.
 - `level.open_level` with `save_current: true` saves every dirty package, unchecked.
 - After a `run_python` edit that did not call `modify()`, pass `force: true` to `save_asset`.
 - Save a map with `save_asset` or `level.save_level`, not `close_asset {save: true}`.
