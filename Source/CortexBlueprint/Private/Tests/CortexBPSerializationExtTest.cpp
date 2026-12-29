@@ -116,6 +116,8 @@ bool FCortexSerializationEditSpecifierTest::RunTest(const FString& Parameters)
 		else if (Var.VarName == TEXT("NotEditable"))
 		{
 			Var.PropertyFlags &= ~(CPF_Edit | CPF_BlueprintVisible);
+			// A read-only flag without visibility grants no access
+			Var.PropertyFlags |= CPF_BlueprintReadOnly;
 		}
 	}
 
