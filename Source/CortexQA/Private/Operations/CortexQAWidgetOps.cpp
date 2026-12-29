@@ -205,7 +205,6 @@ struct FWidgetInteractRequest
 {
 	FString ActorId;
 	FString ComponentName;
-	bool bHasComponent = false;
 	EWidgetInteractAction Action = EWidgetInteractAction::Click;
 	FString ActionName;
 	FString WidgetName;
@@ -296,7 +295,6 @@ bool ParseRequest(const TSharedPtr<FJsonObject>& Params, FWidgetInteractRequest&
 				TEXT("Param 'component' must be a non-empty string"));
 			return false;
 		}
-		OutReq.bHasComponent = true;
 	}
 
 	const bool bHasWidgetName = Params->HasField(TEXT("widget_name"));
@@ -394,68 +392,6 @@ bool ParseRequest(const TSharedPtr<FJsonObject>& Params, FWidgetInteractRequest&
 	}
 
 	return true;
-}
-
-UWidgetComponent* ResolveWidgetComponent(
-	AActor* Actor,
-	const FWidgetInteractRequest& Req,
-	FCortexCommandResult& OutError)
-{
-	if (Req.bHasComponent)
-	{
-		UActorComponent* Matched = nullptr;
-		for (UActorComponent* Comp : Actor->GetComponents())
-		{
-			if (Comp != nullptr && Comp->GetName() == Req.ComponentName)
-			{
-				Matched = Comp;
-				break;
-			}
-		}
-		if (Matched == nullptr)
-		{
-			OutError = FCortexCommandRouter::Error(
-				CortexErrorCodes::ComponentNotFound,
-				FString::Printf(TEXT("Component '%s' not found on actor '%s'"), *Req.ComponentName, *Actor->GetName()));
-			return nullptr;
-		}
-		UWidgetComponent* WidgetComp = Cast<UWidgetComponent>(Matched);
-		if (WidgetComp == nullptr)
-		{
-			OutError = FCortexCommandRouter::Error(
-				CortexErrorCodes::TypeMismatch,
-				FString::Printf(TEXT("Component '%s' on actor '%s' is %s, not a WidgetComponent"),
-					*Req.ComponentName, *Actor->GetName(), *Matched->GetClass()->GetName()));
-			return nullptr;
-		}
-		return WidgetComp;
-	}
-
-	TArray<UWidgetComponent*> WidgetComponents;
-	Actor->GetComponents(WidgetComponents);
-	if (WidgetComponents.IsEmpty())
-	{
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::ComponentNotFound,
-			FString::Printf(TEXT("Actor '%s' has no WidgetComponent"), *Actor->GetName()));
-		return nullptr;
-	}
-	if (WidgetComponents.Num() > 1)
-	{
-		TArray<FString> Names;
-		for (const UWidgetComponent* Comp : WidgetComponents)
-		{
-			Names.Add(Comp->GetName());
-		}
-		Names.Sort();
-		OutError = FCortexCommandRouter::Error(
-			CortexErrorCodes::AmbiguousComponent,
-			FString::Printf(TEXT("Actor '%s' has multiple WidgetComponents (%s); specify 'component'"),
-				*Actor->GetName(), *FString::Join(Names, TEXT(", "))));
-		return nullptr;
-	}
-
-	return WidgetComponents[0];
 }
 
 void CollectWidgetTrees(UUserWidget* RootUserWidget, TArray<UUserWidget*>& OutUserWidgets)
@@ -593,7 +529,8 @@ FCortexCommandResult FCortexQAWidgetOps::InteractWidget(const TSharedPtr<FJsonOb
 	}
 
 	FCortexCommandResult CompError;
-	UWidgetComponent* WidgetComp = ResolveWidgetComponent(Actor, Req, CompError);
+	UWidgetComponent* WidgetComp = Cast<UWidgetComponent>(FCortexEditorUtils::FindComponent(
+		*Actor, UWidgetComponent::StaticClass(), Req.ComponentName, CompError));
 	if (WidgetComp == nullptr)
 	{
 		return CompError;

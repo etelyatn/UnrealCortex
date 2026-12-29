@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class AActor;
+class UActorComponent;
 class FJsonObject;
 class UClass;
 class UObject;
@@ -30,6 +31,11 @@ public:
 	 *  A label or internal name shared by several actors is refused with AMBIGUOUS_ACTOR and their object
 	 *  paths in the 'matches' detail; no match gives ACTOR_NOT_FOUND. */
 	static AActor* FindActor(UWorld* World, const FString& ActorIdentifier, FCortexCommandResult& OutError);
+
+	/** The actor's component of ComponentClass: the one named Name, or the only one when Name is empty.
+	 *  Refuses with COMPONENT_NOT_FOUND, TYPE_MISMATCH (Name has another class) or AMBIGUOUS_COMPONENT. */
+	static UActorComponent* FindComponent(
+		const AActor& Actor, UClass* ComponentClass, const FString& Name, FCortexCommandResult& OutError);
 
 	/** Resolve an asset path that may be a package path, an asset object path or the generated class
 	 *  path of that asset (trailing _C). A trailing _C is the generated-class convention only when no

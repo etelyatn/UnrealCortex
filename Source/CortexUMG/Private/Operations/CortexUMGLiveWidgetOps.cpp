@@ -1,4 +1,5 @@
 #include "Operations/CortexUMGLiveWidgetOps.h"
+#include "CortexEditorUtils.h"
 #include "CortexEngineCompat.h"
 #include "CortexPIEUtils.h"
 #include "CortexSafeFileContract.h"
@@ -16,6 +17,8 @@
 #include "Components/RichTextBlock.h"
 #include "Components/TextBlock.h"
 #include "Components/Widget.h"
+#include "Components/WidgetComponent.h"
+#include "Components/WidgetSwitcher.h"
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -24,6 +27,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Application/SlateUser.h"
 #include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
@@ -2655,7 +2659,10 @@ TSharedPtr<FJsonObject> LiveBuildNodeJson(
 	{
 		Json->SetStringField(TEXT("text"), Text.ToString());
 	}
-	Json->SetStringField(TEXT("ref"), LiveEnsureRef(Widget, World));
+	if (World != nullptr)
+	{
+		Json->SetStringField(TEXT("ref"), LiveEnsureRef(Widget, World));
+	}
 
 	TArray<UWidget*> Children;
 	LiveDirectChildren(Widget, Children);
@@ -2711,7 +2718,10 @@ TSharedPtr<FJsonObject> LiveBuildFindMatchJson(
 	const TSet<UWidget*>& Focused)
 {
 	TSharedPtr<FJsonObject> Json = MakeShared<FJsonObject>();
-	Json->SetStringField(TEXT("ref"), LiveEnsureRef(Widget, World));
+	if (World != nullptr)
+	{
+		Json->SetStringField(TEXT("ref"), LiveEnsureRef(Widget, World));
+	}
 	Json->SetStringField(TEXT("name"), Widget->GetName());
 	Json->SetStringField(TEXT("class"), Widget->GetClass() != nullptr ? Widget->GetClass()->GetName() : FString());
 	TArray<TSharedPtr<FJsonValue>> PathJson;
@@ -2724,6 +2734,11 @@ TSharedPtr<FJsonObject> LiveBuildFindMatchJson(
 	Json->SetBoolField(TEXT("enabled"), bEnabled);
 	Json->SetBoolField(TEXT("focused"), Focused.Contains(Widget));
 	Json->SetObjectField(TEXT("geometry"), BuildGeometryJson(Widget, GeometryContext));
+	FText Text;
+	if (TryGetWidgetText(Widget, Text))
+	{
+		Json->SetStringField(TEXT("text"), Text.ToString());
+	}
 	return Json;
 }
 
@@ -3756,11 +3771,114 @@ FCortexCommandResult LiveRunSyncAct(
         TEXT("Unsupported umg.act action"));
 }
 
+constexpr const TCHAR* LiveEmptyViewportHint = TEXT(
+    "Only widgets added to the viewport are searched. For UI on a WidgetComponent pass actor (and component), "
+    "and click it with qa.interact_widget.");
+
+/** The roots a read walks: the player's viewport, or the screen of one WidgetComponent. */
+struct FLiveSource
+{
+    UWorld* World = nullptr;
+    int32 PlayerIndex = 0;
+    TArray<FLiveRootEntry> Roots;
+    FLiveWidgetGeometryContext Geometry;
+    FIntPoint ViewportSize = FIntPoint::ZeroValue;
+    /** Empty for a viewport read. */
+    FString Actor;
+    FString Component;
+    /** False when the component or its actor is hidden. */
+    bool bShown = true;
+
+    bool IsComponent() const { return !Component.IsEmpty(); }
+    /** act and widget capture reach viewport widgets only, so component widgets get no refs. */
+    UWorld* RefWorld() const { return IsComponent() ? nullptr : World; }
+};
+
+bool LiveResolveSource(const TSharedPtr<FJsonObject>& Params, FLiveSource& OutSource, FCortexCommandResult& OutError)
+{
+    const TSharedPtr<FJsonValue> ActorValue = Params.IsValid() ? GetPresentField(Params, TEXT("actor")) : nullptr;
+    const TSharedPtr<FJsonValue> ComponentValue = Params.IsValid() ? GetPresentField(Params, TEXT("component")) : nullptr;
+    if (!ActorValue.IsValid() && !ComponentValue.IsValid())
+    {
+        FLiveViewportContext Viewport;
+        if (!LiveResolveViewport(Params, Viewport, OutError))
+        {
+            return false;
+        }
+        OutSource.World = Viewport.World;
+        OutSource.ViewportSize = Viewport.ViewportSize;
+        OutSource.Geometry = LiveMakeGeometryContext(Viewport);
+        LiveCollectRoots(Viewport.World, Viewport.LocalPlayer, OutSource.Roots);
+        return LiveTryGetPlayerIndex(Params, OutSource.PlayerIndex, OutError);
+    }
+
+    OutSource.World = FCortexPIEUtils::GetPIEWorld();
+    if (OutSource.World == nullptr)
+    {
+        OutError = FCortexPIEUtils::PIENotActiveError();
+        return false;
+    }
+    if (!LiveTryGetPlayerIndex(Params, OutSource.PlayerIndex, OutError))
+    {
+        return false;
+    }
+    if (!ActorValue.IsValid() || ActorValue->Type != EJson::String || ActorValue->AsString().IsEmpty())
+    {
+        OutError = InvalidField(TEXT("actor must be a non-empty string; component selects one of its WidgetComponents"));
+        return false;
+    }
+    if (ComponentValue.IsValid() && (ComponentValue->Type != EJson::String || ComponentValue->AsString().IsEmpty()))
+    {
+        OutError = InvalidField(TEXT("component must be a non-empty string"));
+        return false;
+    }
+    AActor* Actor = FCortexEditorUtils::FindActor(OutSource.World, ActorValue->AsString(), OutError);
+    if (Actor == nullptr)
+    {
+        return false;
+    }
+    UWidgetComponent* Component = Cast<UWidgetComponent>(FCortexEditorUtils::FindComponent(
+        *Actor, UWidgetComponent::StaticClass(),
+        ComponentValue.IsValid() ? ComponentValue->AsString() : FString(), OutError));
+    if (Component == nullptr)
+    {
+        return false;
+    }
+    FLiveRootEntry Root;
+    Root.Widget = Component->GetUserWidgetObject();
+    if (Root.Widget == nullptr)
+    {
+        OutError = FCortexCommandRouter::Error(
+            CortexErrorCodes::WidgetNotFound,
+            FString::Printf(TEXT("WidgetComponent '%s' has no UserWidget"), *Component->GetName()));
+        return false;
+    }
+    OutSource.Roots.Add(Root);
+    OutSource.Actor = Actor->GetName();
+    OutSource.Component = Component->GetName();
+    OutSource.bShown = !Actor->IsHidden() && Component->IsVisible();
+    return true;
+}
+
+/** Says what was read: the player and viewport size, or the actor and component. */
+void LiveAddSourceFields(const FLiveSource& Source, FJsonObject& Data)
+{
+    if (Source.IsComponent())
+    {
+        Data.SetStringField(TEXT("actor"), Source.Actor);
+        Data.SetStringField(TEXT("component"), Source.Component);
+        return;
+    }
+    Data.SetNumberField(TEXT("player"), Source.PlayerIndex);
+    Data.SetNumberField(TEXT("viewport_width"), Source.ViewportSize.X);
+    Data.SetNumberField(TEXT("viewport_height"), Source.ViewportSize.Y);
+}
+
 FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
 {
     FCortexCommandResult Error;
-    FLiveViewportContext Viewport;
-    if (!LiveResolveViewport(Params, Viewport, Error))
+    FLiveSource Source;
+    if (!LiveResolveSource(Params, Source, Error))
     {
         return Error;
     }
@@ -3794,22 +3912,23 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
         MaxNodes = LiveMaximumTreeNodes;
     }
 
-    LiveEnsureRefsForWorld(Viewport.World);
+    LiveEnsureRefsForWorld(Source.World);
     LivePruneRefs();
 
-    TArray<FLiveRootEntry> Roots;
     TArray<UWidget*> Population;
-    LiveCollectPopulation(Viewport.World, Viewport.LocalPlayer, Roots, Population);
+    for (const FLiveRootEntry& Root : Source.Roots)
+    {
+        LiveCollectWidgetsInRoot(Root.Widget, Population, nullptr);
+    }
     TSet<UWidget*> Focused;
     LiveCollectFocusedWidgets(Population, Focused);
-	const FLiveWidgetGeometryContext GeometryContext = LiveMakeGeometryContext(Viewport);
 
     int32 TotalWidgets = 0;
-    for (const FLiveRootEntry& Root : Roots)
+    for (const FLiveRootEntry& Root : Source.Roots)
     {
         FLiveTreeCountState CountState;
         CountState.bIncludeHidden = bIncludeHidden;
-        LiveCountNode(Root.Widget, /*bParentRendered=*/true, CountState);
+        LiveCountNode(Root.Widget, Source.bShown, CountState);
         TotalWidgets += CountState.Count;
     }
 
@@ -3817,30 +3936,33 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
     int32 Returned = 0;
     bool bDepthCut = false;
     bool bMaxCut = false;
-    for (const FLiveRootEntry& Root : Roots)
+    for (const FLiveRootEntry& Root : Source.Roots)
     {
         if (Returned >= MaxNodes)
         {
             bMaxCut = true;
             break;
         }
-        if (!bIncludeHidden && !LiveIsRenderedVisibility(Root.Widget))
+        if (!bIncludeHidden && !(Source.bShown && LiveIsRenderedVisibility(Root.Widget)))
         {
             // A hidden viewport root is pruned by visibility, not by max_nodes; skipping it must
             // not abort the remaining roots or claim a bound cut.
             continue;
         }
         TSharedPtr<FJsonObject> Node = LiveBuildNodeJson(
-            GeometryContext, Viewport.World, Root.Widget, /*Level=*/0, bIncludeHidden,
-            /*bParentRendered=*/true, /*bParentEnabled=*/true, Depth, MaxNodes,
+            Source.Geometry, Source.RefWorld(), Root.Widget, /*Level=*/0, bIncludeHidden,
+            Source.bShown, /*bParentEnabled=*/true, Depth, MaxNodes,
             Focused, Returned, bDepthCut, bMaxCut);
         if (!Node.IsValid())
         {
             bMaxCut = true;
             break;
         }
-        Node->SetNumberField(TEXT("z_order"), Root.ZOrder);
-        Node->SetNumberField(TEXT("layer"), Root.Layer);
+        if (!Source.IsComponent())
+        {
+            Node->SetNumberField(TEXT("z_order"), Root.ZOrder);
+            Node->SetNumberField(TEXT("layer"), Root.Layer);
+        }
         RootsJson.Add(MakeShared<FJsonValueObject>(Node));
     }
 
@@ -3854,13 +3976,13 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
         Reasons.Add(MakeShared<FJsonValueString>(TEXT("max_nodes")));
     }
 
-    int32 PlayerIndex = 0;
-    LiveTryGetPlayerIndex(Params, PlayerIndex, Error);
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-    Data->SetNumberField(TEXT("player"), PlayerIndex);
-    Data->SetNumberField(TEXT("viewport_width"), Viewport.ViewportSize.X);
-    Data->SetNumberField(TEXT("viewport_height"), Viewport.ViewportSize.Y);
-    Data->SetNumberField(TEXT("root_count"), Roots.Num());
+    LiveAddSourceFields(Source, *Data);
+    if (!Source.IsComponent() && Source.Roots.IsEmpty())
+    {
+        Data->SetStringField(TEXT("hint"), LiveEmptyViewportHint);
+    }
+    Data->SetNumberField(TEXT("root_count"), Source.Roots.Num());
     Data->SetNumberField(TEXT("returned_roots"), RootsJson.Num());
     Data->SetNumberField(TEXT("total_widgets"), TotalWidgets);
     Data->SetNumberField(TEXT("returned_widgets"), Returned);
@@ -3871,10 +3993,8 @@ FCortexCommandResult LiveBuildTreeResult(const TSharedPtr<FJsonObject>& Params)
     {
         TSharedRef<FJsonObject> File = MakeShared<FJsonObject>();
         File->SetNumberField(TEXT("format_version"), 1);
-        File->SetNumberField(TEXT("player"), PlayerIndex);
-        File->SetNumberField(TEXT("viewport_width"), Viewport.ViewportSize.X);
-        File->SetNumberField(TEXT("viewport_height"), Viewport.ViewportSize.Y);
-        File->SetNumberField(TEXT("root_count"), Roots.Num());
+        LiveAddSourceFields(Source, *File);
+        File->SetNumberField(TEXT("root_count"), Source.Roots.Num());
         File->SetNumberField(TEXT("returned_roots"), RootsJson.Num());
         File->SetNumberField(TEXT("total_widgets"), TotalWidgets);
         File->SetNumberField(TEXT("returned_widgets"), Returned);
@@ -3911,7 +4031,6 @@ struct FLiveFindRequest
     FString Text;
     bool bVisibleOnly = false;
     int32 Limit = LiveFindDefaultLimit;
-    int32 PlayerIndex = 0;
 };
 
 bool LiveParseFindRequest(
@@ -3924,8 +4043,7 @@ bool LiveParseFindRequest(
         OutError = InvalidField(TEXT("Missing params"));
         return false;
     }
-    if (!LiveTryGetPlayerIndex(Params, OutRequest.PlayerIndex, OutError)
-        || !LiveTryGetOptionalBool(Params, TEXT("visible_only"), OutRequest.bVisibleOnly, OutError)
+    if (!LiveTryGetOptionalBool(Params, TEXT("visible_only"), OutRequest.bVisibleOnly, OutError)
         || !LiveTryGetBoundedInt(Params, TEXT("limit"), 1, LiveFindMaximumLimit, OutRequest.Limit, OutError))
     {
         return false;
@@ -4021,9 +4139,12 @@ void LiveFindWalk(
 
 	TArray<UWidget*> Children;
 	LiveDirectChildren(Widget, Children);
+	const UWidgetSwitcher* Switcher = Cast<UWidgetSwitcher>(Widget);
 	for (UWidget* Child : Children)
 	{
-		LiveFindWalk(Child, PathNames, Request, GeometryContext, World, bRendered, bEnabled,
+		// A switcher paints its active page only; the others keep Visible and their last geometry.
+		const bool bShownByParent = bRendered && (Switcher == nullptr || Child == Switcher->GetActiveWidget());
+		LiveFindWalk(Child, PathNames, Request, GeometryContext, World, bShownByParent, bEnabled,
 			Focused, InOutTotal, OutMatches);
 	}
 	PathNames.Pop();
@@ -4033,8 +4154,8 @@ void LiveFindWalk(
 FCortexCommandResult FCortexUMGLiveWidgetOps::FindLive(const TSharedPtr<FJsonObject>& Params)
 {
     FCortexCommandResult Error;
-    FLiveViewportContext Viewport;
-    if (!LiveResolveViewport(Params, Viewport, Error))
+    FLiveSource Source;
+    if (!LiveResolveSource(Params, Source, Error))
     {
         return Error;
     }
@@ -4044,27 +4165,40 @@ FCortexCommandResult FCortexUMGLiveWidgetOps::FindLive(const TSharedPtr<FJsonObj
         return Error;
     }
 
-    LiveEnsureRefsForWorld(Viewport.World);
+    LiveEnsureRefsForWorld(Source.World);
     LivePruneRefs();
 
-    TArray<FLiveRootEntry> Roots;
     TArray<UWidget*> Population;
-    LiveCollectPopulation(Viewport.World, Viewport.LocalPlayer, Roots, Population);
+    for (const FLiveRootEntry& Root : Source.Roots)
+    {
+        LiveCollectWidgetsInRoot(Root.Widget, Population, nullptr);
+    }
     TSet<UWidget*> Focused;
     LiveCollectFocusedWidgets(Population, Focused);
-	const FLiveWidgetGeometryContext GeometryContext = LiveMakeGeometryContext(Viewport);
 
     int32 Total = 0;
     TArray<TSharedPtr<FJsonValue>> Matches;
-    for (const FLiveRootEntry& Root : Roots)
+    for (const FLiveRootEntry& Root : Source.Roots)
     {
         TArray<FString> PathNames;
-        LiveFindWalk(Root.Widget, PathNames, Request, GeometryContext, Viewport.World,
-            /*bParentRendered=*/true, /*bParentEnabled=*/true, Focused, Total, Matches);
+        LiveFindWalk(Root.Widget, PathNames, Request, Source.Geometry, Source.RefWorld(),
+            Source.bShown, /*bParentEnabled=*/true, Focused, Total, Matches);
     }
 
     TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-    Data->SetNumberField(TEXT("player"), Request.PlayerIndex);
+    if (Source.IsComponent())
+    {
+        Data->SetStringField(TEXT("actor"), Source.Actor);
+        Data->SetStringField(TEXT("component"), Source.Component);
+    }
+    else
+    {
+        Data->SetNumberField(TEXT("player"), Source.PlayerIndex);
+        if (Total == 0)
+        {
+            Data->SetStringField(TEXT("hint"), LiveEmptyViewportHint);
+        }
+    }
     Data->SetNumberField(TEXT("count"), Matches.Num());
     Data->SetNumberField(TEXT("total"), Total);
     Data->SetBoolField(TEXT("truncated"), Total > Matches.Num());

@@ -15,14 +15,15 @@ qa_cmd(command="wait_for", params={"type": "widget_visible", "name": "<widget>",
 Read a subtree: `umg.get_live_tree {depth: 4, max_nodes: 100}`.
 
 ## Comes back
-`find_live` returns matches with a `ref`. `act` returns what it did, or `refused: true` with the
+`find_live` returns matches with a `ref`, and `text` for text widgets. `act` returns what it did, or `refused: true` with the
 reason: called alone it still counts as success, so read the field.
 
 ## Traps
 - A ref stays valid until its widget is destroyed, then answers `WIDGET_REF_STALE`: find again.
-- `find_live`, `get_live_tree` and the widget waits see only widgets added to the viewport. World
-  space UI (`WidgetComponent`) is invisible to them: read it with `umg.get_live_widgets` (by class)
-  and click it with `qa.interact_widget`.
+- `find_live`, `get_live_tree` and the widget waits see only widgets added to the viewport. For
+  world space UI (`WidgetComponent`) pass `actor` (and `component`) to the first two: no `ref`, click
+  by `widget_name` with `qa.interact_widget`.
+- `get_live_tree` lists a widget switcher's hidden pages; `visible_only` and `widget_visible` skip them.
 - `run_steps` cannot take `matches[0].ref` from an earlier step: find first, then pass the ref.
 - To click by coordinates use `editor.inject_mouse {action: "click", x, y, space: "viewport",
   target: "pie_window"}`: `viewport` makes x/y the full-size pixels of `capture_screenshot` (the default is
