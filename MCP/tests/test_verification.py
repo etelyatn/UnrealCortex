@@ -366,3 +366,13 @@ class TestUMGVerification:
         payload = result.to_dict()
         assert "verified" in payload
         assert "checks" in payload
+
+
+def test_blueprint_macro_instance_matches_readback_class():
+    spec = {"nodes": [{"name": "Each", "class": "MacroInstance"}]}
+    readback = {
+        "info": {"is_compiled": True, "graphs": [{"name": "EventGraph", "node_count": 1}]},
+        "nodes": [{"class": "K2Node_MacroInstance"}],
+    }
+
+    assert verify_blueprint(spec, readback).verified
