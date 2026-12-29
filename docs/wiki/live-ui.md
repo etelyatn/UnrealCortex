@@ -25,8 +25,8 @@ reason: called alone it still counts as success, so read the field.
   and click it with `qa.interact_widget`.
 - `run_steps` cannot take `matches[0].ref` from an earlier step: find first, then pass the ref.
 - To click by coordinates use `editor.inject_mouse {action: "click", x, y, space: "viewport",
-  target: "pie_window"}`: `viewport` makes x/y the pixels of `capture_screenshot` (the default is
-  screen coordinates) and `pie_window` hovers before pressing. The reply names the widget that
+  target: "pie_window"}`: `viewport` makes x/y the full-size pixels of `capture_screenshot` (the default is
+  screen coordinates; from the shown image: pixel / `inline_scale` + `region` x/y) and `pie_window` hovers before pressing. The reply names the widget that
   handled it.
 - To drag, or to hold longer than `click`'s `hold_ms` allows: `editor.inject_mouse` `press`,
   then `move`, then `release` (without x/y it lets go where the pointer is).

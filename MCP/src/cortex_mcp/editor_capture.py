@@ -23,6 +23,9 @@ CAPTURE_COMMANDS = frozenset({"capture_screenshot", "capture_editor_panel"})
 _INLINE_OPTION_KEYS = ("inline", "max_width", "max_bytes")
 
 DEFAULT_MAX_WIDTH = 1280
+# Screenshots are the common case and image tokens grow with the pixel count (#529);
+# editor panels keep the wider default so their text stays readable.
+SCREENSHOT_DEFAULT_MAX_WIDTH = 800
 MIN_MAX_WIDTH = 16
 MAX_MAX_WIDTH = 16384
 DEFAULT_MAX_BYTES = 1024 * 1024
@@ -63,7 +66,9 @@ def _bounded_int(name: str, value: object, lower: int, upper: int) -> int:
     return value
 
 
-def split_capture_params(params: dict) -> tuple[dict, CaptureInlineOptions | None]:
+def split_capture_params(
+    params: dict, command: str
+) -> tuple[dict, CaptureInlineOptions | None]:
     """Validate the MCP-only options and return ``(native_params, inline_options)``.
 
     ``native_params`` is always a new dict without the MCP-only keys so the caller's params are
@@ -76,7 +81,9 @@ def split_capture_params(params: dict) -> tuple[dict, CaptureInlineOptions | Non
 
     has_max_width = "max_width" in params
     has_max_bytes = "max_bytes" in params
-    max_width = DEFAULT_MAX_WIDTH
+    max_width = (
+        SCREENSHOT_DEFAULT_MAX_WIDTH if command == "capture_screenshot" else DEFAULT_MAX_WIDTH
+    )
     max_bytes = DEFAULT_MAX_BYTES
     if has_max_width:
         max_width = _bounded_int("max_width", params["max_width"], MIN_MAX_WIDTH, MAX_MAX_WIDTH)
@@ -191,6 +198,8 @@ def build_inline_capture_result(data: dict, options: CaptureInlineOptions) -> Ca
         "inline_bytes": len(image.data),
         "inline_mime_type": "image/png",
         "inline_downscaled": image.downscaled,
+        # Divide an image pixel by this to get the capture pixel (then add region.x/y).
+        "inline_scale": image.width / data["width"] if data.get("width") else 1.0,
     })
     return CallToolResult(
         content=[
