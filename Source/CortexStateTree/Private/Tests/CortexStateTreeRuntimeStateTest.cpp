@@ -48,7 +48,7 @@ TSharedPtr<FJsonObject> MigRuntimeFirstComponent(const TSharedPtr<FJsonObject>& 
 
 DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FCortexStateTreeRuntimeCleanup, TSharedPtr<FCortexStateTreeRuntimeFixture>, Fixture);
 
-/** One frame per step: tear the world down, let async loading settle, then delete the fixtures - no global GC (docs/verification/2026-10-03-pr145.md). */
+/** One frame per step: tear the world down, let async loading settle, then delete the fixtures - no global GC. */
 bool FCortexStateTreeRuntimeCleanup::Update()
 {
 	if (!Fixture.IsValid())

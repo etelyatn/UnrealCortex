@@ -312,7 +312,7 @@ bool FCortexDataCatalogNoEngineTablesTest::RunTest(const FString& Parameters)
 // ---------------------------------------------------------------------------
 // Task 8 — lean Data catalog: section selection and opt-in asset path inventory
 //
-// Section selectors come from docs/plans/2026-10-13-token-efficiency-design.md §3.4:
+// Section selectors:
 // datatables / gameplay_tags / data_assets / string_tables / curve_tables, all by default,
 // with include_asset_paths=false by default. The class entry under test is identified through
 // this test's own fixture class, never through an assumption about the project's class
