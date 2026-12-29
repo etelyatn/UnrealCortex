@@ -510,6 +510,10 @@ FCortexCommandResult FCortexSTAssetOps::DeleteAsset(const TSharedPtr<FJsonObject
 	IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
 	TArray<FAssetIdentifier> Referencers;
 	AssetRegistry.GetReferencers(FAssetIdentifier(Context.StateTree->GetOutermost()->GetFName()), Referencers);
+	for (const FName& Referencer : FCortexEditorUtils::GetUnsavedReferencers({Context.StateTree->GetOutermost()->GetFName()}))
+	{
+		Referencers.AddUnique(FAssetIdentifier(Referencer));
+	}
 
 	TSharedPtr<FJsonObject> ReferencerDetails = MakeShared<FJsonObject>();
 	ReferencerDetails->SetArrayField(TEXT("referencers"), MakeReferencerArray(Referencers));

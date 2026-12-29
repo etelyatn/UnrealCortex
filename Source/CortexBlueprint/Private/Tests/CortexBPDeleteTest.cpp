@@ -6,6 +6,7 @@
 #include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
+#include "Engine/ObjectLibrary.h"
 #include "HAL/FileManager.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
@@ -296,5 +297,55 @@ bool FCortexBPDeleteRefusesRedirectedPathTest::RunTest(const FString& Parameters
 	IFileManager::Get().DeleteDirectory(
 		*FPackageName::LongPackageNameToFilename(Root), false, true);
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexBPDeleteRefusesUnsavedReferenceTest,
+	"Cortex.Blueprint.DeleteRefusesUnsavedReference",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexBPDeleteRefusesUnsavedReferenceTest::RunTest(const FString& Parameters)
+{
+	using namespace CortexBPDeleteTest;
+
+	FCortexBPCommandHandler Handler;
+	FIssue218BlueprintFixture Fixture;
+
+	TSharedPtr<FJsonObject> CreateParams = MakeShared<FJsonObject>();
+	CreateParams->SetStringField(TEXT("name"), Fixture.AssetName);
+	CreateParams->SetStringField(TEXT("path"), Fixture.Root);
+	CreateParams->SetStringField(TEXT("type"), TEXT("Actor"));
+	if (!TestTrue(TEXT("Fixture Blueprint is created"), Handler.Execute(TEXT("create"), CreateParams).bSuccess))
+	{
+		return false;
+	}
+	UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *Fixture.ObjectPath);
+	if (!TestNotNull(TEXT("Fixture Blueprint is loaded"), Blueprint))
+	{
+		return false;
+	}
+	Fixture.Asset = Blueprint;
+
+	const FString ReferencerPackageName = Fixture.Root + TEXT("/Referencer");
+	UPackage* ReferencerPackage = CreatePackage(*ReferencerPackageName);
+	UObjectLibrary* Referencer = NewObject<UObjectLibrary>(
+		ReferencerPackage, TEXT("Referencer"), RF_Public | RF_Standalone);
+	Referencer->ObjectBaseClass = UObject::StaticClass();
+	Referencer->bHasBlueprintClasses = false;
+	Referencer->UseWeakReferences(false);
+	Referencer->AddObject(Blueprint->GeneratedClass);
+	ReferencerPackage->SetDirtyFlag(true);
+
+	TSharedPtr<FJsonObject> DeleteParams = MakeShared<FJsonObject>();
+	DeleteParams->SetStringField(TEXT("asset_path"), Fixture.ObjectPath);
+	const FCortexCommandResult Result = Handler.Execute(TEXT("delete"), DeleteParams);
+
+	TestFalse(TEXT("An unsaved reference refuses the delete"), Result.bSuccess);
+	TestEqual(TEXT("Error code should be HAS_REFERENCES"), Result.ErrorCode, CortexErrorCodes::HasReferences);
+
+	// Drop the reference so the fixtures can be removed.
+	FCortexEditorUtils::DeleteLoadedAssets({Referencer});
 	return true;
 }

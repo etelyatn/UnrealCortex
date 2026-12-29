@@ -1577,6 +1577,10 @@ FCortexCommandResult FCortexBPAssetOps::Delete(const TSharedPtr<FJsonObject>& Pa
 			FAssetIdentifier(Blueprint->GetOutermost()->GetFName()),
 			Referencers
 		);
+		for (const FName& Referencer : FCortexEditorUtils::GetUnsavedReferencers({Blueprint->GetOutermost()->GetFName()}))
+		{
+			Referencers.AddUnique(FAssetIdentifier(Referencer));
+		}
 
 		if (Referencers.Num() > 0)
 		{
