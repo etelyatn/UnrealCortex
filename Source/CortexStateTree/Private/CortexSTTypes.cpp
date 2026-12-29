@@ -363,6 +363,15 @@ bool LoadAssetContext(const FString& AssetPath, FCortexSTAssetContext& OutContex
 	return true;
 }
 
+bool LoadWritableAssetContext(const FString& AssetPath, FCortexSTAssetContext& OutContext, FCortexCommandResult& OutError)
+{
+	FString PackageName;
+	// Checked again on the loaded package because loading follows a redirector.
+	return ValidateWritablePackage(AssetPath, PackageName, OutError)
+		&& LoadAssetContext(AssetPath, OutContext, OutError)
+		&& ValidateWritablePackage(OutContext.StateTree->GetOutermost()->GetName(), PackageName, OutError);
+}
+
 TSharedPtr<FJsonObject> MakeFingerprint(UObject* Asset)
 {
 	TSharedPtr<FJsonObject> Payload = MakeObjectAssetFingerprint(Asset).ToJson();

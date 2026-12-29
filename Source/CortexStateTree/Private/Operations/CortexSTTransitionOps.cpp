@@ -478,7 +478,7 @@ FCortexCommandResult FCortexSTTransitionOps::AddTransition(const TSharedPtr<FJso
 	}
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}
@@ -578,7 +578,7 @@ FCortexCommandResult FCortexSTTransitionOps::RemoveTransition(const TSharedPtr<F
 	}
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}
@@ -650,7 +650,7 @@ FCortexCommandResult FCortexSTTransitionOps::SetTransitionProperties(const TShar
 	}
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}

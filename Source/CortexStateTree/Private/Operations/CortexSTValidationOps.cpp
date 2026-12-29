@@ -53,6 +53,16 @@ bool LoadStateTree(
 	return true;
 }
 
+bool LoadStateTreeForWrite(
+	const TSharedPtr<FJsonObject>& Params,
+	FCortexSTAssetContext& OutContext,
+	FCortexCommandResult& OutError)
+{
+	FString AssetPath;
+	return CortexST::GetRequiredString(Params, TEXT("asset_path"), AssetPath, OutError)
+		&& CortexST::LoadWritableAssetContext(AssetPath, OutContext, OutError);
+}
+
 FString LexToStringSeverity(const EMessageSeverity::Type Severity)
 {
 	switch (Severity)
@@ -179,9 +189,9 @@ FCortexCommandResult FCortexSTValidationOps::CheckStructure(const TSharedPtr<FJs
 
 FCortexCommandResult FCortexSTValidationOps::ValidateAsset(const TSharedPtr<FJsonObject>& Params)
 {
-	FCortexSTLoadedAsset Asset;
+	FCortexSTAssetContext Asset;
 	FCortexCommandResult Error;
-	if (!LoadStateTree(Params, Asset, Error))
+	if (!LoadStateTreeForWrite(Params, Asset, Error))
 	{
 		return Error;
 	}
@@ -232,9 +242,9 @@ FCortexCommandResult FCortexSTValidationOps::ValidateAsset(const TSharedPtr<FJso
 
 FCortexCommandResult FCortexSTValidationOps::Compile(const TSharedPtr<FJsonObject>& Params)
 {
-	FCortexSTLoadedAsset Asset;
+	FCortexSTAssetContext Asset;
 	FCortexCommandResult Error;
-	if (!LoadStateTree(Params, Asset, Error))
+	if (!LoadStateTreeForWrite(Params, Asset, Error))
 	{
 		return Error;
 	}

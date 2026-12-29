@@ -700,7 +700,7 @@ FCortexCommandResult FCortexSTStateOps::AddState(const TSharedPtr<FJsonObject>& 
 	}
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}
@@ -829,7 +829,7 @@ FCortexCommandResult FCortexSTStateOps::RemoveState(const TSharedPtr<FJsonObject
 	}
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}
@@ -907,7 +907,7 @@ FCortexCommandResult FCortexSTStateOps::RenameState(const TSharedPtr<FJsonObject
 	}
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}
@@ -950,7 +950,7 @@ FCortexCommandResult FCortexSTStateOps::MoveState(const TSharedPtr<FJsonObject>&
 	}
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}
@@ -1067,7 +1067,7 @@ FCortexCommandResult FCortexSTStateOps::SetStateProperties(const TSharedPtr<FJso
 	const TSharedPtr<FJsonObject> Properties = Params->GetObjectField(TEXT("properties"));
 
 	FCortexSTAssetContext Context;
-	if (!CortexST::LoadAssetContext(AssetPath, Context, Error))
+	if (!CortexST::LoadWritableAssetContext(AssetPath, Context, Error))
 	{
 		return Error;
 	}
