@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
 from cortex_mcp.response import MAX_RESPONSE_CHARS
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 from cortex_mcp.tools.routers import make_router
 
 
@@ -45,7 +45,7 @@ def test_every_ai_write_is_guarded_and_previewable() -> None:
 
 
 def test_ai_guide_covers_the_non_obvious_contracts() -> None:
-    guide = TOOL_GUIDES["ai_cmd"]
+    guide = wiki.page_body("gameplay-ai")
     for phrase in ("expected_fingerprint", "HAS_REFERENCES", "SimpleParallel", "include_properties", "add_option", "DataBinding"):
         assert phrase in guide, phrase
 

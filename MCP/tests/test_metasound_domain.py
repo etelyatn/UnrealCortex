@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 
 
 METASOUND_COMMANDS = {
@@ -64,7 +64,7 @@ def test_metasound_router_summary_and_guide_cover_core_contract() -> None:
     assert "fingerprint-guarded" in summary
     assert "save defaults to false" in summary
 
-    guide = TOOL_GUIDES["metasound_cmd"]
+    guide = wiki.page_body("audio")
     assert "expected_fingerprint" in guide
     for term in ("get_graph", "add_node", "compile", "audition", "Namespace.Name"):
         assert term in guide

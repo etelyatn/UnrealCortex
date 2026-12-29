@@ -107,7 +107,7 @@ class _FakeConnection:
 def test_registrar_marks_a_non_empty_error_code_as_is_error():
     async def scenario():
         mcp, registrar = _registrar_server()
-        canonical = {"success": False, "_error": "INVALID_FIELD", "_message": "value is required"}
+        canonical = {"success": False, "_error": "PROBE_REFUSED", "_message": "value is required"}
 
         @registrar.tool(name="probe_dict_failure", description="probe dict failure")
         def probe_dict_failure() -> dict:

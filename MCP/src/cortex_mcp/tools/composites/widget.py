@@ -11,7 +11,7 @@ _WIDGET_COMPOSE_DESCRIPTION = (
     "optional animations in one batch; a partial asset is cleaned up on failure. widgets support "
     "class/name/children plus text, color, font, brush, padding, anchor, alignment, size, "
     "visibility and generic properties; dry_run returns planned operations without editing. "
-    'Specs: core_cmd capabilities {domain:"umg"}.'
+    'Specs: wiki page "spec-widget_compose".'
 )
 
 

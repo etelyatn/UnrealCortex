@@ -9,7 +9,7 @@ from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capabilities import CORE_DOMAINS, get_registered_domains, router_descriptions
 from cortex_mcp.response import MAX_RESPONSE_CHARS, compact_json
 from cortex_mcp.tcp_client import UECommandError, UECommandNotDispatchedError
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 from cortex_mcp.tools.routers import make_router
 
 
@@ -62,7 +62,7 @@ def test_automation_router_summary_and_guide_cover_core_contract() -> None:
     assert "run_tests" in summary and "filters" in summary
     assert "dirty_packages" in summary
 
-    guide = TOOL_GUIDES["automation_cmd"]
+    guide = wiki.page_body("testing")
     assert "StartsWith:" in guide
     assert "JOB_NOT_FOUND" in guide
     assert "dirty_packages" in guide

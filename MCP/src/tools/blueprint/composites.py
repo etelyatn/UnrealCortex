@@ -379,7 +379,6 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
                 - name: Variable name
                 - type: Variable type (float, int, bool, string, Vector, etc.)
                 - default_value: Optional default value as string
-                - is_exposed: Optional bool for EditAnywhere
                 - category: Optional category name
             functions: Array of function specs with:
                 - name: Function name
@@ -400,8 +399,8 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
                     ClearDelegate/UnbindAllEvents (same params as AddDelegate),
                     CreateDelegate/CreateEvent (optional params.function_name — bare name only,
                         NOT ClassName.FunctionName format).
-                    Note: ForEach loops use CallFunction with
-                    function_name: "KismetArrayLibrary.Array_ForEach"
+                    Note: ForEach is a MacroInstance with params.macro_path
+                    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ForEachLoop"
                 - params: Optional dict of node-specific params (e.g., {"function_name": "KismetSystemLibrary.PrintString"})
                 - pin_values: Optional dict of pin default values (e.g., {"InString": "Hello!"})
                 - pin_text_values: Optional dict of FText pin descriptors.
@@ -425,7 +424,7 @@ def register_blueprint_composite_tools(mcp, connection: UEConnection):
                 Event: outputs "then"
                 CallFunction: inputs "execute", outputs "then"
                 Branch: inputs "execute", "Condition", outputs "True", "False"
-                Sequence: inputs "execute", outputs "then 0", "then 1", ...
+                Sequence: inputs "execute", outputs "then_0", "then_1", ...
                 VariableGet: output is variable name
                 VariableSet: inputs "execute" + variable name, outputs "then"
                 AddDelegate/RemoveDelegate: inputs "execute", "self" (Target), "Delegate" (Event); outputs "then"

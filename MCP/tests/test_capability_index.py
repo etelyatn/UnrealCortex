@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from cortex_mcp import wiki
 from cortex_mcp._fallback_generated import FALLBACK_COMMANDS
 from cortex_mcp.capability_index import (
     available_domains,
@@ -24,8 +25,7 @@ from cortex_mcp.capability_index import (
     project_commands,
 )
 from cortex_mcp.response import MAX_RESPONSE_CHARS, compact_json
-from cortex_mcp.tool_guides import TOOL_GUIDES
-from cortex_mcp.tools.routers import capability_index_text, make_router
+from cortex_mcp.tools.routers import make_router
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 FIXTURE_TEXT = (FIXTURES_DIR / "capabilities_cache_full.json").read_text(encoding="utf-8")
@@ -143,47 +143,39 @@ def test_text_lists_required_params_after_the_command_name():
     assert "  create name path type parent_class" not in text
 
 
-def test_full_index_has_no_notes_and_points_to_domain_notes():
+def test_full_command_map_has_no_pages_and_points_to_the_wiki():
     payload = build_payload(DOCUMENT, format="text")
-    assert "notes" not in payload
-    text = payload["text"]
-    assert '# workflow notes and composite specs: core.capabilities {domain: "<domain>"}' in text
-    assert "# notes" not in text
+    assert "notes" not in payload and "pages" not in payload
+    assert (
+        '# how to do a task: core.capabilities (wiki index), then {page: "<name>"}'
+        in payload["text"]
+    )
     assert "notes" not in build_payload(DOCUMENT)
 
 
-def test_domain_json_notes_serve_static_tool_guides():
-    blueprint = build_payload(DOCUMENT, domain="blueprint")
-    assert blueprint["notes"]["blueprint_compose"] == TOOL_GUIDES["blueprint_compose"]
+@pytest.mark.parametrize("domain", ["core", "editor", "umg", "data", "reflect"])
+def test_domain_scope_names_its_wiki_pages_without_repeating_them(domain):
+    payload = build_payload(DOCUMENT, domain=domain)
 
-    data = build_payload(DOCUMENT, domain="data")
-    assert data["notes"]["data_cmd"] == TOOL_GUIDES["data_cmd"]
-
-    reflect = build_payload(DOCUMENT, domain="reflect")
-    assert reflect["notes"]["impact_analysis"] == TOOL_GUIDES["impact_analysis"]
-
-    editor = build_payload(DOCUMENT, domain="editor")
-    assert editor["notes"]["editor_restart"] == TOOL_GUIDES["editor_restart"]
-    assert editor["notes"]["editor_start"] == TOOL_GUIDES["editor_start"]
-
-
-def test_domain_notes_are_available_from_the_generated_fallback():
-    payload = build_payload(
-        fallback_document(),
-        domain="blueprint",
-        source="fallback",
-        editor_available=False,
-    )
-    assert payload["notes"]["blueprint_compose"] == TOOL_GUIDES["blueprint_compose"]
-
-
-def test_domain_text_embeds_notes_without_a_duplicate_json_key():
-    payload = build_payload(DOCUMENT, domain="blueprint", format="text")
+    assert payload["pages"] == wiki.pages_for_domain(domain)
+    assert payload["pages"]
     assert "notes" not in payload
-    text = payload["text"]
-    assert "# notes" in text
-    assert "## blueprint_compose" in text
-    assert TOOL_GUIDES["blueprint_compose"] in text
+
+
+def test_domain_pages_are_named_without_an_editor():
+    payload = build_payload(
+        fallback_document(), domain="blueprint", source="fallback", editor_available=False
+    )
+    assert "spec-blueprint_compose" in payload["pages"]
+
+
+def test_domain_text_names_the_pages_and_how_to_open_one():
+    payload = build_payload(DOCUMENT, domain="blueprint", format="text")
+
+    assert "pages" not in payload
+    assert '# wiki pages (core.capabilities {page: "<name>"}): ' in payload["text"]
+    assert "spec-blueprint_compose" in payload["text"]
+    assert "# notes" not in payload["text"]
 
 
 def _document_with_anim() -> dict:
@@ -218,7 +210,9 @@ def test_domain_scoped_live_like_payloads_fit_the_response_budget():
 
 def test_anim_domain_notes_follow_complete_live_families():
     document = _document_with_anim()
-    notes = build_payload(document, domain="anim")["notes"]["anim_cmd"]
+    payload = build_payload(document, domain="anim")
+    assert payload["pages"] == ["animation"]
+    notes = payload["notes"]["anim_cmd"]
     for command in (
         "add_named_notify", "set_curve_keys", "add_montage_section",
         "set_socket_transform", "add_notify", "update_notify_state",
@@ -253,10 +247,9 @@ def test_domain_scopes_both_formats():
     assert list(scoped_json["domains"]) == ["blueprint"]
     assert scoped_json["domain_count"] == 1
     assert scoped_json["command_count"] == len(DOCUMENT["domains"]["blueprint"]["commands"])
-    assert "blueprint_compose" in scoped_json["notes"]
-    assert "notes" not in scoped_text
+    assert "spec-blueprint_compose" in scoped_json["pages"]
     assert "blueprint:" in scoped_text["text"]
-    assert "# notes" in scoped_text["text"]
+    assert "# wiki pages" in scoped_text["text"]
     assert "material:" not in scoped_text["text"]
 
 
@@ -298,11 +291,60 @@ def test_editor_down_without_a_cache_uses_the_generated_fallback(monkeypatch):
 # --- router command ----------------------------------------------------------------------
 
 
-def test_router_returns_the_live_index_without_forwarding_python_selectors():
+def test_router_without_params_returns_the_wiki_index_as_plain_text():
     connection = _live_connection()
     router = make_router("core", connection, "core docs")
 
-    payload = _resolve(router("capabilities", {"format": "json"}))
+    text = router("capabilities", {})
+
+    assert text == wiki.render_page("index")
+    assert text.startswith("Cortex wiki, plugin ")
+    connection.send_command_cached.assert_not_called()
+
+
+def test_router_returns_a_named_page_without_an_editor():
+    connection = _editor_down_connection()
+    router = make_router("core", connection, "core docs")
+
+    assert router("capabilities", {"page": "playtest"}) == wiki.render_page("playtest")
+    connection.send_command_cached.assert_not_called()
+
+
+def test_router_refuses_an_unknown_page_with_the_page_names():
+    router = make_router("core", _live_connection(), "core docs")
+
+    payload = _resolve(router("capabilities", {"page": "missing"}))
+
+    assert payload["_error"] == "INVALID_FIELD"
+    assert "playtest" in payload["_message"] and "commands" in payload["_message"]
+
+
+@pytest.mark.parametrize("page", ["", 7, ["index"]])
+def test_router_refuses_a_non_page_selector(page):
+    router = make_router("core", _live_connection(), "core docs")
+
+    assert _resolve(router("capabilities", {"page": page}))["_error"] == "INVALID_FIELD"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"page": "playtest", "domain": "umg"},
+        {"page": "playtest", "format": "text"},
+        {"format": "text"},
+    ],
+)
+def test_router_refuses_selectors_that_would_be_ignored(params):
+    router = make_router("core", _live_connection(), "core docs")
+
+    assert _resolve(router("capabilities", params))["_error"] == "INVALID_FIELD"
+
+
+def test_router_commands_page_returns_the_live_map_without_forwarding_python_selectors():
+    connection = _live_connection()
+    router = make_router("core", connection, "core docs")
+
+    payload = _resolve(router("capabilities", {"page": "commands"}))
 
     assert payload["source"] == "live_editor"
     assert payload["command_count"] == sum(len(c) for c in _commands(DOCUMENT).values())
@@ -311,10 +353,10 @@ def test_router_returns_the_live_index_without_forwarding_python_selectors():
     assert call.kwargs["ttl"] == 300
 
 
-def test_router_text_format_returns_the_text_index():
+def test_router_text_format_returns_the_text_map():
     router = make_router("core", _live_connection(), "core docs")
 
-    payload = _resolve(router("capabilities", {"format": "text"}))
+    payload = _resolve(router("capabilities", {"page": "commands", "format": "text"}))
 
     assert payload["format"] == "text"
     assert "live editor" in payload["text"]
@@ -328,7 +370,7 @@ def test_router_domain_scopes_the_index():
 
     assert payload["domain"] == "material"
     assert list(payload["domains"]) == ["material"]
-    assert "material_compose" in payload["notes"]
+    assert "spec-material_compose" in payload["pages"]
 
 
 def test_router_refuses_an_unknown_domain_with_the_available_domains():
@@ -352,7 +394,7 @@ def test_router_refuses_a_non_domain_selector(domain):
 def test_router_refuses_an_invalid_format():
     router = make_router("core", _live_connection(), "core docs")
 
-    payload = _resolve(router("capabilities", {"format": "yaml"}))
+    payload = _resolve(router("capabilities", {"page": "commands", "format": "yaml"}))
 
     assert payload["_error"] == "INVALID_FIELD"
     assert "format" in payload["_message"]
@@ -370,9 +412,7 @@ def test_router_refuses_an_undeclared_parameter():
 def test_router_ignores_router_owned_underscore_parameters():
     router = make_router("core", _live_connection(), "core docs")
 
-    payload = _resolve(router("capabilities", {"format": "text", "_telemetry_parallel": True}))
-
-    assert "_error" not in payload
+    assert router("capabilities", {"_telemetry_parallel": True}) == wiki.render_page("index")
 
 
 def test_router_marks_the_index_unavailable_when_the_editor_is_down(monkeypatch):
@@ -381,7 +421,7 @@ def test_router_marks_the_index_unavailable_when_the_editor_is_down(monkeypatch)
     )
     router = make_router("core", _editor_down_connection(), "core docs")
 
-    payload = _resolve(router("capabilities", {"format": "text"}))
+    payload = _resolve(router("capabilities", {"page": "commands", "format": "text"}))
 
     assert payload["source"] == "cache"
     assert payload["editor_available"] is False
@@ -405,37 +445,13 @@ class _ResourceMCP:
         return decorator
 
 
-def test_resource_returns_the_text_index_for_the_live_editor():
+def test_resource_is_the_wiki_index():
     from cortex_mcp.tools.standalone.capabilities import register_capability_resource
 
     mcp = _ResourceMCP()
-    register_capability_resource(mcp, _live_connection())
+    register_capability_resource(mcp)
 
     entry = mcp.resources["cortex://capabilities"]
     assert entry["options"]["mime_type"] == "text/plain"
-    assert "required params" in entry["options"]["description"]
-    text = entry["fn"]()
-    assert "live editor" in text
-    assert "create name path type parent_class" in text
-    assert "  create name path type parent_class" not in text
-
-
-def test_resource_marks_the_index_unavailable_without_a_connection(monkeypatch):
-    from cortex_mcp.tools.standalone.capabilities import register_capability_resource
-
-    monkeypatch.setattr("cortex_mcp.capability_index.load_capabilities_cache", lambda: None)
-    mcp = _ResourceMCP()
-    register_capability_resource(mcp, _editor_down_connection())
-
-    text = mcp.resources["cortex://capabilities"]["fn"]()
-
-    assert "built-in fallback" in text
-    assert "editor unavailable" in text
-
-
-def test_capability_index_text_is_the_resource_body():
-    text = capability_index_text(_live_connection())
-
-    assert text.startswith("# cortex capabilities")
-    assert "create name path type parent_class" in text
-    assert "  create name path type parent_class" not in text
+    assert "wiki" in entry["options"]["description"]
+    assert entry["fn"]() == wiki.render_page("index")

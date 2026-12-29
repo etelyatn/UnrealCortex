@@ -18,8 +18,7 @@ from cortex_mcp.capabilities import (
     get_registered_domains,
     resolve_toolset,
 )
-from cortex_mcp.capability_index import domain_notes
-from cortex_mcp.tool_guides import TOOL_GUIDES
+from cortex_mcp import wiki
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 SURFACE_BUDGET_CHARS = 27_000
@@ -41,15 +40,15 @@ COMPOSITE_TOOLS = {
 }
 
 MOVED_GUIDE_POINTERS = {
-    "blueprint_compose": "blueprint",
-    "material_compose": "material",
-    "material_instance_compose": "material",
-    "widget_compose": "umg",
-    "level_compose": "level",
-    "statetree_compose": "statetree",
-    "editor_restart": "editor",
-    "editor_start": "editor",
-    "impact_analysis": "reflect",
+    "blueprint_compose": "spec-blueprint_compose",
+    "material_compose": "spec-material_compose",
+    "material_instance_compose": "spec-material_instance_compose",
+    "widget_compose": "spec-widget_compose",
+    "level_compose": "spec-level_compose",
+    "statetree_compose": "spec-statetree_compose",
+    "editor_restart": "connect",
+    "editor_start": "connect",
+    "impact_analysis": "code-analysis",
 }
 
 REQUIRED_DESCRIPTION_PHRASES = {
@@ -157,9 +156,10 @@ async def test_per_tool_description_caps(monkeypatch):
             cap = STANDALONE_CAP
         assert len(description) <= cap, f"{name} description {len(description)} chars > {cap}"
 
-    for name, domain in MOVED_GUIDE_POINTERS.items():
+    for name, page in MOVED_GUIDE_POINTERS.items():
         assert name in by_name
-        assert f'Specs: core_cmd capabilities {{domain:"{domain}"}}' in (by_name[name].get("description") or "")
+        assert page in wiki.page_names()
+        assert f'Specs: wiki page "{page}".' in (by_name[name].get("description") or "")
 
 
 @pytest.mark.anyio
@@ -186,22 +186,13 @@ async def test_every_registered_tool_has_an_owning_domain(monkeypatch):
         assert owner in registered, f"{name} is owned by unregistered domain {owner}"
 
 
-def test_every_tool_guide_is_owned_and_served():
-    capabilities = _worst_capabilities()
-    registered = set(get_registered_domains(capabilities))
-    public_tools = {f"{domain}_cmd" for domain in registered} | {
-        name for name, owner in TOOL_DOMAINS.items() if owner in registered
-    }
+def test_every_wiki_page_belongs_to_a_registered_domain():
+    # ``gen`` registers only when its editor module is present, so no fixture carries it.
+    registered = set(get_registered_domains(_worst_capabilities())) | {"gen"}
 
-    for tool_name in TOOL_GUIDES:
-        assert tool_name in public_tools, f"TOOL_GUIDES has unknown tool {tool_name}"
-        if tool_name.endswith("_cmd"):
-            owner = tool_name[: -len("_cmd")]
-        else:
-            owner = TOOL_DOMAINS[tool_name]
-        assert owner in registered
-        assert tool_name in TOOL_DOMAINS or tool_name.endswith("_cmd")
-        assert tool_name in domain_notes(owner, capabilities)
+    for name in wiki.page_names():
+        assert wiki.page_domains(name), name
+        assert set(wiki.page_domains(name)) <= registered, name
 
 
 @pytest.mark.anyio

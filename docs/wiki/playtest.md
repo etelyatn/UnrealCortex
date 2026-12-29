@@ -1,0 +1,75 @@
+---
+domains: editor, qa
+---
+# Playtest in PIE
+
+## Use it for
+Start the game in the editor, act, verify, capture, stop. Replaces Python input scripts and sleeps.
+
+## Example
+```
+editor_cmd(command="start_pie", params={"mode": "selected_viewport"})
+core_cmd(command="run_steps", params={"steps": [
+  {"wait": {"type": "delay", "timeout": 1}},
+  {"command": "editor.inject_key", "params": {"key": "SpaceBar", "action": "tap"}},
+  {"wait": {"type": "player_stopped", "timeout": 5}},
+  {"command": "qa.get_player_state"}]})
+editor_cmd(command="capture_screenshot", params={"max_width": 800})
+editor_cmd(command="stop_pie")
+```
+
+Held keys and timed input:
+```
+editor_cmd(command="inject_input_sequence", params={"steps": [
+  {"at_ms": 0, "kind": "key", "key": "W", "action": "press"},
+  {"at_ms": 800, "kind": "key", "key": "W", "action": "release"}]})
+```
+Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `move`, `scroll`) or `action`
+(`action_name`: the asset path of an Enhanced Input action, preferred over keys when you know it; a
+bare name works only once the action is loaded).
+
+Read and drive game objects:
+```
+object_cmd(command="find", params={"class": "CharacterMovementComponent",
+    "properties": ["MaxWalkSpeed"]})
+object_cmd(command="call", params={"object_path": "pawn", "function": "SetActorLocation",
+    "args": {"NewLocation": "(X=0,Y=0,Z=200)", "bSweep": false, "bTeleport": true}})
+```
+`object_path` and `outer` also take `player_controller`, `pawn`, `game_instance`, `game_state` and
+`subsystem:<Class>`.
+
+## Comes back
+`start_pie` answers once PIE runs; no sleep needed. `run_steps` returns one result per step and
+stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`; the budget is 60 s
+(`timeout_seconds`, max 600).
+
+## Waits and assertions
+`qa.wait_for` types: `delay`, `log_contains`, `widget_exists`, `widget_visible`, `object_property`,
+`actor_visible`, `actor_hidden`, `actor_property`, `player_near`, `player_stopped`. Default timeout
+5 s. `qa.assert_state` takes the actor and player types only: it refuses `name`, `text` and
+`object_path`, so check widgets, objects and log lines with `wait_for`.
+
+## Traps
+- Called alone, a timed-out wait still succeeds with `condition_met: false`; a failed assert has
+  `passed: false`; `move_to` has `arrived: false`. Inside `run_steps` these fail the step.
+- Compare with `value`. `expected` is only echoed. `"1"` never equals `1`.
+- `log_contains` sees lines logged after the wait began. Put the click and the wait in one
+  `run_steps`, or pass `since_cursor`.
+- Actor and player waits count game time (frozen while paused); the others count wall clock.
+- `editor.get_recent_logs` keeps only the last 30 s even with `since_cursor`; pass
+  `since_seconds: -1`, with `contains` or `category` to keep the reply small.
+- `object.call` reaches BlueprintCallable and BlueprintPure functions of play-session objects.
+  Only inputs with a C++ default may be left out. Vectors and structs are text, in and out. It has
+  no undo; a batch refuses it, `run_steps` takes it.
+- `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
+- `qa.interact` ignores `target`: walk and look there first; it only presses a key (default `E`).
+- `qa_test_step` and `scenario_compose` can report a failed assertion as passed. Prefer
+  `run_steps`.
+
+## Instead of
+A screenshot to check state: use `qa.get_player_state`, `qa.observe_state` or `object_property`.
+UI clicks: [live-ui](live-ui.md). Reply cost: `capture_screenshot` returns the picture; `max_width`
+shrinks it, `widget` or `region` crops it. `inline: false` returns only the file path: use it when
+nobody has to look.
+The picture comes back only from a direct `editor_cmd` call, not from `run_steps` or a batch.
+`capture_editor_panel` captures an editor panel instead of the game.

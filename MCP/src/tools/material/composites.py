@@ -62,7 +62,7 @@ _PIN_MAP = {
     # Parameters — single unnamed output (use index 0)
     "ScalarParameter": {"outputs": ["0"], "inputs": []},
     "VectorParameter": {"outputs": ["0"], "inputs": []},
-    "TextureParameter": {"outputs": ["RGBA", "RGB", "R", "G", "B", "A"], "inputs": ["UVs"]},
+    "TextureParameter": {"outputs": ["RGBA", "RGB", "R", "G", "B", "A"], "inputs": ["Coordinates"]},
     "StaticSwitchParameter": {"outputs": ["0"], "inputs": ["True", "False", "Value"]},
     # Constants
     "Constant": {"outputs": ["0"], "inputs": []},
@@ -92,7 +92,7 @@ _PIN_MAP = {
     "If": {"outputs": ["0"], "inputs": ["A", "B", "AGreaterThanB", "AEqualsB", "ALessThanB"]},
     # Texture
     "TextureCoordinate": {"outputs": ["0"], "inputs": []},
-    "TextureSample": {"outputs": ["RGBA", "RGB", "R", "G", "B", "A"], "inputs": ["UVs", "Tex"]},
+    "TextureSample": {"outputs": ["RGBA", "RGB", "R", "G", "B", "A"], "inputs": ["Coordinates", "TextureObject"]},
     "TextureObject": {"outputs": ["0"], "inputs": []},
     # Animation / Time
     "Time": {"outputs": ["0"], "inputs": []},

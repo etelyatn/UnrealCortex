@@ -1,0 +1,31 @@
+name: MCP checks
+
+# Editor-free checks only: the wiki pages against the registered commands, and the generated
+# fallback against its fixture.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/mcp-checks.yml"
+      - "MCP/**"
+      - "docs/wiki/**"
+      - "Source/**"
+      - "UnrealCortex.uplugin"
+
+permissions:
+  contents: read
+
+jobs:
+  wiki:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: MCP
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --frozen pytest tests/test_wiki.py tests/test_tool_output.py tests/test_capability_index.py tests/test_server_registration.py -q
+      # Prints how much each page grew, for the reviewer.
+      - run: uv run --frozen python scripts/check_wiki.py --base "origin/$GITHUB_BASE_REF"
+      - run: uv run --frozen python scripts/sync_fallback.py --from-fixture --check
