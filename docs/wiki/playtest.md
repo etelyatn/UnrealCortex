@@ -65,7 +65,6 @@ stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`;
   text or JSON. It has
   no undo; a batch refuses it, `run_steps` takes it.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
-- `qa.interact` only presses a key (default `E`): walk and look at the thing first.
 
 ## Instead of
 A screenshot to check state: use `qa.get_player_state`, `qa.observe_state` or `object_property`.
