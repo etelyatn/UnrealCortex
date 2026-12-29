@@ -381,11 +381,29 @@ bool FCortexEditorTcpDisconnectReleasesInputTest::RunTest(const FString& Paramet
 		Sequence->SetArrayField(TEXT("steps"), Steps);
 		TestTrue(TEXT("the sequence is accepted"),
 			State->Handler->Execute(TEXT("inject_input_sequence"), Sequence, [](FCortexCommandResult) {}).bIsDeferred);
+
+		TestTrue(TEXT("the press is accepted"), State->Handler->Execute(TEXT("inject_key"), MakeKey(TEXT("J"), TEXT("press"))).bSuccess);
+
+		// A sequence that ends with its key still down.
+		const TSharedPtr<FJsonObject> Finished = MakeShared<FJsonObject>();
+		Finished->SetArrayField(TEXT("steps"), { MakeStep(TEXT("press"), 0.0) });
+		Finished->GetArrayField(TEXT("steps"))[0]->AsObject()->SetStringField(TEXT("key"), TEXT("M"));
+		TestTrue(TEXT("the sequence that leaves a key down is accepted"),
+			State->Handler->Execute(TEXT("inject_input_sequence"), Finished,
+				[WeakState = TWeakPtr<FDisconnectTestState>(State)](FCortexCommandResult Reply)
+				{
+					if (const TSharedPtr<FDisconnectTestState> Pinned = WeakState.Pin())
+					{
+						Pinned->Answers.Add(Reply.bSuccess ? FString(TEXT("success")) : Reply.ErrorCode);
+					}
+				}).bIsDeferred);
+		State->Answers.Reset();
 		return true;
 	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the game sees both keys"), []()
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the game sees the keys"), [State]()
 	{
-		return IsKeyDownInGame(EKeys::K) && IsKeyDownInGame(EKeys::L);
+		return IsKeyDownInGame(EKeys::J) && IsKeyDownInGame(EKeys::K) && IsKeyDownInGame(EKeys::L)
+			&& IsKeyDownInGame(EKeys::M) && State->Answers.Num() > 0;
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]()
 	{
@@ -397,6 +415,10 @@ bool FCortexEditorTcpDisconnectReleasesInputTest::RunTest(const FString& Paramet
 		[State]() { return !IsKeyDownInGame(EKeys::K); }));
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the sequence's key is up in the game"),
 		[State]() { return !IsKeyDownInGame(EKeys::L); }));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the directly pressed key is up in the game"),
+		[State]() { return !IsKeyDownInGame(EKeys::J); }));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the finished sequence's key is up in the game"),
+		[State]() { return !IsKeyDownInGame(EKeys::M); }));
 
 	// A press that arrives before the cancelled tap is released takes the key over.
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
@@ -477,6 +499,27 @@ bool FCortexEditorTcpDisconnectKeepsOtherClientInputTest::RunTest(const FString&
 		return true;
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the closed client's key is up"), [State]() { return !IsKeyDownInGame(EKeys::K); }));
+
+	// A later press by another client takes the key over.
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		for (const uint32 ClientId : { 1u, 2u })
+		{
+			State->ClientId = ClientId;
+			TestTrue(TEXT("the press is accepted"), State->Handler->Execute(TEXT("inject_key"), MakeKey(TEXT("J"), TEXT("press"))).bSuccess);
+		}
+		State->ClientId = 0;
+		State->Handler->OnTcpClientDisconnected(1);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(0.3f));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]()
+	{
+		TestTrue(TEXT("the client that lost the key does not release it"), IsKeyDownInGame(EKeys::J));
+		State->Handler->OnTcpClientDisconnected(2);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FCortexWaitFor(this, TEXT("the key is up after its owner's disconnect"), [State]() { return !IsKeyDownInGame(EKeys::J); }));
 
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, StartSequence, SequenceAnswers]()
 	{
