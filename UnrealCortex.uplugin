@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 175,
-  "VersionName": "0.4.154",
+  "Version": 176,
+  "VersionName": "0.4.155",
   "FriendlyName": "Unreal Cortex",
   "Description": "Modular MCP plugin for AI-powered Unreal Engine development",
   "Category": "Developer Tools",
