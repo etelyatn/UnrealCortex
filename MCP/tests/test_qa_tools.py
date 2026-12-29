@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 # Add tools/ to path for imports (matching existing tests)
 tools_dir = Path(__file__).parent.parent / "tools"
 sys.path.insert(0, str(tools_dir))
@@ -539,6 +541,77 @@ def test_read_log_window_reports_loss_and_empty_continuation_never_regresses():
     assert all(int(call.get("since_cursor", -1)) >= 3 for call in window_calls), (
         "the exhausted window cursor never regresses"
     )
+
+
+class UnsatisfiedReplyConnection(FakeLogWindowConnection):
+    """Answers chosen commands with a successful envelope whose data says the step failed."""
+
+    def __init__(self, replies):
+        super().__init__([])
+        self.replies = replies
+
+    def _handle(self, command, params=None, once=False):
+        if command in self.replies:
+            return {"success": True, "data": self.replies[command]}
+        return super()._handle(command, params, once)
+
+
+UNSATISFIED_REPLIES = [
+    ("qa.assert_state", {"passed": False}),
+    ("qa.wait_for", {"condition_met": False}),
+    ("qa.move_to", {"arrived": False, "reason": "timeout"}),
+    ("umg.click", {"refused": True}),
+]
+
+
+@pytest.mark.parametrize("command,data", UNSATISFIED_REPLIES)
+def test_test_step_fails_each_unsatisfied_reply(command, data):
+    """A successful envelope that says the step did not do its job is not a success."""
+    mcp = _register_composites(UnsatisfiedReplyConnection({command: data}))
+
+    parsed = json.loads(mcp.tools["test_step"](
+        action={"command": command},
+        wait={"command": command},
+        assertion={"command": command},
+    ))
+
+    assert parsed["action_success"] is False
+    assert parsed["wait_success"] is False
+    assert parsed["assert_success"] is False
+
+
+@pytest.mark.parametrize("command,data", UNSATISFIED_REPLIES)
+def test_run_scenario_inline_fails_each_unsatisfied_reply(command, data):
+    """The failed step shows in its result and in the passed-step count of the report."""
+    mcp = _register_composites(UnsatisfiedReplyConnection({command: data}))
+
+    with patch("qa.composites.write_report_bundle", return_value={"finding_count": 0}) as report:
+        parsed = json.loads(mcp.tools["run_scenario_inline"](
+            scenario_name="unsatisfied",
+            steps=[{"command": "qa.look_at"}, {"command": command}],
+        ))
+
+    assert [step["success"] for step in parsed["steps"]] == [True, False]
+    assert "- Passed steps: 1" in report.call_args.args[1]
+
+
+def test_test_step_passes_replies_that_report_a_met_step():
+    connection = UnsatisfiedReplyConnection({
+        "qa.move_to": {"arrived": True},
+        "qa.wait_for": {"condition_met": True},
+        "qa.assert_state": {"passed": True},
+    })
+    mcp = _register_composites(connection)
+
+    parsed = json.loads(mcp.tools["test_step"](
+        action={"command": "qa.move_to"},
+        wait={"command": "qa.wait_for"},
+        assertion={"command": "qa.assert_state"},
+    ))
+
+    assert parsed["action_success"] is True
+    assert parsed["wait_success"] is True
+    assert parsed["assert_success"] is True
 
 
 def test_reporter_writes_summary_and_findings(tmp_path):
