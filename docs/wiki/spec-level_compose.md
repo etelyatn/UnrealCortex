@@ -15,7 +15,8 @@ Operations array (each item has an "op" field):
   spawn   - create a new actor
     Required: class (str)
     Optional: id, label, location, rotation, scale, mesh, material,
-              anchor (pivot|center|bottom_center|top_center), folder, tags, properties
+              anchor (pivot|center|bottom_center|top_center), level (loaded sublevel),
+              folder, tags, properties
 
   modify  - update an existing actor
     Required: actor (label or $ops[id].name)
