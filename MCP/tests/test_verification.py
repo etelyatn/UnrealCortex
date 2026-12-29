@@ -3,13 +3,15 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 # Add source to path
 src_dir = Path(__file__).parent.parent / "src"
 sys.path.insert(0, str(src_dir))
 
 from cortex_mcp.verification import VerificationResult
 from cortex_mcp.verification.material import verify_material
-from cortex_mcp.verification.blueprint import verify_blueprint
+from cortex_mcp.verification.blueprint import BP_CLASS_MAP, verify_blueprint
 from cortex_mcp.verification.umg import verify_umg
 
 
@@ -376,3 +378,48 @@ def test_blueprint_macro_instance_matches_readback_class():
     }
 
     assert verify_blueprint(spec, readback).verified
+
+
+def _verify_compose_nodes(spec_nodes, readback_classes):
+    readback = {
+        "info": {
+            "is_compiled": True,
+            "graphs": [{"name": "EventGraph", "node_count": len(readback_classes)}],
+        },
+        "nodes": [{"class": name} for name in readback_classes],
+    }
+    return verify_blueprint({"nodes": spec_nodes}, readback)
+
+
+@pytest.mark.parametrize(
+    ("spec_class", "readback_class"),
+    [
+        *[(short, full[1:]) for short, full in BP_CLASS_MAP.items()],
+        ("SpawnActor", "K2Node_SpawnActorFromClass"),
+        ("CastTo", "K2Node_DynamicCast"),
+        ("UK2Node_SpawnActorFromClass", "K2Node_SpawnActorFromClass"),
+        ("UK2Node_Select", "K2Node_Select"),
+    ],
+)
+def test_blueprint_accepted_node_class_matches_readback_class(spec_class, readback_class):
+    result = _verify_compose_nodes([{"class": spec_class}], [readback_class])
+
+    assert result.verified, result.checks
+
+
+@pytest.mark.parametrize("spec_class", ["CallFunction", "UK2Node_CallFunction"])
+def test_blueprint_interface_message_call_matches_message_node(spec_class):
+    nodes = [{"class": spec_class, "params": {"call_kind": "Interface_Message"}}]
+
+    assert _verify_compose_nodes(nodes, ["K2Node_Message"]).verified
+    assert not _verify_compose_nodes(nodes, ["K2Node_CallFunction"]).verified
+
+
+def test_blueprint_interface_message_is_counted_apart_from_ordinary_call():
+    nodes = [
+        {"class": "CallFunction"},
+        {"class": "CallFunction", "params": {"call_kind": "interface_message"}},
+    ]
+
+    assert _verify_compose_nodes(nodes, ["K2Node_CallFunction", "K2Node_Message"]).verified
+    assert not _verify_compose_nodes(nodes, ["K2Node_CallFunction", "K2Node_CallFunction"]).verified
