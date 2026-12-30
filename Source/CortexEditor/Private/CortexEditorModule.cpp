@@ -1,6 +1,7 @@
 #include "CortexEditorModule.h"
 #include "CortexCoreModule.h"
 #include "CortexEditorCommandHandler.h"
+#include "CortexPlaytestSaves.h"
 #include "Operations/CortexEditorBlueprintDebuggerOps.h"
 #include "Operations/CortexEditorCursorOps.h"
 #include "Operations/CortexEditorStatsOps.h"
@@ -53,6 +54,7 @@ void FCortexEditorModule::ShutdownModule()
 	FCortexEditorStatsOps::Shutdown();
 	FCortexEditorPerfOps::Shutdown();
 	FCortexEditorCursorOps::Shutdown();
+	FCortexPlaytestSaves::Shutdown();
 }
 
 IMPLEMENT_MODULE(FCortexEditorModule, CortexEditor)

@@ -4,8 +4,8 @@
 #include "CortexTypes.h"
 
 /**
- * `editor.start_pie` declares what it accepts. It reads only `mode`, `disable_blueprint_breakpoints`
- * and `allow_errored_blueprints`, so publishing `map_name` and `spawn_player` advertises parameters the command ignores.
+ * `editor.start_pie` declares what it accepts. It reads only `mode`, `disable_blueprint_breakpoints`,
+ * `allow_errored_blueprints`, `save_dir` and `save_seed`, so publishing `map_name` and `spawn_player` advertises parameters the command ignores.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexEditorStartPIESchemaTest,
@@ -37,7 +37,7 @@ bool FCortexEditorStartPIESchemaTest::RunTest(const FString& Parameters)
     TestEqual(
         *FString::Printf(TEXT("start_pie must declare only the parameters it reads (got: %s)"), *FString::Join(DeclaredParams, TEXT(", "))),
         FString::Join(DeclaredParams, TEXT(",")),
-        FString(TEXT("allow_errored_blueprints,disable_blueprint_breakpoints,mode")));
+        FString(TEXT("allow_errored_blueprints,disable_blueprint_breakpoints,mode,save_dir,save_seed")));
 
     // Both modes are listed in the published description, for start_pie and restart_pie alike, and both
     // commands publish the breakpoint option that start_pie applies.

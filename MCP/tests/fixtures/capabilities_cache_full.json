@@ -6875,6 +6875,18 @@
               "type": "array",
               "required": false,
               "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. A level Blueprint with errors cannot be accepted. The success reply lists the accepted ones in accepted_errored_blueprints"
+            },
+            {
+              "name": "save_dir",
+              "type": "string",
+              "required": false,
+              "description": "Where the session's SaveGame files go: project (default, Saved/SaveGames) or isolated (Saved/Cortex/PlaytestSaves, emptied first; the SaveGame files the game reads and writes through the engine never come from or reach Saved/SaveGames). Isolated replies add save_dir and save_path, and a seeded start save_seed and seeded_files. Refused rather than run on the real saves when it cannot be promised: another save system, Run Under One Process off, or an engine older than 5.8"
+            },
+            {
+              "name": "save_seed",
+              "type": "string",
+              "required": false,
+              "description": "With save_dir isolated: copy the set in <project>/.cortex/save_sets/<save_seed>/ into the isolated folder first. Letters, digits, _ and -"
             }
           ]
         },
@@ -6892,7 +6904,7 @@
         },
         {
           "name": "get_pie_state",
-          "description": "Get PIE state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics"
+          "description": "Get PIE state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics; an isolated session adds save_dir and save_path, and a seeded one save_seed and seeded_files"
         },
         {
           "name": "restart_pie",
@@ -6915,6 +6927,18 @@
               "type": "array",
               "required": false,
               "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. A level Blueprint with errors cannot be accepted. The success reply lists the accepted ones in accepted_errored_blueprints"
+            },
+            {
+              "name": "save_dir",
+              "type": "string",
+              "required": false,
+              "description": "project or isolated, as start_pie. An isolated session stays isolated and keeps its saves across a restart, also when isolated is passed again, so a restart can load what was saved; save_seed empties and reseeds. The reply has the same save fields as start_pie"
+            },
+            {
+              "name": "save_seed",
+              "type": "string",
+              "required": false,
+              "description": "As start_pie: empties the isolated folder and copies this set into it"
             }
           ]
         },

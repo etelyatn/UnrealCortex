@@ -4,12 +4,15 @@
 #include "CortexEditorPIEState.h"
 #include "CortexEditorModule.h"
 #include "CortexCommandRouter.h"
+#include "CortexPlaytestSaves.h"
 #include "Editor.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/Blueprint.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "HAL/FileManager.h"
 #include "LevelEditor.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
 #include "Containers/Ticker.h"
 #include "Settings/LevelEditorPlaySettings.h"
@@ -102,6 +105,81 @@ bool TryReadAllowedErroredBlueprints(
 			FString::Printf(TEXT("%s must be an array of Blueprint asset paths, for example [\"/Game/Folder/BP_Name\"]"), AllowErroredBlueprintsParam));
 	}
 	return bValid;
+}
+
+/** What `save_dir` and `save_seed` ask for. */
+struct FPlaytestSaveRequest
+{
+	bool bIsolated = false;
+	FString Seed;
+};
+
+/** Why an isolated playtest cannot be promised here; refusing beats running it on the real saves. */
+bool CanIsolateSaves(FCortexCommandResult& OutError)
+{
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+	OutError = FCortexCommandRouter::Error(
+		CortexErrorCodes::UnsupportedOperation,
+		TEXT("save_dir isolated needs Unreal Engine 5.8 or newer"));
+	return false;
+#else
+	if (!FCortexPlaytestSaves::UsesFileSaveSystem())
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::InvalidOperation,
+			TEXT("save_dir isolated needs the engine's file-based save system; this project or platform uses another one"));
+		return false;
+	}
+	if (!FCortexPlaytestSaves::RunsInThisProcess(*GetDefault<ULevelEditorPlaySettings>()))
+	{
+		OutError = FCortexCommandRouter::Error(
+			CortexErrorCodes::PIEModeUnsupported,
+			TEXT("save_dir isolated covers this editor process only; turn on Run Under One Process in the play settings"));
+		return false;
+	}
+	return true;
+#endif
+}
+
+/** Reads `save_dir` (project by default, isolated when restarting an isolated session) and `save_seed`. */
+bool TryReadSaveRequest(const TSharedPtr<FJsonObject>& Params, bool bDefaultIsolated, FPlaytestSaveRequest& OutRequest, FCortexCommandResult& OutError)
+{
+	OutRequest = FPlaytestSaveRequest();
+	OutRequest.bIsolated = bDefaultIsolated;
+	const auto Refuse = [&OutError](const FString& Message)
+	{
+		OutError = FCortexCommandRouter::Error(CortexErrorCodes::InvalidField, Message);
+		return false;
+	};
+
+	const TSharedPtr<FJsonValue> SaveDir = Params.IsValid() ? Params->TryGetField(TEXT("save_dir")) : nullptr;
+	if (SaveDir.IsValid())
+	{
+		const FString Value = SaveDir->Type == EJson::String ? SaveDir->AsString() : FString();
+		if (Value != TEXT("project") && Value != TEXT("isolated"))
+		{
+			return Refuse(TEXT("save_dir must be project or isolated"));
+		}
+		OutRequest.bIsolated = Value == TEXT("isolated");
+	}
+
+	const TSharedPtr<FJsonValue> Seed = Params.IsValid() ? Params->TryGetField(TEXT("save_seed")) : nullptr;
+	if (!Seed.IsValid())
+	{
+		return true;
+	}
+	if (!OutRequest.bIsolated)
+	{
+		return Refuse(TEXT("save_seed needs save_dir isolated"));
+	}
+	const FString Name = Seed->Type == EJson::String ? Seed->AsString() : FString();
+	const FString SeedSets = FCortexPlaytestSaves::FFolders::Project().SeedSets;
+	if (!FCortexPlaytestSaves::IsValidSeedName(Name) || !IFileManager::Get().DirectoryExists(*(SeedSets / Name)))
+	{
+		return Refuse(FString::Printf(TEXT("save_seed must name a folder in %s, using letters, digits, _ and -"), *SeedSets));
+	}
+	OutRequest.Seed = Name;
+	return true;
 }
 
 /** One loaded Blueprint that would stop Play in Editor at a modal engine prompt. */
@@ -229,13 +307,15 @@ FCortexCommandResult FCortexEditorPIEOps::GetPIEState(const FCortexEditorPIEStat
 	Data->SetBoolField(TEXT("is_active"), PIEState.IsActive());
 	Data->SetBoolField(TEXT("is_transition"), PIEState.IsInTransition());
 	FCortexEditorCursorOps::WritePIEWindowDiagnostics(Data, FCortexEditorCursorOps::InspectPIEWindowState());
+	FCortexPlaytestSaves::WriteReply(*Data);
 	return FCortexCommandRouter::Success(Data);
 }
 
 FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 	FCortexEditorPIEState& PIEState,
 	const TSharedPtr<FJsonObject>& Params,
-	FDeferredResponseCallback DeferredCallback)
+	FDeferredResponseCallback DeferredCallback,
+	bool bKeepIsolatedSaves)
 {
 	ECortexPIELaunchMode LaunchMode = ECortexPIELaunchMode::SelectedViewport;
 	FCortexCommandResult ModeError;
@@ -253,6 +333,12 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 
 	TSet<FString> AllowedErroredPaths;
 	if (!TryReadAllowedErroredBlueprints(Params, AllowedErroredPaths, ModeError))
+	{
+		return ModeError;
+	}
+
+	FPlaytestSaveRequest Saves;
+	if (!TryReadSaveRequest(Params, bKeepIsolatedSaves, Saves, ModeError))
 	{
 		return ModeError;
 	}
@@ -297,6 +383,21 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 		return MissingCallbackError(TEXT("start_pie"));
 	}
 
+	if (Saves.bIsolated)
+	{
+		// A session queued by someone else would replace this one and end its redirect early.
+		if (GEditor->IsPlaySessionInProgress())
+		{
+			return FCortexCommandRouter::Error(
+				CortexErrorCodes::PIEAlreadyActive,
+				TEXT("A play session is already queued or running. Call stop_pie, or wait for it."));
+		}
+		if (!CanIsolateSaves(ModeError))
+		{
+			return ModeError;
+		}
+	}
+
 	// Refuse before anything is queued or any callback is registered: the engine would otherwise stop at its modal
 	// compile-errors prompt inside PlayInEditor and never complete the deferred response.
 	CompileBlueprintsBeforePlay();
@@ -320,6 +421,35 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 				TEXT("%d loaded Blueprint(s) have compile errors, and Play in Editor would stop at the engine's modal compile-errors prompt: %s. Compile or fix them (blueprint.compile) before start_pie, or accept the errors of Blueprints that do not matter for this session with %s (not possible for a level Blueprint)."),
 				ErroredBlueprints.Num(), *JoinPreflightNames(ErroredBlueprints), AllowErroredBlueprintsParam),
 			ErroredBlueprints);
+	}
+
+	// The last thing that can refuse, and before anything is changed for the session.
+	if (Saves.bIsolated)
+	{
+		FString SaveError;
+		if (!FCortexPlaytestSaves::Begin(Saves.Seed, bKeepIsolatedSaves && Saves.Seed.IsEmpty(), SaveError))
+		{
+			return FCortexCommandRouter::Error(CortexErrorCodes::SaveFailed, SaveError);
+		}
+	}
+	else if (!GEditor->IsPlaySessionInProgress())
+	{
+		// A redirect left by a cancelled request must not reach this session.
+		FCortexPlaytestSaves::End();
+	}
+	// The reply says which saves the session is on, whoever asked for them.
+	if (FCortexPlaytestSaves::IsActive())
+	{
+		DeferredCallback = [Reply = MoveTemp(DeferredCallback)](FCortexCommandResult Result)
+		{
+			if (Result.bSuccess && Result.Data.IsValid())
+			{
+				// The tracker answers every waiting callback with the same data object: extend a copy.
+				Result.Data = MakeShared<FJsonObject>(*Result.Data);
+				FCortexPlaytestSaves::WriteReply(*Result.Data);
+			}
+			Reply(MoveTemp(Result));
+		};
 	}
 
 	// What the engine does when the user answers its prompt with yes: no warning again until the next compile.
@@ -524,6 +654,15 @@ FCortexCommandResult FCortexEditorPIEOps::RestartPIE(
 		return ModeError;
 	}
 
+	// Read before PIE stops: stopping ends the redirect.
+	const bool bKeepIsolatedSaves = FCortexPlaytestSaves::IsActive();
+	FPlaytestSaveRequest Saves;
+	if (!TryReadSaveRequest(Params, bKeepIsolatedSaves, Saves, ModeError)
+		|| (Saves.bIsolated && !CanIsolateSaves(ModeError)))
+	{
+		return ModeError;
+	}
+
 	if (GEditor == nullptr)
 	{
 		return FCortexCommandRouter::Error(
@@ -556,7 +695,7 @@ FCortexCommandResult FCortexEditorPIEOps::RestartPIE(
 	// The 10s timeout provides an additional safety bound.
 	FCortexEditorPIEState* PIEStatePtr = &PIEState;
 	FTSTicker::GetCoreTicker().AddTicker(
-		FTickerDelegate::CreateLambda([PIEStatePtr, Params, Callback = MoveTemp(DeferredCallback), RestartStartTime](float DeltaTime) mutable
+		FTickerDelegate::CreateLambda([PIEStatePtr, Params, Callback = MoveTemp(DeferredCallback), RestartStartTime, bKeepIsolatedSaves](float DeltaTime) mutable
 		{
 			(void)DeltaTime;
 
@@ -566,7 +705,8 @@ FCortexCommandResult FCortexEditorPIEOps::RestartPIE(
 				// moved into that call, so keep a copy to answer the refusal; otherwise it is dropped and the client waits
 				// for a response that never arrives (issue 341).
 				FDeferredResponseCallback RefusalCallback = Callback;
-				const FCortexCommandResult StartResult = FCortexEditorPIEOps::StartPIE(*PIEStatePtr, Params, MoveTemp(Callback));
+				const FCortexCommandResult StartResult = FCortexEditorPIEOps::StartPIE(
+					*PIEStatePtr, Params, MoveTemp(Callback), bKeepIsolatedSaves);
 				if (!StartResult.bIsDeferred && RefusalCallback)
 				{
 					RefusalCallback(StartResult);
