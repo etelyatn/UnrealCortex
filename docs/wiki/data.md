@@ -8,6 +8,10 @@ DataTables, DataAssets, StringTables, CurveTables, GameplayTags, and any reflect
 
 ## Example
 ```
+data_cmd(command="list_datatables", params={"path_filter": "/Game/Data"})
+data_cmd(command="list_string_tables")
+data_cmd(command="get_translations", params={"string_table_path": "/Game/UI/ST_UI",
+    "key_pattern": "Menu.*"})
 data_cmd(command="query_datatable", params={"table_path": "/Game/Data/DT_Items",
     "fields": ["Price"], "limit": 20})
 data_cmd(command="update_datatable_row", params={"table_path": "/Game/Data/DT_Items",
@@ -15,7 +19,7 @@ data_cmd(command="update_datatable_row", params={"table_path": "/Game/Data/DT_It
 data_cmd(command="import_datatable_json", params={"table_path": "/Game/Data/DT_Items",
     "rows": [{"row_name": "Bow", "row_data": {"Price": 25}}], "mode": "upsert"})
 data_cmd(command="set_translation", params={"string_table_path": "/Game/UI/ST_UI",
-    "key": "Menu.Start", "text": "Start", "save": true})
+    "key": "Menu.Start", "text": "Start"})
 object_cmd(command="describe", params={"object_path": "/Game/Data/DA_Config.DA_Config", "depth": 1})
 object_cmd(command="set", params={"object_path": "/Game/Data/DA_Config.DA_Config",
     "property_path": "MaxCount", "value": 8, "dry_run": true})
@@ -30,7 +34,11 @@ Then save: [saving](saving.md).
 - Composite tables refuse add and import; update and delete write the parent table, which is the
   one to save.
 - `update_curve_table_row` replaces all keys of the row; a bad entry is skipped with a warning.
-- String table keys are case sensitive.
+- String table keys are case sensitive. `set_translation` and the `set` operation of
+  `update_string_table` create a missing key, so a misspelled key is no error: read the keys first.
+- `update_datatable_row` merges nested structs; an array takes the new length (elements merge by
+  index) and a map is replaced whole.
+- A dry run returns the whole old and new value of each changed top-level field: can be very large.
 - A tag added with `register_gameplay_tag` may not resolve until a restart; use `add_gameplay_tag`.
 
 ## Instead of

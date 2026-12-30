@@ -24,7 +24,7 @@ A call failed. A failure with a code listed here carries the way out in `help`.
 | `COMPILE_FAILED` | Compile reported errors | Read the diagnostics; the edit may remain | blueprints |
 | `PIE_NOT_ACTIVE` | No play session | `editor.start_pie` | playtest |
 | `PIE_ALREADY_ACTIVE` | A play session exists | `editor.stop_pie` | playtest |
-| `PIE_TERMINATED` | Play ended during the call | Check `get_recent_logs`, start again | playtest |
+| `PIE_TERMINATED` | Play ended, or the level changed during a wait | `editor.get_pie_state`: still playing, wait again; else read `editor.get_recent_logs`, start again | playtest |
 | `BLUEPRINT_BREAKPOINT_HIT` | Play is paused at a breakpoint | `editor.resume_blueprint_debugger` | playtest |
 | `WIDGET_REF_STALE` | The widget was destroyed | `umg.find_live` again | live-ui |
 | `EDITOR_BUSY` | Compile, automation or another job runs | Wait and retry | |
