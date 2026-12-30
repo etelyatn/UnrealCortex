@@ -36,6 +36,8 @@ private:
 	{
 		FString Command;
 		TSharedPtr<FJsonObject> Params;
+		/** Reply path to the value the step must answer with; null when the step states none. */
+		TSharedPtr<FJsonObject> Expect;
 		/** Real seconds that pass before the step, also while the game is paused. A step without a command only does that. */
 		double DelaySeconds = 0.0;
 	};
@@ -64,6 +66,8 @@ private:
 	TArray<TSharedPtr<FJsonValue>> Results;
 	FDeferredResponseCallback Callback;
 	FCortexCommandResult Arrived;
+	/** The current step's Expect with its $steps references resolved. */
+	TSharedPtr<FJsonObject> ResolvedExpect;
 	TArray<FCortexCommandResult> StepResults;
 	/** Set for an observed command: runs right before the first step, in the same frame. */
 	TFunction<void()> BeforeFirstStep;

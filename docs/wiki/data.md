@@ -34,8 +34,6 @@ Then save: [saving](saving.md).
 - A tag added with `register_gameplay_tag` may not resolve until a restart; use `add_gameplay_tag`.
 
 ## Instead of
-`object_cmd` for long-tail properties instead of `run_python`. Objects of the running game:
-`object.find` and `object.call` in [playtest](playtest.md).
 For large raw DataTable, StringTable, or DataAsset reads use `export_datatable_json`,
 `export_string_table_json`, `export_data_assets_json`, `export_schema_json`, `export_bulk_json` or
 `compare_data_json`: they write files and return compact summaries. Do not read the files back

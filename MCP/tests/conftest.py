@@ -240,8 +240,6 @@ def _map_tool_call(name: str, args: dict) -> tuple[str, dict]:
 
     if name == "level_batch":
         return "level_compose", {"kwargs": args}
-    if name == "run_scenario_inline":
-        return "scenario_compose", args
     if name == "restart_editor":
         return "editor_restart", args
     if name == "generate_project_schema":

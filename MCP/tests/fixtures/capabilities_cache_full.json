@@ -484,7 +484,7 @@
               "name": "steps",
               "type": "array",
               "required": true,
-              "description": "1 to 200 steps, each {command, params} or {wait: {qa.wait_for params}}; $steps[N].data.x refers to an earlier result"
+              "description": "1 to 200 steps, each {command, params, expect?} or {wait: {qa.wait_for params}}; expect maps a reply path (items.0.id) to the value it must hold, else the step fails; $steps[N].data.x refers to an earlier result"
             },
             {
               "name": "stop_on_error",

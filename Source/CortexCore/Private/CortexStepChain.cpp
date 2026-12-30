@@ -81,6 +81,115 @@ namespace
 		return Command == TEXT("core.validate_assets") && bFix && !bDryRun;
 	}
 
+	/** The value at a dot-separated path of object keys and array indices, or null when it is not there. */
+	TSharedPtr<FJsonValue> FindByPath(const TSharedPtr<FJsonObject>& Data, const FString& Path)
+	{
+		TArray<FString> Segments;
+		Path.ParseIntoArray(Segments, TEXT("."), false);
+		TSharedPtr<FJsonValue> Value = MakeShared<FJsonValueObject>(Data);
+		for (const FString& Segment : Segments)
+		{
+			const TSharedPtr<FJsonObject>* Object = nullptr;
+			const TArray<TSharedPtr<FJsonValue>>* Array = nullptr;
+			if (Value->TryGetObject(Object))
+			{
+				Value = (*Object)->TryGetField(Segment);
+			}
+			else if (Value->TryGetArray(Array))
+			{
+				const int64 Element = FCString::Atoi64(*Segment);
+				const bool bIsIndex = !Segment.IsEmpty() && FChar::IsDigit(Segment[0]) && Segment.IsNumeric();
+				Value = bIsIndex && Element < Array->Num() ? (*Array)[static_cast<int32>(Element)] : nullptr;
+			}
+			else
+			{
+				Value = nullptr;
+			}
+			if (!Value.IsValid())
+			{
+				break;
+			}
+		}
+		return Value;
+	}
+
+	/** Same JSON type and value; numbers within tolerance, as qa.wait_for compares them. */
+	bool MatchesExpected(const TSharedPtr<FJsonValue>& Expected, const TSharedPtr<FJsonValue>& Actual)
+	{
+		if (!Expected.IsValid() || !Actual.IsValid() || Expected->Type != Actual->Type)
+		{
+			return false;
+		}
+		switch (Expected->Type)
+		{
+		case EJson::Number:
+			return FMath::IsNearlyEqual(Expected->AsNumber(), Actual->AsNumber(), static_cast<double>(KINDA_SMALL_NUMBER));
+		case EJson::String:
+			return Expected->AsString().Equals(Actual->AsString(), ESearchCase::CaseSensitive);
+		case EJson::Boolean:
+			return Expected->AsBool() == Actual->AsBool();
+		case EJson::Array:
+		{
+			const TArray<TSharedPtr<FJsonValue>>& Left = Expected->AsArray();
+			const TArray<TSharedPtr<FJsonValue>>& Right = Actual->AsArray();
+			if (Left.Num() != Right.Num())
+			{
+				return false;
+			}
+			for (int32 Element = 0; Element < Left.Num(); ++Element)
+			{
+				if (!MatchesExpected(Left[Element], Right[Element]))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		case EJson::Object:
+		{
+			const TSharedPtr<FJsonObject> Left = Expected->AsObject();
+			const TSharedPtr<FJsonObject> Right = Actual->AsObject();
+			if (Left->Values.Num() != Right->Values.Num())
+			{
+				return false;
+			}
+			for (const auto& Field : Left->Values)
+			{
+				if (!MatchesExpected(Field.Value, Right->TryGetField(CortexEngineCompat::JsonKeyToString(Field.Key))))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		default:
+			return true;
+		}
+	}
+
+	/** The first expectation the reply data does not meet, as error details; null when all are met. */
+	TSharedPtr<FJsonObject> FindUnmetExpectation(
+		const TSharedPtr<FJsonObject>& Expect, const TSharedPtr<FJsonObject>& Data)
+	{
+		for (const auto& Field : Expect->Values)
+		{
+			const FString Path = CortexEngineCompat::JsonKeyToString(Field.Key);
+			const TSharedPtr<FJsonValue> Actual = Data.IsValid() ? FindByPath(Data, Path) : nullptr;
+			if (!MatchesExpected(Field.Value, Actual))
+			{
+				const TSharedRef<FJsonObject> Details = MakeShared<FJsonObject>();
+				Details->SetStringField(TEXT("path"), Path);
+				Details->SetField(TEXT("expected"), Field.Value);
+				if (Actual.IsValid())
+				{
+					Details->SetField(TEXT("actual"), Actual);
+				}
+				return Details;
+			}
+		}
+		return nullptr;
+	}
+
 	FCortexCommandResult ShapeError(int32 StepIndex, const TCHAR* Problem)
 	{
 		return FCortexCommandRouter::Error(
@@ -152,16 +261,17 @@ FCortexCommandResult FCortexStepChain::Start(
 		for (const auto& Field : (*StepObject)->Values)
 		{
 			const FString Name = CortexEngineCompat::JsonKeyToString(Field.Key);
-			if (Name != TEXT("command") && Name != TEXT("params") && Name != TEXT("wait"))
+			if (Name != TEXT("command") && Name != TEXT("params") && Name != TEXT("wait") && Name != TEXT("expect"))
 			{
-				return ShapeError(StepIndex, TEXT("a step is {command, params} or {wait}"));
+				return ShapeError(StepIndex, TEXT("a step is {command, params, expect} or {wait}"));
 			}
 		}
 		const bool bHasCommand = (*StepObject)->HasField(TEXT("command"));
 		const bool bHasWait = (*StepObject)->HasField(TEXT("wait"));
-		if (bHasCommand == bHasWait || (bHasWait && (*StepObject)->HasField(TEXT("params"))))
+		if (bHasCommand == bHasWait
+			|| (bHasWait && ((*StepObject)->HasField(TEXT("params")) || (*StepObject)->HasField(TEXT("expect")))))
 		{
-			return ShapeError(StepIndex, TEXT("a step is {command, params} or {wait}"));
+			return ShapeError(StepIndex, TEXT("a step is {command, params, expect} or {wait}"));
 		}
 
 		FStep& Step = Chain->Steps.AddDefaulted_GetRef();
@@ -183,6 +293,15 @@ FCortexCommandResult FCortexStepChain::Start(
 			if ((*StepObject)->HasField(TEXT("params")) && !(*StepObject)->TryGetObjectField(TEXT("params"), StepParams))
 			{
 				return ShapeError(StepIndex, TEXT("params is an object"));
+			}
+			const TSharedPtr<FJsonObject>* Expect = nullptr;
+			if ((*StepObject)->HasField(TEXT("expect")))
+			{
+				if (!(*StepObject)->TryGetObjectField(TEXT("expect"), Expect) || (*Expect)->Values.IsEmpty())
+				{
+					return ShapeError(StepIndex, TEXT("expect is a non-empty object of reply path to value"));
+				}
+				Step.Expect = *Expect;
 			}
 		}
 
@@ -422,7 +541,11 @@ void FCortexStepChain::Dispatch()
 
 	TSharedPtr<FJsonObject> Params = FCortexCommandRouter::DeepCopyJsonObject(Step.Params);
 	FString RefError;
-	if (!FCortexCommandRouter::ResolveObjectRefs(Params, Results, Index, RefError))
+	TSharedPtr<FJsonObject> Expect = Step.Expect.IsValid()
+		? FCortexCommandRouter::DeepCopyJsonObject(Step.Expect)
+		: nullptr;
+	if (!FCortexCommandRouter::ResolveObjectRefs(Params, Results, Index, RefError)
+		|| (Expect.IsValid() && !FCortexCommandRouter::ResolveObjectRefs(Expect, Results, Index, RefError)))
 	{
 		Record(FCortexCommandRouter::Error(CortexErrorCodes::BatchRefResolutionFailed, RefError));
 		return;
@@ -431,6 +554,8 @@ void FCortexStepChain::Dispatch()
 	{
 		Params->SetNumberField(TEXT("since_cursor"), static_cast<double>(LogCursor));
 	}
+
+	ResolvedExpect = MoveTemp(Expect);
 
 	// Set before the call: a handler may invoke the callback before it returns.
 	bInFlight = true;
@@ -471,7 +596,20 @@ void FCortexStepChain::Record(const FCortexCommandResult& Result)
 
 	FString ErrorCode = Result.ErrorCode;
 	FString ErrorMessage = Result.ErrorMessage;
-	const bool bSucceeded = Result.bSuccess && !IsUnsatisfied(Result.Data, ErrorCode, ErrorMessage);
+	TSharedPtr<FJsonObject> Details = Result.ErrorDetails;
+	bool bSucceeded = Result.bSuccess && !IsUnsatisfied(Result.Data, ErrorCode, ErrorMessage);
+	if (bSucceeded && ResolvedExpect.IsValid())
+	{
+		if (const TSharedPtr<FJsonObject> Unmet = FindUnmetExpectation(ResolvedExpect, Result.Data))
+		{
+			bSucceeded = false;
+			ErrorCode = CortexErrorCodes::AssertionFailed;
+			ErrorMessage = FString::Printf(
+				TEXT("The reply does not hold the expected value at '%s'"), *Unmet->GetStringField(TEXT("path")));
+			Details = Unmet;
+		}
+	}
+	ResolvedExpect.Reset();
 	Entry->SetBoolField(TEXT("success"), bSucceeded);
 	if (Result.bSuccess && Result.Data.IsValid())
 	{
@@ -490,9 +628,9 @@ void FCortexStepChain::Record(const FCortexCommandResult& Result)
 	{
 		Entry->SetStringField(TEXT("error_code"), ErrorCode);
 		Entry->SetStringField(TEXT("error_message"), ErrorMessage);
-		if (Result.ErrorDetails.IsValid())
+		if (Details.IsValid())
 		{
-			Entry->SetObjectField(TEXT("details"), Result.ErrorDetails);
+			Entry->SetObjectField(TEXT("details"), Details);
 		}
 		if (FailedIndex == INDEX_NONE)
 		{

@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.182 Beta — All 23 modules shipped and tested.
+> **Status:** v0.4.183 Beta — All 23 modules shipped and tested.
 
 ---
 
@@ -241,7 +241,7 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 **Assertions:** Assert game state conditions, wait for conditions with timeout, record named test steps.
 
-**Scenario engine:** `run_scenario_inline` executes multi-step test sequences — move here, interact with that, verify this state — in a single declarative call.
+**Saved scenarios:** `scenario_compose` runs a check by name from `.cortex/scenarios/` — start PIE, act, wait, compare values — and answers one line on a pass, or the failed step, its state, new errors and a picture.
 
 **Reproducibility:** Set random seed for deterministic test runs.
 

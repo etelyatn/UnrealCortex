@@ -29,13 +29,8 @@ Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `press`, `re
 (`action_name`: the asset path of an Enhanced Input action, preferred over keys when you know it; a
 bare name works only once the action is loaded).
 
-Turn the view with a key held:
-```
-core_cmd(command="run_steps", params={"steps": [
-  {"command": "editor.inject_key", "params": {"key": "E", "action": "press"}},
-  {"command": "qa.look_at", "params": {"points": [[500,-200,0], [500,200,0]], "duration_ms": 2000}},
-  {"command": "editor.inject_key", "params": {"key": "E", "action": "release"}}]})
-```
+To turn the view with a key held, put `press`, `qa.look_at` (`points`, `duration_ms`) and
+`release` in one `run_steps`.
 Read and drive game objects:
 ```
 object_cmd(command="find", params={"class": "CharacterMovementComponent",
@@ -51,7 +46,7 @@ what was saved, so save, restart, load works.
 
 ## Comes back
 `start_pie` answers once PIE runs. `run_steps` returns one result per step and
-stops at the first failure. The budget is 60 s (`timeout_seconds`, max 600).
+stops at the first failure, also a step whose `expect` (reply path to value) is not met. The budget is 60 s (`timeout_seconds`, max 600).
 
 `observe: {}` on `inject_key`, `inject_mouse`, `umg.act` or `qa.interact` adds
 `changes`: viewport widgets added, removed or changed, and new errors and warnings.

@@ -26,7 +26,6 @@ is alive but still booting. `starting` is not an error: poll any command, do not
 - `editor_restart` does not build C++ and opens no particular map. After a crash use `editor_start`.
 - A dialog at startup can leave `starting` for good; ask the person to look at the editor window.
 - Autosaved work from a crash is not restored.
-- Restart is refused with `UNSAVED_CHANGES`; `force=true` discards them. See [saving](saving.md).
 - Optional domains (`anim`, `replay`, `gen`) appear only if an editor had registered them when
   the MCP server started. Reconnect the server after the first run.
 

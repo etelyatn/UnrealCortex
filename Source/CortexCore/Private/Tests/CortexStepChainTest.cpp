@@ -607,4 +607,146 @@ bool FCortexStepChainDeclaredTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStepChainExpectMetTest,
+	"Cortex.Core.StepChain.ExpectMet",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexStepChainExpectMetTest::RunTest(const FString& Parameters)
+{
+	FCortexChainHarness Chain;
+	Chain.Start(TEXT(
+		"{\"steps\":[{\"command\":\"t.read\",\"params\":{\"data\":{\"health\":100,\"ratio\":0.1,\"name\":\"Sword\","
+		"\"alive\":true,\"none\":null,\"items\":[{\"id\":\"a\",\"at\":[1,2,3]}],\"weapon\":{\"ammo\":5}}},"
+		"\"expect\":{\"health\":100,\"ratio\":0.10000001,\"name\":\"Sword\",\"alive\":true,\"none\":null,"
+		"\"items.0.id\":\"a\",\"items\":[{\"id\":\"a\",\"at\":[1,2,3]}],\"weapon\":{\"ammo\":5.00001}}},"
+		"{\"command\":\"t.next\"},"
+		"{\"command\":\"t.same\",\"expect\":{\"value\":\"$steps[1].data.value\"}}]}"));
+	Chain.TickUntilAnswered();
+
+	if (!TestTrue(TEXT("Chain answers"), Chain.Final.IsSet()))
+	{
+		return true;
+	}
+	TestTrue(TEXT("succeeded"), Chain.Final->Data->GetBoolField(TEXT("succeeded")));
+	TestEqual(TEXT("All steps run"), Chain.EntryCount(), 3);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStepChainExpectUnmetTest,
+	"Cortex.Core.StepChain.ExpectUnmetStopsTheChain",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexStepChainExpectUnmetTest::RunTest(const FString& Parameters)
+{
+	{
+		FCortexChainHarness Chain;
+		Chain.Start(TEXT(
+			"{\"steps\":[{\"command\":\"t.read\",\"params\":{\"data\":{\"health\":100}},\"expect\":{\"health\":50}},"
+			"{\"command\":\"t.after\"}]}"));
+		Chain.TickUntilAnswered();
+		if (!TestTrue(TEXT("Chain answers"), Chain.Final.IsSet()))
+		{
+			return true;
+		}
+		TestEqual(TEXT("The chain stops at the unmet step"), Chain.Handler->Calls.Num(), 1);
+		TestFalse(TEXT("succeeded"), Chain.Final->Data->GetBoolField(TEXT("succeeded")));
+		const TSharedPtr<FJsonObject> Entry = Chain.Entry(0);
+		TestFalse(TEXT("Step failed"), Entry->GetBoolField(TEXT("success")));
+		TestEqual(TEXT("Code"), Entry->GetStringField(TEXT("error_code")), CortexErrorCodes::AssertionFailed);
+		TestEqual(TEXT("The reply data is kept"), Entry->GetObjectField(TEXT("data"))->GetIntegerField(TEXT("health")), 100);
+		const TSharedPtr<FJsonObject> Details = Entry->GetObjectField(TEXT("details"));
+		TestEqual(TEXT("path"), Details->GetStringField(TEXT("path")), FString(TEXT("health")));
+		TestEqual(TEXT("expected"), Details->GetIntegerField(TEXT("expected")), 50);
+		TestEqual(TEXT("actual"), Details->GetIntegerField(TEXT("actual")), 100);
+	}
+
+	// A path that is not there, a text that only looks like the number, and a whole array that differs.
+	const TCHAR* const Unmet[] = {
+		TEXT("{\"weapon.name\":\"x\"}"),
+		TEXT("{\"items.1\":\"b\"}"),
+		TEXT("{\"items.x\":\"a\"}"),
+		TEXT("{\"code\":7}"),
+		TEXT("{\"items\":[\"a\",\"b\"]}"),
+	};
+	for (const TCHAR* Expect : Unmet)
+	{
+		FCortexChainHarness Chain;
+		const FString Request = FString::Printf(
+			TEXT("{\"steps\":[{\"command\":\"t.read\",\"params\":{\"data\":{\"code\":\"7\",\"items\":[\"a\"]}},\"expect\":%s}]}"),
+			Expect);
+		Chain.Start(*Request);
+		Chain.TickUntilAnswered();
+		if (!TestTrue(Expect, Chain.Final.IsSet()))
+		{
+			continue;
+		}
+		TestEqual(Expect, Chain.Entry(0)->GetStringField(TEXT("error_code")), CortexErrorCodes::AssertionFailed);
+		if (Chain.Entry(0)->HasField(TEXT("details")))
+		{
+			const bool bMissing = FCString::Strstr(Expect, TEXT("weapon")) != nullptr
+				|| FCString::Strstr(Expect, TEXT("items.")) != nullptr;
+			TestEqual(Expect, Chain.Entry(0)->GetObjectField(TEXT("details"))->HasField(TEXT("actual")), !bMissing);
+		}
+		else
+		{
+			AddError(FString::Printf(TEXT("No details for %s"), Expect));
+		}
+	}
+
+	// A bad reference fails the step before it runs.
+	{
+		FCortexChainHarness Chain;
+		Chain.Start(TEXT("{\"steps\":[{\"command\":\"t.a\"},{\"command\":\"t.b\",\"expect\":{\"value\":\"$steps[5].data.value\"}}]}"));
+		Chain.TickUntilAnswered();
+		if (TestTrue(TEXT("Chain answers"), Chain.Final.IsSet()))
+		{
+			TestEqual(TEXT("The step is not dispatched"), Chain.Handler->Calls.Num(), 1);
+			TestEqual(TEXT("Ref error"),
+				Chain.Entry(1)->GetStringField(TEXT("error_code")), CortexErrorCodes::BatchRefResolutionFailed);
+		}
+	}
+
+	// A command that failed reports its own error.
+	{
+		FCortexChainHarness Chain;
+		Chain.Start(TEXT("{\"steps\":[{\"command\":\"t.fail\",\"expect\":{\"value\":1}}]}"));
+		Chain.TickUntilAnswered();
+		if (TestTrue(TEXT("Chain answers"), Chain.Final.IsSet()))
+		{
+			TestEqual(TEXT("Command error is kept"),
+				Chain.Entry(0)->GetStringField(TEXT("error_code")), CortexErrorCodes::InvalidValue);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCortexStepChainExpectShapeTest,
+	"Cortex.Core.StepChain.ExpectShape",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexStepChainExpectShapeTest::RunTest(const FString& Parameters)
+{
+	const TCHAR* const Refused[] = {
+		TEXT("{\"steps\":[{\"command\":\"t.a\"},{\"wait\":{\"type\":\"delay\"},\"expect\":{\"condition_met\":true}}]}"),
+		TEXT("{\"steps\":[{\"command\":\"t.a\"},{\"command\":\"t.b\",\"expect\":{}}]}"),
+		TEXT("{\"steps\":[{\"command\":\"t.a\"},{\"command\":\"t.b\",\"expect\":true}]}"),
+	};
+	for (const TCHAR* Request : Refused)
+	{
+		FCortexChainHarness Chain;
+		const FCortexCommandResult Result = Chain.Start(Request);
+		TestFalse(Request, Result.bSuccess);
+		TestEqual(Request, Result.ErrorCode, CortexErrorCodes::InvalidField);
+		Chain.Tick(2);
+		TestEqual(Request, Chain.Handler->Calls.Num(), 0);
+	}
+	return true;
+}
+
 #endif
