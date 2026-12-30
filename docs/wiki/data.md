@@ -36,10 +36,9 @@ Then save: [saving](saving.md).
 - `update_curve_table_row` replaces all keys of the row; a bad entry is skipped with a warning.
 - String table keys are case sensitive. `set_translation` and the `set` operation of
   `update_string_table` create a missing key, so a misspelled key is no error: read the keys first.
-- `update_datatable_row` merges nested structs; an array takes the new length (elements merge by
-  index) and a map is replaced whole.
-- `update_datatable_row` and `update_data_asset` dry runs return the whole old and new value of
-  each field you pass, which can be very large.
+- `update_datatable_row` and `update_data_asset` merge nested structs; an array takes the new
+  length (elements merge by index) and a map is replaced whole. Their dry runs return the whole old
+  and new value of each field you pass, which can be very large.
 - A tag added with `register_gameplay_tag` may not resolve until a restart; use `add_gameplay_tag`.
 
 ## Instead of

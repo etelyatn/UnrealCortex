@@ -268,12 +268,34 @@ def test_editor_down_uses_the_saved_cache(monkeypatch):
     monkeypatch.setattr(
         "cortex_mcp.capability_index.load_capabilities_cache", lambda: DOCUMENT
     )
+    monkeypatch.setattr(wiki, "plugin_version", lambda: DOCUMENT["plugin_version"])
 
     document, source, editor_available = load_capability_document(_editor_down_connection())
 
     assert document is DOCUMENT
     assert source == "cache"
     assert editor_available is False
+
+
+@pytest.mark.parametrize(
+    ("cached_version", "installed_version", "expected_source"),
+    [
+        ("0.4.2", "0.4.2", "cache"),
+        # Written by an Editor that ran before the plugin was updated: its commands are old.
+        ("0.4.1", "0.4.2", "fallback"),
+        ("0.4.1", None, "cache"),
+    ],
+)
+def test_editor_down_skips_a_cache_from_another_plugin_version(
+    monkeypatch, cached_version, installed_version, expected_source
+):
+    cached = {**DOCUMENT, "plugin_version": cached_version}
+    monkeypatch.setattr("cortex_mcp.capability_index.load_capabilities_cache", lambda: cached)
+    monkeypatch.setattr(wiki, "plugin_version", lambda: installed_version)
+
+    _, source, _ = load_capability_document(_editor_down_connection())
+
+    assert source == expected_source
 
 
 def test_editor_down_without_a_cache_uses_the_generated_fallback(monkeypatch):
@@ -419,6 +441,7 @@ def test_router_marks_the_index_unavailable_when_the_editor_is_down(monkeypatch)
     monkeypatch.setattr(
         "cortex_mcp.capability_index.load_capabilities_cache", lambda: DOCUMENT
     )
+    monkeypatch.setattr(wiki, "plugin_version", lambda: DOCUMENT["plugin_version"])
     router = make_router("core", _editor_down_connection(), "core docs")
 
     payload = _resolve(router("capabilities", {"page": "commands", "format": "text"}))

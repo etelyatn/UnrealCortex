@@ -35,6 +35,12 @@ def fallback_document() -> dict:
     }
 
 
+def _from_another_version(cached: dict) -> bool:
+    """True for a cache the Editor wrote before the plugin was updated; the fallback ships with it."""
+    written_by, installed = cached.get("plugin_version"), wiki.plugin_version()
+    return bool(written_by and installed and written_by != installed)
+
+
 def load_capability_document(connection, ttl: float = LIVE_READ_TTL) -> tuple[dict, str, bool]:
     """Return ``(document, source, editor_available)`` from the live editor, Saved cache, or fallback.
 
@@ -45,7 +51,12 @@ def load_capability_document(connection, ttl: float = LIVE_READ_TTL) -> tuple[di
         response = connection.send_command_cached("get_capabilities", {}, ttl=ttl)
     except ConnectionError:
         cached = load_capabilities_cache()
-        if isinstance(cached, dict) and isinstance(cached.get("domains"), dict) and cached["domains"]:
+        if (
+            isinstance(cached, dict)
+            and isinstance(cached.get("domains"), dict)
+            and cached["domains"]
+            and not _from_another_version(cached)
+        ):
             return cached, "cache", False
         return fallback_document(), "fallback", False
 
