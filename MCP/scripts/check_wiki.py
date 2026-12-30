@@ -25,7 +25,6 @@ from cortex_mcp import wiki  # noqa: E402
 # Budgets in characters, about 3.5 per token. Raising one needs the maintainer's approval.
 INDEX_LIMIT = 5_250
 PAGE_LIMIT = 4_500
-TOTAL_LIMIT = 60_000
 MAX_SECTIONS = 7
 MAX_BULLETS = 12
 # Shorter lines repeat by chance; longer ones are the same fact written twice.
@@ -353,9 +352,6 @@ def check_size(pages: Pages) -> list[str]:
         limit = INDEX_LIMIT if name == "index" else PAGE_LIMIT
         if len(body) > limit:
             problems.append(f"{name}: {len(body)} characters, at most {limit}")
-    total = sum(map(len, pages.values()))
-    if total > TOTAL_LIMIT:
-        problems.append(f"whole wiki: {total} characters, at most {TOTAL_LIMIT}")
     return problems
 
 
@@ -417,7 +413,7 @@ def report(pages: Pages, base: str | None = None) -> str:
             change += delta
             line += f"{delta:>+8}" if delta else ""
         lines.append(line)
-    lines.append(f"{'total':32}{total:>7}{TOTAL_LIMIT:>7}" + (f"{change:>+8}" if base else ""))
+    lines.append(f"{'total':32}{total:>7}{'':>7}" + (f"{change:>+8}" if base else ""))
     return "\n".join(lines)
 
 

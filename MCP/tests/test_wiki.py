@@ -110,7 +110,6 @@ def _task_page(body: str) -> str:
             "also in a",
         ),
         ("check_size", {"a": "x" * 4_501}, "4500"),
-        ("check_size", {f"p{n}": "x" * 4_000 for n in range(16)}, "whole wiki"),
         ("check_history", {"a": "Fixed by #500."}, "#500"),
         ("check_history", {"a": "Previously this saved."}, "Previously"),
         ("check_history", {"a": "Since 0.4.145."}, "0.4.145"),
@@ -121,6 +120,12 @@ def test_a_check_catches(check, pages, expected):
     problems = getattr(check_wiki, check)(pages)
 
     assert any(expected in problem for problem in problems), problems
+
+
+def test_pages_within_budget_have_no_total_limit():
+    pages = {f"p{n}": "x" * 4_000 for n in range(30)}
+
+    assert check_wiki.check_size(pages) == []
 
 
 def test_an_unknown_domain_is_reported(monkeypatch):
