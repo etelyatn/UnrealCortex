@@ -26,8 +26,8 @@ is alive but still booting. `starting` is not an error: poll any command, do not
 - `editor_restart` does not build C++ and opens no particular map. After a crash use `editor_start`.
 - A dialog at startup can leave `starting` for good; ask the person to look at the editor window.
 - Autosaved work from a crash is not restored.
-- After a plugin update, a second server cannot start while an older one runs (`cortex-mcp.exe` in
-  use): close the other sessions.
+- `cortex-mcp.exe` in use (Windows, after a plugin update): a config still launches the `cortex-mcp`
+  script. Change it to the setup below, then close the older sessions.
 - Optional domains (`anim`, `replay`, `gen`) appear only if an editor had registered them when
   the MCP server started. Reconnect the server after the first run.
 
@@ -37,7 +37,7 @@ such as `<project>/Plugins/UnrealCortex`):
 ```json
 {"mcpServers": {"cortex_mcp": {
   "command": "uv",
-  "args": ["run", "--directory", "<plugin>/MCP", "cortex-mcp"],
+  "args": ["run", "--directory", "<plugin>/MCP", "python", "-m", "cortex_mcp"],
   "env": {"CORTEX_PROJECT_DIR": "<project>"}}}}
 ```
 `CORTEX_TOOLSET` (`blueprint`, `data`, `fx`, `level`, `ui`) registers a smaller tool surface.

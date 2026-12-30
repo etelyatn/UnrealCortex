@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.185 Beta — All 23 modules shipped and tested.
+> **Status:** v0.4.186 Beta — All 23 modules shipped and tested.
 
 **Using an AI agent?** It should read the [wiki](docs/wiki/index.md) before it works: [set that up](#step-4--tell-your-agent-to-read-the-wiki). Coming from Cortex Toolkit? [Move to the wiki](#moving-from-cortex-toolkit).
 
@@ -483,12 +483,14 @@ Create `.mcp.json` at your project root. Both paths must be **absolute** — rel
   "mcpServers": {
     "cortex_mcp": {
       "command": "uv",
-      "args": ["run", "--directory", "D:/UnrealProjects/YourProject/Plugins/Developer/UnrealCortex/MCP", "cortex-mcp"],
+      "args": ["run", "--directory", "D:/UnrealProjects/YourProject/Plugins/Developer/UnrealCortex/MCP", "python", "-m", "cortex_mcp"],
       "env": { "CORTEX_PROJECT_DIR": "D:/UnrealProjects/YourProject" }
     }
   }
 }
 ```
+
+Launch the module (`python -m cortex_mcp`), not the `cortex-mcp` script. On Windows a running server keeps that script locked, so after a plugin update `uv run` cannot replace it and no second server starts. If your config still runs `cortex-mcp`, change it and close the older sessions once.
 
 To get the correct absolute path, run this from your project root:
 
