@@ -363,12 +363,13 @@ FCortexCommandResult FCortexQAActionOps::Interact(const TSharedPtr<FJsonObject>&
 #endif
 
     TWeakObjectPtr<APlayerController> WeakPC = PC;
-    const double StartGameTime = PIEWorld->GetTimeSeconds();
+    // Game time that a pause does not stop: a paused game still has to release the key and answer.
+    const double StartGameTime = PIEWorld->GetUnpausedTimeSeconds();
     return FCortexPIEUtils::StartDeferredPIEPoll(
         PIEWorld, 0.05f, DurationSeconds, TEXT("interact hold"), MoveTemp(DeferredCallback),
         [WeakPC, InteractionKey, KeyName, DurationSeconds, StartGameTime](UWorld& World) -> TOptional<FCortexCommandResult>
         {
-            const double Elapsed = World.GetTimeSeconds() - StartGameTime;
+            const double Elapsed = World.GetUnpausedTimeSeconds() - StartGameTime;
             if (Elapsed < DurationSeconds)
             {
                 return NullOpt;
@@ -388,7 +389,8 @@ FCortexCommandResult FCortexQAActionOps::Interact(const TSharedPtr<FJsonObject>&
             Data->SetStringField(TEXT("key"), KeyName);
             Data->SetNumberField(TEXT("duration"), Elapsed);
             return FCortexCommandRouter::Success(Data);
-        });
+        },
+        /*bPollWhilePaused*/ true);
 }
 
 FCortexCommandResult FCortexQAActionOps::MoveTo(const TSharedPtr<FJsonObject>& Params, FDeferredResponseCallback DeferredCallback)
@@ -429,7 +431,8 @@ FCortexCommandResult FCortexQAActionOps::MoveTo(const TSharedPtr<FJsonObject>& P
         Params->TryGetNumberField(TEXT("acceptance_radius"), AcceptanceRadius);
     }
 
-    const double StartGameTime = PIEWorld->GetTimeSeconds();
+    // The timeout counts a pause too; direct movement below follows game time, which a pause stops.
+    const double StartUnpausedTime = PIEWorld->GetUnpausedTimeSeconds();
     bool bUseNavigation = FNavigationSystem::GetCurrent<UNavigationSystemV1>(PIEWorld) != nullptr;
     FString MovementMethod = bUseNavigation ? TEXT("navigation") : TEXT("direct");
     if (bUseNavigation)
@@ -438,10 +441,10 @@ FCortexCommandResult FCortexQAActionOps::MoveTo(const TSharedPtr<FJsonObject>& P
     }
 
     TWeakObjectPtr<APawn> WeakPawn = Pawn;
-    double LastPollGameTime = StartGameTime;
+    double LastPollGameTime = PIEWorld->GetTimeSeconds();
     return FCortexPIEUtils::StartDeferredPIEPoll(
         PIEWorld, 0.1f, TimeoutSeconds, TEXT("move_to"), MoveTemp(DeferredCallback),
-        [TargetLocation, AcceptanceRadius, TimeoutSeconds, StartGameTime, LastPollGameTime, WeakPawn, MovementMethod, bUseNavigation](UWorld& World) mutable -> TOptional<FCortexCommandResult>
+        [TargetLocation, AcceptanceRadius, TimeoutSeconds, StartUnpausedTime, LastPollGameTime, WeakPawn, MovementMethod, bUseNavigation](UWorld& World) mutable -> TOptional<FCortexCommandResult>
         {
             APawn* CurrentPawn = WeakPawn.Get();
             if (CurrentPawn == nullptr)
@@ -466,7 +469,7 @@ FCortexCommandResult FCortexQAActionOps::MoveTo(const TSharedPtr<FJsonObject>& P
 
             const FVector Current = CurrentPawn->GetActorLocation();
             const double Distance = FVector::Dist(Current, TargetLocation);
-            const double Elapsed = World.GetTimeSeconds() - StartGameTime;
+            const double Elapsed = World.GetUnpausedTimeSeconds() - StartUnpausedTime;
             const bool bArrived = Distance <= AcceptanceRadius;
             if (!bArrived && Elapsed < TimeoutSeconds)
             {
@@ -480,11 +483,12 @@ FCortexCommandResult FCortexQAActionOps::MoveTo(const TSharedPtr<FJsonObject>& P
             Data->SetNumberField(TEXT("duration_seconds"), Elapsed);
             if (!bArrived)
             {
-                Data->SetStringField(TEXT("reason"), TEXT("timeout"));
+                Data->SetStringField(TEXT("reason"), World.IsPaused() ? TEXT("paused") : TEXT("timeout"));
             }
             Data->SetStringField(TEXT("movement_method"), MovementMethod);
             return FCortexCommandRouter::Success(Data);
-        });
+        },
+        /*bPollWhilePaused*/ true);
 }
 
 FCortexCommandResult FCortexQAActionOps::WaitFor(const TSharedPtr<FJsonObject>& Params, FDeferredResponseCallback DeferredCallback)

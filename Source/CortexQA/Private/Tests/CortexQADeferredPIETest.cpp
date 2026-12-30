@@ -277,3 +277,173 @@ bool FCortexQAPIEObserveStateMaxActorsClampTest::RunTest(const FString& Paramete
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCortexQAPIEDeferredOpsPausedTest,
+    "Cortex.QA.PIE.DeferredOpsPaused",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FCortexQAPIEDeferredOpsPausedTest::RunTest(const FString& Parameters)
+{
+    (void)Parameters;
+
+    ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEPlaying(this)));
+
+    // The editor's pause and the game's own pause both have to answer.
+    for (const bool bEditorPause : { false, true })
+    {
+        const TCHAR* Mode = bEditorPause ? TEXT("editor pause") : TEXT("game pause");
+        TSharedRef<TArray<TSharedRef<FCortexQADeferredOpState>>> Ops =
+            MakeShared<TArray<TSharedRef<FCortexQADeferredOpState>>>();
+        TSharedRef<FVector> PausedLocation = MakeShared<FVector>(FVector::ZeroVector);
+
+        const auto SetPaused = [bEditorPause](const bool bPaused)
+        {
+            UWorld* PlayWorld = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+            APlayerController* PC = PlayWorld != nullptr ? PlayWorld->GetFirstPlayerController() : nullptr;
+            if (PC == nullptr)
+            {
+                return;
+            }
+            if (bEditorPause)
+            {
+                GEditor->SetPIEWorldsPaused(bPaused);
+            }
+            else
+            {
+                PC->SetPause(bPaused);
+            }
+        };
+
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Ops, PausedLocation, SetPaused]()
+        {
+            SetPaused(true);
+            UWorld* PlayWorld = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+            const APawn* Pawn = PlayWorld != nullptr && PlayWorld->GetFirstPlayerController() != nullptr
+                ? PlayWorld->GetFirstPlayerController()->GetPawn()
+                : nullptr;
+            if (Pawn == nullptr || !PlayWorld->IsPaused())
+            {
+                AddError(TEXT("Expected a paused PIE world with a player pawn"));
+                return true;
+            }
+            *PausedLocation = Pawn->GetActorLocation();
+
+            const auto MakeTarget = [](const FVector& Location)
+            {
+                return TArray<TSharedPtr<FJsonValue>>{
+                    MakeShared<FJsonValueNumber>(Location.X),
+                    MakeShared<FJsonValueNumber>(Location.Y),
+                    MakeShared<FJsonValueNumber>(Location.Z) };
+            };
+
+            TSharedPtr<FJsonObject> InteractParams = MakeShared<FJsonObject>();
+            InteractParams->SetNumberField(TEXT("duration"), 0.5);
+
+            TSharedPtr<FJsonObject> FarParams = MakeShared<FJsonObject>();
+            FarParams->SetArrayField(TEXT("target"), MakeTarget(*PausedLocation + FVector(1000000.0, 0.0, 0.0)));
+            FarParams->SetNumberField(TEXT("timeout"), 0.5);
+
+            TSharedPtr<FJsonObject> HereParams = MakeShared<FJsonObject>();
+            HereParams->SetArrayField(TEXT("target"), MakeTarget(*PausedLocation));
+            HereParams->SetNumberField(TEXT("timeout"), 0.5);
+
+            const TArray<TTuple<FString, TSharedPtr<FJsonObject>>> Requests = {
+                MakeTuple(FString(TEXT("qa.interact")), InteractParams),
+                MakeTuple(FString(TEXT("qa.move_to")), FarParams),
+                MakeTuple(FString(TEXT("qa.move_to")), HereParams),
+            };
+
+            FCortexCommandRouter Router = CreateQARouterDeferredPIE();
+            for (const TTuple<FString, TSharedPtr<FJsonObject>>& Request : Requests)
+            {
+                TSharedRef<FCortexQADeferredOpState> State = MakeShared<FCortexQADeferredOpState>();
+                State->Command = Request.Get<0>();
+                State->Immediate = Router.Execute(State->Command, Request.Get<1>(),
+                    [State](FCortexCommandResult Final)
+                    {
+                        State->Final = MoveTemp(Final);
+                    });
+                Ops->Add(State);
+            }
+            return true;
+        }));
+
+        TSharedRef<double> WaitStart = MakeShared<double>(0.0);
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Ops, WaitStart, PausedLocation, Mode]()
+        {
+            if (*WaitStart == 0.0)
+            {
+                *WaitStart = FPlatformTime::Seconds();
+            }
+            const bool bAllAnswered = Algo::AllOf(*Ops, [](const TSharedRef<FCortexQADeferredOpState>& State)
+            {
+                return State->Final.IsSet();
+            });
+            // Each call asks for 0.5 s, so this is well inside what the transport allows (5 s more).
+            if (!bAllAnswered && FPlatformTime::Seconds() - *WaitStart < 4.0)
+            {
+                return false;
+            }
+            if (Ops->Num() != 3)
+            {
+                return true;
+            }
+            for (const TSharedRef<FCortexQADeferredOpState>& State : *Ops)
+            {
+                if (!State->Final.IsSet())
+                {
+                    AddError(FString::Printf(TEXT("%s did not answer during the %s"), *State->Command, Mode));
+                }
+            }
+            UWorld* PlayWorld = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+            if (!bAllAnswered || PlayWorld == nullptr)
+            {
+                return true;
+            }
+            TestTrue(TEXT("Still paused when the calls answered"), PlayWorld->IsPaused());
+
+            const FCortexCommandResult& Interact = (*Ops)[0]->Final.GetValue();
+            TestTrue(TEXT("interact succeeds while paused"), Interact.bSuccess);
+
+            const FCortexCommandResult& Far = (*Ops)[1]->Final.GetValue();
+            bool bArrived = true;
+            FString Reason;
+            TestTrue(TEXT("move_to answers with a result"), Far.bSuccess && Far.Data.IsValid()
+                && Far.Data->TryGetBoolField(TEXT("arrived"), bArrived)
+                && Far.Data->TryGetStringField(TEXT("reason"), Reason));
+            TestFalse(TEXT("A paused pawn does not arrive"), bArrived);
+            TestEqual(TEXT("move_to says the game is paused"), Reason, FString(TEXT("paused")));
+
+            const FCortexCommandResult& Here = (*Ops)[2]->Final.GetValue();
+            bool bHereArrived = false;
+            TestTrue(TEXT("move_to to where the pawn stands arrives while paused"), Here.bSuccess && Here.Data.IsValid()
+                && Here.Data->TryGetBoolField(TEXT("arrived"), bHereArrived) && bHereArrived);
+
+            const APawn* Pawn = PlayWorld->GetFirstPlayerController()->GetPawn();
+            TestTrue(TEXT("The pawn did not move while paused"),
+                Pawn != nullptr && Pawn->GetActorLocation().Equals(*PausedLocation, 0.1));
+            return true;
+        }));
+
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([SetPaused]()
+        {
+            SetPaused(false);
+            return true;
+        }));
+        ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.3f));
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]()
+        {
+            UWorld* PlayWorld = GEditor != nullptr ? GEditor->PlayWorld.Get() : nullptr;
+            const APlayerController* PC = PlayWorld != nullptr ? PlayWorld->GetFirstPlayerController() : nullptr;
+            TestTrue(TEXT("interact released its key"), PC != nullptr && !PC->IsInputKeyDown(EKeys::E));
+            return true;
+        }));
+    }
+
+    ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForPIEStopped(this)));
+    return true;
+}
