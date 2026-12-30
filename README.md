@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.185 Beta — All 23 modules shipped and tested.
+> **Status:** v0.4.186 Beta — All 23 modules shipped and tested.
 
 **Using an AI agent?** It should read the [wiki](docs/wiki/index.md) before it works: [set that up](#step-4--tell-your-agent-to-read-the-wiki). Coming from Cortex Toolkit? [Move to the wiki](#moving-from-cortex-toolkit).
 
