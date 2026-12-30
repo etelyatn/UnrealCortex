@@ -5,6 +5,7 @@
 #include "CortexLevelCommandHandler.h"
 #include "CortexTestRetire.h"
 #include "CortexTypes.h"
+#include "Operations/CortexDirtyPackageOps.h"
 #include "Curves/CurveFloat.h"
 #include "Editor.h"
 #include "EditorActorFolders.h"
@@ -53,6 +54,37 @@ namespace
         TUniquePtr<IFileHandle> Handle(PlatformFile.OpenWrite(*Filename, true, false));
         return Handle.IsValid();
     }
+
+    // level.save_all saves every dirty package in the editor and fails while any stays dirty.
+    // What earlier tests left dirty is not these tests' to save (it would rewrite project content)
+    // or to fail on, so it is set aside until the test ends.
+    struct FCortexLevelDirtyPackagesSetAside
+    {
+        TArray<TWeakObjectPtr<UPackage>> Packages;
+
+        FCortexLevelDirtyPackagesSetAside()
+        {
+            for (const FCortexDirtyPackageEntry& Entry : FCortexDirtyPackageOps::CollectDirtyPackages())
+            {
+                if (UPackage* Package = FindPackage(nullptr, *Entry.PackageName))
+                {
+                    Package->SetDirtyFlag(false);
+                    Packages.Add(Package);
+                }
+            }
+        }
+
+        ~FCortexLevelDirtyPackagesSetAside()
+        {
+            for (const TWeakObjectPtr<UPackage>& Package : Packages)
+            {
+                if (Package.IsValid())
+                {
+                    Package->SetDirtyFlag(true);
+                }
+            }
+        }
+    };
 
     FCortexCommandRouter CreateLevelRouterStreaming()
     {
@@ -342,6 +374,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCortexLevelSaveAllTest::RunTest(const FString& Parameters)
 {
+    const FCortexLevelDirtyPackagesSetAside SetAside;
+
     FCortexCommandRouter Router = CreateLevelRouterStreaming();
 
     FString LevelFilename;
@@ -352,7 +386,7 @@ bool FCortexLevelSaveAllTest::RunTest(const FString& Parameters)
     }
 
     FCortexCommandResult Result = Router.Execute(TEXT("level.save_all"), MakeShared<FJsonObject>());
-    TestTrue(TEXT("save_all should succeed"), Result.bSuccess);
+    TestTrue(FString::Printf(TEXT("save_all should succeed: %s"), *Result.ErrorMessage), Result.bSuccess);
 
     if (Result.bSuccess && Result.Data.IsValid())
     {
@@ -372,6 +406,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCortexLevelSaveAllLeftDirtyTest::RunTest(const FString& Parameters)
 {
+    const FCortexLevelDirtyPackagesSetAside SetAside;
+
     const FString Root = TEXT("/Game/Temp/CortexLevel546_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
     const FString ReadOnlyName = Root + TEXT("/ReadOnly");
     const FString NeverSavedName = Root + TEXT("/NeverSaved");
@@ -479,6 +515,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCortexLevelDeletedExternalActorSaveAllTest::RunTest(const FString& Parameters)
 {
+    const FCortexLevelDirtyPackagesSetAside SetAside;
+
     if (!TestNotNull(TEXT("Editor is available"), GEditor))
     {
         return false;
@@ -658,7 +696,7 @@ bool FCortexLevelDeletedExternalActorSaveAllTest::RunTest(const FString& Paramet
     TestFalse(TEXT("Deleted actor package is not listed as dirty after delete"), IsExternalPackageListed());
 
     const FCortexCommandResult SaveAllResult = Router.Execute(TEXT("level.save_all"), MakeShared<FJsonObject>());
-    TestTrue(TEXT("save_all succeeds"), SaveAllResult.bSuccess);
+    TestTrue(FString::Printf(TEXT("save_all succeeds: %s"), *SaveAllResult.ErrorMessage), SaveAllResult.bSuccess);
     if (SaveAllResult.Data.IsValid())
     {
         bool bSaved = false;
@@ -685,6 +723,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCortexLevelDeletedSavedExternalActorSaveAllTest::RunTest(const FString& Parameters)
 {
+    const FCortexLevelDirtyPackagesSetAside SetAside;
+
     if (!TestNotNull(TEXT("Editor is available"), GEditor))
     {
         return false;
@@ -826,7 +866,7 @@ bool FCortexLevelDeletedSavedExternalActorSaveAllTest::RunTest(const FString& Pa
     TestTrue(TEXT("Unsaved deletion is listed as dirty"), IsPackageListed());
 
     const FCortexCommandResult SaveAllResult = Router.Execute(TEXT("level.save_all"), MakeShared<FJsonObject>());
-    TestTrue(TEXT("save_all succeeds"), SaveAllResult.bSuccess);
+    TestTrue(FString::Printf(TEXT("save_all succeeds: %s"), *SaveAllResult.ErrorMessage), SaveAllResult.bSuccess);
     if (UPackage* RemainingPackage = FindPackage(nullptr, *ExternalPackageName))
     {
         TestFalse(TEXT("Saved deletion package is not left dirty"), RemainingPackage->IsDirty());
@@ -846,6 +886,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCortexLevelSaveAllClearsEngineDeletedExternalActorTest::RunTest(const FString& Parameters)
 {
+    const FCortexLevelDirtyPackagesSetAside SetAside;
+
     FCortexExternalActorTestWorld Fixture;
     if (!TestTrue(TEXT("Temp OFPA world created"), Fixture.Initialize()))
     {
@@ -881,7 +923,7 @@ bool FCortexLevelSaveAllClearsEngineDeletedExternalActorTest::RunTest(const FStr
     TestTrue(TEXT("list_dirty_packages succeeds before save_all"), bQueryOk);
 
     const FCortexCommandResult SaveAllResult = Router.Execute(TEXT("level.save_all"), MakeShared<FJsonObject>());
-    TestTrue(TEXT("save_all succeeds"), SaveAllResult.bSuccess);
+    TestTrue(FString::Printf(TEXT("save_all succeeds: %s"), *SaveAllResult.ErrorMessage), SaveAllResult.bSuccess);
     if (SaveAllResult.Data.IsValid())
     {
         bool bSaved = false;

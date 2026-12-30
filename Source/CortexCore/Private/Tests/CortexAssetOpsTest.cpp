@@ -172,6 +172,20 @@ bool FCortexAssetSaveWorldMapExtensionTest::RunTest(const FString& Parameters)
 	// Precondition: no shadow .uasset twin exists beside the tracked .umap.
 	TestFalse(TEXT("No .uasset twin exists before save"), FPaths::FileExists(AssetFilename));
 
+	// TestMap is tracked project content: put the file back as it was once the save is checked.
+	TArray<uint8> MapBytes;
+	if (!TestTrue(TEXT("Map file is readable before save"), FFileHelper::LoadFileToArray(MapBytes, *MapFilename)))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT
+	{
+		if (!FFileHelper::SaveArrayToFile(MapBytes, *MapFilename))
+		{
+			AddError(FString::Printf(TEXT("Could not restore %s"), *MapFilename));
+		}
+	};
+
 	TSharedPtr<FJsonObject> RequestParams = MakeShared<FJsonObject>();
 	RequestParams->SetStringField(TEXT("asset_path"), MapPackageName);
 	RequestParams->SetBoolField(TEXT("force"), true);
@@ -543,6 +557,9 @@ bool FCortexAssetOpenSingleTest::RunTest(const FString& Parameters)
 			}
 		}
 	}
+
+	// An asset editor left open covers the level viewport and takes the mouse from later PIE input tests.
+	Router.Execute(TEXT("core.close_asset"), RequestParams);
 
 	return true;
 }
