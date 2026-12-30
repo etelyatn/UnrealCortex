@@ -607,6 +607,45 @@ def _format_executed_results(
         return _cursor_expired(qualified)
 
 
+def _one_shot_step_refusal(route_params: dict, container: str) -> str | None:
+    """Why a step list cannot run inside ``container``; these operations are dispatched directly."""
+    if _batch_contains_replay_start(route_params):
+        return (
+            "replay.start_replay is a one-shot operation and cannot run inside "
+            f"{container}; call replay_cmd directly so the MCP "
+            "one-shot boundary runs before dispatch."
+        )
+    if _batch_contains_automation_run(route_params):
+        return (
+            "automation.run_tests is a one-shot operation and cannot run inside "
+            f"{container}; call automation_cmd directly so dispatch "
+            "is never replayed."
+        )
+    if _batch_contains_graph_text_apply(route_params):
+        return (
+            "graph.apply_text is a standalone mutation and cannot run inside "
+            f"{container}; call graph_cmd directly so the MCP "
+            "one-shot boundary runs before mutation."
+        )
+    if _batch_contains_validate_assets_fix(route_params):
+        return (
+            "core.validate_assets with fix=true is a one-shot mutation and cannot run inside "
+            f"{container}; call core_cmd validate_assets directly so the MCP "
+            "one-shot boundary and bounded outcome formatter run before mutation."
+        )
+    return None
+
+
+def run_steps_refusal(steps: list, container: str = "core_cmd(run_steps)") -> str | None:
+    """Refusal message for a ``run_steps`` chain, checked before anything is sent."""
+    if any(isinstance(step, dict) and step.get("command") == "graph.apply_patch" for step in steps):
+        return (
+            "graph.apply_patch is a standalone mutation and cannot run inside "
+            f"{container}; call graph_cmd or blueprint_compose."
+        )
+    return _one_shot_step_refusal({"steps": steps}, container)
+
+
 def _run_steps(connection, route_params: dict) -> str:
     """core.run_steps: dispatched once, never replayed (its steps may click or mutate)."""
     qualified = _RUN_STEPS_COMMAND
@@ -631,15 +670,9 @@ def _run_steps(connection, route_params: dict) -> str:
             "INVALID_FIELD",
             "run_steps requires params.steps: a non-empty array of {command, params} or {wait} objects.",
         ))
-    if any(
-        isinstance(step, dict) and step.get("command") == "graph.apply_patch"
-        for step in steps
-    ):
-        return json.dumps(canonical_failure(
-            "INVALID_OPERATION",
-            "graph.apply_patch is a standalone mutation and cannot run inside "
-            "core_cmd(run_steps); call graph_cmd or blueprint_compose.",
-        ))
+    refusal = run_steps_refusal(steps)
+    if refusal:
+        return json.dumps(canonical_failure("INVALID_OPERATION", refusal))
 
     params = {
         key: value for key, value in route_params.items()
@@ -935,51 +968,10 @@ def make_router(domain: str, connection, docstring: str) -> Callable[[str, dict 
             )
 
         try:
-            # Replay start must be dispatched directly; refuse it inside a core batch before sending.
-            if (
-                domain == "core"
-                and command in {"batch", "batch_query", "run_steps"}
-                and _batch_contains_replay_start(route_params)
-            ):
-                return json.dumps(canonical_failure(
-                    "INVALID_OPERATION",
-                    "replay.start_replay is a one-shot operation and cannot run inside "
-                    f"{container}; call replay_cmd directly so the MCP "
-                    "one-shot boundary runs before dispatch.",
-                ))
-            if (
-                domain == "core"
-                and command in {"batch", "batch_query", "run_steps"}
-                and _batch_contains_automation_run(route_params)
-            ):
-                return json.dumps(canonical_failure(
-                    "INVALID_OPERATION",
-                    "automation.run_tests is a one-shot operation and cannot run inside "
-                    f"{container}; call automation_cmd directly so dispatch "
-                    "is never replayed.",
-                ))
-            if (
-                domain == "core"
-                and command in {"batch", "batch_query", "run_steps"}
-                and _batch_contains_graph_text_apply(route_params)
-            ):
-                return json.dumps(canonical_failure(
-                    "INVALID_OPERATION",
-                    "graph.apply_text is a standalone mutation and cannot run inside "
-                    f"{container}; call graph_cmd directly so the MCP "
-                    "one-shot boundary runs before mutation.",
-                ))
-            if (
-                domain == "core"
-                and command in {"batch", "batch_query", "run_steps"}
-                and _batch_contains_validate_assets_fix(route_params)
-            ):
-                return json.dumps(canonical_failure(
-                    "INVALID_OPERATION",
-                    "core.validate_assets with fix=true is a one-shot mutation and cannot run inside "
-                    f"{container}; call core_cmd validate_assets directly so the MCP "
-                    "one-shot boundary and bounded outcome formatter run before mutation.",
-                ))
+            if domain == "core" and command in {"batch", "batch_query", "run_steps"}:
+                refusal = _one_shot_step_refusal(route_params, container)
+                if refusal:
+                    return json.dumps(canonical_failure("INVALID_OPERATION", refusal))
 
             # Handle core special commands first (no pagination for these)
             if domain == "core":

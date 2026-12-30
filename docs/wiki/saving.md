@@ -50,6 +50,4 @@ level_cmd(command="save_all")
 - Save a map with `save_asset` or `level.save_level`, not `close_asset {save: true}`.
 - Delete commands also count references held in unsaved packages; save, or `force` past them.
 
-## What discards work
-`core.shutdown` and `editor_restart` refuse with `UNSAVED_CHANGES`; `force: true` discards.
-`core.reload_asset` drops unsaved changes of that asset.
+- `core.shutdown` and `editor_restart` with `force: true`, and `core.reload_asset`, discard work.

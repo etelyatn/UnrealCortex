@@ -2,7 +2,7 @@
 
 import json
 
-from cortex_mcp.qa import detect_structural_issues, write_report_bundle
+from cortex_mcp.qa import detect_structural_issues
 from cortex_mcp.response import format_response
 from cortex_mcp.tcp_client import UEConnection
 from cortex_mcp.tool_output import canonical_failure
@@ -222,83 +222,3 @@ def register_qa_composite_tools(mcp, connection: UEConnection):
             "screenshot": screenshot.get("data", {}),
         }
         return format_response(summary, "test_step")
-
-    @mcp.tool()
-    def run_scenario_inline(
-        scenario_name: str,
-        steps: list[dict],
-        verbose: bool = False,
-    ) -> str:
-        if not isinstance(steps, list):
-            return json.dumps(canonical_failure("INVALID_FIELD", "steps must be an array."))
-        for index, step in enumerate(steps):
-            if not isinstance(step, dict):
-                return json.dumps(canonical_failure(
-                    "INVALID_FIELD", f"Step {index} must be an object.",
-                ))
-            if not isinstance(step.get("command"), str) or not step["command"]:
-                return json.dumps(canonical_failure(
-                    "INVALID_FIELD", f"Step {index} requires a command.",
-                ))
-            step_params = step.get("params", {})
-            if not isinstance(step_params, dict):
-                return json.dumps(canonical_failure(
-                    "INVALID_FIELD", f"Step {index} params must be an object.",
-                ))
-            try:
-                _step_timeout(step_params)
-            except (TypeError, ValueError):
-                return json.dumps(canonical_failure(
-                    "INVALID_FIELD", f"Step {index} duration, duration_ms and timeout must be numbers.",
-                ))
-
-        results: list[dict] = []
-        findings: list[dict] = []
-
-        # One pre-action watermark bounds the first step's window; every later step continues
-        # from the previous window's fixed end, so a record that arrives between windows is
-        # attributed to exactly the next action instead of falling between two baselines.
-        start_cursor, baseline_failure = _log_window_baseline(connection)
-
-        for index, step in enumerate(steps):
-            command = step.get("command", "")
-            params = step.get("params", {})
-            response = connection.send_command(command, params, timeout=_step_timeout(params))
-            observed = connection.send_command("qa.observe_state", _OBSERVE_PARAMS)
-            log_entries, log_coverage = _read_log_window(
-                connection,
-                start_cursor,
-                baseline_failure if index == 0 else None,
-            )
-            if log_coverage["window_end_cursor"] is not None:
-                start_cursor = log_coverage["window_end_cursor"]
-
-            step_findings = detect_structural_issues(
-                observed.get("data", {}),
-                response.get("data", {}),
-                {"entries": log_entries},
-            )
-            findings.extend(step_findings)
-
-            step_result = {
-                "index": index,
-                "command": command,
-                "success": _step_succeeded(response),
-                "log_coverage": log_coverage,
-                "findings": step_findings,
-            }
-            if verbose:
-                step_result["response"] = response.get("data", {})
-            results.append(step_result)
-
-        summary_lines = [
-            f"# QA Scenario Report: {scenario_name}",
-            "",
-            f"- Steps: {len(steps)}",
-            f"- Findings: {len(findings)}",
-            f"- Passed steps: {sum(1 for s in results if s['success'])}",
-        ]
-        report = write_report_bundle(scenario_name, summary_lines, findings)
-
-        payload = {"scenario": scenario_name, "steps": results, "report": report}
-        return format_response(payload, "run_scenario_inline")

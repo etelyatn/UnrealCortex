@@ -347,6 +347,7 @@
       "params": [
         "scenario_name",
         "steps",
+        "params",
         "verbose"
       ]
     },
@@ -1607,14 +1608,6 @@
         "action",
         "wait",
         "assertion"
-      ]
-    },
-    "run_scenario_inline": {
-      "file": "tools/qa/composites.py",
-      "params": [
-        "scenario_name",
-        "steps",
-        "verbose"
       ]
     },
     "set_actor_property": {

@@ -6,8 +6,6 @@ domains: umg
 ```text
 Create a Widget Blueprint screen with full widget hierarchy and styling in a single operation.
 
-Creates a Widget Blueprint, builds the widget tree with proper nesting, applies all
-styling (text, colors, fonts, brushes, anchors, etc.), and adds animations.
 All operations execute atomically via batch.
 
 Use this instead of chaining umg_cmd calls when building a complete UI

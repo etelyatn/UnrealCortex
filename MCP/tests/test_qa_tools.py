@@ -3,7 +3,6 @@
 import json
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -14,7 +13,6 @@ sys.path.insert(0, str(tools_dir))
 from qa.composites import register_qa_composite_tools
 import qa.composites as qa_composites
 from cortex_mcp.qa.detector import detect_structural_issues
-from cortex_mcp.qa.reporter import write_report_bundle
 
 
 class MockMCP:
@@ -232,8 +230,7 @@ def test_composite_test_step_aggregates_summary():
     assert parsed["screenshot"]["path"] == "Saved/Screenshots/qa_step.png"
 
 
-@pytest.mark.parametrize("tool", ["test_step", "run_scenario_inline"])
-def test_composites_observe_the_full_records_the_detector_reads(tool):
+def test_test_step_observes_the_full_records_the_detector_reads():
     """The default snapshot is compact; the detector needs locations and fps, and no log read."""
 
     class ObserveRecorder(FakeLogWindowConnection):
@@ -248,101 +245,12 @@ def test_composites_observe_the_full_records_the_detector_reads(tool):
     mcp = _register_composites(connection)
     step = {"command": "qa.interact", "params": {}}
 
-    with patch("qa.composites.write_report_bundle", return_value={}):
-        if tool == "test_step":
-            mcp.tools[tool](action=step)
-        else:
-            mcp.tools[tool](scenario_name="observe", steps=[step])
+    mcp.tools["test_step"](action=step)
 
     assert connection.observed == [{"compact": False, "include": ["player", "actors", "game"]}]
 
 
-def test_run_scenario_inline_uses_finite_log_window():
-    """run_scenario_inline collects finite cursor-only windows that continue across steps."""
-    connection = FakeLogWindowConnection(
-        [
-            {"cursor": 1, "timestamp": 101.0, "severity": "log", "message": "step one"},
-            {"cursor": 2, "timestamp": 101.1, "severity": "log", "message": "step two"},
-        ],
-        watermark=0,
-    )
-    mcp = _register_composites(connection)
-
-    scenario = [
-        {"command": "qa.look_at", "params": {"target": "Door_01"}},
-        {"command": "qa.wait_for", "params": {"type": "delay", "timeout": 1.0}},
-    ]
-    with patch(
-        "qa.composites.write_report_bundle",
-        return_value={
-            "report_dir": "QA/reports/mock",
-            "summary_path": "QA/reports/mock/summary.md",
-            "findings_path": "QA/reports/mock/findings.json",
-            "finding_count": 0,
-        },
-    ):
-        result = mcp.tools["run_scenario_inline"](
-            scenario_name="qa-inline",
-            steps=scenario,
-            verbose=False,
-        )
-    parsed = json.loads(result)
-    assert parsed["scenario"] == "qa-inline"
-    assert len(parsed["steps"]) == 2
-    assert parsed["report"]["finding_count"] == 0
-
-    assert sum(1 for call in connection.calls if call.get("count_only")) == 1, (
-        "one pre-action watermark bounds the first step's window"
-    )
-    window_calls = [call for call in connection.calls if not call.get("count_only")]
-    assert all(call["since_seconds"] == -1 for call in window_calls), (
-        "cursor-only windows must disable the 30s time default"
-    )
-    starts = [int(call["since_cursor"]) for call in window_calls]
-    assert starts == sorted(starts), "each step continues from the previous window end"
-    assert starts[1] == parsed["steps"][0]["log_coverage"]["window_end_cursor"], (
-        "the second step starts exactly at the first step's fixed window end"
-    )
-    assert connection.retrying_calls == []
-
-
-def test_run_scenario_inline_interact_duration_timeout():
-    """run_scenario_inline calculates timeout from duration for interact commands."""
-    connection = FakeLogWindowConnection([])
-    mcp = _register_composites(connection)
-    delegate = connection.send_command
-
-    def send_command(command, params=None, timeout=None):
-        if command == "qa.interact":
-            assert timeout >= 15.0, f"Expected timeout >= 15.0 for duration=10.0, got {timeout}"
-            return {"success": True, "data": {"success": True, "key": "LeftMouseButton", "duration": 10.0}}
-        return delegate(command, params, timeout)
-
-    connection.send_command = send_command
-
-    scenario = [
-        {"command": "qa.interact", "params": {"key": "LeftMouseButton", "duration": 10.0}},
-    ]
-    with patch(
-        "qa.composites.write_report_bundle",
-        return_value={
-            "report_dir": "QA/reports/mock",
-            "summary_path": "QA/reports/mock/summary.md",
-            "findings_path": "QA/reports/mock/findings.json",
-            "finding_count": 0,
-        },
-    ):
-        result = mcp.tools["run_scenario_inline"](
-            scenario_name="hold-test",
-            steps=scenario,
-            verbose=False,
-        )
-    parsed = json.loads(result)
-    assert parsed["steps"][0]["success"] is True
-
-
-@pytest.mark.parametrize("tool", ["test_step", "run_scenario_inline"])
-def test_composite_timeout_covers_timed_look_at(tool):
+def test_test_step_timeout_covers_timed_look_at():
     """A qa.look_at turn runs for duration_ms, so the composite must not give up before it answers."""
     connection = FakeLogWindowConnection([])
     mcp = _register_composites(connection)
@@ -358,11 +266,7 @@ def test_composite_timeout_covers_timed_look_at(tool):
     connection.send_command = send_command
     step = {"command": "qa.look_at", "params": {"target": [1, 0, 0], "duration_ms": 30000}}
 
-    with patch("qa.composites.write_report_bundle", return_value={"finding_count": 0}):
-        if tool == "test_step":
-            mcp.tools[tool](action=step)
-        else:
-            mcp.tools[tool](scenario_name="turn", steps=[step])
+    mcp.tools["test_step"](action=step)
 
     assert timeouts == [35.0]
 
@@ -384,112 +288,6 @@ def test_detector_finds_multiple_issue_types():
     assert "timeout" in categories
     assert "performance" in categories
     assert "logs" in categories
-
-
-def test_run_scenario_inline_reports_only_error_on_final_page_once():
-    """A step whose only error sits past the 200-record page cap is inspected exactly once."""
-    records = [
-        {
-            "cursor": index,
-            "timestamp": 100.0 + index * 0.01,
-            "severity": "log",
-            "message": f"record {index}",
-        }
-        for index in range(1, 201)
-    ]
-    records.append(
-        {
-            "cursor": 201,
-            "timestamp": 102.1,
-            "severity": "error",
-            "message": "final page error without prefix",
-        }
-    )
-    connection = FakeLogWindowConnection(records, watermark=0)
-    mcp = _register_composites(connection)
-
-    with patch("qa.composites.write_report_bundle", return_value={"finding_count": 0}):
-        result = mcp.tools["run_scenario_inline"](
-            scenario_name="final-page",
-            steps=[{"command": "qa.look_at", "params": {}}],
-            verbose=False,
-        )
-    parsed = json.loads(result)
-    log_findings = [
-        finding for finding in parsed["steps"][0]["findings"] if finding["category"] == "logs"
-    ]
-    assert len(log_findings) == 1, (
-        "the only error on the final page must be inspected exactly once (or coverage must "
-        "report incomplete)"
-    )
-
-
-def test_run_scenario_inline_cursor_only_detects_error_beyond_time_default():
-    """A retained early error is still reported when the step spans longer than the 30s default."""
-    records = [{"cursor": 1, "timestamp": 10.0, "severity": "error", "message": "early error without prefix"}]
-    records += [
-        {"cursor": index, "timestamp": 60.0 + index * 0.01, "severity": "log", "message": f"later {index}"}
-        for index in range(2, 8)
-    ]
-    records.append({"cursor": 8, "timestamp": 70.0, "severity": "log", "message": "end of step"})
-    connection = FakeLogWindowConnection(records, watermark=0)
-    mcp = _register_composites(connection)
-
-    with patch("qa.composites.write_report_bundle", return_value={"finding_count": 0}):
-        result = mcp.tools["run_scenario_inline"](
-            scenario_name="long-step",
-            steps=[{"command": "qa.wait_for", "params": {"type": "delay", "timeout": 60.0}}],
-            verbose=False,
-        )
-    parsed = json.loads(result)
-    log_findings = [
-        finding for finding in parsed["steps"][0]["findings"] if finding["category"] == "logs"
-    ]
-    assert len(log_findings) == 1, (
-        "the retained early error must be detected despite a duration beyond the 30s default"
-    )
-
-
-def test_run_scenario_inline_attributes_late_record_to_next_step():
-    """A record arriving after a fixed window end is attributed to the next step exactly once."""
-    pre_existing = [
-        {"cursor": index, "timestamp": 100.0, "severity": "log", "message": f"record {index}"}
-        for index in range(1, 201)
-    ]
-    late_error = {
-        "cursor": 201,
-        "timestamp": 101.0,
-        "severity": "error",
-        "message": "late failure without prefix",
-    }
-    connection = FakeLogWindowConnection(
-        pre_existing,
-        watermark=200,
-        pending_after_first_window=[late_error],
-    )
-    mcp = _register_composites(connection)
-
-    with patch("qa.composites.write_report_bundle", return_value={"finding_count": 0}):
-        result = mcp.tools["run_scenario_inline"](
-            scenario_name="carry-forward",
-            steps=[
-                {"command": "qa.look_at", "params": {}},
-                {"command": "qa.wait_for", "params": {"type": "delay", "timeout": 1.0}},
-            ],
-            verbose=False,
-        )
-    parsed = json.loads(result)
-
-    first_log_findings = [f for f in parsed["steps"][0]["findings"] if f["category"] == "logs"]
-    second_log_findings = [f for f in parsed["steps"][1]["findings"] if f["category"] == "logs"]
-    assert first_log_findings == []
-    assert len(second_log_findings) == 1, (
-        "a record beyond the first step's fixed end belongs to the next step's window"
-    )
-    assert second_log_findings[0]["details"]["entry"]["cursor"] == 201
-    assert second_log_findings[0]["details"]["entry"]["message"] == "late failure without prefix"
-    assert parsed["steps"][0]["log_coverage"]["window_end_cursor"] == 200
-    assert parsed["steps"][1]["log_coverage"]["complete"] is True
 
 
 def test_test_step_baseline_failure_reports_incomplete_coverage_keeping_action_success():
@@ -631,21 +429,6 @@ def test_test_step_fails_each_unsatisfied_reply(command, data):
     assert parsed["assert_success"] is False
 
 
-@pytest.mark.parametrize("command,data", UNSATISFIED_REPLIES)
-def test_run_scenario_inline_fails_each_unsatisfied_reply(command, data):
-    """The failed step shows in its result and in the passed-step count of the report."""
-    mcp = _register_composites(UnsatisfiedReplyConnection({command: data}))
-
-    with patch("qa.composites.write_report_bundle", return_value={"finding_count": 0}) as report:
-        parsed = json.loads(mcp.tools["run_scenario_inline"](
-            scenario_name="unsatisfied",
-            steps=[{"command": "qa.look_at"}, {"command": command}],
-        ))
-
-    assert [step["success"] for step in parsed["steps"]] == [True, False]
-    assert "- Passed steps: 1" in report.call_args.args[1]
-
-
 def test_test_step_passes_replies_that_report_a_met_step():
     connection = UnsatisfiedReplyConnection({
         "qa.move_to": {"arrived": True},
@@ -663,20 +446,3 @@ def test_test_step_passes_replies_that_report_a_met_step():
     assert parsed["action_success"] is True
     assert parsed["wait_success"] is True
     assert parsed["assert_success"] is True
-
-
-def test_reporter_writes_summary_and_findings(tmp_path):
-    bundle = write_report_bundle(
-        scenario_name="Door Smoke",
-        summary_lines=["# Summary", "- Pass: 1"],
-        findings=[{"severity": "MINOR", "summary": "ok"}],
-        root=tmp_path,
-    )
-
-    assert Path(bundle["summary_path"]).exists()
-    assert Path(bundle["findings_path"]).exists()
-
-    summary = Path(bundle["summary_path"]).read_text(encoding="utf-8")
-    findings = json.loads(Path(bundle["findings_path"]).read_text(encoding="utf-8"))
-    assert "# Summary" in summary
-    assert findings[0]["severity"] == "MINOR"
