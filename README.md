@@ -483,12 +483,14 @@ Create `.mcp.json` at your project root. Both paths must be **absolute** — rel
   "mcpServers": {
     "cortex_mcp": {
       "command": "uv",
-      "args": ["run", "--directory", "D:/UnrealProjects/YourProject/Plugins/Developer/UnrealCortex/MCP", "cortex-mcp"],
+      "args": ["run", "--directory", "D:/UnrealProjects/YourProject/Plugins/Developer/UnrealCortex/MCP", "python", "-m", "cortex_mcp"],
       "env": { "CORTEX_PROJECT_DIR": "D:/UnrealProjects/YourProject" }
     }
   }
 }
 ```
+
+Launch the module (`python -m cortex_mcp`), not the `cortex-mcp` script. On Windows a running server keeps that script locked, so after a plugin update `uv run` cannot replace it and no second server starts. If your config still runs `cortex-mcp`, change it and close the older sessions once.
 
 To get the correct absolute path, run this from your project root:
 
