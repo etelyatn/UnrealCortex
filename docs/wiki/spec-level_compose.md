@@ -7,8 +7,7 @@ domains: level
 Execute a batch of level operations in a single round-trip.
 
 Use this tool for any combination of spawning, modifying, deleting, duplicating,
-attaching, or detaching actors. Prefer this over individual tools whenever the
-request touches 2+ spawns or 3+ existing actors.
+attaching, or detaching actors.
 
 Operations array (each item has an "op" field):
 

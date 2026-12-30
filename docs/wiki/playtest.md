@@ -43,6 +43,7 @@ object_cmd(command="call", params={"object_path": "pawn", "function": "SetActorL
 
 To leave the player's saves alone, `start_pie` with `"save_dir": "isolated"`; `restart_pie` keeps
 what was saved, so save, restart, load works.
+`save_seed` starts from a set in `.cortex/save_sets/<name>/`.
 
 ## Comes back
 `start_pie` answers once PIE runs. `run_steps` returns one result per step and
@@ -76,7 +77,7 @@ stops at the first failure, also a step whose `expect` (reply path to value) is 
 - Isolated saves cover `Saved/SaveGames` only: other files a game writes are still shared.
 
 ## Instead of
-A screenshot to check state: `observe`, `qa.observe_state` or an `object_property` wait (a picture for visuals,
+A screenshot to check state: `observe`, `qa.observe_state` (player, actors, UI text, aim, new errors) or an `object_property` wait (a picture for visuals,
 Canvas HUD or Slate-only UI). UI clicks: [live-ui](live-ui.md). `max_width`, `widget` or `region`
 shrink a picture; `inline: false` returns only the path.
 Motion: `frames` returns one contact sheet. A visual change: pass an earlier capture's `path` as

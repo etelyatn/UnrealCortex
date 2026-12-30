@@ -7,11 +7,8 @@ domains: material
 Create a material with expression nodes and connections in a single operation.
 
 Creates a new UMaterial asset, adds all specified expression nodes, sets their
-properties, and wires connections between them. All operations execute atomically
-via batch - if any step fails, execution stops and returns what completed.
-
-Use this instead of chaining material_cmd calls when building a material graph
-from scratch.
+properties, and wires connections between them. One stop-on-error batch. A failed step deletes
+the partial asset; `recovery_action` says if that failed.
 
 Args:
     name: Material name (should start with M_)

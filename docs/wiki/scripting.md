@@ -7,7 +7,7 @@ domains: core
 Loops, timing and comparisons from a shell or a Python script. Never write your own TCP client.
 
 ## Example
-Run from the project root:
+Run from the project root; adjust the plugin folder to yours:
 ```
 uv run --project Plugins/UnrealCortex/MCP cortex-call editor.get_pie_state
 uv run --project Plugins/UnrealCortex/MCP cortex-call data.query_datatable '@params.json'
@@ -37,6 +37,8 @@ with connect() as cortex:
 
 ## Traps
 - Nothing is resent, not even after a dropped connection.
+- A key or mouse button held by `press` is let go when its connection closes: press and release in one
+  `--file` run or one `with` block.
 - Replies are whole, with no paging or size cap: print only what you need.
 - A wait that timed out or a batch with failed steps is still a success, so `--file` runs on. Read
   `data`; [index](index.md) names the commands that report failure in a field.

@@ -6,10 +6,8 @@ domains: umg
 ```text
 Create a Widget Blueprint screen with full widget hierarchy and styling in a single operation.
 
-All operations execute atomically via batch.
-
-Use this instead of chaining umg_cmd calls when building a complete UI
-screen from scratch.
+One stop-on-error batch. A failed step deletes the partial asset; `recovery_action` says if
+that failed. A compile error keeps the asset.
 
 Args:
     name: Widget Blueprint name (e.g., "WBP_MainMenu")

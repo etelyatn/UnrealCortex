@@ -12,7 +12,9 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.183 Beta — All 23 modules shipped and tested.
+> **Status:** v0.4.184 Beta — All 23 modules shipped and tested.
+
+**Using an AI agent?** It should read the [wiki](docs/wiki/index.md) before it works: [set that up](#step-4--tell-your-agent-to-read-the-wiki). Coming from Cortex Toolkit? [Move to the wiki](#moving-from-cortex-toolkit).
 
 ---
 
@@ -174,7 +176,7 @@ Every mutation wrapped in `FScopedTransaction`. Large responses auto-truncate wi
 
 **Graphs:** `get_graph` returns a native node page with canonical exposed pin names (`Node.Pin[#k]`), independently paged links, groups, parameters and a whole-graph fingerprint. `add_node`, `link` and `set_node_props` require that fingerprint, support `dry_run` and `save`, verify readback and roll back through transaction undo on a late failure. `compile` returns a `job_id` immediately; `get_job` returns a summary or a `field` page of diagnostics, saved packages, applied/ignored rows or components.
 
-**Boundary:** Parameter writes cover bool, enum, float, color, texture, skeletal mesh and material; transform, projector, instanced-struct and multidimensional writes are not exposed. Graph authoring covers node creation (self-initializing classes), links, safe reflected properties and editable pin names; node removal and static-mesh bake are not exposed. Requires UE 5.8's Mutable plugin.
+**Boundary:** Parameter writes cover bool, enum, float, color, asset, transform, projector and instanced-struct values; multidimensional writes are not exposed. Graph authoring covers adding, moving and removing nodes, links, safe reflected properties and editable pin names; static-mesh bake is not exposed. Requires UE 5.8's Mutable plugin.
 
 **Example tasks:** *"List the parameters of this customization instance and set Outfit to Formal"* · *"Why did the update ignore my Outfit value?"* · *"Show the nodes and links in this CustomizableObject graph, then add a child with a hat"* · *"Compile this object and tell me what failed"*
 
@@ -410,9 +412,9 @@ flowchart TB
     Modules <-- "Game Thread<br/>UObject access" --> UE
 ```
 
-Commands are namespaced: `{domain}.{command}` — e.g. `data.query_datatable`, `bp.create`, `graph.add_node`. CortexCore routes each command to its registered domain handler and dispatches to the Game Thread. The port is auto-discovered via `Saved/CortexPort-{PID}.txt` — multiple editor instances each get their own port.
+Commands are namespaced: `{domain}.{command}` — e.g. `data.query_datatable`, `blueprint.create`, `graph.add_node`. CortexCore routes each command to its registered domain handler and dispatches to the Game Thread. The port is auto-discovered via `Saved/CortexPort-{PID}.txt` — multiple editor instances each get their own port.
 
-Representative command examples include `data.query_datatable`, `bp.create`, `graph.add_node`, `anim.get_sequence_info`, `anim.add_curve`, `statetree.dump_tree`, `statetree.add_state`, and `statetree.compile`.
+Representative command examples include `data.query_datatable`, `blueprint.create`, `graph.add_node`, `anim.get_sequence_info`, `anim.add_curve`, `statetree.dump_tree`, `statetree.add_state`, and `statetree.compile`.
 
 ---
 
@@ -463,7 +465,7 @@ Add the plugin to your `.uproject`:
 }
 ```
 
-Rebuild your project. All 14 modules load automatically at `PostEngineInit` — after `IAssetRegistry` and the Blueprint compilation system are ready. All modules are `Type: Editor` and are stripped from shipping builds.
+Rebuild your project. All modules load automatically at `PostEngineInit` — after `IAssetRegistry` and the Blueprint compilation system are ready. All modules are `Type: Editor` and are stripped from shipping builds.
 
 ### Step 2 — Install Python Dependencies
 
@@ -498,15 +500,60 @@ That prints your project root. Append `/Plugins/Developer/UnrealCortex/MCP` (adj
 
 Open your project in the Unreal Editor. CortexCore writes `Saved/CortexPort-{PID}.txt` on startup (one per editor instance, with `port`, `pid`, `project`, `project_path` and `started_at`) — the MCP server discovers it automatically. One MCP server instance talks to one project: discovery ignores a port file whose `project_path` is another project, a connection that would reach a different editor is refused rather than used, and a port that a recorded editor no longer answers on is never dialled blindly (the error names `CORTEX_PROJECT_DIR` and the searched `Saved/`). If the editor is not open, MCP tool calls will return an `EDITOR_NOT_RUNNING` error. If you restart the editor, the MCP server picks up the new port file automatically. Multiple editors can run simultaneously — each gets its own port. `get_status` reports `connected_editor.project_path` so you can tell which project folder a session is talking to. `editor_restart` returns `state: "ready"` once the relaunched editor was verified, or a positive `state: "starting"` with `editor_pid` and `port_file` while it is alive but still booting — poll any Cortex command instead of starting another editor, and treat a port file that never appears as a Cortex TCP bind failure. The restart forgets the connection's target, including an explicit `CORTEX_PORT` pin, so the relaunched editor is re-discovered from its own port file.
 
----
+### Step 4 — Tell Your Agent to Read the Wiki
 
-## Wiki for AI Agents
+[`docs/wiki/`](docs/wiki/index.md) is the only usage documentation: which command serves which goal, one copy-ready example per task, the traps, the errors and what is not supported. The MCP server instructions point there, and a failure that has a page carries it in `help`. Not every client shows server instructions, so add this block to your project's `CLAUDE.md` or `AGENTS.md`, with `<plugin>` set to the plugin folder:
 
-[`docs/wiki/`](docs/wiki/index.md) is what an agent reads to use Cortex: which command serves which goal, one copy-ready example per task, the traps, the errors and what is not supported.
+```markdown
+## Unreal Editor (Cortex)
 
-An agent needs no file access to read it. `core_cmd(command="capabilities")` returns the index, `params={"page": "playtest"}` returns a page and `params={"page": "commands"}` lists every command. The MCP server instructions point there, and a failure that has a page carries it in `help`.
+The `cortex_mcp` tools drive the Unreal Editor. The plugin wiki says how.
 
-Keep your project's own conventions (table schemas, naming rules) in your project's agent instructions file, for example `CLAUDE.md` or `AGENTS.md`.
+- Before an Unreal task, read the index: `core_cmd(command="capabilities")`. It maps goals to commands and pages.
+- Before the first call for a goal, and after a failed call, open its page: `core_cmd(command="capabilities", params={"page": "<name>"})`.
+- Exact parameters: `core.get_operation_schema {operation: "domain.command"}`. Never guess parameter names.
+- No Cortex tools in the session? Read the same pages in `<plugin>/docs/wiki/`, starting at `index.md`.
+- Project conventions go here or in `.cortex/context.md`. Do not copy command lists: they go stale.
+```
+
+### Moving From Cortex Toolkit
+
+[Cortex Toolkit](https://github.com/etelyatn/cortex-toolkit) is legacy: the wiki replaces its skills. Paste this prompt into your agent, in the root of your Unreal project:
+
+```text
+This project uses the UnrealCortex plugin. Stop using Cortex Toolkit, which is legacy, and use the
+plugin's wiki instead. Change files in this project only.
+
+1. Find the plugin folder (it holds UnrealCortex.uplugin). If it has no docs/wiki/, the plugin is too
+   old: ask me before updating it, then run `uv sync` in its MCP folder.
+2. Make two lists, show me both, and wait for my yes before you change anything.
+   To remove, because it belongs to the toolkit:
+   - a cortex-toolkit folder or submodule;
+   - cortex-toolkit entries in .claude/settings*.json, opencode.json ("plugins" or "plugin"),
+     .codex/ and .cursor/;
+   - the "## Cortex Toolkit" block (marked <!-- cortex-toolkit:v2 -->) in CLAUDE.md and AGENTS.md;
+   - "hooks:" in .cortex/config.yaml and .cortex/config.local.yaml.
+   To edit and never delete, because it is ours: each place in CLAUDE.md, AGENTS.md and our own
+   skills, agents, commands, hooks and scripts that names a toolkit skill (a folder under the
+   toolkit's skills/; other cortex-* names of ours are not the toolkit's).
+3. After my yes, remove the first list (a submodule with `git submodule deinit` and `git rm`). In
+   place of the block, put the "Unreal Editor (Cortex)" block from step 4 of the Quick Start in
+   <plugin>/README.md, into CLAUDE.md and AGENTS.md, whichever we have.
+4. Where a step of ours named a toolkit skill, name the wiki page for that goal instead.
+5. In .cortex/domains/ and .cortex/context.md keep our project's conventions and delete copied command
+   lists and parameter tables. Keep .cortex/schema/, save_sets/, scenarios/ and replay/.
+6. The toolkit may also be installed for my user account. Do not remove that yourself: tell me which
+   of these apply, so I can run them:
+   claude plugin uninstall cortex-toolkit@cortex-toolkit
+   claude plugin marketplace remove cortex-toolkit
+   codex plugin remove cortex-toolkit@cortex-toolkit
+   codex plugin marketplace remove cortex-toolkit
+   opencode plugin remove <the cortex-toolkit entry>
+   Cursor: I remove the cortex-toolkit extension myself in Settings > Extensions.
+7. Check that .mcp.json (and "mcp" in opencode.json) still starts the server from <plugin>/MCP.
+8. Show me the diff. After I restart the session, check that core_cmd(command="capabilities") returns
+   the wiki index and that no toolkit skill is listed. Do not commit until I say.
+```
 
 ---
 
@@ -625,9 +672,9 @@ After a Live Coding recompile, the TCP server restarts automatically with the ne
 These are the current boundaries of the beta. They're on the roadmap but not yet resolved:
 
 - **Widget animation track scope:** Guarded authoring supports ordinary named Designer widgets with float/linear-color/Slate-color tracks and linear/constant keys. Root user-widget, slot/dynamic bindings, object/bool/custom tracks, double and cubic interpolation remain unsupported.
-- **Blueprint compile diagnostics:** `bp.compile` returns success/failure with structured diagnostics, but error-to-node mapping depends on compiler message format consistency
+- **Blueprint compile diagnostics:** `blueprint.compile` returns success/failure with structured diagnostics, but error-to-node mapping depends on compiler message format consistency
 - **Concurrent input sequences:** `run_input_sequence` works correctly for single-agent use; concurrent sequences from multiple agents may route callbacks incorrectly
-- **Reflect coverage:** `reflect_cmd` hierarchy and usage reads only see Blueprint classes loaded in memory; unloaded Blueprints are silently skipped
+- **Reflect coverage:** `reflect_cmd` hierarchy and usage reads only see Blueprint classes loaded in memory; check `not_scanned` before treating an empty result as no use
 - **Batch pipeline:** No transactional rollback; if a batch step fails, completed steps are not undone
 
 ---
