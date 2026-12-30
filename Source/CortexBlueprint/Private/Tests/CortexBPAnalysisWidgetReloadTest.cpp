@@ -181,7 +181,7 @@ bool FCortexBPAnalysisWidgetEntitiesAfterReloadTest::RunTest(const FString& Para
 		}
 		// The editor transaction buffer holds the created asset (via the create command's transaction) and would keep it alive.
 		GEditor->ResetTransaction(FText::FromString(TEXT("Cortex119 reload test")));
-		CollectGarbage(RF_NoFlags);
+		CortexTest::CollectAllGarbage();
 		if (!TestNull(TEXT("Widget Blueprint must be unloaded before analysis"),
 			FindObject<UObject>(nullptr, *ObjectPath)))
 		{

@@ -25,6 +25,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
+#include "Kismet2/DebuggerCommands.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
@@ -74,6 +75,26 @@ struct FCortexReplayFixedStepBaseline
 	{
 		FApp::SetUseFixedTimeStep(bUseFixedTimeStep);
 		FApp::SetFixedDeltaTime(FixedDeltaSeconds);
+	}
+};
+
+/**
+ * Moves the editor's stop-play binding to Shift+Escape until the last reference dies, so a plain
+ * Escape press is gameplay input that leaves PIE running. With the default binding it ends PIE.
+ */
+struct FCortexReplayShiftedStopChord
+{
+	TSharedPtr<FUICommandInfo> Command = FPlayWorldCommands::Get().StopPlaySession;
+	FInputChord Saved = *Command->GetActiveChord(EMultipleKeyBindingIndex::Primary);
+
+	FCortexReplayShiftedStopChord()
+	{
+		Command->SetActiveChord(FInputChord(EModifierKey::Shift, EKeys::Escape), EMultipleKeyBindingIndex::Primary);
+	}
+
+	~FCortexReplayShiftedStopChord()
+	{
+		Command->SetActiveChord(Saved, EMultipleKeyBindingIndex::Primary);
 	}
 };
 
@@ -3226,9 +3247,10 @@ bool FCortexReplayLifecycleExternalSessionEndEarlierStopKeyHoldWithheldTest::Run
 		return false;
 	}
 
+	const TSharedRef<FCortexReplayShiftedStopChord> ShiftedStop = MakeShared<FCortexReplayShiftedStopChord>();
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexReplayAwaitCapturePhase(this, Service, TEXT("Recording"), Fixture));
 	ADD_LATENT_AUTOMATION_COMMAND(FCortexReplayRunOnce(this,
-		[](FAutomationTestBase& T)
+		[ShiftedStop](FAutomationTestBase& T)
 		{
 			UWorld* PlayWorld = GEditor ? GEditor->PlayWorld : nullptr;
 			T.TestNotNull(TEXT("Owned capture PIE world exists"), PlayWorld);

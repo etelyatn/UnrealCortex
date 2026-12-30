@@ -67,7 +67,7 @@ namespace CortexBPMountedPathTest
 			}
 		}
 
-		CollectGarbage(RF_NoFlags);
+		CortexTest::CollectAllGarbage();
 
 		const FString RewrittenPhysicalDir = FPaths::ProjectContentDir() / Root.RightChop(1);
 		IFileManager::Get().DeleteDirectory(*RewrittenPhysicalDir, false, true);
@@ -90,7 +90,7 @@ namespace CortexBPMountedPathTest
 		~FScopedMountedRoot()
 		{
 			CleanupMountedRootPackages(Root);
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 			CleanupRewrittenGameRoot(Root);
 			FCortexEditorUtils::RemoveTestWritableContentRoot(Root);
 			FPackageName::UnRegisterMountPoint(Root + TEXT("/"), PhysicalDir / TEXT(""));
@@ -152,7 +152,7 @@ namespace CortexBPMountedPathTest
 		{
 			CortexTest::Retire(Package);
 		}
-		CollectGarbage(RF_NoFlags);
+		CortexTest::CollectAllGarbage();
 		DeleteExactPackageFiles(AssetPath);
 	}
 }

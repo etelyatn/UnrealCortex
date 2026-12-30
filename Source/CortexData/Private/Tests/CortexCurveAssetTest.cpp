@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 
 #include "CortexCommandRouter.h"
+#include "CortexTestRetire.h"
 #include "CortexDataCommandHandler.h"
 #include "CortexTypes.h"
 #include "Curves/CurveFloat.h"
@@ -53,7 +54,7 @@ namespace CortexCurveAssetTest
 					Package->MarkAsGarbage();
 				}
 			}
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 		}
 
 		template <typename TCurve>

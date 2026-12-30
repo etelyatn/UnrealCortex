@@ -128,7 +128,7 @@ bool FCortexBPSearchIssue356DelegateTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the bind node is matched by its exact delegate member name"), bFound);
 
 	RetireBlueprint(Blueprint);
-	CollectGarbage(RF_NoFlags);
+	CortexTest::CollectAllGarbage();
 	return true;
 }
 

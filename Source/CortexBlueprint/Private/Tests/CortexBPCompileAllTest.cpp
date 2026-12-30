@@ -87,7 +87,7 @@ namespace
 				CortexTest::Retire(Asset);
 			}
 		}
-		CollectGarbage(RF_NoFlags);
+		CortexTest::CollectAllGarbage();
 	}
 }
 

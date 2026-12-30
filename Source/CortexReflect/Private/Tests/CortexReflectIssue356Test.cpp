@@ -282,7 +282,7 @@ bool FCortexReflectIssue356AmbiguousTest::RunTest(const FString& Parameters)
 
 	RetireBlueprintTree(A);
 	RetireBlueprintTree(B);
-	CollectGarbage(RF_NoFlags);
+	CortexTest::CollectAllGarbage();
 	return true;
 }
 

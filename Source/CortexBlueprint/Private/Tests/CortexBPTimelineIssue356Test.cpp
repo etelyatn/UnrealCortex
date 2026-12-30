@@ -72,7 +72,7 @@ namespace CortexBPTimelineIssue356Test
 					CortexTest::Retire(Package);
 				}
 			}
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 			IFileManager::Get().DeleteDirectory(
 				*FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Temp"), FString::Printf(TEXT("CortexIssue356Timeline_%s"), *Suffix)),
 				false, true);

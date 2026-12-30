@@ -3,6 +3,7 @@
 #include "CortexFrontendSettings.h"
 #include "CortexFrontendProviderSettings.h"
 #include "HAL/FileManager.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Modules/ModuleManager.h"
@@ -1257,7 +1258,16 @@ bool FCortexCliSessionBuildCodexExecArgsTest::RunTest(const FString& Parameters)
     Config.LaunchOptions.bProjectContext = true;
     Config.LaunchOptions.bAutoContext = true;
     Config.LaunchOptions.CustomDirective = TEXT("Review the scene graph");
-    Config.McpConfigPath = TEXT("D:/UnrealProjects/CortexSandbox/.mcp.json");
+    // Codex overrides are read from the config file, so the test brings its own.
+    Config.McpConfigPath = FPaths::ConvertRelativePathToFull(
+        FPaths::CreateTempFilename(*FPaths::ProjectIntermediateDir(), TEXT("CortexCodexMcp"), TEXT(".json")));
+    ON_SCOPE_EXIT { IFileManager::Get().Delete(*Config.McpConfigPath); };
+    if (!TestTrue(TEXT("MCP config fixture should be written"), FFileHelper::SaveStringToFile(
+        FString(TEXT("{\"mcpServers\":{\"cortex_mcp\":{\"command\":\"uv\",\"args\":[\"run\",\"cortex-mcp\"]}}}")),
+        *Config.McpConfigPath)))
+    {
+        return false;
+    }
     Config.WorkingDirectory = TEXT("D:/UnrealProjects/CortexSandbox");
 
     FCortexCliSession Session(Config);
