@@ -7,7 +7,8 @@ domains: material
 Create a material with expression nodes and connections in a single operation.
 
 Creates a new UMaterial asset, adds all specified expression nodes, sets their
-properties, and wires connections between them. One stop-on-error batch: on failure the partial asset is deleted.
+properties, and wires connections between them. One stop-on-error batch. A failed step deletes
+the partial asset; `recovery_action` says if that failed.
 
 Args:
     name: Material name (should start with M_)

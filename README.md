@@ -526,17 +526,20 @@ plugin's wiki instead. Change files in this project only.
 
 1. Find the plugin folder (it holds UnrealCortex.uplugin). If it has no docs/wiki/, the plugin is too
    old: ask me before updating it, then run `uv sync` in its MCP folder.
-2. List everything that brings in the toolkit, and show me the list before removing anything:
+2. Make two lists, show me both, and wait for my yes before you change anything.
+   To remove, because it belongs to the toolkit:
    - a cortex-toolkit folder or submodule;
    - cortex-toolkit entries in .claude/settings*.json, opencode.json ("plugins" or "plugin"),
      .codex/ and .cursor/;
-   - the "## Cortex Toolkit" block (marked <!-- cortex-toolkit:v2 -->) and every cortex-* skill name
-     in CLAUDE.md, AGENTS.md and our own skills, agents, commands, hooks and scripts;
+   - the "## Cortex Toolkit" block (marked <!-- cortex-toolkit:v2 -->) in CLAUDE.md and AGENTS.md;
    - "hooks:" in .cortex/config.yaml and .cortex/config.local.yaml.
-3. Remove them (a submodule with `git submodule deinit` and `git rm`). In place of the block, put the
-   "Unreal Editor (Cortex)" block from step 4 of the Quick Start in <plugin>/README.md, into
-   CLAUDE.md and AGENTS.md, whichever we have.
-4. Where a step of ours named a cortex-* skill, name the wiki page for that goal instead.
+   To edit and never delete, because it is ours: each place in CLAUDE.md, AGENTS.md and our own
+   skills, agents, commands, hooks and scripts that names a toolkit skill (a folder under the
+   toolkit's skills/; other cortex-* names of ours are not the toolkit's).
+3. After my yes, remove the first list (a submodule with `git submodule deinit` and `git rm`). In
+   place of the block, put the "Unreal Editor (Cortex)" block from step 4 of the Quick Start in
+   <plugin>/README.md, into CLAUDE.md and AGENTS.md, whichever we have.
+4. Where a step of ours named a toolkit skill, name the wiki page for that goal instead.
 5. In .cortex/domains/ and .cortex/context.md keep our project's conventions and delete copied command
    lists and parameter tables. Keep .cortex/schema/, save_sets/, scenarios/ and replay/.
 6. The toolkit may also be installed for my user account. Do not remove that yourself: tell me which
@@ -546,9 +549,10 @@ plugin's wiki instead. Change files in this project only.
    codex plugin remove cortex-toolkit@cortex-toolkit
    codex plugin marketplace remove cortex-toolkit
    opencode plugin remove <the cortex-toolkit entry>
+   Cursor: I remove the cortex-toolkit extension myself in Settings > Extensions.
 7. Check that .mcp.json (and "mcp" in opencode.json) still starts the server from <plugin>/MCP.
 8. Show me the diff. After I restart the session, check that core_cmd(command="capabilities") returns
-   the wiki index and that no cortex-* skill is listed. Do not commit until I say.
+   the wiki index and that no toolkit skill is listed. Do not commit until I say.
 ```
 
 ---

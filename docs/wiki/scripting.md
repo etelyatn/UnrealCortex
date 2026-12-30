@@ -37,7 +37,7 @@ with connect() as cortex:
 
 ## Traps
 - Nothing is resent, not even after a dropped connection.
-- A key or mouse button held by `press` is let go when the process exits: press and release in one
+- A key or mouse button held by `press` is let go when its connection closes: press and release in one
   `--file` run or one `with` block.
 - Replies are whole, with no paging or size cap: print only what you need.
 - A wait that timed out or a batch with failed steps is still a success, so `--file` runs on. Read

@@ -7,8 +7,8 @@ domains: material
 Create a material instance with parameter overrides in a single operation.
 
 Creates a new UMaterialInstanceConstant and sets all specified parameter
-overrides. All operations execute atomically via batch - if any step fails,
-the partial instance is cleaned up.
+overrides. One stop-on-error batch. A failed step deletes the partial instance;
+`recovery_action` says if that failed.
 
 Args:
     name: Instance name.

@@ -6,7 +6,8 @@ domains: umg
 ```text
 Create a Widget Blueprint screen with full widget hierarchy and styling in a single operation.
 
-One stop-on-error batch: on failure the partial asset is deleted.
+One stop-on-error batch. A failed step deletes the partial asset; `recovery_action` says if
+that failed. A compile error keeps the asset.
 
 Args:
     name: Widget Blueprint name (e.g., "WBP_MainMenu")
