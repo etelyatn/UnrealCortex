@@ -65,8 +65,8 @@ stops at the first failure, also a step whose `expect` (reply path to value) is 
   `run_steps`, or pass `since_cursor`.
 - `editor.get_recent_logs` keeps only 30 s, also with `since_cursor`: pass `since_seconds: -1` and
   follow `next_cursor` while `has_more`. `category` is a whole name.
-- Waits, `qa.interact` and `qa.move_to` answer while paused, counting the pause; a paused `move_to`
-  gives `reason: "paused"`.
+- Waits, `qa.interact` and `qa.move_to` answer while paused; actor/player waits and both actions count
+  the pause, other waits use wall clock. A paused `move_to` gives `reason: "paused"`.
 - `object.call` returns vectors and structs as engine text. A batch refuses it, `run_steps` takes it.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
 - `start_pie` compiles changed Blueprints without saving them; errors refuse it unless listed in
@@ -79,5 +79,5 @@ A screenshot to check state: `observe`, `qa.observe_state` (player, actors, UI t
 Canvas HUD or Slate-only UI). UI clicks: [live-ui](live-ui.md). `max_width`, `widget` or `region`
 shrink a picture; `inline: false` returns only the path.
 Motion: `frames` returns one contact sheet. A visual change: `compare_to` an earlier capture's
-`path`, with `region` (a moving sky or particles count). The picture and both options need a direct
+`path`, adding `region` when a moving sky or particles count. The picture and both options need a direct
 `editor_cmd` call.

@@ -46,4 +46,4 @@ reason: called alone it still counts as success, so read the field. `observe`:
 - `inject_key` refuses Escape, F8 and F10, which are editor shortcuts, unless
   `allow_editor_shortcut: true`, which can end or alter the play session.
 - `focused_after` cannot tell widgets with the same name apart: use `find_live` (`focused`,
-  `path`). `focused` there also marks what `umg.act` last used.
+  `path`). `focused` follows every Slate user, so `umg.act` can mark a widget keys do not go to.
