@@ -530,6 +530,7 @@ bool FCortexObjectSetAnimSequenceTest::RunTest(const FString& Parameters)
 		return true;
 	}
 	const bool bOldRootMotion = Sequence->bEnableRootMotion;
+	const bool bWasDirty = Sequence->GetOutermost()->IsDirty();
 
 	const TUniquePtr<FCortexCommandRouter> Router = MakeObjectRouter();
 	const FCortexCommandResult Result = ExecuteObjectCommand(
@@ -542,6 +543,8 @@ bool FCortexObjectSetAnimSequenceTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("anim sequence live value"), Sequence->bEnableRootMotion, !bOldRootMotion);
 	Sequence->bEnableRootMotion = bOldRootMotion;
+	// Tracked content: left dirty, a later save would write it.
+	Sequence->GetOutermost()->SetDirtyFlag(bWasDirty);
 
 	return true;
 }

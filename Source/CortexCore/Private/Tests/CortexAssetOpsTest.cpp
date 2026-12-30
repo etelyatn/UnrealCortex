@@ -538,6 +538,7 @@ bool FCortexAssetOpenSingleTest::RunTest(const FString& Parameters)
 	FCortexCommandResult Result = Router.Execute(TEXT("core.open_asset"), RequestParams);
 	TestTrue(TEXT("open_asset should succeed"), Result.bSuccess);
 
+	bool bWasAlreadyOpen = false;
 	if (Result.bSuccess && Result.Data.IsValid())
 	{
 		const TArray<TSharedPtr<FJsonValue>>* Results = nullptr;
@@ -552,14 +553,16 @@ bool FCortexAssetOpenSingleTest::RunTest(const FString& Parameters)
 				(*Entry)->TryGetBoolField(TEXT("editor_opened"), bOpened);
 				TestTrue(TEXT("editor_opened should be true"), bOpened);
 
-				bool bWasAlreadyOpen = false;
 				TestTrue(TEXT("was_already_open should be present"), (*Entry)->TryGetBoolField(TEXT("was_already_open"), bWasAlreadyOpen));
 			}
 		}
 	}
 
 	// An asset editor left open covers the level viewport and takes the mouse from later PIE input tests.
-	Router.Execute(TEXT("core.close_asset"), RequestParams);
+	if (!bWasAlreadyOpen)
+	{
+		TestTrue(TEXT("the editor this test opened closes"), Router.Execute(TEXT("core.close_asset"), RequestParams).bSuccess);
+	}
 
 	return true;
 }
