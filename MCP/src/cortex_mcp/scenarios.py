@@ -17,6 +17,8 @@ _NAME = re.compile(r"[A-Za-z0-9_-]+")
 _PARAM = re.compile(r"\$\{([A-Za-z_]\w*)\}")
 _FILE_KEYS = ("description", "params", "steps", "teardown", "timeout_seconds")
 _MAX_STEPS = 200
+_MAX_SECONDS = 600
+_CONTAINER_COMMANDS = ("batch", "batch_query", "run_steps")
 
 
 class ScenarioError(Exception):
@@ -44,6 +46,9 @@ def check_steps(steps: Any, label: str) -> list[dict]:
             raise ScenarioError(
                 f"{label}[{index}] must be {{command, params?, expect?}} or {{wait: {{...}}}}."
             )
+        command = step.get("command", "")
+        if command.removeprefix("core.") in _CONTAINER_COMMANDS:
+            raise ScenarioError(f"{label}[{index}]: {command} cannot be a step.", "INVALID_OPERATION")
     return steps
 
 
@@ -89,14 +94,17 @@ def _parse(path: Path, passed: dict) -> Scenario:
         raise ScenarioError(f"{path.name} has unknown keys {unknown}; it takes {', '.join(_FILE_KEYS)}.")
 
     values = _param_values(path.name, body.get("params", {}), passed)
-    steps = _substitute(check_steps(body.get("steps"), "steps"), values)
+    # Checked as they will be sent: a param can leave a step the chain would refuse.
+    steps = check_steps(_substitute(body.get("steps"), values), "steps")
     teardown = []
     if "teardown" in body:
-        teardown = _substitute(check_steps(body["teardown"], "teardown"), values)
+        teardown = check_steps(_substitute(body["teardown"], values), "teardown")
 
     timeout = body.get("timeout_seconds")
-    if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))):
-        raise ScenarioError("timeout_seconds must be a number.")
+    if timeout is not None and (
+        isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= _MAX_SECONDS
+    ):
+        raise ScenarioError(f"timeout_seconds must be above 0 and at most {_MAX_SECONDS}.")
     return Scenario(steps, teardown, timeout)
 
 

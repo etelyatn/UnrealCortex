@@ -15,7 +15,7 @@ from cortex_mcp.editor_capture import (
     InlineDeliveryError,
     read_inline_png,
 )
-from cortex_mcp.response import compact_json, format_response
+from cortex_mcp.response import MAX_RESPONSE_CHARS, compact_json, format_response
 from cortex_mcp.tcp_client import UECommandError, UECommandNotDispatchedError
 from cortex_mcp.timeouts import dispatch_timeout
 from cortex_mcp.tool_output import CONNECTION_ERROR_CODE, canonical_failure
@@ -56,6 +56,16 @@ def _results(results: list[dict]) -> dict:
     return {"results": brief, "results_data_omitted": True}
 
 
+def _fit(payload: dict) -> dict:
+    """Leave out the largest details until the reply fits, so the verdict is never replaced."""
+    for key in ("results", "state", "details", "params", "new_errors", "teardown_errors"):
+        if len(compact_json(payload)) <= MAX_RESPONSE_CHARS:
+            break
+        if payload.pop(key, None) is not None:
+            payload.setdefault("omitted", []).append(key)
+    return payload
+
+
 def _log_cursor(connection) -> int | None:
     try:
         response = connection.send_command_once(
@@ -79,7 +89,7 @@ def _new_errors(connection, cursor: int | None) -> dict:
     except _CONNECTION_ERRORS as error:
         return {"new_errors_unavailable": str(error)}
     lines = [
-        f"{entry.get('category', '')}: {str(entry.get('message', ''))[:_MAX_ERROR_CHARS]}"
+        f"{entry.get('category', '')}: {entry.get('message', '')}"[:_MAX_ERROR_CHARS]
         for entry in data.get("entries", [])
     ]
     found: dict = {"new_errors": lines}
@@ -132,13 +142,18 @@ def _teardown(connection, steps: list[dict]) -> dict:
         return {"teardown_errors": [f"teardown: {error}"]}
     errors = [
         f"teardown[{entry.get('index')}] {entry.get('command')}: "
-        f"{entry.get('error_code')} {str(entry.get('error_message'))[:_MAX_ERROR_CHARS]}"
+        f"{entry.get('error_code')} {entry.get('error_message')}"[:_MAX_ERROR_CHARS]
         for entry in data.get("results", [])
         if not entry.get("success")
     ]
     if data.get("timed_out"):
         errors.append("teardown: its time budget elapsed")
-    return {"teardown_errors": errors[:_MAX_ERRORS]} if errors else {}
+    if not errors:
+        return {}
+    listed: dict = {"teardown_errors": errors[:_MAX_ERRORS]}
+    if len(errors) > _MAX_ERRORS:
+        listed["teardown_errors_truncated"] = True
+    return listed
 
 
 def run_scenario(
@@ -163,8 +178,12 @@ def run_scenario(
     except UECommandNotDispatchedError as error:
         return _refused(CONNECTION_ERROR_CODE, f"The scenario was not sent; it is safe to retry. {error}")
     except UECommandError as error:
-        # A refused chain ran nothing, so there is nothing to tear down.
-        return json.dumps(canonical_failure(error.code, error.message, error.details))
+        # The chain was refused, at the start or midway (a breakpoint hit), so no teardown is sent.
+        return json.dumps(canonical_failure(
+            error.code,
+            f"{error.message} No teardown was sent; steps may have run, so check the editor state.",
+            error.details,
+        ))
     except ConnectionError as error:
         return _refused(
             "UNKNOWN_OUTCOME",
@@ -186,7 +205,7 @@ def run_scenario(
         payload.update(_results(data.get("results", [])))
     payload.update(_teardown(connection, scenario.teardown))
 
-    text = format_response(payload, "scenario_compose")
+    text = format_response(_fit(payload), "scenario_compose")
     if image is None:
         return text
     return CallToolResult(content=[TextContent(type="text", text=text), image], isError=False)

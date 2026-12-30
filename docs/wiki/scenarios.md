@@ -24,9 +24,9 @@ Steps are [run_steps](playtest.md) steps. `expect` maps reply paths (`items.0.id
 required values. `steps=[...]` in the call runs without a file.
 
 ## Comes back
-A pass is one line. A failure gives the step, its `state`, `new_errors` from the log and a picture.
+A pass is one line. A failure gives the step, its `state`, `new_errors` and a picture.
 
 ## Traps
 - `teardown` runs after a pass or a fail, also ending a PIE session you started yourself.
 - A `null` default makes a param required; `"${x}"` alone keeps the value's type.
-- `timeout_seconds` in the file bounds the run (default 60, at most 600).
+- `timeout_seconds` bounds the steps.

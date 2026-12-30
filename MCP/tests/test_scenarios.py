@@ -168,7 +168,7 @@ def test_failure_reports_the_step_its_state_new_errors_and_a_picture_before_tear
     assert payload["error_code"] == "ASSERTION_FAILED"
     assert payload["state"] == {"item": "Axe"}
     assert payload["details"]["actual"] == "Axe"
-    assert payload["new_errors"] == ["LogGame: " + "x" * 500]
+    assert payload["new_errors"] == ["LogGame: " + "x" * 491]
     assert payload["new_errors_truncated"] is True
     assert payload["screenshot"] == str(png)
     order = editor.commands()
@@ -387,3 +387,96 @@ def test_cut_and_evicted_log_lines_are_marked():
     assert payload["new_errors"] == []
     assert payload["new_errors_truncated"] is True
     assert payload["new_errors_lost"] is True
+
+
+@pytest.mark.parametrize("command", ["core.run_steps", "batch", "core.batch_query"])
+def test_a_teardown_the_chain_would_refuse_sends_nothing(project, command):
+    project("s", {"steps": [{"command": "editor.start_pie"}], "teardown": [{"command": command}]})
+    editor = _Editor()
+
+    payload = json.loads(_tool(editor)(scenario_name="s"))
+
+    assert payload["_error"] == "INVALID_OPERATION"
+    assert editor.sent == []
+
+
+def test_a_step_that_is_malformed_after_substitution_sends_nothing(project):
+    project("s", {
+        "params": {"cmd": "editor.stop_pie"},
+        "steps": [{"command": "editor.start_pie"}],
+        "teardown": [{"command": "${cmd}"}],
+    })
+    editor = _Editor()
+
+    payload = json.loads(_tool(editor)(scenario_name="s", params={"cmd": ""}))
+
+    assert payload["_error"] == "INVALID_FIELD"
+    assert editor.sent == []
+
+
+@pytest.mark.parametrize("timeout", ["0", "-1", "601", "NaN", "Infinity"])
+def test_a_timeout_the_chain_would_refuse_sends_nothing(project, timeout):
+    project("s", '{"steps": [{"command": "t.a"}], "timeout_seconds": %s}' % timeout)
+    editor = _Editor()
+
+    payload = json.loads(_tool(editor)(scenario_name="s"))
+
+    assert payload["_error"] == "INVALID_FIELD"
+    assert editor.sent == []
+
+
+def test_a_failure_too_large_for_one_reply_keeps_the_verdict_and_names_what_it_left_out(project):
+    big = {"blob": '"' * 3_000}
+    project("s", {
+        "steps": [{"command": "t.read", "params": big}],
+        "teardown": [{"command": "t.clean"}] * 12,
+    })
+    failed_teardown = {
+        "results": [
+            {"index": i, "command": "t.clean", "success": False, "error_code": "X", "error_message": '"' * 900}
+            for i in range(12)
+        ],
+        "count": 12,
+        "total_steps": 12,
+        "succeeded": False,
+        "timed_out": False,
+    }
+    editor = _Editor(
+        _failed_at(
+            0, 1, command="t.read", error_code="ASSERTION_FAILED", error_message='"' * 3_000,
+            data=big, details=big,
+        ),
+        failed_teardown,
+        errors=[{"category": "c" * 900, "message": '"' * 900}] * 10,
+    )
+
+    reply = _tool(editor)(scenario_name="s", verbose=True)
+
+    payload = json.loads(reply)
+    assert payload["passed"] is False
+    assert payload["failed_step"] == 0
+    assert payload["omitted"]
+    assert payload["teardown_errors_truncated"] is True
+    assert len(reply) <= 40_000
+
+
+def test_log_lines_are_cut_whole(project):
+    editor = _Editor(
+        _failed_at(0, 1, command="t.a", error_code="X", error_message="m"),
+        errors=[{"category": "c" * 900, "message": "m" * 900}],
+    )
+
+    payload = json.loads(_tool(editor)(scenario_name="inline", steps=[{"command": "t.a"}]))
+
+    assert len(payload["new_errors"][0]) == 500
+
+
+def test_a_chain_refused_midway_says_no_teardown_was_sent(project):
+    project("s", {"steps": [{"command": "t.a"}], "teardown": [{"command": "editor.stop_pie"}]})
+    editor = _Editor(UECommandError("run_steps", "BLUEPRINT_BREAKPOINT_HIT", "paused"))
+
+    payload = json.loads(_tool(editor)(scenario_name="s"))
+
+    assert payload["_error"] == "BLUEPRINT_BREAKPOINT_HIT"
+    assert "No teardown was sent" in payload["_message"]
+    assert len(editor.chain_params()) == 1
