@@ -23,6 +23,7 @@ from cortex_mcp.tools.routers import run_steps_refusal
 
 _MAX_ERRORS = 10
 _MAX_ERROR_CHARS = 500
+_MAX_NAME_CHARS = 200
 # Per field of a failure, and for all step results of verbose=true; the reply stays under its size cap.
 _MAX_FIELD_CHARS = 4_000
 _MAX_RESULTS_CHARS = 20_000
@@ -57,7 +58,7 @@ def _results(results: list[dict]) -> dict:
 
 
 def _fit(payload: dict) -> dict:
-    """Leave out the largest details until the reply fits, so the verdict is never replaced."""
+    """Leave out detail fields until the reply fits, so the verdict is never replaced."""
     for key in ("results", "state", "details", "params", "new_errors", "teardown_errors"):
         if len(compact_json(payload)) <= MAX_RESPONSE_CHARS:
             break
@@ -87,7 +88,7 @@ def _new_errors(connection, cursor: int | None) -> dict:
             {"severity": "error", "since_cursor": cursor, "since_seconds": -1, "limit": _MAX_ERRORS},
         ).get("data", {})
     except _CONNECTION_ERRORS as error:
-        return {"new_errors_unavailable": str(error)}
+        return {"new_errors_unavailable": str(error)[:_MAX_ERROR_CHARS]}
     lines = [
         f"{entry.get('category', '')}: {entry.get('message', '')}"[:_MAX_ERROR_CHARS]
         for entry in data.get("entries", [])
@@ -105,7 +106,7 @@ def _screenshot(connection) -> tuple[dict, ImageContent | None]:
         data = connection.send_command("editor.capture_screenshot", {}, timeout=60.0).get("data", {})
         image = read_inline_png(data.get("path", ""), CaptureInlineOptions(max_width=SCREENSHOT_DEFAULT_MAX_WIDTH))
     except (*_CONNECTION_ERRORS, UECommandError, InlineDeliveryError) as error:
-        return {"screenshot_error": str(error)}, None
+        return {"screenshot_error": str(error)[:_MAX_ERROR_CHARS]}, None
     content = ImageContent(type="image", data=base64.b64encode(image.data).decode("ascii"), mimeType="image/png")
     return {"screenshot": data["path"]}, content
 
@@ -118,7 +119,7 @@ def _failure(data: dict, steps: list[dict]) -> dict:
     step = steps[index] if index < len(steps) else {}
     failure = {
         "failed_step": index,
-        "command": entry.get("command") or step.get("command", "qa.wait_for"),
+        "command": str(entry.get("command") or step.get("command", "qa.wait_for"))[:_MAX_NAME_CHARS],
         "params": _bounded(step.get("wait", step.get("params", {}))),
         "error_code": entry.get("error_code", "TIMEOUT" if data.get("timed_out") else "UNKNOWN"),
         "error_message": str(entry.get(
@@ -139,7 +140,7 @@ def _teardown(connection, steps: list[dict]) -> dict:
     try:
         data = _run_chain(connection, steps, stop_on_error=False)
     except (UECommandError, *_CONNECTION_ERRORS) as error:
-        return {"teardown_errors": [f"teardown: {error}"]}
+        return {"teardown_errors": [f"teardown: {error}"[:_MAX_ERROR_CHARS]]}
     errors = [
         f"teardown[{entry.get('index')}] {entry.get('command')}: "
         f"{entry.get('error_code')} {entry.get('error_message')}"[:_MAX_ERROR_CHARS]
@@ -192,7 +193,7 @@ def run_scenario(
         )
 
     passed = bool(data.get("succeeded"))
-    payload: dict = {"scenario": name, "passed": passed}
+    payload: dict = {"scenario": name[:_MAX_NAME_CHARS], "passed": passed}
     image = None
     if passed:
         payload.update(steps=data.get("count"), ms=round(data.get("total_timing_ms", 0)))

@@ -480,3 +480,21 @@ def test_a_chain_refused_midway_says_no_teardown_was_sent(project):
     assert payload["_error"] == "BLUEPRINT_BREAKPOINT_HIT"
     assert "No teardown was sent" in payload["_message"]
     assert len(editor.chain_params()) == 1
+
+
+def test_an_overlong_name_command_and_teardown_error_are_cut(project):
+    project("s", {"steps": [{"command": "t." + "a" * 60_000}], "teardown": [{"command": "editor.stop_pie"}]})
+    failed = _failed_at(0, 1, error_code="X", error_message="m")
+    editor = _Editor(failed, ConnectionError("x" * 60_000))
+
+    payload = json.loads(_tool(editor)(scenario_name="s"))
+
+    assert payload["passed"] is False
+    assert len(payload["command"]) == 200
+    assert len(payload["teardown_errors"][0]) == 500
+    assert len(payload["screenshot_error"]) <= 500
+
+    inline = json.loads(_tool(_Editor(failed))(scenario_name="n" * 60_000, steps=[{"command": "t.a"}]))
+
+    assert inline["passed"] is False
+    assert len(inline["scenario"]) == 200
