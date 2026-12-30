@@ -5,7 +5,8 @@ domains: core
 
 Cortex drives the Unreal Editor. Call commands as `<domain>_cmd(command="<name>", params={...})`.
 Open a page: `core_cmd(command="capabilities", params={"page":"<name>"})`.
-Exact parameters of one command: `core.get_operation_schema {operation:"domain.command"}`.
+Exact parameters of one command: `core.get_operation_schema {operation:"domain.command"}`. It
+needs the running Editor; the command list alone names only required parameters.
 
 ## Goal to command
 

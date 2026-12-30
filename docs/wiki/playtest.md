@@ -4,7 +4,7 @@ domains: editor, qa
 # Playtest in PIE
 
 ## Use it for
-Start the game in the editor, act, verify, capture, stop. Replaces Python input scripts and sleeps.
+Start the game in the editor, act, verify, capture, stop.
 
 ## Example
 ```
@@ -40,7 +40,7 @@ object_cmd(command="call", params={"object_path": "pawn", "function": "SetActorL
     "args": {"NewLocation": "(X=0,Y=0,Z=200)", "bSweep": false, "bTeleport": true}})
 ```
 To leave the player's saves alone, `start_pie` with `"save_dir": "isolated"` (covers
-`Saved/SaveGames` only); `restart_pie` keeps what was saved, so save, restart, load works.
+`Saved/SaveGames` only); `restart_pie` keeps what was saved.
 `save_seed` starts from a set in `.cortex/save_sets/<name>/`.
 
 ## Comes back
@@ -63,8 +63,9 @@ stops at the first failure, also a step whose `expect` (reply path to value) is 
 - Compare with `value`. `"1"` never equals `1`.
 - `log_contains` sees lines logged after the wait began: put the click and the wait in one
   `run_steps`, or pass `since_cursor`.
-- `editor.get_recent_logs` keeps only 30 s, also with `since_cursor`: pass `since_seconds: -1` and
-  follow `next_cursor` while `has_more`. `category` is a whole name.
+- `editor.get_recent_logs` keeps 30 s (`since_seconds: -1`: all) and returns the oldest first. For
+  one command's lines, read `latest_cursor` before it (`count_only: true`) and pass it as
+  `since_cursor`. Follow `next_cursor` while `has_more`. `category` is a whole name.
 - Waits, `qa.interact` and `qa.move_to` answer while paused; actor/player waits and both actions count
   the pause, other waits use wall clock. A paused `move_to` gives `reason: "paused"`.
 - `object.call` returns vectors and structs as engine text. A batch refuses it, `run_steps` takes it.
@@ -75,9 +76,10 @@ stops at the first failure, also a step whose `expect` (reply path to value) is 
   hidden.
 
 ## Instead of
-A screenshot to check state: `observe`, `qa.observe_state` (player, actors, UI text, aim, new errors) or an `object_property` wait (a picture for visuals,
-Canvas HUD or Slate-only UI). UI clicks: [live-ui](live-ui.md). `max_width`, `widget` or `region`
-shrink a picture; `inline: false` returns only the path.
+A screenshot to check state: `observe`, `qa.observe_state` or an `object_property` wait (a picture
+for visuals, Canvas HUD or Slate-only UI). `observe_state` lists all widgets: narrow with `include`
+(`player`, `logs`) or `max_widgets`. UI clicks: [live-ui](live-ui.md). `max_width`, `widget` or
+`region` shrink a picture.
 Motion: `frames` returns one contact sheet. A visual change: `compare_to` an earlier capture's
 `path`, adding `region` when a moving sky or particles count. The picture and both options need a direct
 `editor_cmd` call.
