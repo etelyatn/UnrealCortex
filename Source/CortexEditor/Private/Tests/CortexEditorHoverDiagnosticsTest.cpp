@@ -112,6 +112,7 @@ struct FCortexHoverDiagTestState
 	TSharedPtr<SWindow> OverlayWindow;
 
 	/** The click replies after its release tick; the test asserts its diagnostics in a later step. */
+	bool bClickSent = false;
 	bool bClickAnswered = false;
 	TSharedPtr<FJsonObject> ClickData;
 	FString ClickErrorCode;
@@ -647,6 +648,7 @@ bool FCortexEditorPIEHoverPossibleWhenClearTest::RunTest(const FString& Paramete
 				InState->ClickErrorCode = CallbackResult.ErrorCode;
 			});
 		TestTrue(TEXT("inject_mouse click clear answers after its release tick"), ClickIssued.bIsDeferred);
+		State->bClickSent = true;
 
 		const TSharedPtr<FJsonObject> ScrollParams = MakeShared<FJsonObject>();
 		ScrollParams->SetStringField(TEXT("action"), TEXT("scroll"));
@@ -686,6 +688,11 @@ bool FCortexEditorPIEHoverPossibleWhenClearTest::RunTest(const FString& Paramete
 	});
 	CortexHoverDiagAddStep(20, [this, State]()
 	{
+		if (!State->bClickSent)
+		{
+			// The previous step skipped or failed before it sent the click; it already reported why.
+			return;
+		}
 		TestTrue(TEXT("inject_mouse click clear answered"), State->bClickAnswered);
 		CheckStrictBoolField(*this, State->ClickData, TEXT("hover_possible"), true);
 		TestFalse(TEXT("inject_mouse click clear omits reason"),
