@@ -31,7 +31,15 @@
 #include "StateTreeCompiler.h"
 #include "UObject/UnrealType.h"
 #else
+// This header pulls in StateTreeViewModel.h, which on UE 5.9 warns (C4996) on its own experimental
+// declarations. It is the module's only include of it, so the suppression stays here.
+#ifndef PRAGMA_DISABLE_EXPERIMENTAL_WARNINGS
+#define PRAGMA_DISABLE_EXPERIMENTAL_WARNINGS
+#define PRAGMA_ENABLE_EXPERIMENTAL_WARNINGS
+#endif
+PRAGMA_DISABLE_EXPERIMENTAL_WARNINGS
 #include "StateTreeEditingSubsystem.h"
+PRAGMA_ENABLE_EXPERIMENTAL_WARNINGS
 #endif
 
 // UE 5.4 compatibility shims for StateTree editor APIs introduced in 5.5+:
