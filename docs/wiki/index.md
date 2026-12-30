@@ -17,6 +17,7 @@ Exact parameters of one command: `core.get_operation_schema {operation:"domain.c
 | Wait until something appears or is logged | `qa.wait_for` | [playtest](playtest.md) |
 | Save a check and run it again | `scenario_compose` | [scenarios](scenarios.md) |
 | Read the running game as text | `qa.observe_state` | [playtest](playtest.md) |
+| Measure frame time, CPU and GPU cost | `editor.get_frame_timing`, `editor.capture_stats`, `editor.capture_gpu` | |
 | Find game objects and call their functions | `object.find`, `object.call` | [playtest](playtest.md) |
 | Click a button in the running game | `umg.find_live`, `umg.act` | [live-ui](live-ui.md) |
 | Save, or find unsaved work | `core.save_asset`, `core.list_dirty_packages` | [saving](saving.md) |

@@ -14,7 +14,7 @@ core_cmd(command="run_steps", params={"steps": [
   {"command": "editor.inject_key", "params": {"key": "SpaceBar", "action": "tap"}},
   {"wait": {"type": "player_stopped", "timeout": 5}},
   {"command": "qa.get_player_state"}]})
-editor_cmd(command="capture_screenshot", params={"max_width": 640})
+editor_cmd(command="capture_screenshot", params={"source": "pie", "max_width": 640})
 editor_cmd(command="stop_pie")
 ```
 
@@ -25,9 +25,10 @@ editor_cmd(command="inject_input_sequence", params={"steps": [
   {"at_ms": 800, "kind": "key", "key": "W", "action": "release"}]})
 ```
 Step `kind` is `key` (`press`, `release`, `tap`), `mouse` (`click`, `press`, `release`, `move`,
-`scroll`; [drag and hold](live-ui.md)) or `action`
+`scroll`; [drag, real mouse](live-ui.md)) or `action`
 (`action_name`: the asset path of an Enhanced Input action, preferred over keys when you know it; a
-bare name works only once the action is loaded).
+bare name works only once the action is loaded). An `action` lasts one frame: hold it with
+`editor.inject_input_continuous {action_name, duration_ms}`, which answers at once.
 
 To turn the view with a key held, put `press`, `qa.look_at` (`points`, `duration_ms`) and
 `release` in one `run_steps`.
@@ -38,11 +39,8 @@ object_cmd(command="find", params={"class": "CharacterMovementComponent",
 object_cmd(command="call", params={"object_path": "pawn", "function": "SetActorLocation",
     "args": {"NewLocation": "(X=0,Y=0,Z=200)", "bSweep": false, "bTeleport": true}})
 ```
-`object_path` and `outer` also take `player_controller`, `pawn`, `game_instance`, `game_state` and
-`subsystem:<Class>`.
-
-To leave the player's saves alone, `start_pie` with `"save_dir": "isolated"`; `restart_pie` keeps
-what was saved, so save, restart, load works.
+To leave the player's saves alone, `start_pie` with `"save_dir": "isolated"` (covers
+`Saved/SaveGames` only); `restart_pie` keeps what was saved, so save, restart, load works.
 `save_seed` starts from a set in `.cortex/save_sets/<name>/`.
 
 ## Comes back
@@ -55,8 +53,8 @@ stops at the first failure, also a step whose `expect` (reply path to value) is 
 ## Waits and assertions
 `qa.wait_for` types: `delay`, `log_contains`, `widget_exists`, `widget_visible`, `object_property`,
 `actor_visible`, `actor_hidden`, `actor_property`, `player_near`, `player_stopped`. Default timeout
-5 s. `qa.assert_state` takes the actor and player types only: it refuses `name`, `text` and
-`object_path`: check those with `wait_for`.
+5 s. `qa.assert_state` takes only the actor and player types: check names, text and objects with
+`wait_for`.
 
 ## Traps
 - Called alone, a timed-out wait still succeeds with `condition_met: false`; a failed assert has
@@ -64,22 +62,22 @@ stops at the first failure, also a step whose `expect` (reply path to value) is 
   `scenario_compose` count these, and `refused: true`, as failed steps.
 - Compare with `value`. `"1"` never equals `1`.
 - `log_contains` sees lines logged after the wait began: put the click and the wait in one
-  `run_steps`, or pass `since_cursor`. `editor.get_recent_logs` keeps only 30 s unless
-  `since_seconds: -1`.
-- Waits, `qa.interact` and `qa.move_to` answer while paused; actor/player waits and both actions count the pause,
-  other waits use wall clock. A paused `move_to` gives `reason: "paused"`.
-- `object.call` reaches BlueprintCallable and BlueprintPure functions of play-session objects.
-  Only inputs with a C++ default may be left out. Vectors and structs come back as engine text; inputs take
-  text or JSON. No
-  undo; a batch refuses it, `run_steps` takes it.
+  `run_steps`, or pass `since_cursor`.
+- `editor.get_recent_logs` keeps only 30 s, also with `since_cursor`: pass `since_seconds: -1` and
+  follow `next_cursor` while `has_more`. `category` is a whole name.
+- Waits, `qa.interact` and `qa.move_to` answer while paused; actor/player waits and both actions count
+  the pause, other waits use wall clock. A paused `move_to` gives `reason: "paused"`.
+- `object.call` returns vectors and structs as engine text. A batch refuses it, `run_steps` takes it.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
-
-- Isolated saves cover `Saved/SaveGames` only: other files a game writes are still shared.
+- `start_pie` compiles changed Blueprints without saving them; errors refuse it unless listed in
+  `allow_errored_blueprints`.
+- `capture_screenshot` without `source: "pie"` drops the UI, with no error, when the game window is
+  hidden.
 
 ## Instead of
 A screenshot to check state: `observe`, `qa.observe_state` (player, actors, UI text, aim, new errors) or an `object_property` wait (a picture for visuals,
 Canvas HUD or Slate-only UI). UI clicks: [live-ui](live-ui.md). `max_width`, `widget` or `region`
 shrink a picture; `inline: false` returns only the path.
-Motion: `frames` returns one contact sheet. A visual change: pass an earlier capture's `path` as
-`compare_to`; a moving sky or particles count, so add `region`. The picture and both options need a
-direct `editor_cmd` call, not `run_steps` or a batch.
+Motion: `frames` returns one contact sheet. A visual change: `compare_to` an earlier capture's
+`path`, adding `region` when a moving sky or particles count. The picture and both options need a direct
+`editor_cmd` call.
