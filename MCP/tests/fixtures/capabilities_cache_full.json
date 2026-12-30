@@ -6904,7 +6904,7 @@
         },
         {
           "name": "get_pie_state",
-          "description": "Get PIE state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics; an isolated session adds save_dir and save_path"
+          "description": "Get PIE state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics; an isolated session adds save_dir and save_path, and a seeded one save_seed and seeded_files"
         },
         {
           "name": "restart_pie",
@@ -6932,7 +6932,7 @@
               "name": "save_dir",
               "type": "string",
               "required": false,
-              "description": "project or isolated, as start_pie. An isolated session stays isolated and keeps its saves across a restart, also when isolated is passed again, so a restart can load what was saved; save_seed empties and reseeds"
+              "description": "project or isolated, as start_pie. An isolated session stays isolated and keeps its saves across a restart, also when isolated is passed again, so a restart can load what was saved; save_seed empties and reseeds. The reply has the same save fields as start_pie"
             },
             {
               "name": "save_seed",
