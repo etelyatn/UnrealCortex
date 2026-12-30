@@ -9,10 +9,12 @@ class FCortexEditorPIEOps
 {
 public:
 	static FCortexCommandResult GetPIEState(const FCortexEditorPIEState& PIEState);
+	/** bKeepIsolatedSaves restarts an isolated playtest: it stays isolated and keeps its saves unless Params say otherwise. */
 	static FCortexCommandResult StartPIE(
 		FCortexEditorPIEState& PIEState,
 		const TSharedPtr<FJsonObject>& Params,
-		FDeferredResponseCallback DeferredCallback);
+		FDeferredResponseCallback DeferredCallback,
+		bool bKeepIsolatedSaves = false);
 	static FCortexCommandResult StopPIE(
 		FCortexEditorPIEState& PIEState,
 		FDeferredResponseCallback DeferredCallback);

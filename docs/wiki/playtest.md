@@ -36,9 +36,6 @@ core_cmd(command="run_steps", params={"steps": [
   {"command": "qa.look_at", "params": {"points": [[500,-200,0], [500,200,0]], "duration_ms": 2000}},
   {"command": "editor.inject_key", "params": {"key": "E", "action": "release"}}]})
 ```
-`qa.look_at` takes `target` or `points` (actor names or `[x,y,z]`). Points share `duration_ms`
-equally; repeat one to stay on it.
-
 Read and drive game objects:
 ```
 object_cmd(command="find", params={"class": "CharacterMovementComponent",
@@ -49,14 +46,15 @@ object_cmd(command="call", params={"object_path": "pawn", "function": "SetActorL
 `object_path` and `outer` also take `player_controller`, `pawn`, `game_instance`, `game_state` and
 `subsystem:<Class>`.
 
+To leave the player's saves alone, `start_pie` with `"save_dir": "isolated"`; `restart_pie` keeps
+what was saved, so save, restart, load works.
+
 ## Comes back
 `start_pie` answers once PIE runs. `run_steps` returns one result per step and
-stops at the first failure. Each step is `{command, params}` or `{wait: {...}}`; the budget is 60 s
-(`timeout_seconds`, max 600).
+stops at the first failure. The budget is 60 s (`timeout_seconds`, max 600).
 
 `observe: {}` on `inject_key`, `inject_mouse`, `umg.act` or `qa.interact` adds
-`changes`: viewport widgets added, removed or changed, and new errors and warnings. `{wait: {...}}` replaces
-the 0.3 s settle.
+`changes`: viewport widgets added, removed or changed, and new errors and warnings.
 
 ## Waits and assertions
 `qa.wait_for` types: `delay`, `log_contains`, `widget_exists`, `widget_visible`, `object_property`,
@@ -80,6 +78,8 @@ the 0.3 s settle.
   undo; a batch refuses it, `run_steps` takes it.
 - `$steps[N]` references reach object fields only, not list items such as `matches[0].ref`.
 
+- Isolated saves cover `Saved/SaveGames` only: other files a game writes are still shared.
+
 ## Instead of
 A screenshot to check state: `observe`, `qa.observe_state` or an `object_property` wait (a picture for visuals,
 Canvas HUD or Slate-only UI). UI clicks: [live-ui](live-ui.md). `max_width`, `widget` or `region`
@@ -87,4 +87,3 @@ shrink a picture; `inline: false` returns only the path.
 Motion: `frames` returns one contact sheet. A visual change: pass an earlier capture's `path` as
 `compare_to`; a moving sky or particles count, so add `region`. The picture and both options need a
 direct `editor_cmd` call, not `run_steps` or a batch.
-`capture_editor_panel`: editor panels.

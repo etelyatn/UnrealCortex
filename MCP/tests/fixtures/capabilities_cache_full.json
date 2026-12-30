@@ -6875,6 +6875,18 @@
               "type": "array",
               "required": false,
               "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. A level Blueprint with errors cannot be accepted. The success reply lists the accepted ones in accepted_errored_blueprints"
+            },
+            {
+              "name": "save_dir",
+              "type": "string",
+              "required": false,
+              "description": "Where the session's SaveGame files go: project (default, Saved/SaveGames) or isolated (Saved/Cortex/PlaytestSaves, emptied first; the project's saves are neither read nor written). Isolated replies add save_dir and save_path. Refused rather than run on the real saves when it cannot be promised: another save system, further play processes, or an engine older than 5.8"
+            },
+            {
+              "name": "save_seed",
+              "type": "string",
+              "required": false,
+              "description": "With save_dir isolated: copy the set in <project>/.cortex/save_sets/<save_seed>/ into the isolated folder first. Letters, digits, _ and -"
             }
           ]
         },
@@ -6915,6 +6927,18 @@
               "type": "array",
               "required": false,
               "description": "Asset paths of Blueprints whose compile errors are accepted for play, as answering the engine prompt with yes does (no warning until their next compile). Any other loaded Blueprint with compile errors still refuses the request; paths that are not loaded or have no errors are ignored. A level Blueprint with errors cannot be accepted. The success reply lists the accepted ones in accepted_errored_blueprints"
+            },
+            {
+              "name": "save_dir",
+              "type": "string",
+              "required": false,
+              "description": "project or isolated, as start_pie. Left out, an isolated session stays isolated and keeps its saves, so a restart can load what was saved"
+            },
+            {
+              "name": "save_seed",
+              "type": "string",
+              "required": false,
+              "description": "As start_pie: empties the isolated folder and copies this set into it"
             }
           ]
         },
