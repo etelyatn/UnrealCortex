@@ -84,7 +84,7 @@ bool FCortexGraphObjectPathMutatorsTest::RunTest(const FString& Parameters)
 	{
 		CortexTest::Retire(TestBP);
 		CortexTest::Retire(Package);
-		CollectGarbage(RF_NoFlags);
+		CortexTest::CollectAllGarbage();
 		return false;
 	}
 
@@ -119,6 +119,6 @@ bool FCortexGraphObjectPathMutatorsTest::RunTest(const FString& Parameters)
 
 	CortexTest::Retire(TestBP);
 	CortexTest::Retire(Package);
-	CollectGarbage(RF_NoFlags);
+	CortexTest::CollectAllGarbage();
 	return true;
 }
