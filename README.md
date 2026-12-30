@@ -12,7 +12,7 @@
 
 Your AI assistant can already write code. UnrealCortex lets it work *inside* the editor — querying DataTables, editing Blueprint graphs, building UMG hierarchies, placing actors, converting Blueprints to C++, analyzing Blueprints for bugs and performance issues, generating 3D assets, playing and testing your game autonomously, and replaying gameplay you recorded by hand, frame for frame. No copy-pasting, no file exports. Changes appear live with full undo support.
 
-> **Status:** v0.4.188 Beta — All 23 modules shipped and tested.
+> **Status:** v0.4.189 Beta — All 23 modules shipped and tested.
 
 **Using an AI agent?** It should read the [wiki](docs/wiki/index.md) before it works: [set that up](#step-4--tell-your-agent-to-read-the-wiki). Coming from Cortex Toolkit? [Move to the wiki](#moving-from-cortex-toolkit).
 
@@ -422,7 +422,7 @@ Representative command examples include `data.query_datatable`, `blueprint.creat
 
 ### Requirements
 
-- Unreal Engine 5.8+ as packaged: CortexNiagara uses the 5.8+ Niagara external-edit utilities and ships as an unconditional module. The other modules still compile on 5.6+ if the `CortexNiagara` module entry is removed.
+- Unreal Engine 5.8 or newer. The plugin does not compile on 5.7 or older.
 - Python 3.10+ with [uv](https://docs.astral.sh/uv/) (`pip install uv` or see [uv docs](https://docs.astral.sh/uv/getting-started/installation/))
 - An MCP-compatible AI assistant ([Claude Code](https://docs.anthropic.com/en/docs/claude-code), Cursor, OpenCode, etc.)
 
