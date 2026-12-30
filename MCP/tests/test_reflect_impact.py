@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 # Add tools directory to path
 TOOLS_DIR = Path(__file__).parent.parent / "tools"
 sys.path.insert(0, str(TOOLS_DIR))
@@ -47,6 +49,13 @@ class TestScoreRisk:
         risk, reason = _score_risk([], "Anything")
         assert risk == "low"
         assert "indirect" in reason.lower()
+
+    @pytest.mark.parametrize("ref_type", ["bind", "unbind", "clear", "message"])
+    def test_delegate_and_message_usages_are_high_risk(self, ref_type):
+        risk, reason = _score_risk([{"type": ref_type}], "OnDied")
+        assert risk == "high"
+        assert "OnDied" in reason
+        assert "compile" in reason.lower()
 
     def test_worst_risk_wins(self):
         risk, _ = _score_risk([{"type": "cast"}, {"type": "call"}], "TakeDamage")
