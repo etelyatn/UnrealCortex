@@ -1,5 +1,6 @@
 #include "Misc/AutomationTest.h"
 #include "CortexCommandRouter.h"
+#include "CortexTestRetire.h"
 #include "CortexDataCommandHandler.h"
 #include "Curves/CurveFloat.h"
 #include "Misc/Guid.h"
@@ -190,6 +191,6 @@ bool FCortexCurveAssetWrongObjectNoSkipPackageWarningTest::RunTest(const FString
 	Curve->ClearFlags(RF_Public | RF_Standalone);
 	Curve->MarkAsGarbage();
 	Package->MarkAsGarbage();
-	CollectGarbage(RF_NoFlags);
+	CortexTest::CollectAllGarbage();
 	return true;
 }

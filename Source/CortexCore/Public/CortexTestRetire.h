@@ -2,9 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "Engine/Blueprint.h"
+#include "Engine/World.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectHash.h"
+#include "UObject/UObjectIterator.h"
 
 /**
  * Retires a test fixture so that the next garbage collection can take it.
@@ -55,5 +57,25 @@ namespace CortexTest
 	void Retire(const TStrongObjectPtr<ObjectType>& Object)
 	{
 		Retire(static_cast<UObject*>(Object.Get()));
+	}
+
+	/**
+	 * A full purge: every unreferenced object goes, loaded project assets included. Use it instead of
+	 * CollectGarbage(RF_NoFlags). The editor initializes each map it loads, and destroying such a world
+	 * without cleaning it up trips an engine ensure in whichever test purged it (issue 596), so this
+	 * cleans them up first, as the engine does before its own exit purge.
+	 */
+	inline void CollectAllGarbage()
+	{
+		for (TObjectIterator<UWorld> It; It; ++It)
+		{
+			UWorld* World = *It;
+			if (World->WorldType == EWorldType::Inactive && World->IsInitialized())
+			{
+				World->ClearWorldComponents();
+				World->CleanupWorld();
+			}
+		}
+		CollectGarbage(RF_NoFlags);
 	}
 }

@@ -76,7 +76,7 @@ namespace
 					CortexTest::Retire(Package);
 				}
 			}
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 
 			IAssetRegistry& AssetRegistry =
 				FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
@@ -133,7 +133,7 @@ namespace
 					CortexTest::Retire(Package);
 				}
 			}
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 
 			IAssetRegistry& AssetRegistry =
 				FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();

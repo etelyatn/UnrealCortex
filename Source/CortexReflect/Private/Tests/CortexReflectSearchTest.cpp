@@ -73,7 +73,7 @@ bool FCortexReflectProjectPluginBlueprintClassificationTest::RunTest(const FStri
 	{
 		CortexTest::Retire(Package);
 	}
-	CollectGarbage(RF_NoFlags);
+	CortexTest::CollectAllGarbage();
 	FPackageName::UnRegisterMountPoint(MountRoot, Directory);
 	IFileManager::Get().DeleteDirectory(*Directory, false, true);
 
@@ -551,7 +551,7 @@ namespace CortexReflectProjectPluginBlueprintTest
 
 			// Purge the marked objects now: the mount and asset names are fixed, so a later test in
 			// the same editor process must not find this Blueprint still occupying the package.
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 
 			if (bMountRegistered)
 			{

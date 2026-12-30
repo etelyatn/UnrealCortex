@@ -116,7 +116,7 @@ namespace CortexBPToolbarClassificationTest
 		// Marking alone leaves both objects findable by name until a collection happens, so the
 		// fixed names could only be reused after an unrelated GC. Reclaim them now:
 		// Cortex.Blueprint.Toolbar.InterfaceNameReuse fails on the next CreateBlueprint otherwise.
-		CollectGarbage(RF_NoFlags);
+		CortexTest::CollectAllGarbage();
 	}
 }
 

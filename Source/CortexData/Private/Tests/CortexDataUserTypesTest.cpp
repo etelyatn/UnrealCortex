@@ -425,7 +425,7 @@ namespace CortexIssue444DataTest
 				Asset->GetOutermost()->ClearDirtyFlag();
 				CortexTest::Retire(Asset);
 			}
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 
 			const FString AbsDir = FPaths::ConvertRelativePathToFull(
 				FPaths::ProjectContentDir() / TEXT("Temp") / FString::Printf(TEXT("Issue444_%s"), *Suffix));

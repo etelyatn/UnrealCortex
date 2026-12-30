@@ -101,6 +101,9 @@ bool FCortexBPContentSetupTest::RunTest(const FString& Parameters)
 
 		if (BP)
 		{
+			// The asset is tracked project content, so it is rewritten only when something was missing.
+			bool bChanged = false;
+
 			// Add variables if they don't already exist
 			auto HasVariable = [&BP](const FString& Name) -> bool
 			{
@@ -120,6 +123,7 @@ bool FCortexBPContentSetupTest::RunTest(const FString& Parameters)
 				FloatType.PinCategory = UEdGraphSchema_K2::PC_Real;
 				FloatType.PinSubCategory = UEdGraphSchema_K2::PC_Float;
 				FBlueprintEditorUtils::AddMemberVariable(BP, FName("Health"), FloatType);
+				bChanged = true;
 			}
 
 			if (!HasVariable(TEXT("DisplayName")))
@@ -127,6 +131,7 @@ bool FCortexBPContentSetupTest::RunTest(const FString& Parameters)
 				FEdGraphPinType StringType;
 				StringType.PinCategory = UEdGraphSchema_K2::PC_String;
 				FBlueprintEditorUtils::AddMemberVariable(BP, FName("DisplayName"), StringType);
+				bChanged = true;
 			}
 
 			if (!HasVariable(TEXT("bIsActive")))
@@ -134,6 +139,7 @@ bool FCortexBPContentSetupTest::RunTest(const FString& Parameters)
 				FEdGraphPinType BoolType;
 				BoolType.PinCategory = UEdGraphSchema_K2::PC_Boolean;
 				FBlueprintEditorUtils::AddMemberVariable(BP, FName("bIsActive"), BoolType);
+				bChanged = true;
 			}
 
 			// Add CalculateDamage function if it doesn't exist
@@ -154,17 +160,21 @@ bool FCortexBPContentSetupTest::RunTest(const FString& Parameters)
 					UEdGraph::StaticClass(),
 					UEdGraphSchema_K2::StaticClass());
 				FBlueprintEditorUtils::AddFunctionGraph<UClass>(BP, FuncGraph, false, nullptr);
+				bChanged = true;
 			}
 
-			FKismetEditorUtilities::CompileBlueprint(BP);
+			if (bChanged)
+			{
+				FKismetEditorUtilities::CompileBlueprint(BP);
 
-			// Re-save with variables and function
-			UPackage* Package = BP->GetOutermost();
-			FString Filename = FPackageName::LongPackageNameToFilename(
-				Package->GetName(), FPackageName::GetAssetPackageExtension());
-			FSavePackageArgs SaveArgs;
-			SaveArgs.TopLevelFlags = RF_Standalone;
-			UPackage::SavePackage(Package, BP, *Filename, SaveArgs);
+				// Re-save with variables and function
+				UPackage* Package = BP->GetOutermost();
+				FString Filename = FPackageName::LongPackageNameToFilename(
+					Package->GetName(), FPackageName::GetAssetPackageExtension());
+				FSavePackageArgs SaveArgs;
+				SaveArgs.TopLevelFlags = RF_Standalone;
+				TestTrue(TEXT("BP_ComplexActor saved"), UPackage::SavePackage(Package, BP, *Filename, SaveArgs));
+			}
 		}
 	}
 

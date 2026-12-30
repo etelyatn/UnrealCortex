@@ -232,7 +232,7 @@ namespace CortexReflectNameLookupTestSupport
 				Asset->GetOutermost()->ClearDirtyFlag();
 				CortexTest::Retire(Asset);
 			}
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 			IFileManager::Get().DeleteDirectory(
 				*FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Temp"), TEXT("Cortex120"), TEXT("NameLookup"), Suffix), false, true);
 		}

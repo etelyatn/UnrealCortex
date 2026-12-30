@@ -48,7 +48,7 @@ namespace
 					CortexTest::Retire(Package);
 				}
 			}
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 			FCortexEditorUtils::RemoveTestWritableContentRoot(Root);
 			FPackageName::UnRegisterMountPoint(Root + TEXT("/"), PhysicalDir / TEXT(""));
 			IFileManager::Get().DeleteDirectory(*PhysicalDir, false, true);

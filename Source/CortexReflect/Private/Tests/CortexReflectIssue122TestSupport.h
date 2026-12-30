@@ -376,7 +376,7 @@ namespace CortexIssue122ReflectTest
 			{
 				CortexTest::Retire(Asset);
 			}
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 
 			for (const FString& File : SavedFiles)
 			{

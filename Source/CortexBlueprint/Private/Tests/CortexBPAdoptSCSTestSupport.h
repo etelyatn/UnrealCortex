@@ -37,7 +37,7 @@ namespace CortexAdoptSCSTest
 			UPackage* Package = Retired->GetOutermost();
 			CortexTest::Retire(Package);
 		}
-		CollectGarbage(RF_NoFlags);
+		CortexTest::CollectAllGarbage();
 	}
 
 	/** A Blueprint on ACortexBPAdoptComponentParent with an SCS node whose template carries data worth moving. */

@@ -489,7 +489,7 @@ namespace CortexIssue122DataTest
 			{
 				CortexTest::Retire(Asset);
 			}
-			CollectGarbage(RF_NoFlags);
+			CortexTest::CollectAllGarbage();
 
 			for (const FString& File : SavedFiles)
 			{
