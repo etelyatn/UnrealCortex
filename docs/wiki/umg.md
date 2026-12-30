@@ -23,7 +23,6 @@ Viewmodels: `mvvm.create_viewmodel`, `add_property` (field notify by default), `
 
 ## Traps
 - `umg.*` edits neither compile nor save. `mvvm.*` edits compile unless `compile: false`.
-  `create_viewmodel` and `widget_compose` also save.
 - To reference a designer widget from a graph, call `set_widget_variable` first.
 - New animations are empty: add content with `ensure_animation_binding` and
   `set_animation_property_track` (float and color tracks, linear or constant keys).

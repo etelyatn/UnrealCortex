@@ -24,7 +24,6 @@ level_cmd(command="save_all")
 - In `level_compose` modify, rename in a separate operation.
 - `list_actors` region: `{"type":"box","center":[x,y,z],"extent":[x,y,z]}` or
   `{"type":"sphere","center":[x,y,z],"radius":r}`.
-- Saving: [saving](saving.md).
 
 ## Cost
 `list_actors` on a big map: filter by `class`, `tags`, `folder` or `region`, and page with `limit`.

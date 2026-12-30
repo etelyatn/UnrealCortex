@@ -16,6 +16,7 @@ Exact parameters of one command: `core.get_operation_schema {operation:"domain.c
 | Play the game, send input, wait, capture | `editor.start_pie`, `core.run_steps` | [playtest](playtest.md) |
 | Wait until something appears or is logged | `qa.wait_for` | [playtest](playtest.md) |
 | Save a check and run it again | `scenario_compose` | [scenarios](scenarios.md) |
+| Read the running game as text | `qa.observe_state` | [playtest](playtest.md) |
 | Find game objects and call their functions | `object.find`, `object.call` | [playtest](playtest.md) |
 | Click a button in the running game | `umg.find_live`, `umg.act` | [live-ui](live-ui.md) |
 | Save, or find unsaved work | `core.save_asset`, `core.list_dirty_packages` | [saving](saving.md) |
@@ -51,8 +52,6 @@ Full command list: page `commands` (large; prefer `{domain:"<d>"}`).
 
 - Verify with a state or log read, not a screenshot. `capture_screenshot` returns the image unless
   `inline: false`.
-- Narrow big replies: `get_live_tree` depth/max_nodes, `get_subgraph` node_ids, `query_datatable`
-  fields/limit.
 
 ## Not supported
 

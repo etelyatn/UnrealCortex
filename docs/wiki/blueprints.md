@@ -35,7 +35,6 @@ Guarded multi-node edits: `graph.get_authoring_context`, then `graph.apply_patch
 - `set_component_defaults` can succeed with `partial_failure`; then nothing is saved.
 - Level Blueprint: `__level_bp__:/Game/<map path>`; save with `level.save_level` with that map open.
 - Compact graph reads drop unlinked hidden pins without defaults; `compact: false` shows all.
-- What saves at once: [saving](saving.md).
 
 ## Batches
 `core.batch_query` keeps going and reports success despite failed steps: set `stop_on_error` and
