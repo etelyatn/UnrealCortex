@@ -125,6 +125,9 @@ bool FCortexEditorPlaytestSavesRefusalTest::RunTest(const FString& Parameters)
 	Settings->SetPlayNumberOfClients(2);
 	TestFalse(TEXT("two processes are not this process"), FCortexPlaytestSaves::RunsInThisProcess(*Settings));
 	CortexSavesExpectRefusal(*this, Handler, CortexSavesParams(TEXT("isolated")), CortexErrorCodes::PIEModeUnsupported, TEXT("clients in further processes"));
+	// A client added during such a session would be a further process too, whatever it started with.
+	Settings->SetPlayNumberOfClients(1);
+	TestFalse(TEXT("one client without one process may gain another"), FCortexPlaytestSaves::RunsInThisProcess(*Settings));
 	Settings->SetRunUnderOneProcess(bOneProcess);
 	Settings->SetPlayNumberOfClients(Clients);
 

@@ -134,7 +134,7 @@ bool CanIsolateSaves(FCortexCommandResult& OutError)
 	{
 		OutError = FCortexCommandRouter::Error(
 			CortexErrorCodes::PIEModeUnsupported,
-			TEXT("save_dir isolated covers this editor process only; the play settings start further processes (Run Under One Process is off)"));
+			TEXT("save_dir isolated covers this editor process only; turn on Run Under One Process in the play settings"));
 		return false;
 	}
 	return true;
@@ -431,6 +431,15 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 		{
 			return FCortexCommandRouter::Error(CortexErrorCodes::SaveFailed, SaveError);
 		}
+	}
+	else if (!GEditor->IsPlaySessionInProgress())
+	{
+		// A redirect left by a cancelled request must not reach this session.
+		FCortexPlaytestSaves::End();
+	}
+	// The reply says which saves the session is on, whoever asked for them.
+	if (FCortexPlaytestSaves::IsActive())
+	{
 		DeferredCallback = [Reply = MoveTemp(DeferredCallback)](FCortexCommandResult Result)
 		{
 			if (Result.bSuccess && Result.Data.IsValid())
@@ -441,11 +450,6 @@ FCortexCommandResult FCortexEditorPIEOps::StartPIE(
 			}
 			Reply(MoveTemp(Result));
 		};
-	}
-	else if (!GEditor->IsPlaySessionInProgress())
-	{
-		// A redirect left by a cancelled request must not reach this session.
-		FCortexPlaytestSaves::End();
 	}
 
 	// What the engine does when the user answers its prompt with yes: no warning again until the next compile.

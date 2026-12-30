@@ -6880,7 +6880,7 @@
               "name": "save_dir",
               "type": "string",
               "required": false,
-              "description": "Where the session's SaveGame files go: project (default, Saved/SaveGames) or isolated (Saved/Cortex/PlaytestSaves, emptied first; the project's saves are neither read nor written). Isolated replies add save_dir and save_path. Refused rather than run on the real saves when it cannot be promised: another save system, further play processes, or an engine older than 5.8"
+              "description": "Where the session's SaveGame files go: project (default, Saved/SaveGames) or isolated (Saved/Cortex/PlaytestSaves, emptied first; the SaveGame files the game reads and writes through the engine never come from or reach Saved/SaveGames). Isolated replies add save_dir and save_path, and a seeded start save_seed and seeded_files. Refused rather than run on the real saves when it cannot be promised: another save system, Run Under One Process off, or an engine older than 5.8"
             },
             {
               "name": "save_seed",
@@ -6904,7 +6904,7 @@
         },
         {
           "name": "get_pie_state",
-          "description": "Get PIE state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics"
+          "description": "Get PIE state, plus screen_locked, pie_window_visible, and pie_window_frontmost diagnostics; an isolated session adds save_dir and save_path"
         },
         {
           "name": "restart_pie",
@@ -6932,7 +6932,7 @@
               "name": "save_dir",
               "type": "string",
               "required": false,
-              "description": "project or isolated, as start_pie. Left out, an isolated session stays isolated and keeps its saves, so a restart can load what was saved"
+              "description": "project or isolated, as start_pie. An isolated session stays isolated and keeps its saves across a restart, also when isolated is passed again, so a restart can load what was saved; save_seed empties and reseeds"
             },
             {
               "name": "save_seed",

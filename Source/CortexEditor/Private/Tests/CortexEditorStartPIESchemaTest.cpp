@@ -4,8 +4,8 @@
 #include "CortexTypes.h"
 
 /**
- * `editor.start_pie` declares what it accepts. It reads only `mode`, `disable_blueprint_breakpoints`
- * and `allow_errored_blueprints`, so publishing `map_name` and `spawn_player` advertises parameters the command ignores.
+ * `editor.start_pie` declares what it accepts. It reads only `mode`, `disable_blueprint_breakpoints`,
+ * `allow_errored_blueprints`, `save_dir` and `save_seed`, so publishing `map_name` and `spawn_player` advertises parameters the command ignores.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FCortexEditorStartPIESchemaTest,

@@ -50,17 +50,11 @@ bool FCortexPlaytestSaves::UsesFileSaveSystem()
 
 bool FCortexPlaytestSaves::RunsInThisProcess(const ULevelEditorPlaySettings& Settings)
 {
+	// With it on, the engine starts clients and a server inside the editor. With it off, further clients or a server,
+	// also a client added during play, are processes of their own.
 	bool bOneProcess = true;
 	Settings.GetRunUnderOneProcess(bOneProcess);
-	if (bOneProcess)
-	{
-		return true;
-	}
-	int32 Clients = 1;
-	Settings.GetPlayNumberOfClients(Clients);
-	EPlayNetMode NetMode = EPlayNetMode::PIE_Standalone;
-	Settings.GetPlayNetMode(NetMode);
-	return Clients <= 1 && NetMode != EPlayNetMode::PIE_Client && !Settings.bLaunchSeparateServer;
+	return bOneProcess;
 }
 
 #if !UE_VERSION_OLDER_THAN(5, 8, 0)
@@ -83,7 +77,7 @@ struct FCortexSaveTaskPipe : FGenericSaveGameSystem
 class FCortexSaveRedirectPlatformFile final : public IPlatformFile
 {
 public:
-	/** Full paths. Only changed while off. */
+	/** Full paths. Only written while off, and only when they differ: outside tests they are set once. */
 	FString From;
 	FString To;
 	std::atomic<bool> bRedirecting{false};
@@ -252,8 +246,14 @@ public:
 
 	// Helpers over whole trees. A walk may start above the redirected folder, so while redirecting they use the base
 	// versions, which go through the calls above one folder at a time; while off the lower layer's own run.
-	virtual bool IterateDirectory(const TCHAR* Name, FDirectoryVisitorFunc Visitor) override { return IPlatformFile::IterateDirectory(Name, Visitor); }
-	virtual bool IterateDirectoryStat(const TCHAR* Name, FDirectoryStatVisitorFunc Visitor) override { return IPlatformFile::IterateDirectoryStat(Name, Visitor); }
+	virtual bool IterateDirectory(const TCHAR* Name, FDirectoryVisitorFunc Visitor) override
+	{
+		return bRedirecting.load() ? IPlatformFile::IterateDirectory(Name, Visitor) : Lower->IterateDirectory(Name, Visitor);
+	}
+	virtual bool IterateDirectoryStat(const TCHAR* Name, FDirectoryStatVisitorFunc Visitor) override
+	{
+		return bRedirecting.load() ? IPlatformFile::IterateDirectoryStat(Name, Visitor) : Lower->IterateDirectoryStat(Name, Visitor);
+	}
 	virtual bool IterateDirectoryRecursively(const TCHAR* Name, FDirectoryVisitor& Visitor) override
 	{
 		return bRedirecting.load() ? IPlatformFile::IterateDirectoryRecursively(Name, Visitor) : Lower->IterateDirectoryRecursively(Name, Visitor);
@@ -386,8 +386,13 @@ bool FCortexPlaytestSaves::Begin(const FString& SeedName, bool bKeepContents, FS
 	}
 
 	FCortexSaveRedirectPlatformFile& PlatformFile = Current.PlatformFile;
-	PlatformFile.From = Folders.Saves;
-	PlatformFile.To = Folders.Isolated;
+	// Another thread may still be reading them from a call it made while the last session was redirected, so they are
+	// not rewritten with what they already hold.
+	if (PlatformFile.From != Folders.Saves || PlatformFile.To != Folders.Isolated)
+	{
+		PlatformFile.From = Folders.Saves;
+		PlatformFile.To = Folders.Isolated;
+	}
 	if (!Current.bInstalled)
 	{
 		FPlatformFileManager& Manager = FPlatformFileManager::Get();
